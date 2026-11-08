@@ -11,20 +11,18 @@ use weftos_mesh_mock::common::{shake_bytes, Res};
 
 const MAGIC: u32 = 0x5744_4c31; // "WDL1"
 
-/// Flush to stable storage. `full` selects F_FULLFSYNC on macOS; elsewhere both are fsync.
+/// Flush to stable storage. On macOS `File::sync_all` already issues `fcntl(F_FULLFSYNC)` (std does this on every
+/// Apple target), so the default build needs no unsafe code. `full == false` asks for a plain `fsync(2)` (no drive
+/// cache flush) and exists only to measure what F_FULLFSYNC costs: it needs the `devtools` feature (libc).
 pub fn sync_file(f: &File, full: bool) -> std::io::Result<()> {
-    #[cfg(target_os = "macos")]
-    {
-        use std::os::unix::io::AsRawFd;
-        if full {
-            if unsafe { libc::fcntl(f.as_raw_fd(), libc::F_FULLFSYNC) } == -1 {
-                return Err(std::io::Error::last_os_error());
-            }
-            return Ok(());
-        }
+    if full {
+        return f.sync_all();
     }
-    let _ = full;
-    f.sync_all()
+    plain_fsync(f)
+}
+
+fn plain_fsync(f: &File) -> std::io::Result<()> {
+    crate::devtools::plain_fsync(f)
 }
 
 pub struct Wal {

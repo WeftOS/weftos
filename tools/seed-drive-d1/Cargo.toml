@@ -15,10 +15,12 @@ notify = { version = "8", default-features = false, features = ["macos_fsevent"]
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-ed25519-dalek = { version = "2", features = ["rand_core"] }
-rand_core = { version = "0.6", features = ["getrandom"] }
-reflink-copy = "0.1"
-libc = "0.2"
+ed25519-dalek = "2"
+# dev-only (kill -9 test points, plain-fsync comparison): the only unsafe code in the crate
+libc = { version = "0.2", optional = true }
+
+[features]
+devtools = ["dep:libc"]
 
 [profile.release]
 debug = false

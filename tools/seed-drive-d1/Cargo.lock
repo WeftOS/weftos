@@ -1150,8 +1150,6 @@ dependencies = [
  "ed25519-dalek",
  "libc",
  "notify",
- "rand_core 0.6.4",
- "reflink-copy",
  "serde",
  "serde_json",
  "weftos-mesh-mock",

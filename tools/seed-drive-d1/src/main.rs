@@ -1,4 +1,5 @@
 //! seeddrive: ADR-131 D1 prototype. A materialised native tree kept in step with the seed store.
+mod devtools;
 mod drive;
 mod wal;
 use clap::{Parser, Subcommand};

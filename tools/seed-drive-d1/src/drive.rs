@@ -78,7 +78,7 @@ impl Drive {
                 SigningKey::from_bytes(&a)
             }
             Err(_) => {
-                let k = SigningKey::generate(&mut rand_core::OsRng);
+                let k = { let mut b = [0u8; 32]; std::io::Read::read_exact(&mut std::fs::File::open("/dev/urandom")?, &mut b)?; SigningKey::from_bytes(&b) };
                 std::fs::write(&kp, hex(&k.to_bytes()))?;
                 std::fs::set_permissions(&kp, std::fs::Permissions::from_mode(0o600))?;
                 k
@@ -101,7 +101,7 @@ impl Drive {
     fn kp(&self, n: u32) {
         if self.kill == n {
             self.log("kill", json!({"point": n}));
-            unsafe { libc::kill(libc::getpid(), libc::SIGKILL) };
+            crate::devtools::die_now();
         }
     }
 
@@ -194,9 +194,7 @@ impl Drive {
             self.snap_n += 1;
             let snap = self.state.join("snap").join(format!("{}-{}", std::process::id(), self.snap_n));
             let _ = std::fs::remove_file(&snap);
-            if reflink_copy::reflink(&src, &snap).is_err() {
-                std::fs::copy(&src, &snap)?;
-            }
+            weftos_mesh_mock::client::cow_file(&src, &snap, 0o600)?; // clone, copy if the volume cannot
             let Ok(m2) = std::fs::symlink_metadata(&src) else { let _ = std::fs::remove_file(&snap); return Ok(None) };
             if m1.len() != m2.len() || mtime_ns(&m1) != mtime_ns(&m2) {
                 let _ = std::fs::remove_file(&snap);
@@ -403,7 +401,7 @@ impl Drive {
             let ms: u64 = std::env::var("SEEDDRIVE_KILL4_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(120);
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(ms));
-                unsafe { libc::kill(libc::getpid(), libc::SIGKILL) };
+                crate::devtools::die_now();
             });
         }
         let old = self.ix.base.clone();
@@ -524,3 +522,4 @@ pub fn sync_dir(p: &Path) {
         let _ = sync_file(&f, true);
     }
 }
+
