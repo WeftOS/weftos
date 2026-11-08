@@ -34,6 +34,9 @@ pub struct Drive {
     machine: String,
     snap_n: u64,
     pub kill: u32,
+    /// Test seam: called after the snapshot clone, before the second stat (attempt number).
+    #[cfg(test)]
+    pub(crate) snap_hook: Option<Box<dyn FnMut(u32)>>,
 }
 
 pub fn now_ms_u() -> u64 {
@@ -87,7 +90,7 @@ impl Drive {
         let ix: Index = std::fs::read(state.join("index.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let wal = Wal::open(&state.join("wal").join("ring.log"), full)?;
         let kill = std::env::var("SEEDDRIVE_KILL").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
-        Ok(Drive { root: root.to_path_buf(), state: state.to_path_buf(), cache: state.join("cache"), ix, wal, key, machine: machine.to_string(), snap_n: 0, kill })
+        Ok(Drive { root: root.to_path_buf(), state: state.to_path_buf(), cache: state.join("cache"), ix, wal, key, machine: machine.to_string(), snap_n: 0, kill, #[cfg(test)] snap_hook: None })
     }
 
     pub fn log(&self, ev: &str, v: Value) {
@@ -189,12 +192,17 @@ impl Drive {
     /// Clone to a private snapshot, then hash the snapshot. Retries if the file moved under us.
     fn snapshot(&mut self, rel: &str) -> Res<Option<(PathBuf, String, std::fs::Metadata)>> {
         let src = self.root.join(rel);
-        for _ in 0..5 {
+        for attempt in 0..5u32 {
             let Ok(m1) = std::fs::symlink_metadata(&src) else { return Ok(None) };
             self.snap_n += 1;
             let snap = self.state.join("snap").join(format!("{}-{}", std::process::id(), self.snap_n));
             let _ = std::fs::remove_file(&snap);
             weftos_mesh_mock::client::cow_file(&src, &snap, 0o600)?; // clone, copy if the volume cannot
+            #[cfg(test)]
+            if let Some(hk) = self.snap_hook.as_mut() {
+                hk(attempt);
+            }
+            let _ = attempt;
             let Ok(m2) = std::fs::symlink_metadata(&src) else { let _ = std::fs::remove_file(&snap); return Ok(None) };
             if m1.len() != m2.len() || mtime_ns(&m1) != mtime_ns(&m2) {
                 let _ = std::fs::remove_file(&snap);
@@ -209,6 +217,11 @@ impl Drive {
     /// Capture dirty paths (or a full rescan), seal one layer if anything really changed.
     pub fn capture(&mut self, dirty: &BTreeSet<String>, full: bool) -> Res<Option<String>> {
         let t0 = Instant::now();
+        if self.ix.layer.is_empty() {
+            // No baseline yet: nothing in the ring is relied on (every file is hashed again), and a torn tail left by a
+            // crash before the baseline would hide every record appended after it from replay.
+            self.wal.reset()?;
+        }
         let cands = self.candidates(dirty, full);
         let mut ops: Vec<OpW> = vec![];
         let mut touched: Vec<(String, IdxEnt)> = vec![];
@@ -384,39 +397,13 @@ impl Drive {
 
     // ---- refresh ----
 
-    /// Move to a newer head if there is one. Returns the timing record when it did.
-    pub fn refresh(&mut self, g: &Gcs, force: bool) -> Res<Option<Value>> {
-        let t0 = Instant::now();
-        let th = Instant::now();
-        let Some((h, _gen)) = gcsflow::read_head(g)? else { return Ok(None) };
-        let head_ms = th.elapsed().as_millis() as u64;
-        if h.head == self.ix.base && !force {
-            return Ok(None);
-        }
-        // seal local edits first, so nothing unsealed is in the way
-        let sealed = self.capture(&BTreeSet::new(), true)?;
-        std::fs::write(self.state.join("refresh.intent"), &h.head)?;
-        sync_dir(&self.state);
-        if self.kill == 4 {
-            let ms: u64 = std::env::var("SEEDDRIVE_KILL4_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(120);
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(ms));
-                crate::devtools::die_now();
-            });
-        }
-        let old = self.ix.base.clone();
-        let old_tree = self.tree_of(&old)?;
-        let pending = self.ix.pending.clone();
-        let mut skip: Vec<String> = pending.iter().cloned().collect();
-        skip.push("@ignored".into());
-        let tj = Instant::now();
-        let mut j = gcsflow::join_verified(g, &self.cache, &self.root, &skip, 32, None)?;
-        let join_ms = tj.elapsed().as_millis() as u64;
-        let ti = Instant::now();
-        let new_tree = self.tree_of(&h.head)?;
+    /// The pure apply step of a refresh (no bucket): walk the old-to-new diff, skip paths with local sealed
+    /// changes (they are reported as diverged and re-based on the new head's entry), update the index for the rest.
+    /// The join has already placed every non-skipped file on disk. Returns (placed in index, diverged paths).
+    pub(crate) fn apply_head_diff(&mut self, old_tree: &Tree, new_tree: &Tree, pending: &BTreeSet<String>) -> Res<(usize, Vec<String>)> {
         let mut placed = 0;
         let mut diverged = vec![];
-        for op in diff_trees(&old_tree, &new_tree) {
+        for op in diff_trees(old_tree, new_tree) {
             let p = op.path().to_string();
             if git_ignored(&p) {
                 continue;
@@ -464,6 +451,41 @@ impl Drive {
                 }
             }
         }
+        Ok((placed, diverged))
+    }
+
+
+    /// Move to a newer head if there is one. Returns the timing record when it did.
+    pub fn refresh(&mut self, g: &Gcs, force: bool) -> Res<Option<Value>> {
+        let t0 = Instant::now();
+        let th = Instant::now();
+        let Some((h, _gen)) = gcsflow::read_head(g)? else { return Ok(None) };
+        let head_ms = th.elapsed().as_millis() as u64;
+        if h.head == self.ix.base && !force {
+            return Ok(None);
+        }
+        // seal local edits first, so nothing unsealed is in the way
+        let sealed = self.capture(&BTreeSet::new(), true)?;
+        std::fs::write(self.state.join("refresh.intent"), &h.head)?;
+        sync_dir(&self.state);
+        if self.kill == 4 {
+            let ms: u64 = std::env::var("SEEDDRIVE_KILL4_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(120);
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                crate::devtools::die_now();
+            });
+        }
+        let old = self.ix.base.clone();
+        let old_tree = self.tree_of(&old)?;
+        let pending = self.ix.pending.clone();
+        let mut skip: Vec<String> = pending.iter().cloned().collect();
+        skip.push("@ignored".into());
+        let tj = Instant::now();
+        let mut j = gcsflow::join_verified(g, &self.cache, &self.root, &skip, 32, None)?;
+        let join_ms = tj.elapsed().as_millis() as u64;
+        let ti = Instant::now();
+        let new_tree = self.tree_of(&h.head)?;
+        let (placed, diverged) = self.apply_head_diff(&old_tree, &new_tree, &pending)?;
         self.ix.layer = h.head.clone();
         self.ix.base = h.head.clone();
         self.ix.pending.clear();
@@ -523,3 +545,7 @@ pub fn sync_dir(p: &Path) {
     }
 }
 
+
+#[cfg(test)]
+#[path = "drive_tests.rs"]
+mod tests;

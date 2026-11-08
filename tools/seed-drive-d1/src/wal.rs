@@ -44,6 +44,10 @@ impl Wal {
     }
 
     pub fn append(&mut self, hash: &str, data: &[u8]) -> Res<()> {
+        // the record format has a fixed 64-byte hash field and a u32 length: anything else would corrupt the framing
+        if hash.len() != 64 || data.len() > u32::MAX as usize {
+            return Err("wal: bad record (hash must be 64 bytes, data under 4 GiB)".into());
+        }
         let mut rec = Vec::with_capacity(80 + data.len());
         rec.extend_from_slice(&MAGIC.to_le_bytes());
         rec.extend_from_slice(hash.as_bytes());
@@ -134,4 +138,192 @@ pub fn fsbench(dir: &Path, n: usize, size: usize) -> Res<serde_json::Value> {
         );
     }
     Ok(serde_json::Value::Object(out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use weftos_mesh_mock::ring::RING_SMALL_MAX;
+
+    fn dir(name: &str) -> PathBuf {
+        let p = PathBuf::from("/private/tmp/claude-501/-Volumes-ai-models-weftos-worktrees-adr131-d1/b2e8bed5-f642-4628-b82e-2213013d0253/scratchpad/d1tests")
+            .join(format!("wal-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+    fn h(d: &[u8]) -> String {
+        shake_bytes(&[d])
+    }
+    fn raw_record(hash: &str, data: &[u8]) -> Vec<u8> {
+        let mut r = MAGIC.to_le_bytes().to_vec();
+        r.extend_from_slice(hash.as_bytes());
+        r.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        r.extend_from_slice(data);
+        while r.len() % 8 != 0 {
+            r.push(0);
+        }
+        r
+    }
+    fn three(p: &Path) -> Vec<Vec<u8>> {
+        let mut w = Wal::open(p, true).unwrap();
+        let recs: Vec<Vec<u8>> = vec![b"alpha".to_vec(), vec![7u8; 100], b"gamma-gamma".to_vec()];
+        for r in &recs {
+            w.append(&h(r), r).unwrap();
+        }
+        w.commit().unwrap();
+        recs
+    }
+
+    #[test]
+    fn empty_and_missing_file_replay_to_nothing() {
+        let d = dir("empty");
+        assert!(Wal::replay(&d.join("nope.log")).unwrap().is_empty());
+        std::fs::write(d.join("e.log"), b"").unwrap();
+        assert!(Wal::replay(&d.join("e.log")).unwrap().is_empty());
+        std::fs::write(d.join("short.log"), [0u8; 71]).unwrap();
+        assert!(Wal::replay(&d.join("short.log")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn group_commit_many_appends_one_commit() {
+        let d = dir("group");
+        let p = d.join("r.log");
+        let mut w = Wal::open(&p, true).unwrap();
+        let blobs: Vec<Vec<u8>> = (0..50u8).map(|i| vec![i; i as usize * 3]).collect();
+        for b in &blobs {
+            w.append(&h(b), b).unwrap();
+        }
+        w.commit().unwrap();
+        assert_eq!((w.appended, w.commits), (50, 1));
+        assert_eq!(std::fs::metadata(&p).unwrap().len() % 8, 0);
+        let r = Wal::replay(&p).unwrap();
+        assert_eq!(r.len(), 50);
+        for (i, (hh, dd)) in r.iter().enumerate() {
+            assert_eq!(dd, &blobs[i]);
+            assert_eq!(hh, &h(&blobs[i]));
+        }
+    }
+
+    #[test]
+    fn sizes_around_padding_and_ring_small_max_round_trip() {
+        let d = dir("sizes");
+        let p = d.join("r.log");
+        let mut w = Wal::open(&p, true).unwrap();
+        let m = RING_SMALL_MAX as usize;
+        let sizes = [0usize, 1, 7, 8, 9, 63, 64, m - 1, m, m + 1];
+        for (i, n) in sizes.iter().enumerate() {
+            let b = vec![i as u8 + 1; *n];
+            w.append(&h(&b), &b).unwrap();
+        }
+        w.commit().unwrap();
+        let r = Wal::replay(&p).unwrap();
+        assert_eq!(r.len(), sizes.len());
+        for (i, n) in sizes.iter().enumerate() {
+            assert_eq!(r[i].1.len(), *n);
+            assert_eq!(r[i].0, h(&r[i].1));
+        }
+    }
+
+    #[test]
+    fn torn_tail_at_every_cut_point_keeps_the_complete_prefix() {
+        let d = dir("torn");
+        let p = d.join("r.log");
+        let recs = three(&p);
+        let full = std::fs::metadata(&p).unwrap().len();
+        let third = ((72 + recs[0].len() + 7) & !7) + ((72 + recs[1].len() + 7) & !7);
+        // cutting inside the third record (including its padding) never loses the first two and never yields the third
+        // (the third record's last data byte is at 72+len; a cut in the pad only still holds the whole data)
+        let end_of_third_data = third + 72 + recs[2].len();
+        for cut in third as u64..full {
+            let c = d.join("cut.log");
+            std::fs::copy(&p, &c).unwrap();
+            std::fs::OpenOptions::new().write(true).open(&c).unwrap().set_len(cut).unwrap();
+            let r = Wal::replay(&c).unwrap();
+            let want = if cut as usize >= end_of_third_data { 3 } else { 2 };
+            assert_eq!(r.len(), want, "cut at {cut}");
+            assert_eq!(r[0].1, recs[0]);
+            assert_eq!(r[1].1, recs[1]);
+        }
+        // cut in the second record
+        let c = d.join("cut2.log");
+        std::fs::copy(&p, &c).unwrap();
+        std::fs::OpenOptions::new().write(true).open(&c).unwrap().set_len(((72 + recs[0].len() + 7) & !7) as u64 + 40).unwrap();
+        assert_eq!(Wal::replay(&c).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn corrupt_magic_in_the_middle_ends_the_scan() {
+        let d = dir("magic");
+        let p = d.join("r.log");
+        let recs = three(&p);
+        let mut b = std::fs::read(&p).unwrap();
+        let second = (72 + recs[0].len() + 7) & !7;
+        b[second] ^= 0xff;
+        std::fs::write(&p, &b).unwrap();
+        let r = Wal::replay(&p).unwrap();
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].1, recs[0]);
+    }
+
+    #[test]
+    fn data_hash_mismatch_is_refused_not_returned() {
+        let d = dir("mismatch");
+        let p = d.join("r.log");
+        let recs = three(&p);
+        // flip one data byte of the middle record
+        let mut b = std::fs::read(&p).unwrap();
+        let second = (72 + recs[0].len() + 7) & !7;
+        b[second + 72 + 3] ^= 1;
+        std::fs::write(&p, &b).unwrap();
+        let r = Wal::replay(&p).unwrap();
+        assert_eq!(r.len(), 1);
+        // a record whose recorded hash belongs to other data
+        let mut raw = raw_record(&h(b"other data"), b"the data");
+        std::fs::write(d.join("m.log"), &raw).unwrap();
+        assert!(Wal::replay(&d.join("m.log")).unwrap().is_empty());
+        // a non-hex 64 byte hash field
+        raw = raw_record(&"z".repeat(64), b"the data");
+        std::fs::write(d.join("z.log"), &raw).unwrap();
+        assert!(Wal::replay(&d.join("z.log")).unwrap().is_empty());
+        // an absurd length is a torn record, not a panic or an allocation
+        let mut big = MAGIC.to_le_bytes().to_vec();
+        big.extend_from_slice(h(b"x").as_bytes());
+        big.extend_from_slice(&u32::MAX.to_le_bytes());
+        big.extend_from_slice(b"short");
+        std::fs::write(d.join("big.log"), &big).unwrap();
+        assert!(Wal::replay(&d.join("big.log")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn replay_twice_is_the_same_and_reset_empties_the_ring() {
+        let d = dir("twice");
+        let p = d.join("r.log");
+        let recs = three(&p);
+        let a = Wal::replay(&p).unwrap();
+        let b = Wal::replay(&p).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(a.len(), recs.len());
+        let mut w = Wal::open(&p, true).unwrap();
+        w.reset().unwrap();
+        assert_eq!(std::fs::metadata(&p).unwrap().len(), 0);
+        assert!(Wal::replay(&p).unwrap().is_empty());
+        // usable after a reset, from offset zero
+        w.append(&h(b"after"), b"after").unwrap();
+        w.commit().unwrap();
+        let r = Wal::replay(&p).unwrap();
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].1, b"after");
+    }
+
+    #[test]
+    fn append_refuses_a_hash_that_would_break_the_framing() {
+        let d = dir("badhash");
+        let p = d.join("r.log");
+        let mut w = Wal::open(&p, true).unwrap();
+        assert!(w.append("short", b"x").is_err());
+        assert!(w.append(&"a".repeat(65), b"x").is_err());
+        assert_eq!(std::fs::metadata(&p).unwrap().len(), 0);
+        assert_eq!(w.appended, 0);
+    }
 }

@@ -1,6 +1,8 @@
 //! seeddrive: ADR-131 D1 prototype. A materialised native tree kept in step with the seed store.
 mod devtools;
 mod drive;
+#[allow(dead_code)]
+mod overlay;
 mod wal;
 use clap::{Parser, Subcommand};
 use drive::{ignored, Drive};
