@@ -4,6 +4,7 @@
 Recipe (starts and removes its own throwaway RustFS + facade, loopback only):
   D1_BIN=<fake-target>/seed-drive-d1 GCSMESH_BIN=<fake-target>/gcsmesh scripts/bucket_kill4.py [kill_ms[p] ...]   # default 120 400 900 120p 400p; a trailing p = leave the disk as a join that died mid-placement would
 Reuse a RustFS you started yourself: RUSTFS_REUSE=http://127.0.0.1:PORT S3_ACCESS_KEY=.. S3_SECRET_KEY=.. (it is left running).
+Use an endpoint you started (gcsfake.py or a gcs2s3 facade): D1_GCS_BASE=http://127.0.0.1:PORT (nothing is started or stopped).
 Other env: RUSTFS_BIN (the throwaway server binary), D1_BENCH (work dir), D1_PORT_BASE (first free port searched, 19400).
 D1_BIN / GCSMESH_BIN must be built against the mesh-mock clone that honours WEFT_GCS_BASE (see gcs2s3.py).
 
@@ -51,6 +52,8 @@ def sh(b):
 def start_stack():
     """-> (facade url, cleanup fn). Throwaway RustFS unless RUSTFS_REUSE is set."""
     cleanup = []
+    if os.environ.get("D1_GCS_BASE"):  # an already-running GCS-API endpoint (gcsfake.py, or a facade the caller started); left running
+        return os.environ["D1_GCS_BASE"], lambda: None
     if os.environ.get("RUSTFS_REUSE"):
         s3, ak, sk = os.environ["RUSTFS_REUSE"], os.environ["S3_ACCESS_KEY"], os.environ["S3_SECRET_KEY"]
     else:
