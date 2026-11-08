@@ -255,25 +255,12 @@ pub const XATTR_PROBES: bool = cfg!(all(target_os = "linux", feature = "devtools
 
 #[cfg(all(target_os = "linux", feature = "devtools"))]
 fn xattr_probe(p: &Path, what: &str) -> Option<Vec<u8>> {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
-    let cp = CString::new(p.as_os_str().as_bytes()).ok()?;
-    for ns in ["user", "trusted"] {
-        let name = CString::new(format!("{ns}.overlay.{what}")).ok()?;
-        let mut buf = vec![0u8; 4096];
-        // SAFETY: valid NUL-terminated strings and a buffer of the stated length; lgetxattr does not follow symlinks.
-        let n = unsafe { libc::lgetxattr(cp.as_ptr(), name.as_ptr(), buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
-        if n >= 0 {
-            buf.truncate(n as usize);
-            return Some(buf);
-        }
-    }
-    None
+    // The safe `xattr` crate (owner decision 2026-11-08: no unsafe in our code). Only directories are probed, so its
+    // symlink-following `get` reads the directory itself. `user.` first (unprivileged mounts), then `trusted.`.
+    ["user", "trusted"].iter().find_map(|ns| xattr::get(p, format!("{ns}.overlay.{what}")).ok().flatten())
 }
 
-// TODO(D2): without the devtools/libc build there is no xattr reader and no new dependency is allowed;
-// decide with the owner whether the `xattr` crate (already used by the mesh mock) or a libc feature
-// dedicated to the Linux drive replaces this. Until then see XATTR_PROBES.
+// Without the Linux + devtools build there is no xattr reader. See XATTR_PROBES.
 #[cfg(not(all(target_os = "linux", feature = "devtools")))]
 fn xattr_probe(_p: &Path, _what: &str) -> Option<Vec<u8>> {
     None
@@ -493,5 +480,22 @@ mod tests {
 
     fn put_sz(p: &str, size: u64) -> UpperOp {
         UpperOp::Put { path: p.into(), content: Content::File { mode: 0o644, size } }
+    }
+
+    /// The xattr crate path itself: set a label on a real directory and read it back through `xattr_probe`.
+    /// Skips (prints SKIP) when the filesystem refuses user xattrs.
+    #[cfg(all(target_os = "linux", feature = "devtools"))]
+    #[test]
+    fn xattr_probe_reads_a_real_label() {
+        let d = std::env::temp_dir().join(format!("sd-xattr-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&d);
+        if xattr::set(&d, "user.overlay.opaque", b"y").is_err() {
+            eprintln!("SKIP: filesystem refuses user xattrs");
+            let _ = std::fs::remove_dir_all(&d);
+            return;
+        }
+        assert_eq!(xattr_probe(&d, "opaque").as_deref(), Some(&b"y"[..]));
+        assert_eq!(xattr_probe(&d, "redirect"), None);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -22,7 +22,7 @@ The upper directory **is** the change set. `UpperScan::scan(&dyn UpperFs, lower_
 
 Real-overlay check (spike, ARM VM): after `rm src/a`, `echo > src/new`, `rm -r keep; mkdir keep`, `chmod +x`, `mv src lib` the scan returned the expected `Rm src/a`, `Rm src/b`, `Rm keep/k`, `Put keep/n`, `Put lib/b` (mode 0755), `Put lib/new` (whiteouts 1, opaque dirs 1). Content is **not hashed** in the scan. A copy-up with no content change (chmod, touch) appears as a `Put`; the Drive drops it when its `Ent` equals the index entry, as `capture` already does.
 
-**inotify is for timing only.** Watch the `upper/` root recursively (the `notify` crate on Linux) to start the quiet timer; never to decide *what* changed. An inotify overflow or a lost watch means "scan now", which is always safe and cheap because the scan is O(upper), not O(tree). `XATTR_PROBES` is true only in a Linux build with the `devtools` feature (libc `lgetxattr`, the one `unsafe`, cfg-gated); without it opaque dirs and redirects are invisible and the caller must not trust the scan (fall back to a full tree scan). Open: replace with the `xattr` crate (the mock already uses it; needs diff-gate approval) or a dedicated feature.
+**inotify is for timing only.** Watch the `upper/` root recursively (the `notify` crate on Linux) to start the quiet timer; never to decide *what* changed. An inotify overflow or a lost watch means "scan now", which is always safe and cheap because the scan is O(upper), not O(tree). `XATTR_PROBES` is true only in a Linux build with the `devtools` feature (the safe `xattr` crate, optional dependency under `devtools`; **owner chose it 2026-11-08 so our code has no `unsafe` there; the new dependency is NOT yet approved by the diff gate**); without it opaque dirs and redirects are invisible and the caller must not trust the scan (fall back to a full tree scan).
 
 ## 3. Seal and refresh: what differs from the Mac daemon
 
@@ -61,7 +61,7 @@ One command when unblocked (CI host side, after the Mac side runs `seeddrive up 
 
 ## 6. Open questions
 
-1. Is `xattr` (crate) allowed instead of libc under `devtools`? 2. Does the CI host kernel allow unprivileged overlay (`userxattr`)? 3. Base-generation cost on the WSL vhd (hard links vs copy), **unmeasured**. 4. Relay (S8) or 1 s poll for the gate? 5. Should a rebased upper keep diverged files in place or move them to `.weft/conflicts` (D3)? 6. `metacopy=off` and `redirect_dir=off` are assumptions of the capture; enforce at mount, and assert at scan time.
+1. (decided: `xattr` crate; diff-gate approval for the dependency still open) 2. Does the CI host kernel allow unprivileged overlay (`userxattr`)? 3. Base-generation cost on the WSL vhd (hard links vs copy), **unmeasured**. 4. Relay (S8) or 1 s poll for the gate? 5. Should a rebased upper keep diverged files in place or move them to `.weft/conflicts` (D3)? 6. `metacopy=off` and `redirect_dir=off` are assumptions of the capture; enforce at mount, and assert at scan time.
 
 ## 7. Round trip (spike, 2026-11-08)
 
@@ -82,4 +82,6 @@ Code: `tools/seed-drive-d1/src/overlay_rt.rs` (driver) and `overlay_rt_tests.rs`
 - The bucket tests need a mesh mock whose `Gcs` honours `WEFT_GCS_BASE` (the patched clone at `research/seed-drive-d1-bench/gcsfake/mock`; the checkout at `research/weftos-mesh-mock` ignores it until S0 lands the patch). Against the unpatched mock they print `SKIP ... ignores WEFT_GCS_BASE` and pass without running, so read the output.
 - Empty files cannot be packed by the test publisher (a zero-length range); the real SC path is unaffected.
 
-**Still unmeasured or blocked:** unprivileged overlay and the xattr reader on the CI host kernel (`aepod-xpc`, `weftos-ci`; only the ARM VM was run); the `devtools`/libc xattr build on Linux for `RealUpper` (the recorded dump stands in for it); base-generation cost on the WSL vhd; the five hop timestamps (§4); the real SC and `incoming/` path (needs GCP); the RustFS facade (`scripts/gcs2s3.py` did not exist when this was written, so only the stdlib fake and the in-process server were exercised); concurrent edits on both sides (D3).
+**Still unmeasured or blocked:** unprivileged overlay and the xattr reader on the CI host kernel (`aepod-xpc`, `weftos-ci`; only the ARM VM was run); base-generation cost on the WSL vhd; the five hop timestamps (§4); the real SC and `incoming/` path (needs GCP); the RustFS facade (`scripts/gcs2s3.py` did not exist when this was written, so only the stdlib fake and the in-process server were exercised); concurrent edits on both sides (D3).
+
+**Update 2026-11-08 (xattr crate).** `xattr_probe` now uses `xattr::get` (user. then trusted.). Linux VM: 19 overlay tests pass with `--features devtools`, including `xattr_probe_reads_a_real_label`, which sets a real `user.overlay.opaque` and reads it back. Mac default build: 18 pass. The crate follows symlinks where `lgetxattr` did not; only directories are probed, so this has no effect.

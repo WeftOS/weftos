@@ -16,11 +16,14 @@ clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ed25519-dalek = "2"
-# dev-only (kill -9 test points, plain-fsync comparison): the only unsafe code in the crate
+# dev-only (kill -9 test points, plain-fsync comparison): the only unsafe code in the crate (2 lines, src/devtools.rs)
 libc = { version = "0.2", optional = true }
+# NEW DEPENDENCY, awaiting the diff-gate decision (not approved): safe overlayfs label reads, replaces a raw lgetxattr.
+# Linux + devtools only; the mesh mock already depends on it (same version, already in the lock).
+xattr = { version = "1", optional = true }
 
 [features]
-devtools = ["dep:libc"]
+devtools = ["dep:libc", "dep:xattr"]
 
 [profile.release]
 debug = false
