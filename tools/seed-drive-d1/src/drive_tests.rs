@@ -690,13 +690,226 @@ fn refresh_apply_is_idempotent_so_a_redo_after_a_crash_is_safe() {
     assert_eq!(idx1, idx2);
 }
 
+// ---- refresh redo (the interrupted join's files are not local edits) ----
+
+fn put_tree(u: &Up, id: &str, t: &Tree) {
+    let dir = u.d.cache.join("trees");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{id}.json")), serde_json::to_vec(t).unwrap()).unwrap();
+}
+
+/// refresh_env with the old head recorded as base "head0" and a new head "head1" = old + the given changes.
+fn redo_env(name: &str, changes: &[(&str, Option<&[u8]>)]) -> (Up, Tree) {
+    let mut u = refresh_env(name);
+    u.d.ix.base = "head0".into();
+    put_tree(&u, "head0", &u.old);
+    let mut new = u.old.clone();
+    for (p, c) in changes {
+        match c {
+            Some(c) => {
+                cache_blob(&u, c);
+                new.insert(p.to_string(), ent_for(c));
+            }
+            None => {
+                new.remove(*p);
+            }
+        }
+    }
+    put_tree(&u, "head1", &new);
+    (u, new)
+}
+
+fn heads(h: &[&str]) -> Vec<String> {
+    h.iter().map(|s| s.to_string()).collect()
+}
+
 #[test]
-fn partial_join_before_a_crash_looks_like_local_edits_to_the_pre_refresh_capture() {
-    // Documents (does not fix) a redo hazard: refresh() seals local edits first. If the previous attempt crashed after the
-    // join placed new-head files but before the index was saved, the redo's capture(full) sees those placed files as
-    // local edits and seals them as a layer on the old head.
-    let mut u = refresh_env("rf-partial");
-    join_place(&u, "a.txt", b"A1 placed by the interrupted join\n");
-    let sealed = u.d.capture(&BTreeSet::new(), true).unwrap();
-    assert!(sealed.is_some(), "the placed file is sealed as if the user had written it");
+fn redo_does_not_seal_files_the_interrupted_join_placed() {
+    // was: partial_join_before_a_crash_looks_like_local_edits_to_the_pre_refresh_capture (the hazard, now fixed)
+    let (mut u, new) = redo_env("rf-redo-placed", &[("a.txt", Some(b"A1 upstream\n")), ("dir/new.txt", Some(b"new\n"))]);
+    join_place(&u, "a.txt", b"A1 upstream\n");
+    join_place(&u, "dir/new.txt", b"new\n");
+    let before = layers(&u.e).len();
+    let (sealed, fp) = u.d.seal_before_refresh(&u.old.clone(), &heads(&["head1"]), &[]).unwrap();
+    assert!(sealed.is_none(), "upstream content must not become a local layer");
+    assert_eq!(layers(&u.e).len(), before);
+    assert_eq!(fp, set(&["a.txt", "dir/new.txt"]));
+    assert!(u.d.ix.pending.is_empty());
+    u.d.settle_footprint(&fp, &new, &BTreeSet::new()).unwrap();
+    assert_eq!(u.d.ix.idx["a.txt"].ent, new["a.txt"]);
+    assert_eq!(u.d.ix.idx["dir/new.txt"].ent, new["dir/new.txt"]);
+    u.d.ix.layer = "head1".into();
+    assert!(u.d.capture(&BTreeSet::new(), true).unwrap().is_none(), "and the next scan is quiet");
+}
+
+#[test]
+fn redo_without_the_fix_would_have_sealed_it_control() {
+    // the plain pre-refresh capture still sees a placed file as a change: the exclusion is what protects it
+    let (mut u, _) = redo_env("rf-redo-control", &[("a.txt", Some(b"A1 upstream\n"))]);
+    join_place(&u, "a.txt", b"A1 upstream\n");
+    assert!(u.d.capture(&BTreeSet::new(), true).unwrap().is_some());
+}
+
+#[test]
+fn redo_keeps_a_user_edit_made_after_the_crash_to_a_path_the_join_would_change() {
+    let (mut u, _) = redo_env("rf-redo-edit", &[("a.txt", Some(b"A1 upstream\n")), ("b.txt", Some(b"B1 upstream\n"))]);
+    join_place(&u, "b.txt", b"B1 upstream\n"); // b placed by the join
+    w(&u.e, "a.txt", b"A user edit after the crash\n"); // a: neither A0 nor A1
+    let (sealed, fp) = u.d.seal_before_refresh(&u.old.clone(), &heads(&["head1"]), &[]).unwrap();
+    let l = layer(&u.e, &sealed.expect("the user edit is sealed"));
+    assert_eq!(ops_of(&l), [("a.txt".to_string(), true)].into(), "only the edit, not the placed b.txt");
+    assert_eq!(l.parents.len(), 1, "sealed on the old chain, not on upstream");
+    assert_eq!(fp, set(&["b.txt"]));
+    assert!(u.d.ix.pending.contains("a.txt"), "so the redo's join skips it");
+    assert_eq!(std::fs::read(u.e.root.join("a.txt")).unwrap(), b"A user edit after the crash\n");
+}
+
+#[test]
+fn redo_edit_to_a_path_the_join_has_not_reached_yet_is_an_ordinary_local_edit() {
+    let (mut u, _) = redo_env("rf-redo-unreached", &[("a.txt", Some(b"A1 upstream\n"))]);
+    // disk still holds A0 = the old index content: nothing happened to it, nothing to protect
+    let (sealed, fp) = u.d.seal_before_refresh(&u.old.clone(), &heads(&["head1"]), &[]).unwrap();
+    assert!(sealed.is_none() && fp.is_empty());
+    w(&u.e, "a.txt", b"A edited\n");
+    let (sealed, fp) = u.d.seal_before_refresh(&u.old.clone(), &heads(&["head1"]), &[]).unwrap();
+    assert!(sealed.is_some() && fp.is_empty());
+}
+
+#[test]
+fn redo_treats_a_missing_or_torn_file_at_a_changed_path_as_the_joins_work_in_flight() {
+    let (mut u, new) = redo_env("rf-redo-inflight", &[("a.txt", Some(b"A1 upstream and longer\n")), ("b.txt", Some(b"B1 upstream\n"))]);
+    std::fs::remove_file(u.e.root.join("a.txt")).unwrap(); // join removed it, crashed before the copy
+    w(&u.e, "b.txt", b"B1 up"); // copy cut short: a prefix of the new blob
+    let (sealed, fp) = u.d.seal_before_refresh(&u.old.clone(), &heads(&["head1"]), &[]).unwrap();
+    assert!(sealed.is_none(), "neither a delete nor a truncation is a local edit");
+    assert_eq!(fp, set(&["a.txt", "b.txt"]));
+    u.d.settle_footprint(&fp, &new, &BTreeSet::new()).unwrap();
+    assert_eq!(std::fs::read(u.e.root.join("a.txt")).unwrap(), b"A1 upstream and longer\n");
+    assert_eq!(std::fs::read(u.e.root.join("b.txt")).unwrap(), b"B1 upstream\n");
+}
+
+#[test]
+fn redo_a_torn_looking_file_that_is_not_a_prefix_of_the_new_blob_is_a_local_edit() {
+    let (mut u, _) = redo_env("rf-redo-notprefix", &[("b.txt", Some(b"B1 upstream\n"))]);
+    w(&u.e, "b.txt", b"B1 other"); // shorter than the new blob but not its prefix
+    let (sealed, fp) = u.d.seal_before_refresh(&u.old.clone(), &heads(&["head1"]), &[]).unwrap();
+    assert!(sealed.is_some() && fp.is_empty());
+}
+
+#[test]
+fn redo_upstream_delete_already_applied_is_not_sealed_as_a_local_delete() {
+    let (mut u, new) = redo_env("rf-redo-rm", &[("c.txt", None)]);
+    std::fs::remove_file(u.e.root.join("c.txt")).unwrap();
+    let (sealed, fp) = u.d.seal_before_refresh(&u.old.clone(), &heads(&["head1"]), &[]).unwrap();
+    assert!(sealed.is_none());
+    assert_eq!(fp, set(&["c.txt"]));
+    u.d.settle_footprint(&fp, &new, &BTreeSet::new()).unwrap();
+    assert!(!u.d.ix.idx.contains_key("c.txt"));
+}
+
+#[test]
+fn redo_a_file_recreated_after_an_upstream_delete_with_new_content_is_a_local_edit() {
+    let (mut u, _) = redo_env("rf-redo-rm-edit", &[("c.txt", None)]);
+    w(&u.e, "c.txt", b"C reborn\n");
+    let (sealed, fp) = u.d.seal_before_refresh(&u.old.clone(), &heads(&["head1"]), &[]).unwrap();
+    assert!(sealed.is_some() && fp.is_empty());
+}
+
+#[test]
+fn redo_when_the_bucket_head_moved_on_settles_to_the_final_head() {
+    // attempt 1 targeted head1 and placed a.txt; the bucket then moved to head2, which puts a.txt back to its old content
+    let (mut u, _) = redo_env("rf-redo-moved", &[("a.txt", Some(b"A1 upstream\n"))]);
+    join_place(&u, "a.txt", b"A1 upstream\n");
+    let head2 = u.old.clone();
+    put_tree(&u, "head2", &head2);
+    let (sealed, fp) = u.d.seal_before_refresh(&u.old.clone(), &heads(&["head1", "head2"]), &[]).unwrap();
+    assert!(sealed.is_none());
+    u.d.settle_footprint(&fp, &head2, &BTreeSet::new()).unwrap();
+    assert_eq!(std::fs::read(u.e.root.join("a.txt")).unwrap(), b"A0\n", "the file is restored to what head2 says");
+    assert_eq!(u.d.ix.idx["a.txt"].ent, head2["a.txt"]);
+}
+
+#[test]
+fn redo_pending_paths_are_never_in_the_footprint() {
+    let (mut u, _) = redo_env("rf-redo-pending", &[("b.txt", Some(b"B1 upstream\n"))]);
+    w(&u.e, "b.txt", b"B local sealed\n");
+    u.d.capture(&set(&["b.txt"]), false).unwrap().unwrap();
+    let (_, fp) = u.d.seal_before_refresh(&u.old.clone(), &heads(&["head1"]), &[]).unwrap();
+    assert!(fp.is_empty());
+    assert_eq!(std::fs::read(u.e.root.join("b.txt")).unwrap(), b"B local sealed\n");
+}
+
+#[test]
+fn redo_settle_is_idempotent() {
+    let (mut u, new) = redo_env("rf-redo-idem", &[("a.txt", Some(b"A1 upstream\n")), ("c.txt", None)]);
+    join_place(&u, "a.txt", b"A1 upstream\n");
+    std::fs::remove_file(u.e.root.join("c.txt")).unwrap();
+    let (_, fp) = u.d.seal_before_refresh(&u.old.clone(), &heads(&["head1"]), &[]).unwrap();
+    u.d.settle_footprint(&fp, &new, &BTreeSet::new()).unwrap();
+    let i1: Vec<(String, Ent)> = u.d.ix.idx.iter().map(|(k, v)| (k.clone(), v.ent.clone())).collect();
+    // the crash happens again and the redo runs from the top
+    let (s2, fp2) = u.d.seal_before_refresh(&u.old.clone(), &heads(&["head1"]), &[]).unwrap();
+    assert!(s2.is_none());
+    u.d.settle_footprint(&fp2, &new, &BTreeSet::new()).unwrap();
+    let i2: Vec<(String, Ent)> = u.d.ix.idx.iter().map(|(k, v)| (k.clone(), v.ent.clone())).collect();
+    assert_eq!(i1, i2);
+    assert_eq!(fp, fp2);
+}
+
+#[test]
+fn redo_intent_is_dropped_when_the_index_already_moved_on_and_legacy_intents_still_read() {
+    let (mut u, _) = redo_env("rf-redo-intent", &[]);
+    let ip = u.e.state.join("refresh.intent");
+    // completed refresh whose intent file was not removed (crash between save_index and the unlink)
+    std::fs::write(&ip, serde_json::to_vec(&RefreshIntent { heads: heads(&["head1"]), old_base: "older".into(), old_layer: "x".into(), pending: vec![] }).unwrap()).unwrap();
+    assert!(u.d.load_redo().is_none());
+    assert!(!ip.exists());
+    // legacy format: the bare head id
+    std::fs::write(&ip, "head1").unwrap();
+    let r = u.d.load_redo().expect("legacy intent");
+    assert_eq!((r.heads, r.old_base), (heads(&["head1"]), "head0".to_string()));
+    // a current intent round-trips
+    std::fs::write(&ip, serde_json::to_vec(&RefreshIntent { heads: heads(&["head1", "head2"]), old_base: "head0".into(), old_layer: "L".into(), pending: vec!["p".into()] }).unwrap()).unwrap();
+    let r = u.d.load_redo().unwrap();
+    assert_eq!((r.heads.len(), r.pending), (2, vec!["p".to_string()]));
+}
+
+#[test]
+fn torn_tree_cache_files_from_a_killed_join_are_scrubbed_and_good_ones_kept() {
+    let (u, _) = redo_env("rf-scrub", &[]);
+    let dir = u.d.cache.join("trees");
+    std::fs::write(dir.join("zero.json"), b"").unwrap();
+    std::fs::write(dir.join("half.json"), b"{\"a.txt\":{\"mode\":4").unwrap();
+    assert_eq!(u.d.scrub_tree_cache(), 2);
+    assert!(!dir.join("zero.json").exists() && !dir.join("half.json").exists());
+    assert!(dir.join("head0.json").exists() && dir.join("head1.json").exists());
+    assert_eq!(u.d.scrub_tree_cache(), 0);
+}
+
+#[test]
+fn refresh_reseal_over_a_remote_edit_when_the_own_layer_was_not_refreshed_onto_first_documents_the_revert() {
+    // Documents (does not fix; unrelated to the redo change): b.txt is pending (own layer sealed, maybe even published in
+    // the new head). A later remote edit to b.txt is in the same new head. The apply step cannot tell "head = own layer +
+    // later remote edit" from "head = concurrent remote edit", so it keeps the local file and re-seals it: the remote edit is reverted.
+    let mut u = refresh_env("rf-own-then-remote");
+    w(&u.e, "b.txt", b"B local\n");
+    u.d.capture(&set(&["b.txt"]), false).unwrap().unwrap();
+    let pending = u.d.ix.pending.clone();
+    let mut new = u.old.clone();
+    cache_blob(&u, b"B remote edit after our layer\n");
+    new.insert("b.txt".into(), ent_for(b"B remote edit after our layer\n"));
+    let (_, diverged) = u.d.apply_head_diff(&u.old.clone(), &new, &pending).unwrap();
+    u.d.ix.layer = "head1".into();
+    let l = u.d.capture(&diverged.iter().cloned().collect(), false).unwrap();
+    assert!(l.is_some(), "the local content is re-sealed over the remote edit (a fix needs the head's lineage to show our layer)");
+}
+
+#[test]
+fn redo_drops_cached_target_trees_but_keeps_the_base_tree() {
+    let (u, _) = redo_env("rf-droptrees", &[("a.txt", Some(b"A1\n"))]);
+    u.d.drop_target_trees(&heads(&["head1"]), "head0");
+    assert!(!u.d.cache.join("trees/head1.json").exists());
+    assert!(u.d.cache.join("trees/head0.json").exists());
+    u.d.drop_target_trees(&heads(&["head0"]), "head0");
+    assert!(u.d.cache.join("trees/head0.json").exists(), "the base is never dropped");
 }

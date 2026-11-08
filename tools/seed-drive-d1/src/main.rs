@@ -3,6 +3,8 @@ mod devtools;
 mod drive;
 #[allow(dead_code)]
 mod overlay;
+#[allow(dead_code)]
+mod overlay_rt;
 mod wal;
 use clap::{Parser, Subcommand};
 use drive::{ignored, Drive};

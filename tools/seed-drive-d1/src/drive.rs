@@ -24,6 +24,18 @@ pub struct Index {
     pub pending: BTreeSet<String>,
 }
 
+/// What `refresh.intent` records so a redo can resume without mistaking the interrupted join's files for local edits.
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct RefreshIntent {
+    /// Every head a join was started for (an earlier attempt's target stays here when the bucket head moved on).
+    pub heads: Vec<String>,
+    /// The base the index had; it is unchanged until the refresh completes.
+    pub old_base: String,
+    pub old_layer: String,
+    /// The pending set the join was told to skip.
+    pub pending: Vec<String>,
+}
+
 pub struct Drive {
     pub root: PathBuf,
     pub state: PathBuf,
@@ -134,6 +146,7 @@ impl Drive {
     pub fn cold_join(&mut self, g: &Gcs) -> Res<Value> {
         let t = Instant::now();
         std::fs::create_dir_all(&self.root)?;
+        self.scrub_tree_cache();
         let mut j = gcsflow::join_verified(g, &self.cache, &self.root, &["@ignored".to_string()], 32, None)?;
         let join_ms = t.elapsed().as_millis() as u64;
         let head = j["head"].as_str().ok_or("join: no head")?.to_string();
@@ -216,13 +229,19 @@ impl Drive {
 
     /// Capture dirty paths (or a full rescan), seal one layer if anything really changed.
     pub fn capture(&mut self, dirty: &BTreeSet<String>, full: bool) -> Res<Option<String>> {
+        self.capture_excluding(dirty, full, &BTreeSet::new())
+    }
+
+    /// `capture`, ignoring `exclude` entirely (a refresh redo leaves paths an interrupted join may have touched alone).
+    fn capture_excluding(&mut self, dirty: &BTreeSet<String>, full: bool, exclude: &BTreeSet<String>) -> Res<Option<String>> {
         let t0 = Instant::now();
         if self.ix.layer.is_empty() {
             // No baseline yet: nothing in the ring is relied on (every file is hashed again), and a torn tail left by a
             // crash before the baseline would hide every record appended after it from replay.
             self.wal.reset()?;
         }
-        let cands = self.candidates(dirty, full);
+        let mut cands = self.candidates(dirty, full);
+        cands.retain(|c| !exclude.contains(c));
         let mut ops: Vec<OpW> = vec![];
         let mut touched: Vec<(String, IdxEnt)> = vec![];
         let mut small: Vec<(String, Vec<u8>)> = vec![];
@@ -455,18 +474,175 @@ impl Drive {
     }
 
 
+    // ---- refresh redo ----
+
+    fn intent_path(&self) -> PathBuf {
+        self.state.join("refresh.intent")
+    }
+
+    /// The interrupted refresh recorded by `refresh.intent`, if it still applies. A legacy intent (the bare head id) is
+    /// read as "target head only". An intent for a refresh that already reached the index is dropped.
+    fn load_redo(&mut self) -> Option<RefreshIntent> {
+        let raw = std::fs::read_to_string(self.intent_path()).ok()?;
+        let mut i: RefreshIntent = serde_json::from_str(&raw).unwrap_or_else(|_| RefreshIntent { heads: vec![raw.trim().to_string()], old_base: self.ix.base.clone(), old_layer: self.ix.layer.clone(), pending: self.ix.pending.iter().cloned().collect() });
+        i.heads.retain(|h| !h.is_empty());
+        if i.old_base != self.ix.base || i.heads.is_empty() {
+            // the index already moved past this refresh (crash between save_index and removing the intent), or it is junk
+            let _ = std::fs::remove_file(self.intent_path());
+            return None;
+        }
+        Some(i)
+    }
+
+    /// The mesh-mock's join writes `cache/trees/<id>.json` with a plain write and trusts it on the next run, so a crash
+    /// mid-write leaves a torn file that makes every later join fail to parse. It is a derived cache: drop what does not parse.
+    pub(crate) fn scrub_tree_cache(&self) -> usize {
+        let Ok(rd) = std::fs::read_dir(self.cache.join("trees")) else { return 0 };
+        let mut n = 0;
+        for e in rd.flatten() {
+            let ok = std::fs::read(e.path()).ok().map(|b| serde_json::from_slice::<Tree>(&b).is_ok()).unwrap_or(false);
+            if !ok && std::fs::remove_file(e.path()).is_ok() {
+                self.log("tree_cache_scrubbed", json!({"file": e.file_name().to_string_lossy()}));
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// A cached target tree short-circuits the mock's join before it learns the blob locations from the manifest, so a
+    /// redo that finds the tree cached (written before the crash) but the blobs not fetched fails with "no location for
+    /// blob". Drop the target trees (never the base) so the redo's join re-reads their manifests.
+    pub(crate) fn drop_target_trees(&self, heads: &[String], base: &str) {
+        for h in heads.iter().filter(|h| h.as_str() != base) {
+            let _ = std::fs::remove_file(self.cache.join("trees").join(format!("{h}.json")));
+        }
+    }
+
+    /// Does the file at `rel` hold exactly `e` (symlink target or content hash)?
+    fn disk_matches(&self, rel: &str, e: &Ent) -> bool {
+        let p = self.root.join(rel);
+        let Ok(md) = std::fs::symlink_metadata(&p) else { return false };
+        match &e.link {
+            Some(t) => md.file_type().is_symlink() && std::fs::read_link(&p).map(|x| x.to_string_lossy() == t.as_str()).unwrap_or(false),
+            None => md.is_file() && md.len() == e.size && hash_file(&p).map(|h| h == e.hash).unwrap_or(false),
+        }
+    }
+
+    /// A file that is a strict byte prefix of `e`'s blob: what a copy interrupted by the crash leaves behind.
+    fn torn_prefix_of(&self, rel: &str, e: &Ent) -> bool {
+        if e.link.is_some() {
+            return false;
+        }
+        let p = self.root.join(rel);
+        let Ok(md) = std::fs::symlink_metadata(&p) else { return false };
+        if !md.is_file() || md.len() >= e.size {
+            return false;
+        }
+        let (Ok(have), Ok(blob)) = (std::fs::read(&p), std::fs::File::open(cas_path(&self.cache, &e.hash))) else { return false };
+        let mut head = vec![0u8; have.len()];
+        std::io::Read::read_exact(&mut { blob }, &mut head).is_ok() && head == have
+    }
+
+    /// Paths whose on-disk state the interrupted join may have produced: removed, placed (whole or torn), or deleted
+    /// ahead of the copy. Content that is neither the old index content nor any target head's content is NOT in the set:
+    /// that is a local edit made after the crash and must be sealed and kept.
+    pub(crate) fn join_footprint(&self, old_tree: &Tree, heads: &[String], pending: &BTreeSet<String>) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for h in heads {
+            let Ok(nt) = self.tree_of(h) else { continue }; // no tree cached: that join placed nothing
+            for op in diff_trees(old_tree, &nt) {
+                let p = op.path().to_string();
+                if git_ignored(&p) || pending.contains(&p) || pending.iter().any(|q| p.starts_with(q.as_str())) || out.contains(&p) {
+                    continue;
+                }
+                let on_disk = std::fs::symlink_metadata(self.root.join(&p)).is_ok();
+                let cands: Vec<Option<Ent>> = heads.iter().filter_map(|k| self.tree_of(k).ok()).map(|t| t.get(&p).cloned()).collect();
+                let hit = !on_disk
+                    || cands.iter().flatten().any(|c| self.disk_matches(&p, c) || self.torn_prefix_of(&p, c));
+                if hit {
+                    out.insert(p);
+                }
+            }
+        }
+        out
+    }
+
+    /// Make the files in `footprint` equal the final head (place or remove) and index them. Idempotent.
+    pub(crate) fn settle_footprint(&mut self, footprint: &BTreeSet<String>, new_tree: &Tree, pending: &BTreeSet<String>) -> Res<()> {
+        for p in footprint {
+            if pending.contains(p) || pending.iter().any(|q| p.starts_with(q.as_str())) {
+                continue;
+            }
+            let dst = self.root.join(p);
+            match new_tree.get(p) {
+                Some(e) => {
+                    if !self.disk_matches(p, e) {
+                        if let Some(d) = dst.parent() {
+                            std::fs::create_dir_all(d)?;
+                        }
+                        if let Some(l) = &e.link {
+                            let _ = std::fs::remove_file(&dst);
+                            std::os::unix::fs::symlink(l, &dst)?;
+                        } else {
+                            cow_file(&cas_path(&self.cache, &e.hash), &dst, e.mode)?;
+                        }
+                    } else if e.link.is_none() {
+                        std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(e.mode))?;
+                    }
+                    if let Ok(md) = std::fs::symlink_metadata(&dst) {
+                        self.ix.idx.insert(p.clone(), IdxEnt { ent: e.clone(), mtime_ns: mtime_ns(&md) });
+                    }
+                }
+                None => {
+                    let _ = std::fs::remove_file(&dst);
+                    self.ix.idx.remove(p);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The capture a refresh starts with. With no earlier attempt (`heads` empty) it is a plain full capture; on a redo
+    /// it leaves the interrupted join's footprint alone. Returns (sealed layer, footprint).
+    pub(crate) fn seal_before_refresh(&mut self, old_tree: &Tree, heads: &[String], recorded: &[String]) -> Res<(Option<String>, BTreeSet<String>)> {
+        let footprint = if heads.is_empty() {
+            BTreeSet::new()
+        } else {
+            let pend: BTreeSet<String> = self.ix.pending.iter().chain(recorded.iter()).cloned().collect();
+            self.join_footprint(old_tree, heads, &pend)
+        };
+        let sealed = self.capture_excluding(&BTreeSet::new(), true, &footprint)?;
+        Ok((sealed, footprint))
+    }
+
     /// Move to a newer head if there is one. Returns the timing record when it did.
+    ///
+    /// Redo: if `refresh.intent` survives from an interrupted attempt, the files the join already placed are not local
+    /// edits, so the pre-refresh capture leaves them alone (see `join_footprint`) and they are settled afterwards.
     pub fn refresh(&mut self, g: &Gcs, force: bool) -> Res<Option<Value>> {
         let t0 = Instant::now();
         let th = Instant::now();
         let Some((h, _gen)) = gcsflow::read_head(g)? else { return Ok(None) };
         let head_ms = th.elapsed().as_millis() as u64;
-        if h.head == self.ix.base && !force {
+        let redo = self.load_redo();
+        let is_redo = redo.is_some();
+        if is_redo {
+            self.scrub_tree_cache();
+        }
+        if h.head == self.ix.base && !force && redo.is_none() {
             return Ok(None);
         }
-        // seal local edits first, so nothing unsealed is in the way
-        let sealed = self.capture(&BTreeSet::new(), true)?;
-        std::fs::write(self.state.join("refresh.intent"), &h.head)?;
+        let old = self.ix.base.clone();
+        let old_tree = self.tree_of(&old)?;
+        // seal local edits first, so nothing unsealed is in the way; on a redo, not what the old join put there
+        let (mut heads, recorded) = redo.map(|r| (r.heads, r.pending)).unwrap_or_default();
+        let (sealed, footprint) = self.seal_before_refresh(&old_tree, &heads, &recorded)?;
+        if !heads.contains(&h.head) {
+            heads.push(h.head.clone());
+        }
+        let pending: BTreeSet<String> = self.ix.pending.union(&recorded.into_iter().collect()).cloned().collect();
+        let intent = RefreshIntent { heads, old_base: old.clone(), old_layer: self.ix.layer.clone(), pending: pending.iter().cloned().collect() };
+        write_atomic(&self.intent_path(), &serde_json::to_vec(&intent)?, true)?;
         sync_dir(&self.state);
         if self.kill == 4 {
             let ms: u64 = std::env::var("SEEDDRIVE_KILL4_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(120);
@@ -475,9 +651,9 @@ impl Drive {
                 crate::devtools::die_now();
             });
         }
-        let old = self.ix.base.clone();
-        let old_tree = self.tree_of(&old)?;
-        let pending = self.ix.pending.clone();
+        if is_redo {
+            self.drop_target_trees(&intent.heads, &old);
+        }
         let mut skip: Vec<String> = pending.iter().cloned().collect();
         skip.push("@ignored".into());
         let tj = Instant::now();
@@ -486,11 +662,12 @@ impl Drive {
         let ti = Instant::now();
         let new_tree = self.tree_of(&h.head)?;
         let (placed, diverged) = self.apply_head_diff(&old_tree, &new_tree, &pending)?;
+        self.settle_footprint(&footprint, &new_tree, &pending)?;
         self.ix.layer = h.head.clone();
         self.ix.base = h.head.clone();
         self.ix.pending.clear();
         self.save_index()?;
-        let _ = std::fs::remove_file(self.state.join("refresh.intent"));
+        let _ = std::fs::remove_file(self.intent_path());
         let index_ms = ti.elapsed().as_millis() as u64;
         // re-seal diverged local edits on the new head
         let mut resealed = None;
@@ -499,7 +676,7 @@ impl Drive {
         }
         j["head_check_ms"] = json!(head_ms);
         let v = json!({"from": old, "to": h.head, "seq": h.seq, "placed_in_index": placed, "diverged": diverged, "sealed_before": sealed, "resealed": resealed,
-            "head_check_ms": head_ms, "join_ms": join_ms, "index_ms": index_ms, "refresh_ms": t0.elapsed().as_millis() as u64, "join": j});
+            "redo_footprint": footprint.len(), "head_check_ms": head_ms, "join_ms": join_ms, "index_ms": index_ms, "refresh_ms": t0.elapsed().as_millis() as u64, "join": j});
         self.log("refreshed", v.clone());
         Ok(Some(v))
     }
