@@ -1,0 +1,24 @@
+[package]
+name = "seed-drive-d1"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "ADR-131 D1 prototype: Mac drive daemon (clone-place, FSEvents, seal after quiet, write-ahead ring). Measurement spike, not a product."
+
+# Own workspace root: this crate is a spike outside the main workspace.
+[workspace]
+
+[dependencies]
+# The mesh mock is the existing format and store client (unversioned; plan step S0 puts it under git).
+weftos-mesh-mock = { path = "../../../../research/weftos-mesh-mock" }
+notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+reflink-copy = "0.1"
+libc = "0.2"
+
+[profile.release]
+debug = false

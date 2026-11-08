@@ -1,0 +1,526 @@
+//! The drive core: index, capture (snapshot before hash), seal, recovery, refresh.
+use crate::wal::{sync_file, Wal};
+use ed25519_dalek::SigningKey;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+use weftos_mesh_mock::client::{cow_file, IdxEnt};
+use weftos_mesh_mock::common::*;
+use weftos_mesh_mock::gcs::Gcs;
+use weftos_mesh_mock::gcsflow;
+use weftos_mesh_mock::ring::RING_SMALL_MAX;
+
+#[derive(Serialize, Deserialize, Default)]
+pub struct Index {
+    /// The layer the next sealed layer will have as its parent.
+    pub layer: String,
+    /// The head the tree is based on (the last joined head).
+    pub base: String,
+    pub idx: BTreeMap<String, IdxEnt>,
+    /// Paths changed by sealed local layers since `base` (they are not in a published head yet).
+    pub pending: BTreeSet<String>,
+}
+
+pub struct Drive {
+    pub root: PathBuf,
+    pub state: PathBuf,
+    pub cache: PathBuf,
+    pub ix: Index,
+    pub wal: Wal,
+    key: SigningKey,
+    machine: String,
+    snap_n: u64,
+    pub kill: u32,
+}
+
+pub fn now_ms_u() -> u64 {
+    now_ms() as u64
+}
+
+fn mtime_ns(m: &std::fs::Metadata) -> i64 {
+    m.mtime() * 1_000_000_000 + m.mtime_nsec()
+}
+
+pub fn norm_mode(m: u32) -> u32 {
+    if m & 0o111 != 0 { 0o755 } else { 0o644 }
+}
+
+pub fn ignored(rel: &str) -> bool {
+    rel == ".git" || rel.starts_with(".git/") || rel == ".weft" || rel.starts_with(".weft/") || git_ignored(rel)
+}
+
+fn cas_path(cache: &Path, h: &str) -> PathBuf {
+    cache.join("cas").join(&h[..2]).join(&h[2..])
+}
+
+fn write_atomic(path: &Path, data: &[u8], full: bool) -> Res<()> {
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        std::io::Write::write_all(&mut f, data)?;
+        sync_file(&f, full)?;
+    }
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+impl Drive {
+    pub fn open(root: &Path, state: &Path, machine: &str, full: bool) -> Res<Drive> {
+        std::fs::create_dir_all(state.join("layers"))?;
+        std::fs::create_dir_all(state.join("snap"))?;
+        let kp = state.join("key");
+        let key = match std::fs::read(&kp) {
+            Ok(b) => {
+                let a: [u8; 32] = unhex(String::from_utf8_lossy(&b).trim()).and_then(|v| v.try_into().ok()).ok_or("bad key file")?;
+                SigningKey::from_bytes(&a)
+            }
+            Err(_) => {
+                let k = SigningKey::generate(&mut rand_core::OsRng);
+                std::fs::write(&kp, hex(&k.to_bytes()))?;
+                std::fs::set_permissions(&kp, std::fs::Permissions::from_mode(0o600))?;
+                k
+            }
+        };
+        let ix: Index = std::fs::read(state.join("index.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let wal = Wal::open(&state.join("wal").join("ring.log"), full)?;
+        let kill = std::env::var("SEEDDRIVE_KILL").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        Ok(Drive { root: root.to_path_buf(), state: state.to_path_buf(), cache: state.join("cache"), ix, wal, key, machine: machine.to_string(), snap_n: 0, kill })
+    }
+
+    pub fn log(&self, ev: &str, v: Value) {
+        let line = json!({"ts_ms": now_ms_u(), "ev": ev, "d": v}).to_string();
+        eprintln!("{line}");
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(self.state.join("log.jsonl")) {
+            let _ = std::io::Write::write_all(&mut f, format!("{line}\n").as_bytes());
+        }
+    }
+
+    fn kp(&self, n: u32) {
+        if self.kill == n {
+            self.log("kill", json!({"point": n}));
+            unsafe { libc::kill(libc::getpid(), libc::SIGKILL) };
+        }
+    }
+
+    pub fn save_index(&self) -> Res<()> {
+        write_atomic(&self.state.join("index.json"), &serde_json::to_vec(&self.ix)?, self.wal.full)
+    }
+
+    fn tree_of(&self, id: &str) -> Res<Tree> {
+        Ok(serde_json::from_slice(&std::fs::read(self.cache.join("trees").join(format!("{id}.json")))?)?)
+    }
+
+    /// Build the index from a joined tree: every path placed on disk, stat only.
+    fn index_from_tree(&mut self, head: &str) -> Res<usize> {
+        let t = self.tree_of(head)?;
+        let mut idx = BTreeMap::new();
+        for (p, e) in &t {
+            if let Ok(md) = std::fs::symlink_metadata(self.root.join(p)) {
+                idx.insert(p.clone(), IdxEnt { ent: e.clone(), mtime_ns: mtime_ns(&md) });
+            }
+        }
+        self.ix = Index { layer: head.to_string(), base: head.to_string(), idx, pending: BTreeSet::new() };
+        self.save_index()?;
+        Ok(self.ix.idx.len())
+    }
+
+    /// First start: materialise the seed head into `root` and index it.
+    pub fn cold_join(&mut self, g: &Gcs) -> Res<Value> {
+        let t = Instant::now();
+        std::fs::create_dir_all(&self.root)?;
+        let mut j = gcsflow::join_verified(g, &self.cache, &self.root, &["@ignored".to_string()], 32, None)?;
+        let join_ms = t.elapsed().as_millis() as u64;
+        let head = j["head"].as_str().ok_or("join: no head")?.to_string();
+        let ti = Instant::now();
+        let n = self.index_from_tree(&head)?;
+        j["index_ms"] = json!(ti.elapsed().as_millis() as u64);
+        j["join_wall_ms"] = json!(join_ms);
+        j["wall_ms"] = json!(t.elapsed().as_millis() as u64);
+        j["indexed"] = json!(n);
+        Ok(j)
+    }
+
+    // ---- scanning ----
+
+    fn walk_dir(&self, rel: &str, out: &mut BTreeSet<String>) {
+        let mut stack = vec![if rel.is_empty() { self.root.clone() } else { self.root.join(rel) }];
+        while let Some(d) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&d) else { continue };
+            for e in rd.flatten() {
+                let Ok(ft) = e.file_type() else { continue };
+                let Ok(r) = e.path().strip_prefix(&self.root).map(|p| p.to_string_lossy().to_string()) else { continue };
+                if ignored(&r) {
+                    continue;
+                }
+                if ft.is_dir() {
+                    stack.push(e.path());
+                } else {
+                    out.insert(r);
+                }
+            }
+        }
+    }
+
+    /// Paths to look at for a dirty set (or the whole tree when `full`).
+    fn candidates(&self, dirty: &BTreeSet<String>, full: bool) -> BTreeSet<String> {
+        let mut c = BTreeSet::new();
+        if full {
+            self.walk_dir("", &mut c);
+            c.extend(self.ix.idx.keys().cloned());
+            return c;
+        }
+        for p in dirty {
+            if ignored(p) {
+                continue;
+            }
+            c.insert(p.clone());
+            let pre = format!("{p}/");
+            c.extend(self.ix.idx.range(pre.clone()..).take_while(|(k, _)| k.starts_with(&pre)).map(|(k, _)| k.clone()));
+            if self.root.join(p).is_dir() {
+                self.walk_dir(p, &mut c);
+            }
+        }
+        c
+    }
+
+    /// Clone to a private snapshot, then hash the snapshot. Retries if the file moved under us.
+    fn snapshot(&mut self, rel: &str) -> Res<Option<(PathBuf, String, std::fs::Metadata)>> {
+        let src = self.root.join(rel);
+        for _ in 0..5 {
+            let Ok(m1) = std::fs::symlink_metadata(&src) else { return Ok(None) };
+            self.snap_n += 1;
+            let snap = self.state.join("snap").join(format!("{}-{}", std::process::id(), self.snap_n));
+            let _ = std::fs::remove_file(&snap);
+            if reflink_copy::reflink(&src, &snap).is_err() {
+                std::fs::copy(&src, &snap)?;
+            }
+            let Ok(m2) = std::fs::symlink_metadata(&src) else { let _ = std::fs::remove_file(&snap); return Ok(None) };
+            if m1.len() != m2.len() || mtime_ns(&m1) != mtime_ns(&m2) {
+                let _ = std::fs::remove_file(&snap);
+                continue;
+            }
+            let h = hash_file(&snap)?;
+            return Ok(Some((snap, h, m1)));
+        }
+        err(format!("{rel}: kept changing during capture"))
+    }
+
+    /// Capture dirty paths (or a full rescan), seal one layer if anything really changed.
+    pub fn capture(&mut self, dirty: &BTreeSet<String>, full: bool) -> Res<Option<String>> {
+        let t0 = Instant::now();
+        let cands = self.candidates(dirty, full);
+        let mut ops: Vec<OpW> = vec![];
+        let mut touched: Vec<(String, IdxEnt)> = vec![];
+        let mut small: Vec<(String, Vec<u8>)> = vec![];
+        let mut big: Vec<PathBuf> = vec![];
+        let (mut hashed, mut stat_only) = (0u64, 0u64);
+        for rel in &cands {
+            let known = self.ix.idx.get(rel).cloned();
+            let md = match std::fs::symlink_metadata(self.root.join(rel)) {
+                Ok(m) => m,
+                Err(_) => {
+                    if known.is_some() {
+                        ops.push(OpW::Rm { path: rel.clone() });
+                    }
+                    continue;
+                }
+            };
+            if md.is_dir() {
+                continue;
+            }
+            if md.file_type().is_symlink() {
+                let t = std::fs::read_link(self.root.join(rel))?.to_string_lossy().to_string();
+                let ent = Ent { mode: 0o777, size: t.len() as u64, hash: String::new(), link: Some(t) };
+                if known.as_ref().map(|k| &k.ent) != Some(&ent) {
+                    ops.push(OpW::Put { path: rel.clone(), ent: ent.clone() });
+                }
+                touched.push((rel.clone(), IdxEnt { ent, mtime_ns: mtime_ns(&md) }));
+                continue;
+            }
+            if let Some(k) = &known {
+                if k.mtime_ns == mtime_ns(&md) && k.ent.size == md.len() && k.ent.link.is_none() && norm_mode(md.permissions().mode()) == k.ent.mode {
+                    stat_only += 1;
+                    continue;
+                }
+            }
+            let Some((snap, h, m)) = self.snapshot(rel)? else {
+                if known.is_some() {
+                    ops.push(OpW::Rm { path: rel.clone() });
+                }
+                continue;
+            };
+            hashed += 1;
+            let ent = Ent { mode: norm_mode(m.permissions().mode()), size: m.len(), hash: h.clone(), link: None };
+            let ie = IdxEnt { ent: ent.clone(), mtime_ns: mtime_ns(&m) };
+            if known.as_ref().map(|k| &k.ent) == Some(&ent) {
+                let _ = std::fs::remove_file(&snap); // touched, not changed
+                touched.push((rel.clone(), ie));
+                continue;
+            }
+            if cas_path(&self.cache, &h).exists() {
+                let _ = std::fs::remove_file(&snap);
+            } else if m.len() < RING_SMALL_MAX {
+                let data = std::fs::read(&snap)?;
+                self.wal.append(&h, &data)?;
+                small.push((h.clone(), data));
+                let _ = std::fs::remove_file(&snap);
+            } else {
+                let dst = cas_path(&self.cache, &h);
+                std::fs::create_dir_all(dst.parent().unwrap())?;
+                std::fs::rename(&snap, &dst)?;
+                big.push(dst);
+            }
+            ops.push(OpW::Put { path: rel.clone(), ent });
+            touched.push((rel.clone(), ie));
+        }
+        let scan_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        if ops.is_empty() {
+            for (p, e) in touched {
+                self.ix.idx.insert(p, e);
+            }
+            if !full && !dirty.is_empty() {
+                self.save_index()?;
+            }
+            self.log("scan", json!({"candidates": cands.len(), "hashed": hashed, "stat_only": stat_only, "ops": 0, "scan_ms": scan_ms}));
+            return Ok(None);
+        }
+        self.kp(1); // captured into the ring, not yet committed
+        let tc = Instant::now();
+        let ring_commit_ms = self.wal.commit()?;
+        for f in &big {
+            let fh = std::fs::File::open(f)?;
+            sync_file(&fh, self.wal.full)?;
+        }
+        let durable_ms = tc.elapsed().as_secs_f64() * 1000.0;
+        self.kp(2); // durable in the ring, no layer yet
+        for (h, d) in &small {
+            let dst = cas_path(&self.cache, h);
+            if !dst.exists() {
+                weftos_mesh_mock::s3::cas_write(&dst, d)?;
+            }
+        }
+        let meta = MetaW {
+            author: format!("drive:{}", self.machine),
+            email: format!("{}@drive.invalid", self.machine),
+            time: (now_ms() / 1000) as i64,
+            message: "drive seal".into(),
+            machine: self.machine.clone(),
+            role: "dev".into(),
+            wave: 0,
+        };
+        let l = sign_layer(&self.key, &self.machine, vec![self.ix.layer.clone()], meta, ops);
+        write_atomic(&self.state.join("layers").join(format!("{}.json", l.name)), &serde_json::to_vec(&l)?, self.wal.full)?;
+        self.kp(3); // layer saved, index not yet
+        self.adopt(&l, &touched);
+        self.save_index()?;
+        self.wal.reset()?;
+        let n_ops = l.ops.len();
+        self.log("sealed", json!({"layer": l.name, "ops": n_ops, "hashed": hashed, "stat_only": stat_only, "small": small.len(), "big": big.len(),
+            "ring_commit_ms": ring_commit_ms, "durable_ms": durable_ms, "scan_ms": scan_ms, "capture_ms": t0.elapsed().as_secs_f64() * 1000.0, "full_fsync": self.wal.full}));
+        Ok(Some(l.name))
+    }
+
+    /// Apply a sealed layer to the index (also used by recovery).
+    fn adopt(&mut self, l: &LayerW, touched: &[(String, IdxEnt)]) {
+        for (p, e) in touched {
+            self.ix.idx.insert(p.clone(), e.clone());
+        }
+        for op in &l.ops {
+            match op {
+                OpW::Rm { path } => {
+                    self.ix.idx.remove(path);
+                    self.ix.pending.insert(path.clone());
+                }
+                OpW::Put { path, ent } => {
+                    if !touched.iter().any(|(p, _)| p == path) {
+                        // adopted without a stat: the sentinel mtime forces the next scan to look at the file
+                        self.ix.idx.insert(path.clone(), IdxEnt { ent: ent.clone(), mtime_ns: -1 });
+                    }
+                    self.ix.pending.insert(path.clone());
+                }
+            }
+        }
+        self.ix.layer = l.name.clone();
+    }
+
+    // ---- recovery ----
+
+    /// After a crash: replay the ring into the cache, adopt a layer that was saved but not indexed,
+    /// finish an interrupted refresh, then rescan the tree against the persisted index.
+    pub fn recover(&mut self, g: Option<&Gcs>) -> Res<Value> {
+        let t = Instant::now();
+        let recs = Wal::replay(self.wal.path())?;
+        let mut replayed = 0;
+        for (h, d) in &recs {
+            let dst = cas_path(&self.cache, h);
+            if !dst.exists() {
+                weftos_mesh_mock::s3::cas_write(&dst, d)?;
+                replayed += 1;
+            }
+        }
+        let mut adopted = vec![];
+        loop {
+            let next = std::fs::read_dir(self.state.join("layers"))?.flatten().filter_map(|e| std::fs::read(e.path()).ok()).filter_map(|b| serde_json::from_slice::<LayerW>(&b).ok()).find(|l| l.parents.first() == Some(&self.ix.layer) && l.name != self.ix.layer);
+            let Some(l) = next else { break };
+            self.adopt(&l, &[]);
+            adopted.push(l.name.clone());
+        }
+        if !adopted.is_empty() {
+            self.save_index()?;
+        }
+        self.wal.reset()?;
+        let mut refreshed = Value::Null;
+        if self.state.join("refresh.intent").exists() {
+            if let Some(g) = g {
+                refreshed = self.refresh(g, true)?.unwrap_or(Value::Null);
+            }
+        }
+        let sealed = self.capture(&BTreeSet::new(), true)?;
+        let v = json!({"ring_records": recs.len(), "blobs_restored": replayed, "layers_adopted": adopted, "refresh_redone": refreshed, "rescan_sealed": sealed, "recover_ms": t.elapsed().as_millis() as u64});
+        self.log("recovered", v.clone());
+        Ok(v)
+    }
+
+    // ---- refresh ----
+
+    /// Move to a newer head if there is one. Returns the timing record when it did.
+    pub fn refresh(&mut self, g: &Gcs, force: bool) -> Res<Option<Value>> {
+        let t0 = Instant::now();
+        let th = Instant::now();
+        let Some((h, _gen)) = gcsflow::read_head(g)? else { return Ok(None) };
+        let head_ms = th.elapsed().as_millis() as u64;
+        if h.head == self.ix.base && !force {
+            return Ok(None);
+        }
+        // seal local edits first, so nothing unsealed is in the way
+        let sealed = self.capture(&BTreeSet::new(), true)?;
+        std::fs::write(self.state.join("refresh.intent"), &h.head)?;
+        sync_dir(&self.state);
+        if self.kill == 4 {
+            let ms: u64 = std::env::var("SEEDDRIVE_KILL4_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(120);
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                unsafe { libc::kill(libc::getpid(), libc::SIGKILL) };
+            });
+        }
+        let old = self.ix.base.clone();
+        let old_tree = self.tree_of(&old)?;
+        let pending = self.ix.pending.clone();
+        let mut skip: Vec<String> = pending.iter().cloned().collect();
+        skip.push("@ignored".into());
+        let tj = Instant::now();
+        let mut j = gcsflow::join_verified(g, &self.cache, &self.root, &skip, 32, None)?;
+        let join_ms = tj.elapsed().as_millis() as u64;
+        let ti = Instant::now();
+        let new_tree = self.tree_of(&h.head)?;
+        let mut placed = 0;
+        let mut diverged = vec![];
+        for op in diff_trees(&old_tree, &new_tree) {
+            let p = op.path().to_string();
+            if git_ignored(&p) {
+                continue;
+            }
+            if pending.contains(&p) {
+                diverged.push(p);
+                continue;
+            }
+            let wrongly_skipped = pending.iter().any(|q| p.starts_with(q.as_str()));
+            match op {
+                OpW::Rm { .. } => {
+                    if wrongly_skipped {
+                        let _ = std::fs::remove_file(self.root.join(&p));
+                    }
+                    self.ix.idx.remove(&p);
+                }
+                OpW::Put { ent, .. } => {
+                    if wrongly_skipped {
+                        let dst = self.root.join(&p);
+                        if let Some(d) = dst.parent() {
+                            std::fs::create_dir_all(d)?;
+                        }
+                        if let Some(l) = &ent.link {
+                            let _ = std::fs::remove_file(&dst);
+                            std::os::unix::fs::symlink(l, &dst)?;
+                        } else {
+                            cow_file(&cas_path(&self.cache, &ent.hash), &dst, ent.mode)?;
+                        }
+                    }
+                    if let Ok(md) = std::fs::symlink_metadata(self.root.join(&p)) {
+                        self.ix.idx.insert(p, IdxEnt { ent, mtime_ns: mtime_ns(&md) });
+                        placed += 1;
+                    }
+                }
+            }
+        }
+        // diverged paths: the new head's version is the base; the local file is re-sealed against it
+        for p in &diverged {
+            match new_tree.get(p) {
+                Some(e) => {
+                    self.ix.idx.insert(p.clone(), IdxEnt { ent: e.clone(), mtime_ns: -1 });
+                }
+                None => {
+                    self.ix.idx.remove(p);
+                }
+            }
+        }
+        self.ix.layer = h.head.clone();
+        self.ix.base = h.head.clone();
+        self.ix.pending.clear();
+        self.save_index()?;
+        let _ = std::fs::remove_file(self.state.join("refresh.intent"));
+        let index_ms = ti.elapsed().as_millis() as u64;
+        // re-seal diverged local edits on the new head
+        let mut resealed = None;
+        if !diverged.is_empty() {
+            resealed = self.capture(&diverged.iter().cloned().collect(), false)?;
+        }
+        j["head_check_ms"] = json!(head_ms);
+        let v = json!({"from": old, "to": h.head, "seq": h.seq, "placed_in_index": placed, "diverged": diverged, "sealed_before": sealed, "resealed": resealed,
+            "head_check_ms": head_ms, "join_ms": join_ms, "index_ms": index_ms, "refresh_ms": t0.elapsed().as_millis() as u64, "join": j});
+        self.log("refreshed", v.clone());
+        Ok(Some(v))
+    }
+
+    // ---- checks ----
+
+    /// Kill-test verification: every expected (path, content hash) is on disk, in the index, in the cache
+    /// (or the ring), and a sealed layer carries it.
+    pub fn check(&self, expect: &BTreeMap<String, String>) -> Res<Value> {
+        let mut layers: Vec<LayerW> = std::fs::read_dir(self.state.join("layers"))?.flatten().filter_map(|e| std::fs::read(e.path()).ok()).filter_map(|b| serde_json::from_slice(&b).ok()).collect();
+        layers.sort_by_key(|l| l.meta.time);
+        let in_layers: BTreeSet<(String, String)> = layers.iter().flat_map(|l| l.ops.iter()).filter_map(|o| if let OpW::Put { path, ent } = o { Some((path.clone(), ent.hash.clone())) } else { None }).collect();
+        let (mut lost, mut ok) = (vec![], 0);
+        for (p, want) in expect {
+            let on_disk = hash_file(&self.root.join(p)).ok();
+            let idx_ok = self.ix.idx.get(p).map(|e| &e.ent.hash == want).unwrap_or(false);
+            let cas_ok = cas_path(&self.cache, want).exists();
+            let layer_ok = in_layers.contains(&(p.clone(), want.clone())) || self.ix.base_has(p, want, &self.cache);
+            if on_disk.as_deref() == Some(want) && idx_ok && cas_ok && layer_ok {
+                ok += 1;
+            } else {
+                lost.push(json!({"path": p, "on_disk": on_disk.as_deref() == Some(want), "indexed": idx_ok, "blob_cached": cas_ok, "in_layer": layer_ok}));
+            }
+        }
+        let mut seen = BTreeMap::new();
+        for l in &layers {
+            *seen.entry(serde_json::to_string(&l.ops)?).or_insert(0u32) += 1;
+        }
+        let dup_layers = seen.values().filter(|n| **n > 1).count();
+        Ok(json!({"expected": expect.len(), "ok": ok, "lost": lost, "layers": layers.len(), "duplicate_layers": dup_layers, "index_entries": self.ix.idx.len()}))
+    }
+}
+
+impl Index {
+    fn base_has(&self, p: &str, want: &str, cache: &Path) -> bool {
+        std::fs::read(cache.join("trees").join(format!("{}.json", self.base))).ok().and_then(|b| serde_json::from_slice::<Tree>(&b).ok()).and_then(|t| t.get(p).map(|e| e.hash == want)).unwrap_or(false)
+    }
+}
+
+pub fn sync_dir(p: &Path) {
+    if let Ok(f) = std::fs::File::open(p) {
+        let _ = sync_file(&f, true);
+    }
+}
