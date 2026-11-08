@@ -266,6 +266,16 @@ impl Side {
         self.drive.refresh(g, false)
     }
 
+    /// Refresh with the pre-refresh seal fed from the upper dir (not a full tree scan).
+    pub fn refresh_upper(&mut self, g: &Gcs, up: &dyn UpperFs, probes_ok: bool) -> Res<Option<Value>> {
+        self.drive.refresh_with(g, false, &UpperSource::new(up, probes_ok))
+    }
+
+    /// Crash recovery with the rescan fed from the upper dir.
+    pub fn recover_upper(&mut self, g: Option<&Gcs>, up: &dyn UpperFs, probes_ok: bool) -> Res<Value> {
+        self.drive.recover_with(g, &UpperSource::new(up, probes_ok))
+    }
+
     /// After a refresh: every sealed change is in the head, so the upper is merged away. Refuses when the upper
     /// still holds something unsealed. Builds the next base generation from the merged view and returns it; the
     /// caller clears the (now redundant) upper and remounts on it.

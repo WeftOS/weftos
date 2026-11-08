@@ -1,4 +1,5 @@
 //! The drive core: index, capture (snapshot before hash), seal, recovery, refresh.
+use crate::overlay_rt::{ChangeSource, Dirty, TreeSource};
 use crate::wal::{sync_file, Wal};
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
@@ -200,7 +201,7 @@ impl Drive {
         write_atomic(&self.state.join("index.json"), &serde_json::to_vec(&self.ix)?, self.wal.full)
     }
 
-    fn tree_of(&self, id: &str) -> Res<Tree> {
+    pub(crate) fn tree_of(&self, id: &str) -> Res<Tree> {
         Ok(serde_json::from_slice(&std::fs::read(self.cache.join("trees").join(format!("{id}.json")))?)?)
     }
 
@@ -459,6 +460,11 @@ impl Drive {
     /// After a crash: replay the ring into the cache, adopt a layer that was saved but not indexed,
     /// finish an interrupted refresh, then rescan the tree against the persisted index.
     pub fn recover(&mut self, g: Option<&Gcs>) -> Res<Value> {
+        self.recover_with(g, &TreeSource)
+    }
+
+    /// `recover`, with the post-crash rescan (and a redone refresh's pre-seal) taking its candidates from `src` (D2: the overlay upper dir).
+    pub fn recover_with(&mut self, g: Option<&Gcs>, src: &dyn ChangeSource) -> Res<Value> {
         let t = Instant::now();
         let recs = Wal::replay(self.wal.path())?;
         let mut replayed = 0;
@@ -483,10 +489,10 @@ impl Drive {
         let mut refreshed = Value::Null;
         if self.state.join("refresh.intent").exists() {
             if let Some(g) = g {
-                refreshed = self.refresh(g, true)?.unwrap_or(Value::Null);
+                refreshed = self.refresh_with(g, true, src)?.unwrap_or(Value::Null);
             }
         }
-        let sealed = self.capture(&BTreeSet::new(), true)?;
+        let sealed = self.scan_source(src, &BTreeSet::new())?;
         let v = json!({"ring_records": recs.len(), "blobs_restored": replayed, "layers_adopted": adopted, "refresh_redone": refreshed, "rescan_sealed": sealed, "recover_ms": t.elapsed().as_millis() as u64});
         self.log("recovered", v.clone());
         Ok(v)
@@ -779,15 +785,29 @@ impl Drive {
         self.seal_before_refresh_with(old_tree, heads, recorded, false)
     }
 
+    /// A full-scan capture whose candidates come from `src`: everything under `TreeSource`, the upper dir's paths under an overlay.
+    /// `exclude` is left alone (a refresh redo's join footprint).
+    pub(crate) fn scan_source(&mut self, src: &dyn ChangeSource, exclude: &BTreeSet<String>) -> Res<Option<String>> {
+        let lower: BTreeSet<String> = self.ix.idx.keys().cloned().collect();
+        match src.dirty(&lower)? {
+            Dirty::Full => self.capture_excluding(&BTreeSet::new(), true, exclude),
+            Dirty::Paths(p) => self.capture_excluding(&p, false, exclude),
+        }
+    }
+
     /// `proven_atomic`: the interrupted attempt's intent carries the `atomic` marker and this drive runs `RedoPolicy::Strict`.
     pub(crate) fn seal_before_refresh_with(&mut self, old_tree: &Tree, heads: &[String], recorded: &[String], proven_atomic: bool) -> Res<(Option<String>, BTreeSet<String>)> {
+        self.seal_before_refresh_src(old_tree, heads, recorded, proven_atomic, &TreeSource)
+    }
+
+    pub(crate) fn seal_before_refresh_src(&mut self, old_tree: &Tree, heads: &[String], recorded: &[String], proven_atomic: bool, src: &dyn ChangeSource) -> Res<(Option<String>, BTreeSet<String>)> {
         let footprint = if heads.is_empty() {
             BTreeSet::new()
         } else {
             let pend: BTreeSet<String> = self.ix.pending.iter().chain(recorded.iter()).cloned().collect();
             self.join_footprint(old_tree, heads, &pend, proven_atomic)
         };
-        let sealed = self.capture_excluding(&BTreeSet::new(), true, &footprint)?;
+        let sealed = self.scan_source(src, &footprint)?;
         Ok((sealed, footprint))
     }
 
@@ -796,6 +816,11 @@ impl Drive {
     /// Redo: if `refresh.intent` survives from an interrupted attempt, the files the join already placed are not local
     /// edits, so the pre-refresh capture leaves them alone (see `join_footprint`) and they are settled afterwards.
     pub fn refresh(&mut self, g: &Gcs, force: bool) -> Res<Option<Value>> {
+        self.refresh_with(g, force, &TreeSource)
+    }
+
+    /// `refresh`, with the pre-refresh seal taking its candidates from `src` (D2: the overlay upper dir).
+    pub fn refresh_with(&mut self, g: &Gcs, force: bool, src: &dyn ChangeSource) -> Res<Option<Value>> {
         let t0 = Instant::now();
         let th = Instant::now();
         let Some((h, _gen)) = gcsflow::read_head(g)? else { return Ok(None) };
@@ -816,7 +841,7 @@ impl Drive {
         let (mut heads, recorded) = redo.map(|r| (r.heads, r.pending)).unwrap_or_default();
         let _ = std::fs::remove_dir_all(self.stage_dir());
         let _ = std::fs::remove_dir_all(self.tmp_dir());
-        let (sealed, footprint) = self.seal_before_refresh_with(&old_tree, &heads, &recorded, proven_atomic)?;
+        let (sealed, footprint) = self.seal_before_refresh_src(&old_tree, &heads, &recorded, proven_atomic, src)?;
         if !heads.contains(&h.head) {
             heads.push(h.head.clone());
         }

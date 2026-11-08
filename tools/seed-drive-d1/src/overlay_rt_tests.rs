@@ -688,3 +688,48 @@ fn rt_recorded_real_overlay() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// recover and the pre-refresh seal take their candidates from the ChangeSource, not from a full tree scan. Bucket-free:
+/// two files change on disk, but the upper dir only reports one of them, so only that one may be sealed. The other one
+/// is what a full scan (the Mac path) would also have sealed.
+#[test]
+fn rt_recover_and_pre_refresh_seal_use_the_change_source() {
+    let dir = workdir("srcrecover");
+    let mkdrive = |tag: &str| {
+        let root = dir.join(tag).join("root");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.rs"), b"one\n").unwrap();
+        std::fs::write(root.join("src/b.rs"), b"two\n").unwrap();
+        let mut d = Drive::open(&root, &dir.join(tag).join("state"), "t", false).unwrap();
+        d.capture(&BTreeSet::new(), true).unwrap().unwrap(); // offline baseline, as `up --offline` does
+        (d, root)
+    };
+    for tag in ["recover", "refresh"] {
+        let (mut d, root) = mkdrive(tag);
+        std::fs::write(root.join("src/a.rs"), b"changed, and in the upper\n").unwrap();
+        std::fs::write(root.join("src/b.rs"), b"changed, but NOT reported by the upper\n").unwrap();
+        let mut up = Fake::new(&root);
+        up.write("src/a.rs", b"changed, and in the upper\n", 0o644);
+        let src = UpperSource::new(&up, true);
+        let layer = if tag == "recover" {
+            d.recover_with(None, &src).unwrap();
+            d.ix.layer.clone()
+        } else {
+            let old = Tree::default(); // an offline drive has no base head
+            let (sealed, _fp) = d.seal_before_refresh_src(&old, &[], &[], false, &src).unwrap();
+            sealed.expect("the upper reported a change")
+        };
+        let l: LayerW = serde_json::from_slice(&std::fs::read(d.state.join("layers").join(format!("{layer}.json"))).unwrap()).unwrap();
+        let paths: Vec<String> = l.ops.iter().map(|o| o.path().to_string()).collect();
+        assert_eq!(paths, vec!["src/a.rs".to_string()], "{tag}: only the path the source reported is sealed");
+        // and with the tree source the same disk state seals both (the Mac behaviour is unchanged)
+        let (mut d2, root2) = mkdrive(&format!("{tag}-tree"));
+        std::fs::write(root2.join("src/a.rs"), b"changed, and in the upper\n").unwrap();
+        std::fs::write(root2.join("src/b.rs"), b"changed, but NOT reported by the upper\n").unwrap();
+        d2.recover(None).unwrap();
+        let l2 = d2.ix.layer.clone();
+        let l2: LayerW = serde_json::from_slice(&std::fs::read(d2.state.join("layers").join(format!("{l2}.json"))).unwrap()).unwrap();
+        assert_eq!(l2.ops.len(), 2, "{tag}: the tree source seals both");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
