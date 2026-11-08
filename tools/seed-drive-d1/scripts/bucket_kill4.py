@@ -209,7 +209,7 @@ def run_one(base, kill_ms, sim_placed=False, kill5=None):
                         "stray_tmp_after_redo": len(os.listdir(tmpd)) if os.path.isdir(tmpd) else 0}
         res["hazard_window_exercised"] = res["kill5"]["inside_place_phase"] and bool(done)
         res["pass"] = bool(res["pass"] and res["kill5"]["inside_place_phase"] and res["kill5"]["stray_tmp_after_redo"] == 0)
-    if sim_placed and os.environ.get("SEEDDRIVE_REDO") == "strict":
+    if sim_placed and os.environ.get("SEEDDRIVE_REDO", "strict") == "strict":
         # strict joins into a staging dir and places atomically, so a dead join never leaves placed/torn files in the root; the
         # simulated torn file models a NON-atomic join. Strict keeps a prefix-truncated file as a user edit by design, so this
         # case does not apply and must not count as a pass or a fail.
