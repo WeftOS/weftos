@@ -22,6 +22,63 @@ pub struct Index {
     pub idx: BTreeMap<String, IdxEnt>,
     /// Paths changed by sealed local layers since `base` (they are not in a published head yet).
     pub pending: BTreeSet<String>,
+    /// For each path sealed locally since `base`: the content the drive's own latest layer gave it (None = removed).
+    /// Lets the refresh tell "the new head holds our own layer" from "the new head holds an edit we have not seen" (D1-1).
+    #[serde(default)]
+    pub sealed: BTreeMap<String, Option<Ent>>,
+}
+
+/// D1-1, HEAD LINEAGE. What a refresh does with a path that is pending locally and changed in the new head.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LineagePolicy {
+    /// A: the local file is kept and re-sealed over the head. If the head holds our own layer plus a later remote edit,
+    /// that edit is reverted without a trace in the drive.
+    LocalWins,
+    /// B: as A, but a head entry that equals neither the old base nor our own sealed content is a remote edit we have not
+    /// seen: it is recorded in `conflicts.jsonl` and in the refresh result. A head entry equal to our sealed content means
+    /// the head holds our layer; that is not a conflict.
+    RecordConflicts,
+}
+
+/// D1-2, REDO. How a redo reads a file at a path the interrupted join may have touched.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RedoPolicy {
+    /// A: a missing file, or a byte-prefix of the target blob (zero length included), is the join's interrupted copy.
+    Heuristic,
+    /// B: the refresh joins into a staging dir and places files itself by clone-to-temp plus rename, and writes
+    /// `atomic: true` into `refresh.intent`. A redo that finds the marker knows no torn or missing destination can exist,
+    /// so only a complete target file (or an applied upstream delete) is the join's work; anything else is a user action.
+    /// An intent without the marker (written by policy A) is still read with A's heuristic.
+    Strict,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Policy {
+    pub lineage: LineagePolicy,
+    pub redo: RedoPolicy,
+}
+
+/// THE ONE-LINE SWITCH. Defaults for a new `Drive`: B for lineage (record-only, same file behaviour as A); A for redo until
+/// the strict refresh path has run against a bucket (`scripts/bucket_kill4.py`). Override per process with `SEEDDRIVE_LINEAGE=local-wins|record` and
+/// `SEEDDRIVE_REDO=heuristic|strict`, or set `Drive::policy` directly (tests).
+pub const DEFAULT_POLICY: Policy = Policy { lineage: LineagePolicy::RecordConflicts, redo: RedoPolicy::Heuristic };
+
+/// A remote edit the local-wins re-seal ran over (policy B records these).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Conflict {
+    pub path: String,
+    /// Hash in the old base (None: absent or a link).
+    pub old: Option<String>,
+    /// Hash the drive's own latest layer gave the path (None: it removed it, or no record).
+    pub own: Option<String>,
+    /// Hash the new head gives the path (None: the head removes it).
+    pub head: Option<String>,
+    pub own_known: bool,
+    pub head_ref: String,
+}
+
+fn hash_of(e: &Option<Ent>) -> Option<String> {
+    e.as_ref().map(|e| if e.hash.is_empty() { format!("link:{}", e.link.clone().unwrap_or_default()) } else { e.hash.clone() })
 }
 
 /// What `refresh.intent` records so a redo can resume without mistaking the interrupted join's files for local edits.
@@ -34,6 +91,9 @@ pub struct RefreshIntent {
     pub old_layer: String,
     /// The pending set the join was told to skip.
     pub pending: Vec<String>,
+    /// Policy B marker: the attempt placed files atomically (staging join, clone-to-temp plus rename).
+    #[serde(default)]
+    pub atomic: bool,
 }
 
 pub struct Drive {
@@ -46,6 +106,10 @@ pub struct Drive {
     machine: String,
     snap_n: u64,
     pub kill: u32,
+    pub policy: Policy,
+    /// Conflicts found by the last `apply_head_diff` (policy B).
+    pub conflicts_found: Vec<Conflict>,
+    placed_n: u64,
     /// Test seam: called after the snapshot clone, before the second stat (attempt number).
     #[cfg(test)]
     pub(crate) snap_hook: Option<Box<dyn FnMut(u32)>>,
@@ -102,7 +166,20 @@ impl Drive {
         let ix: Index = std::fs::read(state.join("index.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let wal = Wal::open(&state.join("wal").join("ring.log"), full)?;
         let kill = std::env::var("SEEDDRIVE_KILL").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
-        Ok(Drive { root: root.to_path_buf(), state: state.to_path_buf(), cache: state.join("cache"), ix, wal, key, machine: machine.to_string(), snap_n: 0, kill, #[cfg(test)] snap_hook: None })
+        let mut policy = DEFAULT_POLICY;
+        match std::env::var("SEEDDRIVE_LINEAGE").as_deref() {
+            Ok("local-wins") => policy.lineage = LineagePolicy::LocalWins,
+            Ok("record") => policy.lineage = LineagePolicy::RecordConflicts,
+            Ok(o) => return Err(format!("SEEDDRIVE_LINEAGE={o}: expected local-wins or record").into()),
+            Err(_) => {}
+        }
+        match std::env::var("SEEDDRIVE_REDO").as_deref() {
+            Ok("heuristic") => policy.redo = RedoPolicy::Heuristic,
+            Ok("strict") => policy.redo = RedoPolicy::Strict,
+            Ok(o) => return Err(format!("SEEDDRIVE_REDO={o}: expected heuristic or strict").into()),
+            Err(_) => {}
+        }
+        Ok(Drive { root: root.to_path_buf(), state: state.to_path_buf(), cache: state.join("cache"), ix, wal, key, machine: machine.to_string(), snap_n: 0, kill, policy, conflicts_found: vec![], placed_n: 0, #[cfg(test)] snap_hook: None })
     }
 
     pub fn log(&self, ev: &str, v: Value) {
@@ -137,7 +214,7 @@ impl Drive {
                 idx.insert(p.clone(), IdxEnt { ent: e.clone(), mtime_ns: mtime_ns(&md) });
             }
         }
-        self.ix = Index { layer: head.to_string(), base: head.to_string(), idx, pending: BTreeSet::new() };
+        self.ix = Index { layer: head.to_string(), base: head.to_string(), idx, pending: BTreeSet::new(), sealed: BTreeMap::new() };
         self.save_index()?;
         Ok(self.ix.idx.len())
     }
@@ -362,6 +439,7 @@ impl Drive {
             match op {
                 OpW::Rm { path } => {
                     self.ix.idx.remove(path);
+                    self.ix.sealed.insert(path.clone(), None);
                     self.ix.pending.insert(path.clone());
                 }
                 OpW::Put { path, ent } => {
@@ -369,6 +447,7 @@ impl Drive {
                         // adopted without a stat: the sentinel mtime forces the next scan to look at the file
                         self.ix.idx.insert(path.clone(), IdxEnt { ent: ent.clone(), mtime_ns: -1 });
                     }
+                    self.ix.sealed.insert(path.clone(), Some(ent.clone()));
                     self.ix.pending.insert(path.clone());
                 }
             }
@@ -422,12 +501,16 @@ impl Drive {
     pub(crate) fn apply_head_diff(&mut self, old_tree: &Tree, new_tree: &Tree, pending: &BTreeSet<String>) -> Res<(usize, Vec<String>)> {
         let mut placed = 0;
         let mut diverged = vec![];
+        self.conflicts_found.clear();
         for op in diff_trees(old_tree, new_tree) {
             let p = op.path().to_string();
             if git_ignored(&p) {
                 continue;
             }
             if pending.contains(&p) {
+                if self.policy.lineage == LineagePolicy::RecordConflicts {
+                    self.check_lineage(&p, old_tree, new_tree);
+                }
                 diverged.push(p);
                 continue;
             }
@@ -445,12 +528,7 @@ impl Drive {
                         if let Some(d) = dst.parent() {
                             std::fs::create_dir_all(d)?;
                         }
-                        if let Some(l) = &ent.link {
-                            let _ = std::fs::remove_file(&dst);
-                            std::os::unix::fs::symlink(l, &dst)?;
-                        } else {
-                            cow_file(&cas_path(&self.cache, &ent.hash), &dst, ent.mode)?;
-                        }
+                        self.place_atomic(&ent, &dst)?;
                     }
                     if let Ok(md) = std::fs::symlink_metadata(self.root.join(&p)) {
                         self.ix.idx.insert(p, IdxEnt { ent, mtime_ns: mtime_ns(&md) });
@@ -474,6 +552,93 @@ impl Drive {
     }
 
 
+    /// D1-1 (policy B): a pending path that the new head changed. If the head's entry is our own latest sealed content the
+    /// head holds our layer; otherwise it holds an edit the drive has not seen (a concurrent one, or one made after our
+    /// layer): record it. The re-seal that follows still keeps the local file, so nothing local is lost.
+    fn check_lineage(&mut self, p: &str, old_tree: &Tree, new_tree: &Tree) {
+        let head = new_tree.get(p).cloned();
+        let own = self.ix.sealed.get(p).cloned();
+        if own.as_ref() == Some(&head) {
+            return;
+        }
+        self.conflicts_found.push(Conflict {
+            path: p.to_string(),
+            old: hash_of(&old_tree.get(p).cloned()),
+            own: own.as_ref().and_then(hash_of),
+            head: hash_of(&head),
+            own_known: own.is_some(),
+            head_ref: self.ix.base.clone(),
+        });
+    }
+
+    /// Append `conflicts_found` to `<state>/conflicts.jsonl` (synced) so a record survives the re-seal. `head_ref` is the head.
+    pub(crate) fn persist_conflicts(&self, head: &str) -> Res<()> {
+        if self.conflicts_found.is_empty() {
+            return Ok(());
+        }
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(self.state.join("conflicts.jsonl"))?;
+        for c in &self.conflicts_found {
+            let mut c = c.clone();
+            c.head_ref = head.to_string();
+            std::io::Write::write_all(&mut f, format!("{}\n", serde_json::to_string(&c)?).as_bytes())?;
+        }
+        sync_file(&f, true)?;
+        Ok(())
+    }
+
+    // ---- atomic placement (D1-2) ----
+
+    fn tmp_dir(&self) -> PathBuf {
+        self.root.join(".weft").join("place-tmp")
+    }
+
+    fn stage_dir(&self) -> PathBuf {
+        self.root.join(".weft").join("stage")
+    }
+
+    /// Put `e` at `dst` so that `dst` is always either what it was or the complete new entry: clone from the cache to a
+    /// temp name under `<root>/.weft/` (same volume, ignored by the scan), set the mode, rename over `dst`.
+    pub(crate) fn place_atomic(&mut self, e: &Ent, dst: &Path) -> Res<()> {
+        if let Some(d) = dst.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        let td = self.tmp_dir();
+        std::fs::create_dir_all(&td)?;
+        self.placed_n += 1;
+        let tmp = td.join(format!("{}-{}", std::process::id(), self.placed_n));
+        let _ = std::fs::remove_file(&tmp);
+        if let Some(l) = &e.link {
+            std::os::unix::fs::symlink(l, &tmp)?;
+        } else {
+            cow_file(&cas_path(&self.cache, &e.hash), &tmp, e.mode)?;
+        }
+        std::fs::rename(&tmp, dst)?;
+        Ok(())
+    }
+
+    /// Policy B's own placement of an old-to-new diff after a staging join: every non-pending Put is cloned and renamed
+    /// into place, every non-pending Rm removed. Paths under a pending path are left to `apply_head_diff`.
+    pub(crate) fn place_diff_atomic(&mut self, old_tree: &Tree, new_tree: &Tree, pending: &BTreeSet<String>) -> Res<usize> {
+        let mut n = 0;
+        for op in diff_trees(old_tree, new_tree) {
+            let p = op.path().to_string();
+            if git_ignored(&p) || pending.contains(&p) || pending.iter().any(|q| p.starts_with(q.as_str())) {
+                continue;
+            }
+            let dst = self.root.join(&p);
+            match op {
+                OpW::Rm { .. } => {
+                    let _ = std::fs::remove_file(&dst);
+                }
+                OpW::Put { ent, .. } => {
+                    self.place_atomic(&ent, &dst)?;
+                    n += 1;
+                }
+            }
+        }
+        Ok(n)
+    }
+
     // ---- refresh redo ----
 
     fn intent_path(&self) -> PathBuf {
@@ -484,7 +649,7 @@ impl Drive {
     /// read as "target head only". An intent for a refresh that already reached the index is dropped.
     fn load_redo(&mut self) -> Option<RefreshIntent> {
         let raw = std::fs::read_to_string(self.intent_path()).ok()?;
-        let mut i: RefreshIntent = serde_json::from_str(&raw).unwrap_or_else(|_| RefreshIntent { heads: vec![raw.trim().to_string()], old_base: self.ix.base.clone(), old_layer: self.ix.layer.clone(), pending: self.ix.pending.iter().cloned().collect() });
+        let mut i: RefreshIntent = serde_json::from_str(&raw).unwrap_or_else(|_| RefreshIntent { heads: vec![raw.trim().to_string()], old_base: self.ix.base.clone(), old_layer: self.ix.layer.clone(), pending: self.ix.pending.iter().cloned().collect(), atomic: false });
         i.heads.retain(|h| !h.is_empty());
         if i.old_base != self.ix.base || i.heads.is_empty() {
             // the index already moved past this refresh (crash between save_index and removing the intent), or it is junk
@@ -546,7 +711,7 @@ impl Drive {
     /// Paths whose on-disk state the interrupted join may have produced: removed, placed (whole or torn), or deleted
     /// ahead of the copy. Content that is neither the old index content nor any target head's content is NOT in the set:
     /// that is a local edit made after the crash and must be sealed and kept.
-    pub(crate) fn join_footprint(&self, old_tree: &Tree, heads: &[String], pending: &BTreeSet<String>) -> BTreeSet<String> {
+    pub(crate) fn join_footprint(&self, old_tree: &Tree, heads: &[String], pending: &BTreeSet<String>, proven_atomic: bool) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
         for h in heads {
             let Ok(nt) = self.tree_of(h) else { continue }; // no tree cached: that join placed nothing
@@ -557,8 +722,13 @@ impl Drive {
                 }
                 let on_disk = std::fs::symlink_metadata(self.root.join(&p)).is_ok();
                 let cands: Vec<Option<Ent>> = heads.iter().filter_map(|k| self.tree_of(k).ok()).map(|t| t.get(&p).cloned()).collect();
-                let hit = !on_disk
-                    || cands.iter().flatten().any(|c| self.disk_matches(&p, c) || self.torn_prefix_of(&p, c));
+                let hit = if proven_atomic {
+                    // placement was atomic: a path is either untouched, complete, or removed by an applied upstream delete.
+                    // A missing file at a path the heads put, or any partial file, is a user's action.
+                    cands.iter().flatten().any(|c| self.disk_matches(&p, c)) || (!on_disk && cands.iter().any(|c| c.is_none()))
+                } else {
+                    !on_disk || cands.iter().flatten().any(|c| self.disk_matches(&p, c) || self.torn_prefix_of(&p, c))
+                };
                 if hit {
                     out.insert(p);
                 }
@@ -580,12 +750,7 @@ impl Drive {
                         if let Some(d) = dst.parent() {
                             std::fs::create_dir_all(d)?;
                         }
-                        if let Some(l) = &e.link {
-                            let _ = std::fs::remove_file(&dst);
-                            std::os::unix::fs::symlink(l, &dst)?;
-                        } else {
-                            cow_file(&cas_path(&self.cache, &e.hash), &dst, e.mode)?;
-                        }
+                        self.place_atomic(e, &dst)?;
                     } else if e.link.is_none() {
                         std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(e.mode))?;
                     }
@@ -604,12 +769,18 @@ impl Drive {
 
     /// The capture a refresh starts with. With no earlier attempt (`heads` empty) it is a plain full capture; on a redo
     /// it leaves the interrupted join's footprint alone. Returns (sealed layer, footprint).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn seal_before_refresh(&mut self, old_tree: &Tree, heads: &[String], recorded: &[String]) -> Res<(Option<String>, BTreeSet<String>)> {
+        self.seal_before_refresh_with(old_tree, heads, recorded, false)
+    }
+
+    /// `proven_atomic`: the interrupted attempt's intent carries the `atomic` marker and this drive runs `RedoPolicy::Strict`.
+    pub(crate) fn seal_before_refresh_with(&mut self, old_tree: &Tree, heads: &[String], recorded: &[String], proven_atomic: bool) -> Res<(Option<String>, BTreeSet<String>)> {
         let footprint = if heads.is_empty() {
             BTreeSet::new()
         } else {
             let pend: BTreeSet<String> = self.ix.pending.iter().chain(recorded.iter()).cloned().collect();
-            self.join_footprint(old_tree, heads, &pend)
+            self.join_footprint(old_tree, heads, &pend, proven_atomic)
         };
         let sealed = self.capture_excluding(&BTreeSet::new(), true, &footprint)?;
         Ok((sealed, footprint))
@@ -635,13 +806,17 @@ impl Drive {
         let old = self.ix.base.clone();
         let old_tree = self.tree_of(&old)?;
         // seal local edits first, so nothing unsealed is in the way; on a redo, not what the old join put there
+        let strict = self.policy.redo == RedoPolicy::Strict;
+        let proven_atomic = strict && redo.as_ref().map(|r| r.atomic).unwrap_or(false);
         let (mut heads, recorded) = redo.map(|r| (r.heads, r.pending)).unwrap_or_default();
-        let (sealed, footprint) = self.seal_before_refresh(&old_tree, &heads, &recorded)?;
+        let _ = std::fs::remove_dir_all(self.stage_dir());
+        let _ = std::fs::remove_dir_all(self.tmp_dir());
+        let (sealed, footprint) = self.seal_before_refresh_with(&old_tree, &heads, &recorded, proven_atomic)?;
         if !heads.contains(&h.head) {
             heads.push(h.head.clone());
         }
         let pending: BTreeSet<String> = self.ix.pending.union(&recorded.into_iter().collect()).cloned().collect();
-        let intent = RefreshIntent { heads, old_base: old.clone(), old_layer: self.ix.layer.clone(), pending: pending.iter().cloned().collect() };
+        let intent = RefreshIntent { heads, old_base: old.clone(), old_layer: self.ix.layer.clone(), pending: pending.iter().cloned().collect(), atomic: strict };
         write_atomic(&self.intent_path(), &serde_json::to_vec(&intent)?, true)?;
         sync_dir(&self.state);
         if self.kill == 4 {
@@ -657,15 +832,24 @@ impl Drive {
         let mut skip: Vec<String> = pending.iter().cloned().collect();
         skip.push("@ignored".into());
         let tj = Instant::now();
-        let mut j = gcsflow::join_verified(g, &self.cache, &self.root, &skip, 32, None)?;
+        // strict: the mock joins into a throwaway staging dir (it fetches and verifies the blobs; its non-atomic placement
+        // lands in staging, never in the tree) and the drive places the diff itself, atomically
+        let out = if strict { self.stage_dir() } else { self.root.clone() };
+        let mut j = gcsflow::join_verified(g, &self.cache, &out, &skip, 32, None)?;
         let join_ms = tj.elapsed().as_millis() as u64;
         let ti = Instant::now();
         let new_tree = self.tree_of(&h.head)?;
+        if strict {
+            self.place_diff_atomic(&old_tree, &new_tree, &pending)?;
+            let _ = std::fs::remove_dir_all(self.stage_dir());
+        }
         let (placed, diverged) = self.apply_head_diff(&old_tree, &new_tree, &pending)?;
         self.settle_footprint(&footprint, &new_tree, &pending)?;
         self.ix.layer = h.head.clone();
         self.ix.base = h.head.clone();
         self.ix.pending.clear();
+        self.ix.sealed.clear();
+        self.persist_conflicts(&h.head)?;
         self.save_index()?;
         let _ = std::fs::remove_file(self.intent_path());
         let index_ms = ti.elapsed().as_millis() as u64;
@@ -675,7 +859,7 @@ impl Drive {
             resealed = self.capture(&diverged.iter().cloned().collect(), false)?;
         }
         j["head_check_ms"] = json!(head_ms);
-        let v = json!({"from": old, "to": h.head, "seq": h.seq, "placed_in_index": placed, "diverged": diverged, "sealed_before": sealed, "resealed": resealed,
+        let v = json!({"from": old, "to": h.head, "seq": h.seq, "placed_in_index": placed, "diverged": diverged, "conflicts": self.conflicts_found, "sealed_before": sealed, "resealed": resealed,
             "redo_footprint": footprint.len(), "head_check_ms": head_ms, "join_ms": join_ms, "index_ms": index_ms, "refresh_ms": t0.elapsed().as_millis() as u64, "join": j});
         self.log("refreshed", v.clone());
         Ok(Some(v))

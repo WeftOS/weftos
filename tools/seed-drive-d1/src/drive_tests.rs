@@ -861,7 +861,7 @@ fn redo_intent_is_dropped_when_the_index_already_moved_on_and_legacy_intents_sti
     let (mut u, _) = redo_env("rf-redo-intent", &[]);
     let ip = u.e.state.join("refresh.intent");
     // completed refresh whose intent file was not removed (crash between save_index and the unlink)
-    std::fs::write(&ip, serde_json::to_vec(&RefreshIntent { heads: heads(&["head1"]), old_base: "older".into(), old_layer: "x".into(), pending: vec![] }).unwrap()).unwrap();
+    std::fs::write(&ip, serde_json::to_vec(&RefreshIntent { heads: heads(&["head1"]), old_base: "older".into(), old_layer: "x".into(), pending: vec![], ..Default::default() }).unwrap()).unwrap();
     assert!(u.d.load_redo().is_none());
     assert!(!ip.exists());
     // legacy format: the bare head id
@@ -869,7 +869,7 @@ fn redo_intent_is_dropped_when_the_index_already_moved_on_and_legacy_intents_sti
     let r = u.d.load_redo().expect("legacy intent");
     assert_eq!((r.heads, r.old_base), (heads(&["head1"]), "head0".to_string()));
     // a current intent round-trips
-    std::fs::write(&ip, serde_json::to_vec(&RefreshIntent { heads: heads(&["head1", "head2"]), old_base: "head0".into(), old_layer: "L".into(), pending: vec!["p".into()] }).unwrap()).unwrap();
+    std::fs::write(&ip, serde_json::to_vec(&RefreshIntent { heads: heads(&["head1", "head2"]), old_base: "head0".into(), old_layer: "L".into(), pending: vec!["p".into()], ..Default::default() }).unwrap()).unwrap();
     let r = u.d.load_redo().unwrap();
     assert_eq!((r.heads.len(), r.pending), (2, vec!["p".to_string()]));
 }
@@ -912,4 +912,245 @@ fn redo_drops_cached_target_trees_but_keeps_the_base_tree() {
     assert!(u.d.cache.join("trees/head0.json").exists());
     u.d.drop_target_trees(&heads(&["head0"]), "head0");
     assert!(u.d.cache.join("trees/head0.json").exists(), "the base is never dropped");
+}
+
+// ---- D1-1 head lineage: LocalWins (A) against RecordConflicts (B) ----
+
+/// b.txt pending (own layer sealed "B local"), then the new head carries `head_b` for b.txt. Returns the diverged re-seal
+/// result and leaves `conflicts_found` set by the apply step.
+fn lineage_run(u: &mut Up, head_b: Option<&[u8]>) -> (Vec<String>, Option<String>) {
+    w(&u.e, "b.txt", b"B local\n");
+    u.d.capture(&set(&["b.txt"]), false).unwrap().unwrap();
+    let pending = u.d.ix.pending.clone();
+    let mut new = u.old.clone();
+    match head_b {
+        Some(c) => {
+            cache_blob(u, c);
+            new.insert("b.txt".into(), ent_for(c));
+        }
+        None => {
+            new.remove("b.txt");
+        }
+    }
+    let (_, diverged) = u.d.apply_head_diff(&u.old.clone(), &new, &pending).unwrap();
+    u.d.ix.layer = "head1".into();
+    let l = u.d.capture(&diverged.iter().cloned().collect(), false).unwrap();
+    (diverged, l)
+}
+
+#[test]
+fn lineage_a_own_layer_then_remote_edit_is_reverted_with_no_record() {
+    let mut u = refresh_env("lin-a");
+    u.d.policy.lineage = LineagePolicy::LocalWins;
+    let (_, l) = lineage_run(&mut u, Some(b"B remote edit after our layer\n"));
+    let l = layer(&u.e, &l.expect("re-sealed over the head"));
+    let put = l.ops.iter().find_map(|o| if let OpW::Put { ent, .. } = o { Some(ent.hash.clone()) } else { None }).unwrap();
+    assert_eq!(put, hh(b"B local\n"), "the head's remote edit is replaced by the local content");
+    assert!(u.d.conflicts_found.is_empty(), "and nothing records that it happened");
+}
+
+#[test]
+fn lineage_b_own_layer_then_remote_edit_is_recorded_and_the_local_edit_is_kept() {
+    let mut u = refresh_env("lin-b");
+    assert_eq!(DEFAULT_POLICY.lineage, LineagePolicy::RecordConflicts, "the recommended lineage policy is the default");
+    u.d.policy.lineage = LineagePolicy::RecordConflicts;
+    let (div, l) = lineage_run(&mut u, Some(b"B remote edit after our layer\n"));
+    assert_eq!(div, vec!["b.txt".to_string()]);
+    assert_eq!(u.d.conflicts_found, vec![Conflict { path: "b.txt".into(), old: Some(hh(b"B0\n")), own: Some(hh(b"B local\n")), head: Some(hh(b"B remote edit after our layer\n")), own_known: true, head_ref: u.d.ix.base.clone() }]);
+    assert!(l.is_some(), "the local edit is still sealed (never lost)");
+    assert_eq!(std::fs::read(u.e.root.join("b.txt")).unwrap(), b"B local\n");
+    assert!(cas_path(&u.d.cache, &hh(b"B remote edit after our layer\n")).exists(), "the remote blob stays in the cache");
+    u.d.persist_conflicts("head1").unwrap();
+    let line = std::fs::read_to_string(u.e.state.join("conflicts.jsonl")).unwrap();
+    let c: Conflict = serde_json::from_str(line.trim()).unwrap();
+    assert_eq!((c.path.as_str(), c.head_ref.as_str(), c.head), ("b.txt", "head1", Some(hh(b"B remote edit after our layer\n"))));
+}
+
+#[test]
+fn lineage_b_head_that_holds_only_our_own_layer_is_not_a_conflict() {
+    let mut u = refresh_env("lin-b-own");
+    u.d.policy.lineage = LineagePolicy::RecordConflicts;
+    let (div, l) = lineage_run(&mut u, Some(b"B local\n"));
+    assert_eq!(div, vec!["b.txt".to_string()]);
+    assert!(u.d.conflicts_found.is_empty());
+    assert!(l.is_none(), "nothing to re-seal either");
+}
+
+#[test]
+fn lineage_b_concurrent_remote_edit_is_recorded_too() {
+    let mut u = refresh_env("lin-b-conc");
+    u.d.policy.lineage = LineagePolicy::RecordConflicts;
+    let (_, l) = lineage_run(&mut u, Some(b"B upstream\n"));
+    assert_eq!(u.d.conflicts_found.len(), 1);
+    assert!(l.is_some());
+}
+
+#[test]
+fn lineage_b_remote_delete_over_a_local_edit_is_recorded_and_the_edit_is_resealed() {
+    let mut u = refresh_env("lin-b-rm");
+    u.d.policy.lineage = LineagePolicy::RecordConflicts;
+    let (_, l) = lineage_run(&mut u, None);
+    assert_eq!(u.d.conflicts_found.len(), 1);
+    assert_eq!((u.d.conflicts_found[0].head.clone(), u.d.conflicts_found[0].own.clone()), (None, Some(hh(b"B local\n"))));
+    assert!(l.is_some());
+}
+
+#[test]
+fn lineage_b_both_sides_deleted_is_not_a_conflict() {
+    let mut u = refresh_env("lin-b-rm-rm");
+    u.d.policy.lineage = LineagePolicy::RecordConflicts;
+    std::fs::remove_file(u.e.root.join("c.txt")).unwrap();
+    u.d.capture(&set(&["c.txt"]), false).unwrap().unwrap();
+    let pending = u.d.ix.pending.clone();
+    let mut new = u.old.clone();
+    new.remove("c.txt");
+    u.d.apply_head_diff(&u.old.clone(), &new, &pending).unwrap();
+    assert!(u.d.conflicts_found.is_empty());
+}
+
+#[test]
+fn lineage_b_a_pending_path_with_no_sealed_record_is_recorded_as_unknown() {
+    let mut u = refresh_env("lin-b-unknown");
+    u.d.policy.lineage = LineagePolicy::RecordConflicts;
+    u.d.ix.sealed.clear();
+    let pending = set(&["b.txt"]); // e.g. carried over from an old intent: the drive never saw its own seal
+    let mut new = u.old.clone();
+    cache_blob(&u, b"B up\n");
+    new.insert("b.txt".into(), ent_for(b"B up\n"));
+    u.d.apply_head_diff(&u.old.clone(), &new, &pending).unwrap();
+    assert_eq!(u.d.conflicts_found.len(), 1);
+    assert!(!u.d.conflicts_found[0].own_known);
+}
+
+#[test]
+fn sealed_record_follows_the_latest_seal_survives_a_reload_and_an_old_index_still_loads() {
+    let mut u = refresh_env("lin-sealed");
+    w(&u.e, "b.txt", b"B one\n");
+    u.d.capture(&set(&["b.txt"]), false).unwrap().unwrap();
+    w(&u.e, "b.txt", b"B two\n");
+    u.d.capture(&set(&["b.txt"]), false).unwrap().unwrap();
+    std::fs::remove_file(u.e.root.join("c.txt")).unwrap();
+    u.d.capture(&set(&["c.txt"]), false).unwrap().unwrap();
+    let d2 = open(&u.e);
+    assert_eq!(d2.ix.sealed["b.txt"].as_ref().map(|e| e.hash.clone()), Some(hh(b"B two\n")));
+    assert_eq!(d2.ix.sealed["c.txt"], None);
+    let mut v: Value = serde_json::from_slice(&std::fs::read(u.e.state.join("index.json")).unwrap()).unwrap();
+    v.as_object_mut().unwrap().remove("sealed");
+    std::fs::write(u.e.state.join("index.json"), serde_json::to_vec(&v).unwrap()).unwrap();
+    assert!(open(&u.e).ix.sealed.is_empty(), "an index from before D1-1 loads with no record");
+}
+
+// ---- D1-2 redo: Heuristic (A) against Strict (B) ----
+
+#[test]
+fn redo_a_user_truncation_to_a_prefix_of_the_new_blob_is_lost_under_the_heuristic() {
+    for (name, cut) in [("rf-trunc-a", &b"B1 up"[..]), ("rf-trunc-a0", &b""[..])] {
+        let (mut u, new) = redo_env(name, &[("b.txt", Some(b"B1 upstream\n"))]);
+        w(&u.e, "b.txt", cut); // the user truncates after the crash
+        let (sealed, fp) = u.d.seal_before_refresh(&u.old.clone(), &heads(&["head1"]), &[]).unwrap();
+        assert!(sealed.is_none(), "taken as an interrupted copy, not sealed");
+        assert_eq!(fp, set(&["b.txt"]));
+        u.d.settle_footprint(&fp, &new, &BTreeSet::new()).unwrap();
+        assert_eq!(std::fs::read(u.e.root.join("b.txt")).unwrap(), b"B1 upstream\n", "the truncation is overwritten");
+    }
+}
+
+#[test]
+fn redo_a_user_truncation_to_a_prefix_of_the_new_blob_is_kept_under_strict() {
+    for (name, cut) in [("rf-trunc-b", &b"B1 up"[..]), ("rf-trunc-b0", &b""[..])] {
+        let (mut u, _) = redo_env(name, &[("b.txt", Some(b"B1 upstream\n"))]);
+        w(&u.e, "b.txt", cut);
+        let (sealed, fp) = u.d.seal_before_refresh_with(&u.old.clone(), &heads(&["head1"]), &[], true).unwrap();
+        let l = layer(&u.e, &sealed.expect("sealed as a local edit"));
+        assert_eq!(ops_of(&l), [("b.txt".to_string(), true)].into());
+        assert!(fp.is_empty() && u.d.ix.pending.contains("b.txt"), "so the redo's join skips it");
+        assert_eq!(std::fs::read(u.e.root.join("b.txt")).unwrap(), cut);
+    }
+}
+
+#[test]
+fn redo_a_user_delete_after_the_crash_is_replaced_under_the_heuristic() {
+    let (mut u, new) = redo_env("rf-del-a", &[("b.txt", Some(b"B1 upstream\n"))]);
+    std::fs::remove_file(u.e.root.join("b.txt")).unwrap(); // the user deletes b.txt after the crash
+    let (sealed, fp) = u.d.seal_before_refresh(&u.old.clone(), &heads(&["head1"]), &[]).unwrap();
+    assert!(sealed.is_none() && fp == set(&["b.txt"]));
+    u.d.settle_footprint(&fp, &new, &BTreeSet::new()).unwrap();
+    assert!(u.e.root.join("b.txt").exists(), "re-placed: the delete is lost");
+}
+
+#[test]
+fn redo_a_user_delete_after_the_crash_is_kept_under_strict() {
+    let (mut u, _) = redo_env("rf-del-b", &[("b.txt", Some(b"B1 upstream\n"))]);
+    std::fs::remove_file(u.e.root.join("b.txt")).unwrap();
+    let (sealed, fp) = u.d.seal_before_refresh_with(&u.old.clone(), &heads(&["head1"]), &[], true).unwrap();
+    let l = layer(&u.e, &sealed.expect("the delete is sealed"));
+    assert_eq!(ops_of(&l), [("b.txt".to_string(), false)].into());
+    assert!(fp.is_empty() && !u.e.root.join("b.txt").exists());
+}
+
+#[test]
+fn redo_strict_still_treats_a_complete_placed_file_and_an_applied_upstream_delete_as_the_joins_work() {
+    let (mut u, new) = redo_env("rf-strict-ok", &[("a.txt", Some(b"A1 upstream\n")), ("c.txt", None), ("dir/new.txt", Some(b"new\n"))]);
+    join_place(&u, "a.txt", b"A1 upstream\n");
+    std::fs::remove_file(u.e.root.join("c.txt")).unwrap();
+    // dir/new.txt was never placed: with atomic placement that means untouched, which is simply absent and not an edit
+    let (sealed, fp) = u.d.seal_before_refresh_with(&u.old.clone(), &heads(&["head1"]), &[], true).unwrap();
+    assert!(sealed.is_none(), "neither is sealed as a local change");
+    assert_eq!(fp, set(&["a.txt", "c.txt"]));
+    u.d.settle_footprint(&fp, &new, &BTreeSet::new()).unwrap();
+    assert!(!u.d.ix.idx.contains_key("c.txt") && u.d.ix.idx["a.txt"].ent == new["a.txt"]);
+}
+
+#[test]
+fn redo_strict_without_the_atomic_marker_falls_back_to_the_heuristic() {
+    // an intent written by policy A: the mock's non-atomic placement may have torn the file, so the marker decides
+    let (mut u, _) = redo_env("rf-strict-nomark", &[("b.txt", Some(b"B1 upstream\n"))]);
+    w(&u.e, "b.txt", b"B1 up");
+    let (sealed, fp) = u.d.seal_before_refresh_with(&u.old.clone(), &heads(&["head1"]), &[], false).unwrap();
+    assert!(sealed.is_none() && fp == set(&["b.txt"]));
+    let i: RefreshIntent = serde_json::from_str(r#"{"heads":["h"],"old_base":"b","old_layer":"l","pending":[]}"#).unwrap();
+    assert!(!i.atomic, "an intent from before D1-2 reads as not atomic");
+}
+
+#[test]
+fn place_atomic_leaves_no_torn_destination_no_stray_file_and_a_quiet_scan() {
+    let mut u = refresh_env("place-atomic");
+    let content = vec![b'x'; 300_000];
+    cache_blob(&u, &content);
+    let mut ent = ent_for(&content);
+    ent.mode = 0o755;
+    let dst = u.e.root.join("a.txt");
+    let before = std::fs::read(&dst).unwrap();
+    assert_eq!(before, b"A0\n");
+    u.d.place_atomic(&ent, &dst).unwrap();
+    assert_eq!(std::fs::read(&dst).unwrap(), content);
+    assert_eq!(std::fs::metadata(&dst).unwrap().permissions().mode() & 0o777, 0o755);
+    assert_eq!(std::fs::read_dir(u.d.tmp_dir()).unwrap().count(), 0, "the temp name is renamed away");
+    // a temp left by a crash sits under .weft and is never captured
+    std::fs::write(u.d.tmp_dir().join("9-9"), b"half").unwrap();
+    let mut lk = ent_for(b"");
+    lk.link = Some("a.txt".into());
+    u.d.place_atomic(&lk, &u.e.root.join("ln")).unwrap();
+    assert_eq!(std::fs::read_link(u.e.root.join("ln")).unwrap().to_string_lossy(), "a.txt");
+    let sealed = u.d.capture(&BTreeSet::new(), true).unwrap().map(|n| ops_of(&layer(&u.e, &n)));
+    assert_eq!(sealed, Some([("a.txt".to_string(), true), ("ln".to_string(), true)].into()), "only the placed entries, no temp file");
+}
+
+#[test]
+fn place_diff_atomic_places_puts_removes_rms_and_leaves_pending_alone() {
+    let mut u = refresh_env("place-diff");
+    let mut new = u.old.clone();
+    for (p, c) in [("a.txt", &b"A1\n"[..]), ("dir/n.txt", &b"N\n"[..]), ("b.txt", &b"B1\n"[..])] {
+        cache_blob(&u, c);
+        new.insert(p.into(), ent_for(c));
+    }
+    new.remove("c.txt");
+    w(&u.e, "b.txt", b"B local\n");
+    let n = u.d.place_diff_atomic(&u.old.clone(), &new, &set(&["b.txt"])).unwrap();
+    assert_eq!(n, 2);
+    assert_eq!(std::fs::read(u.e.root.join("a.txt")).unwrap(), b"A1\n");
+    assert_eq!(std::fs::read(u.e.root.join("dir/n.txt")).unwrap(), b"N\n");
+    assert!(!u.e.root.join("c.txt").exists());
+    assert_eq!(std::fs::read(u.e.root.join("b.txt")).unwrap(), b"B local\n");
+    assert!(u.e.root.join("node_modules/m/i.js").exists());
 }
