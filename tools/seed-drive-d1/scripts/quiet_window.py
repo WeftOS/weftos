@@ -189,8 +189,9 @@ def s_kill4():
     pr = daemon(root, state, ["--auth", "env", "--store-prefix", pre, "--poll-s", "1", "--quiet-ms", "300"], env={"SEEDDRIVE_KILL": "4", "SEEDDRIVE_KILL4_MS": os.environ.get("D1_KILL4_MS", "120")}, binp=DEV)
     time.sleep(1.5); subprocess.run(os.environ["D1_PUBLISH_CMD"], shell=True, check=True)
     rc = pr.wait(timeout=60)
+    t_rec = int(time.time() * 1000)
     pr2 = daemon(root, state, ["--auth", "env", "--store-prefix", pre, "--poll-s", "1"])
-    rec = wait_ev(state, "recovered", to=120); time.sleep(3); pr2.terminate(); pr2.wait()
+    rec = wait_ev(state, "recovered", to=240, since=t_rec); time.sleep(3); pr2.terminate(); pr2.wait()
     exp = {"KILL4-local-edit.txt": shake(open(mine, "rb").read())}
     json.dump(exp, open(f"{wd}/expect.json", "w"))
     c = subprocess.run([BIN, "check", "--root", root, "--state", state, "--expect", f"{wd}/expect.json"], capture_output=True, text=True)

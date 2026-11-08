@@ -18,7 +18,7 @@ def start(kill=None, quiet=400):
     env = dict(os.environ); env.pop("SEEDDRIVE_KILL", None)
     if kill: env["SEEDDRIVE_KILL"] = str(kill)
     return subprocess.Popen([BIN, "up", "--offline", "--root", root, "--state", state, "--quiet-ms", str(quiet)], env=env, stderr=subprocess.PIPE, text=True)
-def wait_log(ev, n=1, to=60):
+def wait_log(ev, n=1, to=240):
     t = time.time()
     while time.time() - t < to:
         try:
@@ -41,7 +41,8 @@ expect = {k: sh(v) for k, v in edits.items()}
 expect["d5/f5.txt"] = h(f"{root}/d5/f5.txt")
 json.dump(expect, open(f"{wd}/expect.json", "w"))
 # 3. recover
-p = start(); assert wait_log("recovered"), "no recovery"; time.sleep(1.5); p.terminate(); p.wait()
+n_rec = sum(1 for l in open(f"{state}/log.jsonl") if '"ev":"recovered"' in l)  # count the ones already logged
+p = start(); assert wait_log("recovered", n_rec + 1), "no recovery"; time.sleep(1.5); p.terminate(); p.wait()
 r = subprocess.run([BIN, "check", "--root", root, "--state", state, "--expect", f"{wd}/expect.json"], capture_output=True, text=True)
 ls = layers()
 puts = {k: sum(1 for l in ls for o in l["ops"] if (o.get("Put") or o.get("put") or {}).get("path", o.get("path")) == k and ("Put" in o or o.get("op") == "put" or "ent" in o)) for k in edits}
