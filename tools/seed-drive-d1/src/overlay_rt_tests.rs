@@ -21,6 +21,11 @@ fn ext_locked() -> Option<String> {
 }
 
 /// The endpoint the process was started with, if any (read before any test overwrites it).
+/// The bucket the loopback tests use: WEFT_D2_BUCKET, default `d2rt-bucket` (gcsfake accepts any; the RustFS facade needs it created, e.g. `drive`).
+fn bucket_name() -> String {
+    std::env::var("WEFT_D2_BUCKET").unwrap_or_else(|_| "d2rt-bucket".into())
+}
+
 fn ext_base() -> Option<String> {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     ext_locked()
@@ -435,7 +440,7 @@ fn tree_dir(d: &Path, n: &str) -> PathBuf {
 }
 
 fn mem_client() -> impl Fn() -> Gcs {
-    || Gcs::new("d2rt-bucket", "env").unwrap().with_prefix("d2rt/")
+    || Gcs::new(&bucket_name(), "env").unwrap().with_prefix("d2rt/")
 }
 
 // ---- tests ----
@@ -472,7 +477,7 @@ fn rt_loopback_bucket() {
     let dir = workdir("loopback");
     let prefix = format!("d2rt/{}-{}/", std::process::id(), now_ms());
     let out = with_base(&base, || {
-        let mk = || Gcs::new("d2rt-bucket", "env").unwrap().with_prefix(&prefix);
+        let mk = || Gcs::new(&bucket_name(), "env").unwrap().with_prefix(&prefix);
         if !client_honours_base(&mk(), &base) {
             eprintln!("SKIP rt_loopback_bucket: the mesh mock ignores WEFT_GCS_BASE (needs the patched mock) or {base} refuses the probe");
             return None;
@@ -732,4 +737,79 @@ fn rt_recover_and_pre_refresh_seal_use_the_change_source() {
         assert_eq!(l2.ops.len(), 2, "{tag}: the tree source seals both");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Runs `f` against the bucket named by WEFT_GCS_BASE (a loopback gcsfake or the RustFS facade) when the mesh mock honours it.
+/// Without the login, a bucket or the patched mock the test prints SKIP and returns (it then shows as passed, as `rt_loopback_bucket` does).
+fn with_loopback(name: &str, f: impl FnOnce(&dyn Fn() -> Gcs, &Path)) {
+    let Some(base) = ext_base() else {
+        eprintln!("SKIP {name}: WEFT_GCS_BASE is not set");
+        return;
+    };
+    if raw_status(&base, "/d2rt-reachability-probe").is_none() {
+        eprintln!("SKIP {name}: {base} is not reachable");
+        return;
+    }
+    let dir = workdir(name);
+    let prefix = format!("d2rt/{name}-{}-{}/", std::process::id(), now_ms());
+    let ran = with_base(&base, || {
+        let mk = || Gcs::new(&bucket_name(), "env").unwrap().with_prefix(&prefix);
+        if !client_honours_base(&mk(), &base) {
+            eprintln!("SKIP {name}: the mesh mock ignores WEFT_GCS_BASE (needs the patched mock)");
+            return false;
+        }
+        f(&mk, &dir);
+        true
+    });
+    if ran {
+        eprintln!("RAN {name} against {base}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn rt_loopback_refresh_upper_seals_from_the_upper_then_joins_the_new_head() {
+    with_loopback("refresh_upper", |mk, dir| {
+        publish_seed(&mk(), &seed_files()).unwrap();
+        let (ga, gb) = (mk(), mk());
+        let mut a = Side::join(&ga, &dir.join("a"), "ru-a").unwrap();
+        let mut b = Side::join(&gb, &dir.join("b"), "ru-b").unwrap();
+        // A publishes a new head
+        let mut fa = Fake::new(&a.drive.root);
+        fa.write("from_a.txt", b"a was here\n", 0o644);
+        let l1 = a.seal(&fa, true).unwrap().expect("layer 1");
+        a.publish(&ga, &l1).unwrap();
+        // B has two on-disk edits but its upper reports only one; the pre-refresh seal must follow the upper
+        let mut fb = Fake::new(&b.drive.root);
+        fb.write("from_b.txt", b"b was here\n", 0o644);
+        std::fs::write(b.drive.root.join("unreported.txt"), b"on disk, not in the upper\n").unwrap();
+        let r = b.refresh_upper(&gb, &fb, true).unwrap().expect("a newer head exists");
+        let sealed = r["sealed_before"].as_str().expect("B's upper edit is sealed before the join").to_string();
+        assert_eq!(sealed_ops(&b, &sealed), ops(&["from_b.txt"], &[]), "only the path the upper reported was sealed");
+        assert!(b.drive.root.join("from_a.txt").exists(), "the new head was joined");
+        assert_eq!(std::fs::read(b.drive.root.join("from_b.txt")).unwrap(), b"b was here\n", "B's edit survives the join");
+        assert!(!b.drive.state.join("refresh.intent").exists());
+    });
+}
+
+#[test]
+fn rt_loopback_recover_upper_seals_what_the_upper_holds_after_a_crash() {
+    with_loopback("recover_upper", |mk, dir| {
+        publish_seed(&mk(), &seed_files()).unwrap();
+        let gb = mk();
+        let mut b = Side::join(&gb, &dir.join("b"), "rc-b").unwrap();
+        let mut fb = Fake::new(&b.drive.root);
+        fb.write("crash_edit.txt", b"made before the crash\n", 0o644);
+        std::fs::write(b.drive.root.join("unreported.txt"), b"on disk, not in the upper\n").unwrap();
+        // the daemon dies before sealing: drop the drive and reopen it on the same dirs, as `up` does after a kill
+        let (root, state, dir_b, lower, generation) = (b.drive.root.clone(), b.drive.state.clone(), b.dir.clone(), b.lower.clone(), b.generation);
+        drop(b);
+        let drive = Drive::open(&root, &state, "rc-b", false).unwrap();
+        let mut b = Side { drive, dir: dir_b, lower, generation };
+        let before = b.drive.ix.layer.clone();
+        let r = b.recover_upper(Some(&gb), &fb, true).unwrap();
+        let sealed = r["rescan_sealed"].as_str().expect("recovery seals the upper's edit").to_string();
+        assert_ne!(sealed, before);
+        assert_eq!(sealed_ops(&b, &sealed), ops(&["crash_edit.txt"], &[]), "only the path the upper reported was sealed");
+    });
 }
