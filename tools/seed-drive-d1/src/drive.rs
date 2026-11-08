@@ -224,7 +224,14 @@ impl Drive {
         let t = Instant::now();
         std::fs::create_dir_all(&self.root)?;
         self.scrub_tree_cache();
-        let mut j = gcsflow::join_verified(g, &self.cache, &self.root, &["@ignored".to_string()], 32, None)?;
+        // SEEDDRIVE_COLD=mock keeps the mock's serial join (the oracle); the default overlaps download and placement (coldjoin.rs)
+        let mut j = if std::env::var("SEEDDRIVE_COLD").as_deref() == Ok("mock") {
+            gcsflow::join_verified(g, &self.cache, &self.root, &["@ignored".to_string()], 32, None)?
+        } else {
+            let th = std::env::var("SEEDDRIVE_COLD_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(32);
+            let pl = std::env::var("SEEDDRIVE_COLD_PLACERS").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+            crate::coldjoin::cold_join_fast(g, &self.cache, &self.root, th, pl)?
+        };
         let join_ms = t.elapsed().as_millis() as u64;
         let head = j["head"].as_str().ok_or("join: no head")?.to_string();
         let ti = Instant::now();
