@@ -107,7 +107,11 @@ Only the daemon creates, grants access to, or deletes a store.
    Amended 2026-11-08 (owner): any other node or person may sign a grant; the daemon verifies and applies it. Creating and deleting a store stay with the daemon.
 
 **One creator per user** (amended 2026-11-08, owner closeout item 3; the interpretation is the
-builder's and the owner may correct it). The store code has no user notion on the actor: `actor`
+builder's and the owner may correct it).
+Update 2026-11-08: the owner's decision covers RustFS user names (`node-<id>`, option B;
+`wk-<hash>` aliases are designed by S1) and says only one lane creates each RustFS user. The
+bucket prefix rename and the pinned bucket creator below went beyond it and are a separate owner
+call (keep, drop, or adapt); this amendment is pending owner confirmation. The store code has no user notion on the actor: `actor`
 is a provenance label such as "daemon" or "cli". So the creator is the daemon's own identity,
 `node:<node id>`. The first create pins it in the service state and tags the bucket `creator`.
 A create under any other node id against the same state is refused with a typed
