@@ -77,8 +77,9 @@ def start_stack():
     return f"http://127.0.0.1:{fp}", lambda: [c() for c in reversed(cleanup)]
 
 
-def run_one(base, kill_ms, sim_placed=False):
-    tag = f"{kill_ms}{'p' if sim_placed else ''}"
+def run_one(base, kill_ms, sim_placed=False, kill5=None):
+    # kill5 = (n, pre_rename): a real SIGKILL inside strict's place phase, after n files are placed (or between clone and rename of the nth)
+    tag = f"{kill_ms}{'p' if sim_placed else ''}" if not kill5 else f"5at{kill5[0]}{'r' if kill5[1] else ''}"
     pref = f"drive-test/k{tag}-{os.getpid()}/"
     wd = f"{BENCH}/bucket-kill4/k{tag}"
     shutil.rmtree(wd, ignore_errors=True)
@@ -123,7 +124,12 @@ def run_one(base, kill_ms, sim_placed=False):
     # 4. head 2: 400 new small files + one big, so the join has real work to be interrupted in
     h2 = mesh("publish-synth-bulk", "--tag", "up1", "--small", "400", "--big", "200000")
     # 5. daemon that SIGKILLs itself kill_ms after the refresh intent
-    p = up({"SEEDDRIVE_KILL": "4", "SEEDDRIVE_KILL4_MS": str(kill_ms)})
+    kenv = {"SEEDDRIVE_KILL": "4", "SEEDDRIVE_KILL4_MS": str(kill_ms)}
+    if kill5:
+        kenv = {"SEEDDRIVE_KILL": "5", "SEEDDRIVE_KILL5_AT": str(kill5[0]), "SEEDDRIVE_REDO": "strict"}
+        if kill5[1]:
+            kenv["SEEDDRIVE_KILL5_RENAME"] = "1"
+    p = up(kenv)
     try:
         rc = p.wait(timeout=120)
     except subprocess.TimeoutExpired:
@@ -197,6 +203,12 @@ def run_one(base, kill_ms, sim_placed=False):
     res["redo_exercised"] = bool(intent and done)
     res["hazard_window_exercised"] = bool(intent and done and placed > 0)  # files from the dead join were on disk when the redo started
     res["pass"] = bool(killed and chk.returncode == 0 and dup == 0 and not upstream_sealed and not diff and not st["refresh_intent"] and (done or not intent))
+    if kill5:
+        tmpd = f"{root}/.weft/place-tmp"
+        res["kill5"] = {"after_n": kill5[0], "pre_rename": kill5[1], "inside_place_phase": bool(killed and intent and 0 < placed), "placed_at_kill": placed,
+                        "stray_tmp_after_redo": len(os.listdir(tmpd)) if os.path.isdir(tmpd) else 0}
+        res["hazard_window_exercised"] = res["kill5"]["inside_place_phase"] and bool(done)
+        res["pass"] = bool(res["pass"] and res["kill5"]["inside_place_phase"] and res["kill5"]["stray_tmp_after_redo"] == 0)
     if sim_placed and os.environ.get("SEEDDRIVE_REDO") == "strict":
         # strict joins into a staging dir and places atomically, so a dead join never leaves placed/torn files in the root; the
         # simulated torn file models a NON-atomic join. Strict keeps a prefix-truncated file as a user edit by design, so this
@@ -207,7 +219,12 @@ def run_one(base, kill_ms, sim_placed=False):
 
 
 def main():
-    ms = [(int(a.rstrip("p")), a.endswith("p")) for a in sys.argv[1:]] or [(120, False), (400, False), (900, False), (120, True), (400, True)]
+    # args: "120", "120p", or "5@50" / "5@50r" (kill point 5: after 50 placements / between clone and rename of the 50th)
+    def parse(a):
+        if "@" in a:
+            return (0, False, (int(a.split("@")[1].rstrip("r")), a.endswith("r")))
+        return (int(a.rstrip("p")), a.endswith("p"), None)
+    ms = [parse(a) for a in sys.argv[1:]] or [(120, False, None), (400, False, None), (900, False, None), (120, True, None), (400, True, None)]
     os.makedirs(BENCH, exist_ok=True)
     base, cleanup = start_stack()
     ok = True

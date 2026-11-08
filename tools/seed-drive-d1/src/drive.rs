@@ -58,10 +58,9 @@ pub struct Policy {
     pub redo: RedoPolicy,
 }
 
-/// THE ONE-LINE SWITCH. Defaults for a new `Drive`: B for lineage (record-only, same file behaviour as A); A for redo until
-/// the strict refresh path has run against a bucket (`scripts/bucket_kill4.py`). Override per process with `SEEDDRIVE_LINEAGE=local-wins|record` and
+/// THE ONE-LINE SWITCH. Defaults for a new `Drive`: B for lineage (record-only, same file behaviour as A); B for redo (strict atomic placement; option branch opt/adr131-d1-redo-strict, evidence in `scripts/bucket_kill4.py` incl. kill point 5). Override per process with `SEEDDRIVE_LINEAGE=local-wins|record` and
 /// `SEEDDRIVE_REDO=heuristic|strict`, or set `Drive::policy` directly (tests).
-pub const DEFAULT_POLICY: Policy = Policy { lineage: LineagePolicy::RecordConflicts, redo: RedoPolicy::Heuristic };
+pub const DEFAULT_POLICY: Policy = Policy { lineage: LineagePolicy::RecordConflicts, redo: RedoPolicy::Strict };
 
 /// A remote edit the local-wins re-seal ran over (policy B records these).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -612,7 +611,13 @@ impl Drive {
         } else {
             cow_file(&cas_path(&self.cache, &e.hash), &tmp, e.mode)?;
         }
+        if self.kill == 5 && std::env::var("SEEDDRIVE_KILL5_RENAME").is_ok() && self.placed_n >= kill5_at() {
+            crate::devtools::die_now(); // test-only: the clone is complete in place-tmp, the rename has not happened
+        }
         std::fs::rename(&tmp, dst)?;
+        if self.kill == 5 && std::env::var("SEEDDRIVE_KILL5_RENAME").is_err() && self.placed_n >= kill5_at() {
+            crate::devtools::die_now(); // test-only: exactly kill5_at() files are in place, the rest are not
+        }
         Ok(())
     }
 
@@ -898,6 +903,11 @@ impl Index {
     fn base_has(&self, p: &str, want: &str, cache: &Path) -> bool {
         std::fs::read(cache.join("trees").join(format!("{}.json", self.base))).ok().and_then(|b| serde_json::from_slice::<Tree>(&b).ok()).and_then(|t| t.get(p).map(|e| e.hash == want)).unwrap_or(false)
     }
+}
+
+/// Kill point 5 (devtools only): die inside strict's place phase after this many placements (`SEEDDRIVE_KILL5_AT`, default 50).
+fn kill5_at() -> u64 {
+    std::env::var("SEEDDRIVE_KILL5_AT").ok().and_then(|v| v.parse().ok()).unwrap_or(50)
 }
 
 pub fn sync_dir(p: &Path) {
