@@ -189,6 +189,9 @@ struct State {
     /// The `seq` of the last grant-affecting chain event (see `grant_seq`); 0 before the first.
     #[serde(default)]
     grant_seq: u64,
+    /// The one creator principal, pinned by the first create (ADR-126 section 3).
+    #[serde(default)]
+    creator: Option<String>,
 }
 
 /// One store as `weaver store ls` shows it.
@@ -376,7 +379,10 @@ impl StoreService {
         if let Some(other) = self.same_bucket(name) {
             return Err(StoreError::Exists(format!("{name}: its bucket {} is already the bucket of {other}", name.bucket())));
         }
+        let creator = self.creator_principal()?;
+        self.check_creator(&creator)?;
         let mut tags = name.tags();
+        tags.push(("creator".into(), creator.clone()));
         tags.push(("created".into(), self.now().to_string()));
         if locked {
             tags.push(("object-lock".into(), "on".into()));
@@ -399,6 +405,7 @@ impl StoreService {
                 let _ = self.admin.delete_bucket(&name.bucket());
                 return Err(StoreError::Refused(format!("{name} belongs to a node that was unpaired and its store archived: a new node needs a new id")));
             }
+            g.creator.get_or_insert_with(|| creator.clone());
             g.stores.insert(name.to_string(), StoreRec { name: name.to_string(), created_ms: self.now(), archived: false, locked, archive_ts: None, archive_done: true, archive_count: 0, archive_keep: None, close_pending: None });
             let d = Parties::defaults_for(name);
             let ts = self.now();
@@ -427,6 +434,20 @@ impl StoreService {
             .ok()
             .and_then(|bs| bs.into_iter().find(|(b, _)| *b == name.bucket()))
             .is_some_and(|(_, have)| want.iter().all(|t| have.contains(t)))
+    }
+
+    /// The principal every store here is created as: this daemon's node identity. The `actor`
+    /// argument of [`Self::create_store`] is only a provenance label ("daemon", "cli").
+    fn creator_principal(&self) -> Result<String, StoreError> {
+        Ok(Principal::new(crate::PrincipalKind::Node, &self.cfg.node_id)?.to_string())
+    }
+
+    /// Refuse a creator that is not the pinned one. Nothing is pinned until the first create.
+    fn check_creator(&self, creator: &str) -> Result<(), StoreError> {
+        match &self.lock().creator {
+            Some(p) if p != creator => Err(StoreError::CreatorMismatch { pinned: p.clone(), attempted: creator.to_owned() }),
+            _ => Ok(()),
+        }
     }
 
     /// The store, created if it is not there yet. A store this daemon made under the `local` mesh

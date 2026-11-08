@@ -1,3 +1,11 @@
+//! Interpretation of "one creator per user" (ADR-126 section 3), chosen by the builder so the
+//! owner can correct it. The store code has no user notion: `actor` is a free label ("daemon",
+//! "cli", "project-add"), not an identity, and a service instance is one daemon for one user.
+//! So the creator principal is `node:<Config::node_id>`, the daemon's own identity. The first
+//! create pins it in the persisted state and tags the bucket `creator`. Any later create under a
+//! different node id against the same state is refused with `StoreError::CreatorMismatch`.
+//! Creating again as the same creator, or from another `actor` label, is fine.
+
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use std::io::Read;
@@ -69,9 +77,9 @@ fn local(id: &str) -> Caller {
 fn the_daemon_creates_a_node_store_and_a_project_store() {
     let r = rig();
     let n = r.svc.ensure_store(&node(), "daemon", Parties::defaults_for(&node())).unwrap();
-    assert_eq!(n.bucket, "n-pg-1");
-    assert!(r.be.bucket_exists("n-pg-1").unwrap());
-    let tags = r.be.buckets().unwrap().into_iter().find(|(b, _)| b == "n-pg-1").unwrap().1;
+    assert_eq!(n.bucket, "node-pg-1");
+    assert!(r.be.bucket_exists("node-pg-1").unwrap());
+    let tags = r.be.buckets().unwrap().into_iter().find(|(b, _)| b == "node-pg-1").unwrap().1;
     assert!(tags.contains(&("name".into(), "weftos://weft/nodes/pg-1/store".into())), "{tags:?}");
     assert!(n.grants.iter().any(|g| g.principal.to_string() == "node:pg-1" && g.access == Access::Write), "the node writes its own store");
 
@@ -105,15 +113,15 @@ fn disabling_a_grant_refuses_the_next_request_here_and_at_the_backend() {
     r.svc.grant(&node(), cog("c1"), Access::Write, "op").unwrap();
     r.svc.put(&local("c1"), &node(), "k", b"1", false).unwrap();
     let key = r.svc.lock().keys.get("cog:c1").cloned().unwrap();
-    r.be.authorize(&key, "n-pg-1", "s3:PutObject").expect("the backend allows it while the grant is on");
+    r.be.authorize(&key, "node-pg-1", "s3:PutObject").expect("the backend allows it while the grant is on");
 
     r.svc.set_grant_enabled(&node(), &cog("c1"), false, "op").unwrap();
     let err = r.svc.put(&local("c1"), &node(), "k2", b"2", false).unwrap_err();
     assert!(matches!(err, StoreError::Refused(ref w) if w.contains("no enabled grant")), "{err}");
     assert!(r.svc.get(&local("c1"), &node(), "k").is_err(), "reads are refused too");
-    assert!(r.be.authorize(&key, "n-pg-1", "s3:PutObject").is_err(), "a direct S3 request with the key is refused");
+    assert!(r.be.authorize(&key, "node-pg-1", "s3:PutObject").is_err(), "a direct S3 request with the key is refused");
     assert_eq!(r.be.key_enabled(&key), Some(false));
-    assert!(r.be.get_missing_check("n-pg-1", "k2"), "nothing was written");
+    assert!(r.be.get_missing_check("node-pg-1", "k2"), "nothing was written");
     let refused = r.sink.events().into_iter().filter(|e| matches!(e.outcome, Outcome::Refused(_))).count();
     assert_eq!(refused, 2, "both refusals are in the log");
 
@@ -262,8 +270,8 @@ fn archive_keeps_the_content_and_closes_the_store_and_delete_removes_it() {
     r.svc.grant(&n, cog("c9"), Access::Write, "op").unwrap();
     r.svc.put(&local("c9"), &n, "k", b"v", false).unwrap();
     r.svc.archive(&n, true, "op").unwrap();
-    assert!(!r.be.bucket_exists("n-gone").unwrap() && !r.svc.has_store(&n));
-    assert_eq!(r.be.get(ARCHIVE_BUCKET, &archive_key("n-gone", 1_000, "k")).unwrap(), b"v", "archived, then deleted");
+    assert!(!r.be.bucket_exists("node-gone").unwrap() && !r.svc.has_store(&n));
+    assert_eq!(r.be.get(ARCHIVE_BUCKET, &archive_key("node-gone", 1_000, "k")).unwrap(), b"v", "archived, then deleted");
     r.svc.create_store(&n, "d", Parties::default()).expect("the name can be reused after delete");
 }
 
@@ -274,13 +282,13 @@ fn rustfs_audit_log_and_notifications_are_resolved_into_the_same_events() {
     r.svc.grant(&node(), cog("c1"), Access::Write, "op").unwrap();
     let key = r.svc.lock().keys.get("cog:c1").cloned().unwrap();
     let base = r.sink.events().len();
-    assert!(r.svc.ingest_audit_line(&format!(r#"{{"api":{{"name":"PutObject","bucket":"n-pg-1","object":"k","statusCode":200}},"accessKey":"{key}"}}"#)));
-    assert!(r.svc.ingest_log_line(&format!(r#"{{"message":"s3_authorization_denied","account":"{key}","bucket":"n-pg-1","object":"o","action":"s3:DeleteObject","reason":"no"}}"#)));
+    assert!(r.svc.ingest_audit_line(&format!(r#"{{"api":{{"name":"PutObject","bucket":"node-pg-1","object":"k","statusCode":200}},"accessKey":"{key}"}}"#)));
+    assert!(r.svc.ingest_log_line(&format!(r#"{{"message":"s3_authorization_denied","account":"{key}","bucket":"node-pg-1","object":"o","action":"s3:DeleteObject","reason":"no"}}"#)));
     assert!(!r.svc.ingest_audit_line("garbage") && !r.svc.ingest_log_line(r#"{"message":"other"}"#));
     let seen = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
     let s2 = seen.clone();
     r.svc.set_invalidator(Arc::new(move |st, k| s2.lock().unwrap().push((st.to_owned(), k.to_owned()))));
-    let n = r.svc.ingest_notification(r#"{"Records":[{"eventName":"s3:ObjectCreated:Put","s3":{"bucket":{"name":"n-pg-1"},"object":{"key":"k","size":3}}}]}"#);
+    let n = r.svc.ingest_notification(r#"{"Records":[{"eventName":"s3:ObjectCreated:Put","s3":{"bucket":{"name":"node-pg-1"},"object":{"key":"k","size":3}}}]}"#);
     assert_eq!(n, 1);
     let ev = r.sink.events();
     let put = &ev[base];
@@ -1343,4 +1351,52 @@ fn a_second_daemon_can_archive_and_delete_a_worktree_store_the_first_created() {
     assert!(be.get(&wt.bucket(), "assets/x.bin").is_err(), "the bucket is gone");
     assert_eq!(be.get(ARCHIVE_BUCKET, &archive_key(&wt.bucket(), 1_000, "assets/x.bin")).unwrap(), b"x");
     assert!(b.chain.0.lock().unwrap().iter().any(|(k, v)| k == "store.archive" && v["foreign"] == true));
+}
+
+fn open_as(node_id: &str, state: PathBuf, be: &Arc<MemBackend>) -> StoreService {
+    StoreService::open(
+        Config { node_id: node_id.into(), state_path: Some(state), clock: || 1_000 },
+        be.clone(),
+        be.clone(),
+        Arc::new(OpenGate),
+        Arc::new(MemSink::default()),
+        Arc::new(NoChain),
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_first_create_records_the_creator_tag_and_pins_it() {
+    let r = rig();
+    let n = r.svc.create_store(&node(), "daemon", Parties::defaults_for(&node())).unwrap();
+    let tags = r.be.buckets().unwrap().into_iter().find(|(b, _)| *b == n.bucket).unwrap().1;
+    assert!(tags.contains(&("creator".to_owned(), "node:pg-1".to_owned())), "{tags:?}");
+    // a different actor label is not a different creator, and a second store is fine
+    r.svc.create_store(&project(), "project-add", Parties::default()).unwrap();
+    let t = r.be.buckets().unwrap().into_iter().find(|(b, _)| *b == project().bucket()).unwrap().1;
+    assert!(t.contains(&("creator".to_owned(), "node:pg-1".to_owned())));
+}
+
+#[test]
+fn a_second_creator_is_refused_with_a_typed_error_and_creates_nothing() {
+    let d = tempfile::tempdir().unwrap();
+    let sp = d.path().join("state.json");
+    let be = Arc::new(MemBackend::new());
+    open_as("pg-1", sp.clone(), &be).create_store(&node(), "daemon", Parties::default()).unwrap();
+    let other = open_as("mac-2", sp.clone(), &be);
+    let err = other.create_store(&project(), "daemon", Parties::default()).unwrap_err();
+    assert!(matches!(&err, StoreError::CreatorMismatch { pinned, attempted } if pinned == "node:pg-1" && attempted == "node:mac-2"), "{err:?}");
+    assert!(!be.bucket_exists(&project().bucket()).unwrap(), "the refusal came before the bucket");
+    assert!(!other.has_store(&project()));
+    // the pinned creator survives a restart and still creates
+    open_as("pg-1", sp, &be).create_store(&project(), "daemon", Parties::default()).unwrap();
+}
+
+#[test]
+fn ensure_on_an_existing_store_is_not_a_create() {
+    let d = tempfile::tempdir().unwrap();
+    let sp = d.path().join("state.json");
+    let be = Arc::new(MemBackend::new());
+    open_as("pg-1", sp.clone(), &be).create_store(&project(), "daemon", Parties::default()).unwrap();
+    assert!(open_as("mac-2", sp, &be).ensure_store(&project(), "daemon", Parties::default()).is_ok());
 }

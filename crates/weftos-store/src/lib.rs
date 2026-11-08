@@ -70,6 +70,9 @@ pub enum StoreError {
     /// Exposure, grant or policy said no.
     #[error("refused: {0}")]
     Refused(String),
+    /// A second creator tried to create a store (ADR-126 section 3, one creator per user).
+    #[error("refused: stores here are created by {pinned}, not {attempted}")]
+    CreatorMismatch { pinned: String, attempted: String },
     /// The backend failed.
     #[error(transparent)]
     Backend(#[from] BackendError),
