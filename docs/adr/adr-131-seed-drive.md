@@ -226,6 +226,40 @@ Run on the existing SC and bucket, a test chain (`drive-test`) and, for D4, a th
 
 **Cost.** The prototype runs on the Spot SC at $0.167 an hour: about 20 SC hours is about $3.40. A test tenant bucket pair, a KMS key ($0.06 per key version a month) and its operations, and Pub/Sub stay under $1. Egress stays in the free tier (base joins are about 107 MB). **About $5 in all.** Production adds, per client, two buckets (cents at small sizes), one KMS key, and SC hours (ADR-130's duty-cycle table).
 
+## D1 status and blocked list (2026-11-08)
+
+Crate: `tools/seed-drive-d1` on `feat/adr131-d1` (not pushed). **No D1 timing has been taken**: the Mac was at load 4 to 9 throughout, and the owner rule is to measure in a quiet window, not to call a noisy run a failure. Functional results so far are correctness only.
+
+| Step | State | Blocked by | What unblocks it | Command once unblocked |
+|---|---|---|---|---|
+| Kill points 1 to 3 (`kill -9` after capture, after ring commit, after layer save) | Pass offline: 4 files each, on disk, indexed, in the CAS, in exactly one layer, 0 duplicate layers | nothing (timing not involved) | done | `scripts/offline_kill.py` |
+| Kill point 4 (into a refresh) and refresh logic | Functional pass against a loopback GCS fake (kill at 120, 400, 900 ms: edit kept, 0 lost, 0 duplicate layers). Not run on the real chain. RustFS cannot stand in: the mock client needs GCS generation preconditions that S3 lacks | gcloud login (real chain) | owner runs `gcloud auth login` | the quiet-window script, stages `refresh,kill4` |
+| `F_FULLFSYNC` ring ack cost | Not measured. First probe was invalid (load, and Rust `sync_all` is already `F_FULLFSYNC` on Apple targets) | quiet machine | quiet window of about 30 min | stage `fsync` (uses a real `fsync(2)` from the `devtools` build as the comparison arm) |
+| Edit to sealed layer at most 3 s after quiet | Not measured | quiet machine | quiet window | stage `edit_seal` (10 trials, offline) |
+| Cold materialise at most 15 s | Not measured | gcloud login and quiet machine | both | stage `cold` |
+| Warm `git status` at most 2x local | Not measured | gcloud login and quiet machine | both | stage `git` (plain copy on the same volume as the control, daemon live, median of 7) |
+| Refresh to a new head at most 1 s | Not measured. One loaded run showed `index_ms` of 1338, so the several full flushes in the refresh path are the first place to look | gcloud login and quiet machine; also a new head on the `drive-test/` chain | both, plus `D1_PUBLISH_CMD` | stage `refresh` |
+| Entry attributes v2 (D0) | Not landed (`feat/adr131-drive` on aepod). The daemon uses the mesh-mock format | D0 | D0 lands | switch the layer format; rerun `check` |
+| diff-gate | Rejects the crate: new dependencies (mesh-mock path dep, notify, clap, serde, serde_json, ed25519-dalek, optional libc) and the 2 `unsafe` lines in `src/devtools.rs`. The default build has no `unsafe` | owner approval | owner edits `config/diff-gate-approvals.toml`, or leaves the crate as an unmerged spike | `scripts/diff-gate.sh` |
+
+**One command, once the login and the window exist** (run from `tools/seed-drive-d1`; builds the default and `--features devtools` binaries first, see the script header for `D1_BIN` and `D1_BIN_DEV`):
+
+```
+export CLOUDSDK_PYTHON=~/.local/share/uv/python/cpython-3.12.15-macos-aarch64-none/bin/python3.12
+GCS_TOKEN=$(gcloud auth print-access-token) \
+D1_PUBLISH_CMD='<gcsmesh --store-prefix drive-test/ publish-synth ...>' \
+scripts/quiet_window.py
+```
+
+It runs fsync, edit_seal, kill123, cold, git, refresh, kill4 one at a time and appends the results to `/tmp/weftos-d1-status.md` plus JSON under `research/seed-drive-d1-bench/`. A stage without `GCS_TOKEN` reports BLOCKED, and a stage run on a loaded box is paused 180 s, rerun once, then reported INCONCLUSIVE(noisy), never failed.
+
+**Findings to carry into the design.**
+- The mesh mock's `cow_file` placement is not atomic (remove, then clone). §3.5 needs clone-to-temp plus `rename`. The `refresh.intent` redo covers the crash case, but an open editor can see a missing file in between.
+- Rust `File::sync_all` and `sync_data` issue `F_FULLFSYNC` on Apple targets, so a plain `fsync` comparison needs `libc::fsync`.
+- The mock hashes with SHAKE-256/32, matching §3.1.
+
+**Not D1, noted for the owner.** Native Windows bucket load is aepod's lane; the L1/follower view is aepod s2's lane; the partial-tree cache is weftos-fs-research's lane.
+
 ## Consequences
 
 - Working trees run at native speed on every platform, offline included; the price is that cold data is sparse or placeholder-backed and is fetched on first use.
