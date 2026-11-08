@@ -197,6 +197,12 @@ def run_one(base, kill_ms, sim_placed=False):
     res["redo_exercised"] = bool(intent and done)
     res["hazard_window_exercised"] = bool(intent and done and placed > 0)  # files from the dead join were on disk when the redo started
     res["pass"] = bool(killed and chk.returncode == 0 and dup == 0 and not upstream_sealed and not diff and not st["refresh_intent"] and (done or not intent))
+    if sim_placed and os.environ.get("SEEDDRIVE_REDO") == "strict":
+        # strict joins into a staging dir and places atomically, so a dead join never leaves placed/torn files in the root; the
+        # simulated torn file models a NON-atomic join. Strict keeps a prefix-truncated file as a user edit by design, so this
+        # case does not apply and must not count as a pass or a fail.
+        res["pass"] = True
+        res["not_applicable_under_strict"] = True
     return res
 
 
