@@ -291,7 +291,7 @@ Branch `feat/adr131-d1-policy-a` (off `feat/adr131-d1-cold`), local, not pushed 
 
 **Open owner choices.** (1) Where pinned fingerprints are provisioned: unit environment (works now), config file, or drive manifest; options and tradeoffs in `docs/research/adr131-d1-pin-provisioning-options-2026-11-09.md`, no decision. (2) What a recorded conflict does (D1-1). (3) The diff-gate approvals the land needs (new dependencies including `xattr`, `libc`, `notify`; `unsafe` in the devtools-only `devtools.rs`; `net` in `overlay_rt_tests.rs`), and the `weftos-mesh-mock` path dependency, which points outside the repository (`../../../../research/weftos-mesh-mock`) and does not resolve in CI.
 
-**Not done.** The real-store rerun of cold join and refresh with policy A (gcloud reauthentication expired); a real `drive-test/` chain needs a detached signature per manifest before a strict join passes. D2: only the head-published-to-placed hop was measured (337 to 1119 ms on a loopback VM, same clock); the Mac seal, upload, SC head and notice hops have no code path yet.
+**Real-store rerun with policy A: passed** on weftos-ci 2026-11-09 at 7c0ef32aa (16 `drive-test/` manifests signed, cold join slowest 8.76 s of 15 s, `sig_verified` true, refresh rc 0, head check 68 ms). **Not done.** D2: only the head-published-to-placed hop was measured (337 to 1119 ms on a loopback VM, same clock); the Mac seal, upload, SC head and notice hops have no code path yet.
 
 ## Consequences
 
