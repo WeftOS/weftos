@@ -114,5 +114,103 @@ for v in ("OFF", "0", "false", "no"):
     r, _ = join(d, {"SEEDDRIVE_VERIFY": v})
     check(f"lab_value_{v}_is_error", r.returncode != 0 and files(d) == 0, rc=r.returncode, err=r.stderr.strip()[-100:])
 
+# ---- dual-signed (v2, .sig2) chains, mixed chains, the post-quantum cutover. Needs POLICY_A_SIGNER (scratch signer), POLICY_A_GCSMESH, POLICY_A_KEYS (dir with the throwaway
+# ed25519 + ml-dsa-65 key files and pubs, by name only), POLICY_A_PINS_ED / POLICY_A_PINS_ML (fingerprints), POLICY_A_FAKE (base url), POLICY_A_BUCKET.
+if os.environ.get("POLICY_A_SIGNER"):
+    SIGNER, GM, KD = os.environ["POLICY_A_SIGNER"], os.environ["POLICY_A_GCSMESH"], os.environ["POLICY_A_KEYS"]
+    PED, PML, FAKE, BKT = os.environ["POLICY_A_PINS_ED"], os.environ["POLICY_A_PINS_ML"], os.environ["POLICY_A_FAKE"], os.environ["POLICY_A_BUCKET"]
+    BOTH = f"{PED},{PML}"
+    EDK, MLK = f"{KD}/d1-drive-test.key", f"{KD}/d1-drive-test-pq.wpqk"
+
+    def gm(prefix, *a, head="v2"):
+        hk = ["--head-key", EDK] + (["--mldsa-key", MLK] if head == "v2" else [])
+        r = subprocess.run([GM, "--auth", "env", "--store-prefix", prefix, *hk, *a], capture_output=True, text=True, env=BASE)
+        if r.returncode:
+            raise RuntimeError(r.stderr[-300:])
+        return json.loads(r.stdout)["result"]
+
+    def put(prefix, key, path):
+        r = subprocess.run([GM, "--auth", "env", "--store-prefix", prefix, "put-file", "--key", key, "--file", path], capture_output=True, text=True, env=BASE)
+        if r.returncode:
+            raise RuntimeError(r.stderr[-300:])
+
+    def sign_layer(prefix, lid, kinds, corrupt=False):
+        import urllib.request
+        mf = f"{W}/_m"
+        open(mf, "wb").write(urllib.request.urlopen(f"{FAKE}/{BKT}/{prefix}manifest/{lid}").read())
+        for kind in kinds:
+            out = f"{W}/_s"
+            subprocess.run([SIGNER, kind, EDK, MLK, lid, mf, out], check=True)
+            if corrupt and kind == "v2":
+                doc = json.load(open(out))
+                d = doc["dsig"]
+                doc["dsig"] = d[:40] + ("B" if d[40] != "B" else "C") + d[41:]  # one changed character inside the dual signature
+                json.dump(doc, open(out, "w"))
+            put(prefix, f"manifest/{lid}.{'sig2' if kind == 'v2' else 'sig'}", out)
+
+    def chain(name, layers):
+        """layers: [(head_version, [sig kinds], corrupt)] oldest first; one store prefix per scenario, all under drive-test/."""
+        prefix = f"drive-test/{name}/"
+        put(prefix, "keys/sc-ed25519.pub", f"{KD}/d1-drive-test.pub")
+        put(prefix, "keys/sc-mldsa65.pub", f"{KD}/d1-drive-test-pq.pub")
+        for i, (hv, kinds, bad) in enumerate(layers):
+            res = gm(prefix, "publish-synth-bulk", "--tag", f"{name}-{i}", "--small", "50", head=hv) if i == 0 else gm(prefix, "publish-synth", "--tag", f"{name}-{i}", head=hv)
+            sign_layer(prefix, res["layer"], kinds, bad)
+        return prefix
+
+    def vjoin(name, prefix, env, state=None):
+        d = up(name, {})
+        if state:  # carry over only the reader's accepted-head state (a reader that already cut over), not the old drive's cache/index
+            os.makedirs(f"{d}/state")
+            shutil.copy(f"{state}/head-state.json", f"{d}/state/head-state.json")
+        e = {**BASE, **env}
+        r = subprocess.run([BIN, "up", "--root", f"{d}/root", "--state", f"{d}/state", "--auth", "env", "--store-prefix", prefix, "--join-only"], capture_output=True, text=True, env=e)
+        m = log(d, "materialised")
+        return d, r, (m[0]["d"] if m else {})
+
+    ok2 = lambda d, r, j, suite: r.returncode == 0 and files(d) > 0 and sigs(j) and all(s == (True, suite) for s in sigs(j))
+
+    p = chain("v2good", [("v2", ["v2"], False), ("v2", ["v2"], False)])
+    d, r, j = vjoin("v2good", p, {"SEEDDRIVE_VERIFY_PIN": BOTH})
+    check("v2_good_pin", ok2(d, r, j, "ed25519+ml-dsa-65/v2") and head_state(d)["pq_cutover"] is True, sig=sigs(j), head_state=head_state(d))
+    v2_state = f"{d}/state"
+    d, r, j = vjoin("v2good-mock", p, {"SEEDDRIVE_VERIFY_PIN": BOTH, "SEEDDRIVE_COLD": "mock"})
+    check("v2_good_pin_mock_engine", ok2(d, r, j, "ed25519+ml-dsa-65/v2"), sig=sigs(j))
+
+    d, r, j = vjoin("v2good-edonly", p, {"SEEDDRIVE_VERIFY_PIN": PED})
+    check("v2_chain_ed_pin_only_refused", r.returncode != 0 and files(d) == 0 and head_state(d) is None, err=r.stderr.strip()[-140:])
+
+    p = chain("v2badsig", [("v2", ["v2"], False), ("v2", ["v2"], True)])
+    d, r, j = vjoin("v2badsig", p, {"SEEDDRIVE_VERIFY_PIN": BOTH})
+    check("v2_one_bad_signature_refused", r.returncode != 0 and files(d) == 0 and head_state(d) is None and "dual signature" in r.stderr, err=r.stderr.strip()[-140:])
+
+    p = chain("mixed-v1parent", [("v1", ["v1"], False), ("v2", ["v2"], False)])
+    d, r, j = vjoin("mixed-v1parent", p, {"SEEDDRIVE_VERIFY_PIN": BOTH})
+    check("mixed_v1_only_parent_under_v2_head_refused", r.returncode != 0 and files(d) == 0 and "cut over" in r.stderr, err=r.stderr.strip()[-160:])
+
+    p = chain("mixed-bothsigs", [("v1", ["v1", "v2"], False), ("v2", ["v2"], False)])
+    d, r, j = vjoin("mixed-bothsigs", p, {"SEEDDRIVE_VERIFY_PIN": BOTH})
+    check("mixed_parent_with_both_sigs_ok", ok2(d, r, j, "ed25519+ml-dsa-65/v2"), sig=sigs(j))
+
+    p = chain("mixed-v2parent-v1tip", [("v2", ["v2"], False), ("v1", ["v1"], False)])
+    d, r, j = vjoin("mixed-v2parent-v1tip-fresh", p, {"SEEDDRIVE_VERIFY_PIN": BOTH})
+    check("v1_tip_over_v2_parent_fresh_reader_ok", r.returncode == 0 and files(d) > 0 and head_state(d)["pq_cutover"] is False, sig=sigs(j))
+    # a reader that already cut over (state latched by the v2 chain above) refuses the v1 head: no downgrade
+    d, r, j = vjoin("downgrade-latched", p, {"SEEDDRIVE_VERIFY_PIN": BOTH}, state=v2_state)
+    check("v1_head_after_latched_cutover_refused", r.returncode != 0 and files(d) == 0 and "downgrade" in r.stderr, err=r.stderr.strip()[-160:])
+
+    # the out-of-band cutover env var
+    p1 = chain("pq-v1only", [("v1", ["v1"], False)])
+    d, r, j = vjoin("pq-v1-on", p1, {"SEEDDRIVE_VERIFY_PIN": BOTH, "SEEDDRIVE_REQUIRE_PQ": "on"})
+    check("require_pq_on_refuses_v1_chain", r.returncode != 0 and files(d) == 0 and head_state(d) is None, err=r.stderr.strip()[-140:])
+    d, r, j = vjoin("pq-v1-off", p1, {"SEEDDRIVE_VERIFY_PIN": BOTH, "SEEDDRIVE_REQUIRE_PQ": "off"})
+    check("require_pq_off_accepts_v1_chain", r.returncode == 0 and files(d) > 0, sig=sigs(j))
+    p2 = chain("pq-v2", [("v2", ["v2"], False)])
+    d, r, j = vjoin("pq-v2-on", p2, {"SEEDDRIVE_VERIFY_PIN": BOTH, "SEEDDRIVE_REQUIRE_PQ": "on"})
+    check("require_pq_on_accepts_v2_chain", ok2(d, r, j, "ed25519+ml-dsa-65/v2"), sig=sigs(j))
+    for v in ("1", "true", "ON"):
+        d, r, j = vjoin(f"pq-bad-{v}", p2, {"SEEDDRIVE_VERIFY_PIN": BOTH, "SEEDDRIVE_REQUIRE_PQ": v})
+        check(f"require_pq_value_{v}_is_error", r.returncode != 0 and files(d) == 0, err=r.stderr.strip()[-100:])
+
 print("RESULT", "FAIL " + ",".join(FAILS) if FAILS else "ALL PASS")
 sys.exit(1 if FAILS else 0)

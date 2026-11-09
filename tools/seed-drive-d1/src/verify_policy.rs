@@ -8,6 +8,10 @@
 //! Config (environment, so a service unit can carry it):
 //!   SEEDDRIVE_VERIFY_PIN   one or more signer fingerprints (SHA-256 of the public key, 64 hex), comma separated. Required.
 //!   SEEDDRIVE_VERIFY       unset or `on`: strict (default). `off`: lab only, no verification. Anything else is an error.
+//!   SEEDDRIVE_REQUIRE_PQ   unset or `off`: the mock's own rule (the cutover to ed25519+ml-dsa-65/v2 latches, in the head state, the first time a
+//!                          v2 head is accepted; after that v1 heads, v1 manifest signatures and rollbacks are refused). `on`: cut over now,
+//!                          out of band: refuse Ed25519-only heads and manifest signatures from the first join (pin both fingerprints).
+//!                          Anything else is an error.
 //! State: `<state_dir>/head-state.json` records the last accepted head seq and manifest; a head with a lower seq is refused.
 use weftos_mesh_mock::common::Res;
 use weftos_mesh_mock::gcs::Gcs;
@@ -16,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 pub const ENV_PIN: &str = "SEEDDRIVE_VERIFY_PIN";
 pub const ENV_MODE: &str = "SEEDDRIVE_VERIFY";
+pub const ENV_PQ: &str = "SEEDDRIVE_REQUIRE_PQ";
 pub const STATE_FILE: &str = "head-state.json";
 
 #[derive(Debug, Clone)]
@@ -55,12 +60,21 @@ impl VerifyPolicy {
     }
 
     pub fn from_env(state_dir: &Path) -> Res<VerifyPolicy> {
+        let pq = match std::env::var(ENV_PQ).unwrap_or_default().as_str() {
+            "" | "off" => false,
+            "on" => true,
+            other => return Err(format!("{ENV_PQ}={other:?}: expected `on` or `off`").into()),
+        };
         let mode = std::env::var(ENV_MODE).unwrap_or_default();
         match mode.as_str() {
-            "" | "on" => VerifyPolicy::new(&std::env::var(ENV_PIN).unwrap_or_default(), state_dir),
+            "" | "on" => Ok(VerifyPolicy::new(&std::env::var(ENV_PIN).unwrap_or_default(), state_dir)?.require_pq(pq)),
             "off" => Ok(VerifyPolicy::lab_off(state_dir)),
             other => Err(format!("{ENV_MODE}={other:?}: expected `on` or `off`").into()),
         }
+    }
+
+    pub fn requires_pq(&self) -> bool {
+        self.require_pq
     }
 
     pub fn is_verifying(&self) -> bool {
@@ -90,6 +104,7 @@ impl VerifyPolicy {
 mod tests {
     use super::*;
     const GOOD: &str = "73ef3184be114bbe9340c30fb01320a92791e1d6774154ea08755437f95b9eaf";
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(()); // the tests below edit the process environment
     fn sd() -> PathBuf { PathBuf::from("/nonexistent-state-dir") }
 
     #[test]
@@ -107,6 +122,8 @@ mod tests {
     }
     #[test]
     fn lab_escape_is_exactly_off() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        std::env::remove_var(ENV_PQ);
         // from_env reads the process environment: run the cases serially inside one test
         std::env::remove_var(ENV_PIN);
         std::env::remove_var(ENV_MODE);
@@ -125,5 +142,24 @@ mod tests {
         assert!(VerifyPolicy::from_env(&sd()).unwrap().is_verifying());
         std::env::remove_var(ENV_PIN);
         std::env::remove_var(ENV_MODE);
+    }
+
+    #[test]
+    fn require_pq_is_strictly_parsed() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        std::env::set_var(ENV_PIN, GOOD);
+        std::env::remove_var(ENV_MODE);
+        std::env::remove_var(ENV_PQ);
+        assert!(!VerifyPolicy::from_env(&sd()).unwrap().requires_pq(), "default follows the mock's latch rule");
+        std::env::set_var(ENV_PQ, "off");
+        assert!(!VerifyPolicy::from_env(&sd()).unwrap().requires_pq());
+        std::env::set_var(ENV_PQ, "on");
+        assert!(VerifyPolicy::from_env(&sd()).unwrap().requires_pq());
+        for bad in ["1", "true", "ON", "yes", "on "] {
+            std::env::set_var(ENV_PQ, bad);
+            assert!(VerifyPolicy::from_env(&sd()).is_err(), "{bad:?}");
+        }
+        std::env::remove_var(ENV_PQ);
+        std::env::remove_var(ENV_PIN);
     }
 }

@@ -23,5 +23,18 @@ Branch `feat/adr131-d1-policy-a`, off `feat/adr131-d1-cold` (5b769b62e). Local o
 ## Notes for the owner
 - The `drive-test/` chain the earlier real-store tests used was seeded with a head and an unsigned seed manifest; under strict policy a chain must have a `.sig` per manifest (the synth publishers write none; the SC integrate does). On the loopback fake I signed each manifest with a scratch helper outside the repo. The real `drive-test/` chain needs the same before a strict join passes.
 - Production fingerprint provisioning (config file vs unit environment vs drive manifest) is still undecided.
-- `--require-pq` is not wired to a drive env var; v2-signed (dual) chains work (cutover follows the head) but were not exercised (the bulk publisher writes no `.sig2`).
 - Not touched: production bucket, any signed head outside `drive-test/`, other branches.
+
+## Follow-up (10:08 pile): v2 chains and the post-quantum cutover
+- New env var `SEEDDRIVE_REQUIRE_PQ`: unset or `off` follows the mock's rule (the cutover latches in `head-state.json` the first time a v2 head is accepted; after that v1 heads, v1 manifest signatures and rollbacks are refused); `on` forces the cutover from the first join (pin both fingerprints: `SEEDDRIVE_VERIFY_PIN=<ed25519>,<ml-dsa-65>`); any other value is an error. Default is `off`, not `on`: "strict by default" is read as the strict parse plus the one-way latch. Defaulting to `on` would refuse every v1 chain, including the existing stores. Flag if you meant `on`.
+- Crate tests: 95 passed (`require_pq_is_strictly_parsed` added; env-editing tests now serialised by a lock).
+- `policy_a_e2e.py` on the loopback store (prefixes under `drive-test/` only), ALL PASS, 25 cases. New:
+  - good v2 chain: `sig_verified: true`, suite `ed25519+ml-dsa-65/v2`, state `pq_cutover: true` (fast and mock engines).
+  - v2 chain pinned with the ed25519 fingerprint only: refused ("signed by unknown ML-DSA-65 key").
+  - v2 chain with one bad signature (one character changed in a `.sig2`): refused ("dual signature: Ed25519 half does not verify"), nothing materialised, no state.
+  - mixed v1/v2: v1-only parent under a v2 head refused ("has no ... (.sig2) and this reader has cut over"); parent carrying both `.sig` and `.sig2` accepted; v1 tip over a v2 parent accepted by a fresh reader (still not cut over); the same v1 head refused by a reader whose state already latched ("downgrade").
+  - `SEEDDRIVE_REQUIRE_PQ=on`: refuses a v1 chain, accepts a v2 chain; `1`, `true`, `ON` are errors.
+  No drive code needed fixing for v2 or mixed chains; the existing mock `Ver` rules behave as specified.
+- Test chains need a `.sig`/`.sig2` per manifest; the synth publishers write none, so the e2e uses a scratch signer helper in `/Volumes/ai-models/research/weftos-agent-notes/scratch/signer` (reads key files, prints nothing secret).
+- Pin provisioning options (no decision): `adr131-d1-pin-provisioning-options-2026-11-09.md`.
+- Still blocked: the real-store cold join and refresh rerun (gcloud reauth).
