@@ -4,6 +4,7 @@ mod devtools;
 mod drive;
 #[allow(dead_code)]
 mod overlay;
+mod verify_policy;
 #[allow(dead_code)]
 mod overlay_rt;
 mod wal;

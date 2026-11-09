@@ -17,6 +17,7 @@ use std::time::Instant;
 use weftos_mesh_mock::client::cow_file;
 use weftos_mesh_mock::common::*;
 use weftos_mesh_mock::gcs::{gunzip, Gcs, HeadDoc, Manifest, HEAD_KEY};
+use weftos_mesh_mock::sc::Ver;
 
 fn cas_path(cache: &Path, h: &str) -> PathBuf {
     cache.join("cas").join(&h[..2]).join(&h[2..])
@@ -45,11 +46,17 @@ struct Job<'a> {
 }
 
 /// `threads` download workers; each also places what it fetched.
-pub fn cold_join_fast(g: &Gcs, cache: &Path, out: &Path, threads: usize, placers: usize) -> Res<Value> {
+pub fn cold_join_fast(g: &Gcs, cache: &Path, out: &Path, threads: usize, placers: usize, ver: Option<&Ver>) -> Res<Value> {
     let t0 = Instant::now();
     let t = Instant::now();
     let (hb, hgen) = g.get(HEAD_KEY, None)?.ok_or("no head/master")?;
     let h: HeadDoc = serde_json::from_slice(&hb).map_err(|_| "head refused: malformed head object")?;
+    if let Some(v) = ver {
+        v.check_head(&h)?; // signature, chain, rollback (head state); nothing is recorded until `commit` below
+        if v.pq_required() && h.v != 2 {
+            return err("head refused: not dual-signed after the cutover");
+        }
+    }
     let head_ms = ms(t);
 
     // manifest chain: delta ... delta, full. Walk down to the full one, then apply the deltas back up.
@@ -65,11 +72,26 @@ pub fn cold_join_fast(g: &Gcs, cache: &Path, out: &Path, threads: usize, placers
         if chain.is_empty() && h.manifest_sha != shake_bytes(&[&mf]) {
             return err("manifest is not the one the head names (manifest_sha differs)");
         }
+        let mut suite = "none";
+        if let Some(v) = ver {
+            // same rule as the mock's load_tree: after the cutover only `.sig2` counts; before it `.sig2` is preferred, `.sig` accepted
+            let pq = v.pq_required();
+            let sg = match g.get(&format!("manifest/{id}.sig2"), None)? {
+                Some((sg, _)) => sg,
+                None if pq => return err(format!("manifest {}: has no ed25519+ml-dsa-65/v2 signature (.sig2) and this reader has cut over", &id[..12])),
+                None => g.get(&format!("manifest/{id}.sig"), None)?.ok_or_else(|| format!("manifest {id} has no signature"))?.0,
+            };
+            v.verify_manifest_v(&id, &mf, &sg, pq).map_err(|e| format!("manifest {}: {e}", &id[..12]))?;
+            suite = if serde_json::from_slice::<Value>(&sg).map(|d| d["v"] == 2).unwrap_or(false) { "ed25519+ml-dsa-65/v2" } else { "ed25519" };
+        }
         let tp = Instant::now();
         let raw = gunzip(&mf).map_err(|_| format!("manifest {}: not gzip", &id[..12]))?;
         let m: Manifest = serde_json::from_slice(&raw).map_err(|_| format!("manifest {}: malformed", &id[..12]))?;
         parse_ms += ms(tp);
-        manifests.push(json!({"manifest": &id[..12], "kind": m.kind, "gz_bytes": mf.len(), "raw_bytes": raw.len()}));
+        if let Some(v) = ver.filter(|v| v.lineage) {
+            v.check_lineage(g, &id, &m)?;
+        }
+        manifests.push(json!({"manifest": &id[..12], "kind": m.kind, "gz_bytes": mf.len(), "raw_bytes": raw.len(), "sig_verified": ver.is_some(), "sig_suite": suite}));
         let next = if m.kind == "full" { None } else { Some(m.parent.clone().ok_or("delta without parent")?) };
         chain.push(m);
         match next {
@@ -240,9 +262,12 @@ pub fn cold_join_fast(g: &Gcs, cache: &Path, out: &Path, threads: usize, placers
     std::fs::create_dir_all(cache.join("trees"))?;
     std::fs::write(cache.join("trees").join(format!("{}.json", h.head)), serde_json::to_vec(&tree)?)?;
     std::fs::write(cache.join("state.json"), serde_json::to_vec(&json!({"layer": h.head, "out": out}))?)?;
+    if let Some(v) = ver {
+        v.commit()?; // only now: the head, every manifest and every blob it needed have verified
+    }
     let cache_ms = ms(t);
     Ok(json!({
-        "engine": "fast", "head": h.head, "head_generation": hgen, "seq": h.seq, "head_version": h.v, "tree_files": entries.len(), "ops": entries.len(),
+        "engine": "fast", "sig_verified": ver.is_some(), "head": h.head, "head_generation": hgen, "seq": h.seq, "head_version": h.v, "tree_files": entries.len(), "ops": entries.len(),
         "blobs_fetched": need, "packs_whole": jobs.iter().filter(|j| j.whole).count(), "packs_ranged": jobs.iter().filter(|j| !j.whole).count(),
         "pack_objects_read": jobs.len(), "pack_bytes_read": pack_bytes.load(Relaxed), "placed": placed.load(Relaxed), "manifests": manifests,
         "head_ms": head_ms, "manifest_ms": manifest_ms, "manifest_get_ms": get_ms, "manifest_parse_ms": parse_ms, "dirs_ms": dirs_ms, "dirs": dirs.len(),
