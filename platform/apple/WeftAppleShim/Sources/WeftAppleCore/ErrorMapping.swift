@@ -22,6 +22,9 @@ public enum ErrorMapping {
 
     /// Case name from an enum value: "guardrailViolation(...)" -> "guardrailViolation".
     public static func caseName(of error: Error) -> String {
+        // Enums with payloads expose the case as the first child label; their description may be the message text.
+        let m = Mirror(reflecting: error)
+        if m.displayStyle == .enum, let l = m.children.first?.label { return l }
         let d = String(describing: error)
         if let i = d.firstIndex(where: { $0 == "(" || $0 == " " }) { return String(d[..<i]) }
         return d

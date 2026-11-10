@@ -15,6 +15,15 @@ let onePixelPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z
         #expect(ErrorMapping.classify(caseName: "assetsUnavailable", message: "m").code == "model_not_ready")
         #expect(ErrorMapping.classify(caseName: "weird", message: "m").code == "generation_failed")
     }
+    /// Regression: on-device the guardrail error's description is the message text, not the case name.
+    @Test func caseNameComesFromEnumLabelNotDescription() {
+        enum Fake: Error, CustomStringConvertible {
+            case guardrailViolation(String)
+            var description: String { "Detected content likely to be unsafe" }
+        }
+        #expect(ErrorMapping.caseName(of: Fake.guardrailViolation("x")) == "guardrailViolation")
+        #expect(ErrorMapping.map(Fake.guardrailViolation("x")).code == "guardrail_violation")
+    }
     @Test func modelNotReady1008() {
         struct E: Error, CustomStringConvertible { var description: String { "ModelManagerError 1008" } }
         #expect(ErrorMapping.map(E()).code == "model_not_ready")

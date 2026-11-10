@@ -4,6 +4,8 @@ import WeftAppleCore
 
 /// Loopback-only HTTP/1.1 listener. Refuses any non-loopback host and pins the
 /// local endpoint to 127.0.0.1, so the shim is never reachable off-box.
+final class Flag: @unchecked Sendable { private var used = false; func take() -> Bool { if used { return false }; used = true; return true } }
+
 public final class LoopbackServer: @unchecked Sendable {
     public static func isLoopbackHost(_ h: String) -> Bool { h == "127.0.0.1" || h == "localhost" }
 
@@ -26,11 +28,11 @@ public final class LoopbackServer: @unchecked Sendable {
     /// Starts listening; returns the bound port (useful with port 0).
     public func start() async throws -> Int {
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Int, Error>) in
-            var done = false
+            let once = NSLock(); let flag = Flag()
             listener.stateUpdateHandler = { [self] st in
                 switch st {
-                case .ready where !done: done = true; port = Int(listener.port?.rawValue ?? UInt16(port)); c.resume(returning: port)
-                case .failed(let e) where !done: done = true; c.resume(throwing: e)
+                case .ready where once.withLock({ flag.take() }): port = Int(listener.port?.rawValue ?? UInt16(port)); c.resume(returning: port)
+                case .failed(let e) where once.withLock({ flag.take() }): c.resume(throwing: e)
                 default: break
                 }
             }
