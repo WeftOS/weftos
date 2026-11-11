@@ -78,7 +78,7 @@ pub fn sync_down_with<B: ObjectBackend + ?Sized>(backend: &B, dest: &Path, opts:
 }
 
 fn run_down<B: ObjectBackend + ?Sized>(backend: &B, dest: &Path, index: &mut Index, opts: &Options) -> Result<DownReport> {
-    let mut rep = DownReport { stale_tmp_removed: remove_stale(dest, opts.stale_tmp_age), ..Default::default() };
+    let mut rep = DownReport { stale_tmp_removed: remove_stale(dest, opts.stale_tmp_age, opts.now.unwrap_or_else(std::time::SystemTime::now)), ..Default::default() };
     let r = apply_remote(backend, dest, index, opts, &mut rep);
     // The index is saved even when a fetch failed halfway: what was placed is recorded.
     let saved = index.save(dest);

@@ -39,6 +39,8 @@ mod live_tests;
 mod tests;
 #[cfg(test)]
 mod tests_crash;
+#[cfg(all(test, unix))]
+mod tests_crash_kill;
 #[cfg(test)]
 mod tests_durable;
 #[cfg(test)]
@@ -170,6 +172,9 @@ pub struct Options {
     /// removed, unless this process is writing them. Default [`DEFAULT_STALE_TMP_AGE`]; a test may
     /// shrink it.
     pub stale_tmp_age: Duration,
+    /// The clock the age checks read (`stale_tmp_age`). `None` is the system clock. A test sets it
+    /// to move time without sleeping.
+    pub now: Option<std::time::SystemTime>,
     /// Let `sync_up` collect old delete markers after a successful push. Default off.
     pub collect_tombstones: bool,
     /// A marker older than this is collected. [`PLACEHOLDER_RETENTION`] is a placeholder: the
@@ -186,6 +191,7 @@ impl Default for Options {
             device: None,
             read_only: false,
             stale_tmp_age: DEFAULT_STALE_TMP_AGE,
+            now: None,
             collect_tombstones: false,
             tombstone_retention: PLACEHOLDER_RETENTION,
             tombstone_gc_cap: DEFAULT_GC_CAP,
