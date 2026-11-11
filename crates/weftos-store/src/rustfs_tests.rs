@@ -87,7 +87,7 @@ fn an_unreachable_backend_is_retried_then_reported_as_unavailable() {
 #[test]
 fn http_statuses_map_to_the_error_that_says_what_to_do() {
     let be = RustfsBackend::new(RustfsConfig { endpoint: "http://127.0.0.1:1".into(), region: "r".into(), root_access_key: "a".into(), root_secret_key: "b".into(), secrets_dir: tempfile::tempdir().unwrap().keep(), timeout: Duration::from_secs(1) }).unwrap();
-    let resp = |status, code: &str| Resp { status, etag: None, len: None, version: None, sha256: None, body: format!("<Error><Code>{code}</Code><Message>m</Message></Error>").into_bytes() };
+    let resp = |status, code: &str| Resp { status, etag: None, len: None, version: None, sha256: None, exec: false, body: format!("<Error><Code>{code}</Code><Message>m</Message></Error>").into_bytes() };
     let ob = Ctx::Object("b", "k");
     assert!(matches!(be.check(resp(401, "InvalidAccessKeyId"), ob), Err(BackendError::Forbidden(_))));
     assert!(matches!(be.check(resp(403, "AccessDenied"), ob), Err(BackendError::Forbidden(_))));
