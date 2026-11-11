@@ -24,3 +24,7 @@ The fingerprint is recorded when the owner or a seed creates the drive, in drive
 
 ## Recommendation (for Mathew to accept or reject)
 Keep A for now (it works today and matches how the rest of the drive is configured), and add B only if several settings accumulate; avoid C unless the manifest gets its own signature. No code change is needed to choose A.
+
+
+## Decision (2026-11-10 21:40 ET, Mathew)
+Production pin fingerprints live in the unit environment (`SEEDDRIVE_VERIFY_PIN`). The config-file and drive-manifest options are not built.
