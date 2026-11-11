@@ -64,7 +64,7 @@ pub const EVENT_KIND_LEWM_FRAME_ATTESTATION: &str = "lewm.frame.attestation";
 /// A pending chain event record for the tracing-to-ChainManager bridge.
 ///
 /// Non-kernel crates cannot call `ChainManager::append()` directly.
-/// Instead, they push records into the static [`PENDING_CHAIN_EVENTS`]
+/// Instead, they push records into a process-wide pending
 /// buffer via [`push_chain_event`]. The daemon periodically drains the
 /// buffer via [`drain_pending_chain_events`] and forwards each record
 /// to the real `ChainManager`.
@@ -78,23 +78,68 @@ pub struct PendingChainEvent {
     pub payload: Option<serde_json::Value>,
 }
 
-use std::sync::Mutex;
+/// Storage for the pending buffer.
+///
+/// Production: one process-wide buffer the daemon drains.
+///
+/// Unit tests: one buffer per test thread. `cargo test` runs every test of a
+/// binary on its own thread in one process, and several tests push then
+/// drain this buffer and assert exact counts (WEFT-85 session appends, WEFT-153
+/// sandbox/registry, WEFT-31 router audit). With one shared buffer a test's
+/// `drain` steals or adds another test's events (observed: 109 appends where
+/// 100 were expected, 1 where 10). Test bodies, including `#[tokio::test]`
+/// current-thread runtimes, run on a single thread, so a thread-local buffer
+/// isolates them without changing any call site.
+#[cfg(not(test))]
+mod buffer {
+    use super::PendingChainEvent;
+    use std::sync::Mutex;
 
-/// Global buffer of chain events emitted by non-kernel crates.
-static PENDING_CHAIN_EVENTS: Mutex<Vec<PendingChainEvent>> = Mutex::new(Vec::new());
+    /// Global buffer of chain events emitted by non-kernel crates.
+    static PENDING_CHAIN_EVENTS: Mutex<Vec<PendingChainEvent>> = Mutex::new(Vec::new());
+
+    pub(super) fn push(ev: PendingChainEvent) {
+        if let Ok(mut buf) = PENDING_CHAIN_EVENTS.lock() {
+            buf.push(ev);
+        }
+    }
+
+    pub(super) fn drain() -> Vec<PendingChainEvent> {
+        match PENDING_CHAIN_EVENTS.lock() {
+            Ok(mut buf) => std::mem::take(&mut *buf),
+            Err(_) => Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod buffer {
+    use super::PendingChainEvent;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static PENDING_CHAIN_EVENTS: RefCell<Vec<PendingChainEvent>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(super) fn push(ev: PendingChainEvent) {
+        PENDING_CHAIN_EVENTS.with(|b| b.borrow_mut().push(ev));
+    }
+
+    pub(super) fn drain() -> Vec<PendingChainEvent> {
+        PENDING_CHAIN_EVENTS.with(|b| std::mem::take(&mut *b.borrow_mut()))
+    }
+}
 
 /// Push a chain event into the global pending buffer.
 ///
 /// This is safe to call from any thread. The daemon drains this buffer
 /// periodically and forwards events to `ChainManager::append()`.
 pub fn push_chain_event(source: &str, kind: &str, payload: Option<serde_json::Value>) {
-    if let Ok(mut buf) = PENDING_CHAIN_EVENTS.lock() {
-        buf.push(PendingChainEvent {
-            source: source.to_string(),
-            kind: kind.to_string(),
-            payload,
-        });
-    }
+    buffer::push(PendingChainEvent {
+        source: source.to_string(),
+        kind: kind.to_string(),
+        payload,
+    });
 }
 
 /// Drain all pending chain events from the global buffer.
@@ -102,10 +147,7 @@ pub fn push_chain_event(source: &str, kind: &str, payload: Option<serde_json::Va
 /// Returns the accumulated events and clears the buffer. The daemon
 /// calls this periodically to forward events to `ChainManager`.
 pub fn drain_pending_chain_events() -> Vec<PendingChainEvent> {
-    match PENDING_CHAIN_EVENTS.lock() {
-        Ok(mut buf) => std::mem::take(&mut *buf),
-        Err(_) => Vec::new(),
-    }
+    buffer::drain()
 }
 
 /// Emit a structured tracing event on the `chain_event` target AND
@@ -198,5 +240,28 @@ mod tests {
 
         // Drain again should be empty.
         assert!(drain_pending_chain_events().is_empty());
+    }
+
+    /// Regression (CI flake 109/1): tests run in parallel threads of one
+    /// process; one test's events must never show up in, or be stolen by,
+    /// another test's push/drain cycle.
+    #[test]
+    fn pending_buffer_is_isolated_between_test_threads() {
+        drain_pending_chain_events();
+        push_chain_event("mine", "kind.mine", None);
+
+        let other = std::thread::spawn(|| {
+            drain_pending_chain_events();
+            for _ in 0..50 {
+                push_chain_event("other", "kind.other", None);
+            }
+            // The other thread must not have drained our event.
+            drain_pending_chain_events().len()
+        });
+        assert_eq!(other.join().unwrap(), 50);
+
+        let mine = drain_pending_chain_events();
+        assert_eq!(mine.len(), 1, "foreign pushes/drains leaked into this test");
+        assert_eq!(mine[0].source, "mine");
     }
 }
