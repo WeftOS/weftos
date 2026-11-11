@@ -128,9 +128,16 @@ fn run_and_kill(root: &Path, dest: &Path, mode: &str) {
         .args(["--exact", "drive::tests_crash_kill::kill_child_entry", "--nocapture", "--test-threads=1"])
         .env("DRIVE_KILL_CHILD", format!("{}|{}|{mode}", root.display(), dest.display()))
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     let out = child.stdout.take().unwrap();
+    let mut err = child.stderr.take().unwrap();
+    let errs = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = std::io::Read::read_to_string(&mut err, &mut s);
+        s
+    });
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         for l in std::io::BufReader::new(out).lines().map_while(std::result::Result::ok) {
@@ -144,7 +151,8 @@ fn run_and_kill(root: &Path, dest: &Path, mode: &str) {
             Ok(_) => {}
             Err(_) => {
                 let _ = child.kill();
-                panic!("the child never reached its kill point");
+                let _ = child.wait();
+                panic!("the child never reached its kill point; its stderr:\n{}", errs.join().unwrap_or_default());
             }
         }
     }
