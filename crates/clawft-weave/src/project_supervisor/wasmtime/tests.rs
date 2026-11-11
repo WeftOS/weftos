@@ -151,3 +151,15 @@ fn a_symlinked_or_widened_kernel_log_is_refused() {
     std::os::unix::fs::symlink("/etc/hosts", &log).unwrap();
     assert!(validate_log(&run).is_err());
 }
+
+#[test]
+fn leaf_lineage_follows_launching_depth() {
+    use clawft_types::config::nested::NestedInstance;
+    // Top-level user daemon: depth 1 under "user".
+    assert_eq!(lineage(None), (1, "user".to_string()));
+    // A leaf under a depth-N nested daemon is depth N+1 and names that daemon.
+    for n in [1u32, 2, 5] {
+        let inst = NestedInstance { id: format!("inst-{n}"), parent: "k".into(), depth: n };
+        assert_eq!(lineage(Some(&inst)), (n + 1, format!("inst-{n}")));
+    }
+}
