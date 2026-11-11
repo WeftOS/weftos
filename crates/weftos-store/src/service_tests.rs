@@ -611,7 +611,7 @@ fn an_unpaired_nodes_store_is_archived_and_its_id_is_not_handed_out_again() {
     assert_eq!(r.svc.retired_nodes(), vec![n.to_string()]);
     // The old grants are off, and the data is in the archive, not gone.
     assert!(r.svc.get(&local("c1"), &n, "data/a").is_err());
-    assert_eq!(r.be.list("n-pg-1", "").unwrap().len(), 1, "nothing deleted from the bucket");
+    assert_eq!(r.be.list("node-pg-1", "").unwrap().len(), 1, "nothing deleted from the bucket");
     // The id cannot come back: not created, not ensured, whoever asks.
     for e in [r.svc.create_store(&n, "daemon", Parties::default()), r.svc.ensure_store(&n, "daemon", Parties::defaults_for(&n))] {
         let msg = e.unwrap_err().to_string();
@@ -1399,4 +1399,117 @@ fn ensure_on_an_existing_store_is_not_a_create() {
     let be = Arc::new(MemBackend::new());
     open_as("pg-1", sp.clone(), &be).create_store(&project(), "daemon", Parties::default()).unwrap();
     assert!(open_as("mac-2", sp, &be).ensure_store(&project(), "daemon", Parties::default()).is_ok());
+}
+
+// ---- node buckets: `node-<id>` for new stores, `n-<id>` data still read (ADR-126 names amendment)
+
+/// The tags an older daemon put on a node store's bucket (`creator` did not exist yet).
+fn legacy_tags(n: &StoreName) -> Vec<(String, String)> {
+    let mut t = n.tags();
+    t.push(("created".into(), "1".into()));
+    t
+}
+
+#[test]
+fn a_new_node_store_is_made_as_node_dash_id_and_never_as_n_dash_id() {
+    let r = rig();
+    let n = r.svc.ensure_store(&node(), "daemon", Parties::defaults_for(&node())).unwrap();
+    assert_eq!(n.bucket, "node-pg-1");
+    assert!(r.be.bucket_exists("node-pg-1").unwrap());
+    assert!(!r.be.bucket_exists("n-pg-1").unwrap(), "no legacy bucket is made for a new store");
+    assert_eq!(node().legacy_bucket().as_deref(), Some("n-pg-1"));
+    assert_eq!(project().legacy_bucket(), None, "only node stores were renamed");
+}
+
+#[test]
+fn an_old_n_bucket_with_no_store_record_is_read_through_the_new_name() {
+    let be = Arc::new(MemBackend::new());
+    be.create_bucket("n-pg-1", &legacy_tags(&node())).unwrap();
+    be.put("n-pg-1", "data/a", b"made by the old daemon", false).unwrap();
+    be.put("n-pg-1", "data/b/c", b"nested", false).unwrap();
+    let r = rig_at(None, be.clone());
+    let n = node();
+    r.svc.ensure_store(&n, "daemon", Parties::defaults_for(&n)).unwrap();
+    r.svc.grant(&n, cog("c1"), Access::Write, "op").unwrap();
+    assert_eq!(r.svc.get(&local("c1"), &n, "data/a").unwrap(), b"made by the old daemon");
+    assert_eq!(r.svc.get(&local("c1"), &n, "data/b/c").unwrap(), b"nested");
+    assert_eq!(r.be.list("n-pg-1", "").unwrap().len(), 2, "the old bucket is left exactly as it was");
+    let tags = r.be.buckets().unwrap().into_iter().find(|(b, _)| b == "node-pg-1").unwrap().1;
+    assert!(tags.contains(&("migrated-from".to_owned(), "n-pg-1".to_owned())), "{tags:?}");
+    assert!(r.chain.0.lock().unwrap().iter().any(|(k, v)| k == "store.bucket_migrate" && v["copied"] == 2));
+    // New writes go to the new bucket only.
+    r.svc.put(&local("c1"), &n, "data/new", b"x", false).unwrap();
+    assert!(r.be.get("n-pg-1", "data/new").is_err() && r.be.get("node-pg-1", "data/new").is_ok());
+}
+
+#[test]
+fn a_store_record_from_before_the_rename_finds_its_data_and_deleted_keys_stay_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("s.json");
+    let be = Arc::new(MemBackend::new());
+    let n = node();
+    {
+        // Make the state the old daemon would have left: a record for the store, the data in `n-`.
+        let r = rig_at(Some(state.clone()), be.clone());
+        r.svc.ensure_store(&n, "daemon", Parties::defaults_for(&n)).unwrap();
+        r.svc.grant(&n, cog("c1"), Access::Write, "op").unwrap();
+        be.delete_bucket("node-pg-1").unwrap();
+    }
+    be.create_bucket("n-pg-1", &legacy_tags(&n)).unwrap();
+    be.put("n-pg-1", "k1", b"one", false).unwrap();
+    be.put("n-pg-1", "k2", b"two", false).unwrap();
+
+    let r = rig_at(Some(state.clone()), be.clone());
+    r.svc.ensure_store(&n, "daemon", Parties::defaults_for(&n)).unwrap();
+    assert_eq!(r.svc.get(&local("c1"), &n, "k1").unwrap(), b"one", "the old grant and the old data both survive");
+    assert_eq!(r.svc.get(&local("c1"), &n, "k2").unwrap(), b"two");
+
+    // Delete one key, restart: the old bucket still has it, and it must not come back.
+    r.svc.delete(&local("c1"), &n, "k1").unwrap();
+    drop(r);
+    let r = rig_at(Some(state), be.clone());
+    r.svc.ensure_store(&n, "daemon", Parties::defaults_for(&n)).unwrap();
+    assert!(r.svc.get(&local("c1"), &n, "k1").is_err(), "not copied back from the old bucket");
+    assert_eq!(r.svc.get(&local("c1"), &n, "k2").unwrap(), b"two");
+    assert_eq!(be.get("n-pg-1", "k1").unwrap(), b"one", "the old bucket is never modified");
+}
+
+#[test]
+fn a_copy_cut_short_is_finished_by_the_next_ensure() {
+    let be = Arc::new(MemBackend::new());
+    let n = node();
+    be.create_bucket("n-pg-1", &legacy_tags(&n)).unwrap();
+    for k in ["a", "b", "c"] {
+        be.put("n-pg-1", k, k.as_bytes(), false).unwrap();
+    }
+    // A crash left the new bucket with one object.
+    be.create_bucket("node-pg-1", &n.tags()).unwrap();
+    be.put("node-pg-1", "a", b"a", false).unwrap();
+    let r = rig_at(None, be.clone());
+    r.svc.ensure_store(&n, "daemon", Parties::defaults_for(&n)).unwrap();
+    assert_eq!(r.be.list("node-pg-1", "").unwrap().len(), 3);
+    assert!(r.chain.0.lock().unwrap().iter().any(|(k, v)| k == "store.bucket_migrate" && v["copied"] == 2));
+}
+
+#[test]
+fn an_n_bucket_that_is_not_this_stores_is_left_alone() {
+    let be = Arc::new(MemBackend::new());
+    // Same name, someone else's tags (another owner).
+    be.create_bucket("n-pg-1", &[("owner".to_owned(), "node:someone-else".to_owned())]).unwrap();
+    be.put("n-pg-1", "secret", b"not ours", false).unwrap();
+    let r = rig_at(None, be.clone());
+    let n = node();
+    r.svc.ensure_store(&n, "daemon", Parties::defaults_for(&n)).unwrap();
+    r.svc.grant(&n, cog("c1"), Access::Write, "op").unwrap();
+    assert!(r.svc.get(&local("c1"), &n, "secret").is_err());
+    assert!(r.be.list("node-pg-1", "").unwrap().is_empty());
+    assert!(!r.chain.0.lock().unwrap().iter().any(|(k, _)| k == "store.bucket_migrate"));
+}
+
+#[test]
+fn old_node_archives_keep_their_kind_and_new_ones_have_it_too() {
+    // `<bucket>@<ms>/<key>` archives made before the rename start `n-`; new ones start `node-`.
+    assert_eq!(archive_gc::kind_of("n-pg-1"), Some("node"));
+    assert_eq!(archive_gc::kind_of(&node().bucket()), Some("node"));
+    assert_eq!(archive_gc::kind_of(&project().bucket()), Some("project"));
 }

@@ -251,24 +251,24 @@ fn archive_refuses_events_that_do_not_reproduce_the_signed_snapshot() {
     assert_eq!(c.prune(&Ring).unwrap_err(), ChainError::NotArchived);
 }
 
-/// S1's `StoreName::Node` (weftos-store, name.rs): bucket `n-<id>`, id is
-/// lowercase `[a-z0-9-]` and at most 61 characters, bucket at most 63. This
+/// S1's `StoreName::Node` (weftos-store, name.rs): bucket `node-<id>`, id is
+/// lowercase `[a-z0-9-]` and at most 58 characters, bucket at most 63. This
 /// crate's rule must stay a subset, so every id it accepts maps to the bucket
 /// S1 would derive. S1 is not a dependency; the rule is restated here.
 #[test]
 fn node_bucket_agrees_with_s1s_store_name_rule_and_is_never_looser() {
     use crate::policy::{node_bucket, validate_node_id};
     let s1_accepts = |id: &str| {
-        !id.is_empty() && id.len() <= 61 && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        !id.is_empty() && id.len() <= 58 && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     };
     for id in ["a", "node-1", "0abc", "a-b-c", &"a".repeat(48), &"9".repeat(48)] {
         assert!(s1_accepts(id));
         let b = node_bucket(id).unwrap();
-        assert_eq!(b, format!("n-{id}"));
+        assert_eq!(b, format!("node-{id}"));
         assert!(b.len() <= 63 && b == b.to_lowercase());
     }
     // Anything this crate accepts, S1 accepts (never looser)...
-    for id in ["", "A", "a_b", "a b", "a/b", "-a", "a-", "é", &"a".repeat(49), &"a".repeat(62)] {
+    for id in ["", "A", "a_b", "a b", "a/b", "-a", "a-", "é", &"a".repeat(49), &"a".repeat(62), &"a".repeat(59)] {
         if validate_node_id(id).is_ok() {
             assert!(s1_accepts(id), "{id:?} accepted here but not by S1");
         }

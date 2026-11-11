@@ -145,6 +145,11 @@ struct StoreRec {
     /// and the number of grants switched off.
     #[serde(default)]
     close_pending: Option<(String, usize)>,
+    /// A node store whose objects were copied out of the old `n-<id>` bucket into `node-<id>`
+    /// (see `adopt_legacy_node_bucket`). Set once, so an object deleted afterwards is not copied
+    /// back from the old bucket the next time the store is ensured.
+    #[serde(default)]
+    legacy_done: bool,
 }
 
 fn yes() -> bool {
@@ -406,7 +411,7 @@ impl StoreService {
                 return Err(StoreError::Refused(format!("{name} belongs to a node that was unpaired and its store archived: a new node needs a new id")));
             }
             g.creator.get_or_insert_with(|| creator.clone());
-            g.stores.insert(name.to_string(), StoreRec { name: name.to_string(), created_ms: self.now(), archived: false, locked, archive_ts: None, archive_done: true, archive_count: 0, archive_keep: None, close_pending: None });
+            g.stores.insert(name.to_string(), StoreRec { name: name.to_string(), created_ms: self.now(), archived: false, locked, archive_ts: None, archive_done: true, archive_count: 0, archive_keep: None, close_pending: None, legacy_done: false });
             let d = Parties::defaults_for(name);
             let ts = self.now();
             for (list, acc) in [(d.admins.iter().chain(&extra.admins), Access::Admin), (d.writers.iter().chain(&extra.writers), Access::Write), (d.appenders.iter().chain(&extra.appenders), Access::Append), (d.sweepers.iter().chain(&extra.sweepers), Access::Sweep), (d.readers.iter().chain(&extra.readers), Access::Read)] {
@@ -460,7 +465,10 @@ impl StoreService {
             let from = StoreName::parse(&other)?;
             self.migrate_store(&from, name, actor)?;
         }
-        match self.create_store(name, actor, parties) {
+        // A node store an older daemon made lives in `n-<id>`: bring its objects across first, so
+        // the store (or the adoption of its bucket just below) finds them under `node-<id>`.
+        let adopted = if self.lock().retired.contains(&name.to_string()) { false } else { self.adopt_legacy_node_bucket(name, actor)? };
+        let out = match self.create_store(name, actor, parties) {
             // Already there: bring its principals' keys in line again (a create whose push failed
             // is finished by asking for the store a second time), then describe it.
             Err(StoreError::Exists(_)) if self.lock().stores.contains_key(&name.to_string()) => {
@@ -470,7 +478,58 @@ impl StoreService {
                 self.info(name)
             }
             r => r,
+        };
+        if adopted && out.is_ok() {
+            let mut g = self.lock();
+            if let Some(rec) = g.stores.get_mut(&name.to_string()) {
+                rec.legacy_done = true;
+                self.persist(&g)?;
+            }
         }
+        out
+    }
+
+    /// Node buckets were `n-<id>` and are now `node-<id>` (ADR-126 names amendment). A node store
+    /// made by an older daemon holds its objects in the old bucket, and the new name derives a
+    /// bucket that is not there. This copies every object of the old bucket that the new one does
+    /// not have yet, creating the new bucket (tagged as this store's, with `migrated-from`) when it
+    /// is missing. It never deletes or changes the old bucket: that stays as a copy for the owner
+    /// to remove. Nothing is touched unless the old bucket carries this store's identity tags, so a
+    /// foreign bucket that happens to be called `n-<id>` is left alone. Returns whether the old
+    /// bucket was found and copied. Safe to repeat (a crash part way finishes on the next call); the
+    /// store's `legacy_done` mark stops it once the copy is complete and recorded.
+    fn adopt_legacy_node_bucket(&self, name: &StoreName, actor: &str) -> Result<bool, StoreError> {
+        let Some(old) = name.legacy_bucket() else { return Ok(false) };
+        if self.lock().stores.get(&name.to_string()).is_some_and(|r| r.legacy_done) {
+            return Ok(false);
+        }
+        let new = name.bucket();
+        let buckets = self.admin.buckets()?;
+        let Some((_, have)) = buckets.iter().find(|(b, _)| *b == old) else { return Ok(false) };
+        // Not the `name` tag: it carries the mesh, which is not part of the bucket's identity.
+        if !name.tags().iter().filter(|(k, _)| k != "name").all(|t| have.contains(t)) {
+            return Ok(false);
+        }
+        if !buckets.iter().any(|(b, _)| *b == new) {
+            let mut tags = name.tags();
+            tags.push(("creator".into(), self.creator_principal()?));
+            tags.push(("created".into(), self.now().to_string()));
+            tags.push(("migrated-from".into(), old.clone()));
+            match self.admin.create_bucket(&new, &tags) {
+                Ok(()) | Err(BackendError::BucketExists(_)) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        let present: BTreeSet<String> = self.objects.list(&new, "")?.into_iter().map(|m| m.key).collect();
+        let mut copied = 0u64;
+        for m in self.objects.list(&old, "")? {
+            if !present.contains(&m.key) {
+                self.objects.copy(&old, &m.key, &new, &m.key)?;
+                copied += 1;
+            }
+        }
+        self.chain.record("store.bucket_migrate", json!({"store": name.to_string(), "from": old, "to": new, "copied": copied, "actor": actor}));
+        Ok(true)
     }
 
     /// The name of a store (or retired node store) this service already holds under the same

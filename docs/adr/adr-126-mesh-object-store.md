@@ -117,6 +117,13 @@ is a provenance label such as "daemon" or "cli". So the creator is the daemon's 
 A create under any other node id against the same state is refused with a typed
 `CreatorMismatch` error before the bucket is made. Node bucket names are now `node-<node id>`
 (was `n-<node id>`); the node id cap is 58 characters so the bucket stays within 63.
+Data in an `n-<node id>` bucket is not orphaned: when the service ensures a node store it finds the
+old bucket (only if it carries that store's identity tags), creates `node-<node id>` if missing and
+copies across every object the new bucket lacks, records `store.bucket_migrate` on the chain, and
+never changes or deletes the old bucket (the owner removes it later). A store record from before
+the rename keeps its grants and reads its data through the new name. Archives made as
+`n-<id>@<ms>/...` keep their kind. The S3 edge-credential crate derives the same `node-<id>`
+bucket, so a session minted before the rename for `n-<id>` must be minted again.
 
 - **Lifecycle follows the owner:**
   - pairing a node creates its bucket;

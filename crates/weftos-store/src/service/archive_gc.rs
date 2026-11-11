@@ -122,10 +122,10 @@ fn parse_archive_key(k: &str) -> Option<(&str, u64)> {
     Some((bucket, ts.parse().ok()?))
 }
 
-/// The kind of store a bucket name belongs to (`n-`, `p-`, `r-`, `w-`).
-fn kind_of(bucket: &str) -> Option<&'static str> {
+/// The kind of store a bucket name belongs to (`node-`, or the older `n-`, `p-`, `r-`, `w-`).
+pub(super) fn kind_of(bucket: &str) -> Option<&'static str> {
     match bucket.split_once('-')?.0 {
-        "n" => Some("node"),
+        "n" | "node" => Some("node"),
         "p" => Some("project"),
         "r" => Some("release"),
         "w" => Some("worktree"),

@@ -96,6 +96,16 @@ impl StoreName {
         }
     }
 
+    /// The bucket a node store lived in before node buckets became `node-<id>` (ADR-126 names
+    /// amendment): `n-<id>`. Nothing derives it for new stores; it exists so the service can find
+    /// and adopt data an older daemon left there. Only node stores had a different name.
+    pub fn legacy_bucket(&self) -> Option<String> {
+        match self {
+            Self::Node { node, .. } => Some(format!("n-{node}")),
+            _ => None,
+        }
+    }
+
     /// The S3 bucket. Derived, lowercase, at most [`MAX_BUCKET`] characters.
     pub fn bucket(&self) -> String {
         let b = match self {

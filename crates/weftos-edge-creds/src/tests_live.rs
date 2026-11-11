@@ -67,7 +67,7 @@ fn rig(users: &[&str], wrong_base: &[&str]) -> Rig {
     store.add_admin("rootadmin", "adminsecret");
     let mut keys = HashMap::new();
     for n in users.iter().chain(wrong_base) {
-        let bucket = if wrong_base.contains(n) { "n-someone-else".to_string() } else { format!("n-{n}") };
+        let bucket = if wrong_base.contains(n) { "node-someone-else".to_string() } else { format!("node-{n}") };
         let secret = format!("long-lived-secret-of-{n}");
         store.add_user(&format!("node-{n}"), &secret, &bucket_session_policy(&bucket, Access::Write));
         keys.insert(format!("node-{n}"), (format!("node-{n}"), secret));
@@ -122,8 +122,8 @@ fn paired_wasm_node_writes_through_the_live_minter_without_a_long_lived_key() {
         assert_eq!(node.get("readings/a.json").await.unwrap().unwrap(), b"{}");
         node.put_presigned("blob/b.bin", b"bb", 60).await.unwrap();
     });
-    assert_eq!(r.store.object("n-wasm-1", "readings/a.json").unwrap(), b"{}");
-    assert_eq!(r.store.object("n-wasm-1", "blob/b.bin").unwrap(), b"bb");
+    assert_eq!(r.store.object("node-wasm-1", "readings/a.json").unwrap(), b"{}");
+    assert_eq!(r.store.object("node-wasm-1", "blob/b.bin").unwrap(), b"bb");
     // Objects were only ever touched with STS (ASIA) keys; the long-lived
     // user key signed STS calls and nothing else.
     for (status, ak, _, path) in r.store.log() {
@@ -148,7 +148,7 @@ fn the_long_lived_secret_never_appears_in_anything_sent_to_the_edge() {
 #[test]
 fn a_session_cannot_exceed_the_users_attached_policy() {
     // node-x's RustFS user is only allowed on someone else's bucket, so even a
-    // correctly scoped session policy for n-x yields nothing.
+    // correctly scoped session policy for node-x yields nothing.
     let r = rig(&["wasm-1"], &["x"]);
     pair(&r, 1, "x");
     let err = run(edge(&r, "x").put("k", b"v")).unwrap_err();
@@ -165,13 +165,13 @@ fn one_nodes_session_is_refused_on_another_nodes_bucket() {
         edge(&r, "a").put("mine", b"1").await.unwrap();
         edge(&r, "b").put("mine", b"2").await.unwrap();
     });
-    assert_eq!(r.store.object("n-a", "mine").unwrap(), b"1");
-    assert_eq!(r.store.object("n-b", "mine").unwrap(), b"2");
+    assert_eq!(r.store.object("node-a", "mine").unwrap(), b"1");
+    assert_eq!(r.store.object("node-b", "mine").unwrap(), b"2");
     // A's lease, signed by hand against B's bucket.
     let LeaseResponse::Sts { credentials: c, .. } = run(r.broker.lease("a", LeaseRequest::Sts)).unwrap() else { panic!() };
     let signer = crate::sigv4::HeaderSigner { access_key: &c.access_key, secret_key: &c.secret_key, session_token: Some(&c.session_token), region: "us-east-1", now: T0 };
-    let headers = signer.sign("PUT", "/n-b/x", &[], &[("host".into(), HOST.into())], b"x");
-    let resp = run(crate::wire::ObjectTransport::send(&r.store, HttpRequest { method: "PUT".into(), scheme: "http".into(), host: HOST.into(), path: "/n-b/x".into(), query: vec![], headers, body: b"x".to_vec() })).unwrap();
+    let headers = signer.sign("PUT", "/node-b/x", &[], &[("host".into(), HOST.into())], b"x");
+    let resp = run(crate::wire::ObjectTransport::send(&r.store, HttpRequest { method: "PUT".into(), scheme: "http".into(), host: HOST.into(), path: "/node-b/x".into(), query: vec![], headers, body: b"x".to_vec() })).unwrap();
     assert_eq!(resp.status, 403);
 }
 
@@ -191,7 +191,7 @@ fn an_unpair_event_cuts_the_node_off_at_its_next_request() {
         assert!(matches!(err, EdgeError::Parent(LeaseRefused { code: RefusalCode::Revoked, .. })), "{err:?}");
         assert!(node.put_presigned("c", b"3", 60).await.is_err());
     });
-    assert!(r.store.object("n-wasm-1", "b").is_none());
+    assert!(r.store.object("node-wasm-1", "b").is_none());
     // The admin call went out signed and was accepted.
     assert!(r.store.log().iter().any(|(s, ak, m, p)| *s == 200 && ak == "rootadmin" && m == "PUT" && p.ends_with("/set-user-status")));
 }
@@ -203,8 +203,8 @@ fn a_live_session_is_refused_by_the_store_itself_once_the_user_is_disabled() {
     let LeaseResponse::Sts { credentials: c, .. } = run(r.broker.lease("wasm-1", LeaseRequest::Sts)).unwrap() else { panic!() };
     let put = |r: &Rig| {
         let signer = crate::sigv4::HeaderSigner { access_key: &c.access_key, secret_key: &c.secret_key, session_token: Some(&c.session_token), region: "us-east-1", now: T0 };
-        let headers = signer.sign("PUT", "/n-wasm-1/k", &[], &[("host".into(), HOST.into())], b"x");
-        run(crate::wire::ObjectTransport::send(&r.store, HttpRequest { method: "PUT".into(), scheme: "http".into(), host: HOST.into(), path: "/n-wasm-1/k".into(), query: vec![], headers, body: b"x".to_vec() })).unwrap().status
+        let headers = signer.sign("PUT", "/node-wasm-1/k", &[], &[("host".into(), HOST.into())], b"x");
+        run(crate::wire::ObjectTransport::send(&r.store, HttpRequest { method: "PUT".into(), scheme: "http".into(), host: HOST.into(), path: "/node-wasm-1/k".into(), query: vec![], headers, body: b"x".to_vec() })).unwrap().status
     };
     assert_eq!(put(&r), 200);
     run(r.broker.revoke("wasm-1")).unwrap();
@@ -272,7 +272,7 @@ fn a_wrong_user_secret_or_wrong_admin_secret_is_refused_by_the_store() {
         )
     };
     use crate::broker::StsMinter;
-    let policy = bucket_session_policy("n-wasm-1", Access::Write);
+    let policy = bucket_session_policy("node-wasm-1", Access::Write);
     assert!(run(mk("long-lived-secret-of-wasm-1", "adminsecret").assume_role("node-wasm-1", &policy, 900)).is_ok());
     assert!(run(mk("wrong", "adminsecret").assume_role("node-wasm-1", &policy, 900)).is_err());
     assert!(run(mk("long-lived-secret-of-wasm-1", "wrong").disable_principal("node-wasm-1")).is_err());
@@ -367,13 +367,13 @@ fn pairing_provisions_the_user_policy_and_bucket_and_unpairing_removes_them() {
     assert!(matches!(run(node.put("k", b"v")), Err(EdgeError::Parent(LeaseRefused { code: RefusalCode::Unavailable, .. }))));
     run(r.broker.minter().provision_node("wasm-9", "generated-secret-wasm-9")).unwrap();
     run(node.put("k", b"v")).unwrap();
-    assert_eq!(r.store.object("n-wasm-9", "k").unwrap(), b"v");
+    assert_eq!(r.store.object("node-wasm-9", "k").unwrap(), b"v");
     // Provisioning twice is harmless.
     run(r.broker.minter().provision_node("wasm-9", "generated-secret-wasm-9")).unwrap();
     run(r.broker.minter().deprovision_node("wasm-9")).unwrap();
     // The session the edge still holds died with its user; a new lease cannot be minted.
     assert!(run(node.put("k2", b"v")).is_err());
-    assert!(r.store.object("n-wasm-9", "k2").is_none());
+    assert!(r.store.object("node-wasm-9", "k2").is_none());
 }
 
 #[test]
@@ -385,10 +385,10 @@ fn provisioned_user_is_limited_to_its_own_bucket() {
     // wasm-9's own user policy is what bounds the session: ask for a session
     // policy on wasm-8's bucket as wasm-9's user and write there.
     use crate::broker::StsMinter;
-    let c = run(r.broker.minter().assume_role("node-wasm-9", &bucket_session_policy("n-wasm-8", Access::Write), 900)).unwrap();
+    let c = run(r.broker.minter().assume_role("node-wasm-9", &bucket_session_policy("node-wasm-8", Access::Write), 900)).unwrap();
     let signer = crate::sigv4::HeaderSigner { access_key: &c.access_key, secret_key: &c.secret_key, session_token: Some(&c.session_token), region: "us-east-1", now: T0 };
-    let h = signer.sign("PUT", "/n-wasm-8/x", &[], &[("host".into(), HOST.into())], b"x");
-    let resp = run(crate::wire::ObjectTransport::send(&r.store, HttpRequest { method: "PUT".into(), scheme: "http".into(), host: HOST.into(), path: "/n-wasm-8/x".into(), query: vec![], headers: h, body: b"x".to_vec() })).unwrap();
+    let h = signer.sign("PUT", "/node-wasm-8/x", &[], &[("host".into(), HOST.into())], b"x");
+    let resp = run(crate::wire::ObjectTransport::send(&r.store, HttpRequest { method: "PUT".into(), scheme: "http".into(), host: HOST.into(), path: "/node-wasm-8/x".into(), query: vec![], headers: h, body: b"x".to_vec() })).unwrap();
     assert_eq!(resp.status, 403, "session policy cannot widen the user's policy");
 }
 
@@ -419,7 +419,7 @@ fn session_floor_is_configurable_for_stores_that_allow_short_sessions() {
             r.clock.clone(),
         )
     };
-    let p = bucket_session_policy("n-wasm-1", Access::Write);
+    let p = bucket_session_policy("node-wasm-1", Access::Write);
     assert!(run(mk(900).assume_role("node-wasm-1", &p, 60)).is_ok());
     assert!(run(mk(60).assume_role("node-wasm-1", &p, 60)).is_err());
 }
@@ -519,7 +519,7 @@ fn minter_detail_goes_to_the_audit_log_not_to_the_edge() {
 fn revoke_disables_the_user_even_when_the_key_store_has_no_entry() {
     // Provisioned in RustFS, but absent from the parent's key map.
     let r = rig(&[], &[]);
-    r.store.add_user("node-ghost", "s", &bucket_session_policy("n-ghost", Access::Write));
+    r.store.add_user("node-ghost", "s", &bucket_session_policy("node-ghost", Access::Write));
     pair(&r, 1, "ghost");
     run(r.broker.revoke("ghost")).unwrap();
     assert!(r.store.log().iter().any(|(s, _, _, p)| *s == 200 && p.contains("set-user-status")), "{:?}", r.store.log());
@@ -569,7 +569,7 @@ fn a_far_future_seq_cannot_freeze_later_revocations() {
 }
 
 /// Owner: S1 (weftos-store) archives the bucket on unpair (ADR-126 section 3). Today
-/// `deprovision_node` leaves `n-<id>`, so a later node that reuses the id inherits the data.
+/// `deprovision_node` leaves `node-<id>`, so a later node that reuses the id inherits the data.
 #[test]
 #[ignore = "known gap: node id reuse after unpair inherits the old bucket; owner S1 archive-on-unpair (ADR-126 S3 results)"]
 fn a_reused_node_id_does_not_inherit_the_previous_nodes_objects() {
@@ -740,7 +740,7 @@ mod lifecycle_consume {
     }
     impl MockArchiver {
         fn fill(&self, node: &str, n: u64) {
-            self.buckets.lock().unwrap().insert(format!("n-{node}"), n);
+            self.buckets.lock().unwrap().insert(format!("node-{node}"), n);
         }
     }
     impl NodeArchiver for MockArchiver {
@@ -748,15 +748,15 @@ mod lifecycle_consume {
             if self.down.load(Ordering::SeqCst) {
                 return Err(ArchiveError::Unavailable("archive store down".into()));
             }
-            let n = self.buckets.lock().unwrap().insert(format!("n-{node_id}"), 0).unwrap_or(0);
+            let n = self.buckets.lock().unwrap().insert(format!("node-{node_id}"), 0).unwrap_or(0);
             self.log.lock().unwrap().push(format!("archive:{node_id}"));
-            Ok(ArchiveReceipt { node_id: node_id.into(), location: format!("archive/n-{node_id}"), objects: n })
+            Ok(ArchiveReceipt { node_id: node_id.into(), location: format!("archive/node-{node_id}"), objects: n })
         }
         async fn bucket_is_empty(&self, node_id: &str) -> Result<bool, ArchiveError> {
             if self.down.load(Ordering::SeqCst) {
                 return Err(ArchiveError::Unavailable("down".into()));
             }
-            Ok(self.buckets.lock().unwrap().get(&format!("n-{node_id}")).copied().unwrap_or(0) == 0)
+            Ok(self.buckets.lock().unwrap().get(&format!("node-{node_id}")).copied().unwrap_or(0) == 0)
         }
     }
 
