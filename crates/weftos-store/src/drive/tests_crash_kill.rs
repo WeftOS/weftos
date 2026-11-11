@@ -45,7 +45,7 @@ impl<B: ObjectBackend + ?Sized> Park<'_, B> {
         };
         if hit {
             plant_debris(&self.dest);
-            println!("PARKED");
+            println!("\nPARKED");
             let _ = std::io::stdout().flush();
             loop {
                 std::thread::sleep(Duration::from_secs(3600));
@@ -119,7 +119,7 @@ fn kill_child_entry() {
     } else {
         sync_down(&park, &dest).unwrap();
     }
-    println!("COMPLETED");
+    println!("\nCOMPLETED");
 }
 
 /// Start the child, wait for it to park, SIGKILL it.
@@ -146,8 +146,8 @@ fn run_and_kill(root: &Path, dest: &Path, mode: &str) {
     });
     loop {
         match rx.recv_timeout(Duration::from_secs(90)) {
-            Ok(l) if l.trim() == "PARKED" => break,
-            Ok(l) if l.trim() == "COMPLETED" => panic!("the child finished before the kill point"),
+            Ok(l) if l.trim().ends_with("PARKED") => break,
+            Ok(l) if l.trim().ends_with("COMPLETED") => panic!("the child finished before the kill point"),
             Ok(_) => {}
             Err(_) => {
                 let _ = child.kill();
