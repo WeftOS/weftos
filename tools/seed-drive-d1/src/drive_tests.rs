@@ -3,7 +3,9 @@
 use super::*;
 use std::os::unix::fs::symlink;
 
-const SCRATCH: &str = "/private/tmp/claude-501/-Volumes-ai-models-weftos-worktrees-adr131-d1/b2e8bed5-f642-4628-b82e-2213013d0253/scratchpad/d1tests";
+fn scratch() -> PathBuf {
+    std::env::var_os("SEEDDRIVE_TEST_DIR").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("seeddrive-d1tests"))
+}
 
 struct Env {
     root: PathBuf,
@@ -11,7 +13,7 @@ struct Env {
 }
 
 fn env(name: &str) -> Env {
-    let base = PathBuf::from(SCRATCH).join(format!("drive-{name}-{}", std::process::id()));
+    let base = scratch().join(format!("drive-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let (root, state) = (base.join("root"), base.join("state"));
     std::fs::create_dir_all(&root).unwrap();

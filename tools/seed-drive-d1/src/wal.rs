@@ -146,7 +146,7 @@ mod tests {
     use weftos_mesh_mock::ring::RING_SMALL_MAX;
 
     fn dir(name: &str) -> PathBuf {
-        let p = PathBuf::from("/private/tmp/claude-501/-Volumes-ai-models-weftos-worktrees-adr131-d1/b2e8bed5-f642-4628-b82e-2213013d0253/scratchpad/d1tests")
+        let p = std::env::var_os("SEEDDRIVE_TEST_DIR").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("seeddrive-d1tests"))
             .join(format!("wal-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
