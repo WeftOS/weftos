@@ -1,0 +1,35 @@
+[package]
+name = "weftos-seed-store"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/WeftOS/weftos"
+homepage = "https://github.com/WeftOS/weftos"
+description = "Seed-store client library for the WeftOS seed drive: GCS object client with generation compare-and-set, content-addressed blob packs, layered-tree manifests, and the signer-pinning verifier (Ed25519 and Ed25519 + ML-DSA-65)."
+readme = "README.md"
+keywords = ["weftos", "gcs", "content-addressed", "ed25519", "ml-dsa"]
+categories = ["filesystem", "cryptography"]
+include = ["src/**", "Cargo.toml", "README.md", "LICENSE-MIT"]
+
+# Out of the weftos workspace on purpose: the drive and this crate build on their own lockfile.
+[workspace]
+
+[dependencies]
+weftos-pq-sign = { version = "0.8.4", path = "../../crates/weftos-pq-sign", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha3 = "0.10"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+rusty-s3 = "0.5"
+ureq = { version = "2", default-features = false, features = ["json", "tls"] }
+flate2 = "1"
+sha1 = "0.10"
+sha2 = "0.10"
+base64 = "0.22"
+rayon = "1"
+reflink-copy = "0.1"
+xattr = "1"
+libc = "0.2"
+url = "2"
