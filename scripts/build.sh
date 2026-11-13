@@ -2576,7 +2576,7 @@ cmd_pipeline_pass() {
 #
 # Usage:
 #   scripts/build.sh release-dry-run
-#   scripts/build.sh gate --with-release-dry-run   # optional gate step 20
+#   scripts/build.sh gate --with-release-dry-run   # optional gate step 25
 #   GATE_RELEASE_DRY_RUN=1 scripts/build.sh gate
 
 # Resolve the cargo-dist CLI binary (`dist` preferred; `cargo dist` fallback).
@@ -2765,9 +2765,9 @@ cmd_gate() {
     if [ "${GATE_RELEASE_DRY_RUN:-}" = "1" ] || [ "${GATE_RELEASE_DRY_RUN:-}" = "true" ]; then
         WITH_RELEASE_DRY_RUN=true
     fi
-    local total=24
+    local total=25
     if [ "$WITH_RELEASE_DRY_RUN" = true ]; then
-        total=25
+        total=26
     fi
     header "Phase Gate — ${total} checks"
     local passed=0 failed=0 skipped=0
@@ -3004,12 +3004,18 @@ cmd_gate() {
     fi
     timer_end
 
-    # 24. WEFT-460 — optional cargo-dist host-triple release rehearsal.
+    # 24. Generated RPC reference is current (docs/reference/rpc.md vs the dispatch
+    #     tables). Source only, ~1 s. CI's copy does not run on target-* branches,
+    #     so the doc drifted until this step.
+    run_gate_check 24 "RPC reference up to date (check-rpc-reference)" \
+        cmd_check_rpc_reference
+
+    # 25. WEFT-460 — optional cargo-dist host-triple release rehearsal.
     # Off by default (multi-minute LTO build). Enable with:
     #   scripts/build.sh gate --with-release-dry-run
     #   GATE_RELEASE_DRY_RUN=1 scripts/build.sh gate
     if [ "$WITH_RELEASE_DRY_RUN" = true ]; then
-        printf "\n${BOLD}[%2d/%d]${NC} %s\n" 24 "$total" "release-dry-run (cargo-dist host triple)"
+        printf "\n${BOLD}[%2d/%d]${NC} %s\n" 25 "$total" "release-dry-run (cargo-dist host triple)"
         timer_start
         if [ "$DRY_RUN" = true ]; then
             printf "  ${YELLOW}DRY${NC}   scripts/build.sh release-dry-run\n"
@@ -3240,7 +3246,7 @@ ${BOLD}Commands:${NC}
                   build.rs, proc-macro, net, process, FFI, CI files). Runs first in
                   \`gate\` and in CI. Extra args pass through (--json, --worktree,
                   --base REF). See docs/development/diff-gate.md.
-  gate            Run full phase gate (24 checks; check 0 is the pre-build diff gate,
+  gate            Run full phase gate (25 checks; check 0 is the pre-build diff gate,
                   includes cargo audit +
                   npm audit critical/high / WEFT-598 +
                   kernel WASM no-mesh / WEFT-114 + pipeline pass / WEFT-56 +
