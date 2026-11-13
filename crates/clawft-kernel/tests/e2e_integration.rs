@@ -3,6 +3,8 @@
 //! Tests the complete flow: boot -> spawn -> message -> governance -> chain -> shutdown.
 //! Each test boots a fresh kernel, performs its work, and shuts down cleanly.
 
+mod support;
+
 use std::sync::Arc;
 
 use clawft_kernel::boot::{Kernel, KernelState};
@@ -15,6 +17,7 @@ use clawft_types::config::{AgentDefaults, AgentsConfig, Config, KernelConfig, DE
 // ── Helpers ──────────────────────────────────────────────────────
 
 fn base_config() -> Config {
+    support::isolate_runtime_root();
     Config {
         agents: AgentsConfig {
             defaults: AgentDefaults {
@@ -120,6 +123,26 @@ fn spawn_running<P: clawft_platform::Platform>(
         .update_state(result.pid, clawft_kernel::ProcessState::Running)
         .unwrap();
     result
+}
+
+// ── Isolation guard ──────────────────────────────────────────────
+
+/// Every boot in this file resolves its runtime files (node key, cluster
+/// peers, apps, overlay) through `RuntimePaths::resolve()`. That must land
+/// in a throwaway root and never in the operator's `~/.weftos` / `~/.clawft`,
+/// whatever the caller's environment (plain `cargo test`, IDE, nextest).
+#[tokio::test]
+async fn boot_resolves_runtime_root_in_a_temp_dir_not_the_real_home() {
+    support::isolate_runtime_root();
+    let root = clawft_types::runtime_paths::RuntimePaths::resolve().root().to_path_buf();
+    let tmp = std::env::temp_dir();
+    let canon = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    assert!(
+        root.starts_with(&tmp) || canon(&root).starts_with(canon(&tmp)),
+        "runtime root {} is not under the temp dir {}",
+        root.display(),
+        tmp.display()
+    );
 }
 
 // ── Test 1: boot_spawn_message_shutdown ──────────────────────────

@@ -3,6 +3,8 @@
 //! These tests verify that combining different feature flags produces
 //! a bootable, functional kernel without service conflicts or panics.
 
+mod support;
+
 use std::sync::Arc;
 
 use clawft_kernel::boot::{Kernel, KernelState};
@@ -10,6 +12,7 @@ use clawft_platform::NativePlatform;
 use clawft_types::config::{AgentDefaults, AgentsConfig, Config, KernelConfig, DEFAULT_BRAND};
 
 fn base_config() -> Config {
+    support::isolate_runtime_root();
     Config {
         agents: AgentsConfig {
             defaults: AgentDefaults {

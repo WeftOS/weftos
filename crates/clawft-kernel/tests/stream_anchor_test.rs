@@ -10,6 +10,8 @@
 
 #![cfg(all(feature = "native", feature = "exochain"))]
 
+mod support;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,6 +22,7 @@ use clawft_types::config::{
     AgentDefaults, AgentsConfig, ChainConfig, Config, KernelConfig, ResourceTreeConfig, DEFAULT_BRAND};
 
 fn base_config() -> Config {
+    support::isolate_runtime_root();
     Config {
         agents: AgentsConfig {
             defaults: AgentDefaults {
