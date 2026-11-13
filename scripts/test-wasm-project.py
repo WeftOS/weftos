@@ -308,6 +308,7 @@ def main():
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(parent.project_pk)).verify(
             bytes.fromhex(sig), b"weftos-wasm-project-handshake-v1\n" + nonce.encode() + b"\n" + canonical(h))
         assert h["artifact_sha256"] == artifact_hash and h["pid"] == p.pid
+        assert h["depth"] == 1, "top-level leaf must report depth 1"
         assert h["socket"] == str(run / "kernel.sock")
         assert h["root_sha256"] == hashlib.sha256(os.fsencode(root)).hexdigest()
         # Locks refuse a second runner; first remains responsive.
@@ -392,6 +393,22 @@ def main():
         p = start(dict(config, lifetime_secs=2))
         ready(p)
         assert p.wait(timeout=8) != 0
+        # Nested leaf: launched by a depth-1 nested daemon, so depth 2 under that
+        # instance (the lineage the supervisor writes into the launch file; see
+        # the weave test launch_writes_the_launching_daemons_lineage_*). The
+        # runner reports it in the status and in the signed handshake, never
+        # the depth-1/"user" lineage.
+        p = start(dict(config, depth=2, parent="inst-1"))
+        ready(p)
+        status = wire_call(run / "kernel.sock", dict(method="kernel.status"))["result"]
+        assert (status["depth"], status["parent"]) == (2, "inst-1"), status
+        nested_nonce = secrets.token_hex(32)
+        nh = wire_call(run / "kernel.sock", dict(method="kernel.handshake", params=dict(challenge=nested_nonce)))["result"]
+        nsig = nh.pop("guest_sig")
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(parent.project_pk)).verify(
+            bytes.fromhex(nsig), b"weftos-wasm-project-handshake-v1\n" + nested_nonce.encode() + b"\n" + canonical(nh))
+        assert (nh["depth"], nh["parent"]) == (2, "inst-1") and nh["pid"] == p.pid, nh
+        stop(p)
         p = start()
         ready(p)
         # Revocation is out of the guest's writable preopen and kills the runner.

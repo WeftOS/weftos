@@ -208,6 +208,17 @@ pub fn launch(
     run: &Path,
     user: &str,
 ) -> Result<(PathBuf, PathBuf)> {
+    launch_with_lineage(cfg, spec, run, user, launcher_lineage())
+}
+/// `launch` with the leaf's (depth, parent) given, so a test can drive the real
+/// launch path as a nested daemon without a process-global boot contract.
+fn launch_with_lineage(
+    cfg: &SupervisorConfig,
+    spec: &clawft_kernel::workload_runtime::ChildSpec,
+    run: &Path,
+    user: &str,
+    (depth, parent): (u32, String),
+) -> Result<(PathBuf, PathBuf)> {
     let c = OperatorConfig::load(cfg, &spec.root)?;
     private(run, true)?;
     if run.starts_with(&spec.root) || spec.root.starts_with(run) {
@@ -255,7 +266,6 @@ pub fn launch(
         user_pubkey: user.into(),
     };
     write_private(&run.join(RECEIPT), &serde_json::to_vec(&r).map_err(|e| e.to_string())?)?;
-    let (depth, parent) = launcher_lineage();
     let config = json!({"adapter":ADAPTER,"artifact":artifact,"artifact_sha256":c.artifact_sha256,
         "project_root":spec.root,"parent_socket":cfg.parent_socket,"runtime_dir":run,"project_id":spec.project_id,
         "user_pubkey":user,"spawn_nonce":spawn.nonce,"parent_policy":parent_policy,"depth":depth,"parent":parent,
