@@ -224,8 +224,9 @@ fn launch_writes_the_launching_daemons_lineage_into_the_runner_config() {
 #[test]
 fn launch_file_for_the_real_runner() {
     let launched = launch_json(Some(2));
-    assert_eq!((launched["depth"].as_u64(), launched["parent"].as_str()), (Some(3), Some("inst-2")));
+    // Written before asserting, so the runner chain can be exercised on a wrong file too.
     if let Some(out) = std::env::var_os("WEFTOS_WEAVE_LAUNCH_OUT") {
         fs::write(out, serde_json::to_vec(&launched).unwrap()).unwrap();
     }
+    assert_eq!((launched["depth"].as_u64(), launched["parent"].as_str()), (Some(3), Some("inst-2")));
 }
