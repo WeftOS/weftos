@@ -50,11 +50,11 @@ fn is_live(p: &Path) -> bool {
         .contains(p)
 }
 
-/// Remove regular files named `.drive.tmp.*` under `root` that are at least `age` old and not live.
+/// Remove regular files named `.drive.tmp.*` under `root` that are at least `age` old at `now` (by
+/// mtime) and not live. `now` is a parameter so a test can move the clock instead of sleeping.
 /// Walks real directories only: a symlink is never followed and never removed, so the walk cannot
 /// leave `root`. Returns how many files were removed; per-entry errors are skipped.
-pub(crate) fn remove_stale(root: &Path, age: Duration) -> usize {
-    let now = SystemTime::now();
+pub(crate) fn remove_stale(root: &Path, age: Duration, now: SystemTime) -> usize {
     let mut removed = 0;
     let mut stack = vec![root.to_owned()];
     while let Some(dir) = stack.pop() {

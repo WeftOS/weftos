@@ -215,3 +215,36 @@ fn a_death_after_the_rename_leaves_the_new_index_readable() {
     );
     assert!(rep.conflicts.is_empty());
 }
+
+#[test]
+fn stale_tmp_age_defaults_to_ten_minutes_and_follows_an_injected_clock() {
+    assert_eq!(Options::default().stale_tmp_age, Duration::from_secs(10 * 60));
+    assert_eq!(DEFAULT_STALE_TMP_AGE, Duration::from_secs(600));
+    let (be, _t) = drive();
+    let r = Rig::new(&be, BK, "d-clock");
+    r.seed("a.txt", "a");
+    let a = r.join("a");
+    // Written just now, by the real clock. No sleeping: the clock under test moves instead.
+    wr(&a, ".drive.tmp.T", "partial");
+    wr(&a, "sub/.drive.tmp.T", "partial");
+    let t0 = SystemTime::now();
+    let at = |secs: u64| Options {
+        now: Some(t0 + Duration::from_secs(secs)),
+        ..Default::default()
+    };
+    // Younger than the age: kept.
+    assert_eq!(sync_down_with(&be, &a, &at(9 * 60)).unwrap().stale_tmp_removed, 0);
+    assert!(a.join(".drive.tmp.T").exists() && a.join("sub/.drive.tmp.T").exists());
+    // Older than the age: reclaimed.
+    assert_eq!(sync_down_with(&be, &a, &at(11 * 60)).unwrap().stale_tmp_removed, 2);
+    assert!(!a.join(".drive.tmp.T").exists() && !a.join("sub/.drive.tmp.T").exists());
+    // The age is configurable: a one-hour gate keeps a temp that the default would reclaim.
+    wr(&a, ".drive.tmp.U", "partial");
+    let hour = Options {
+        stale_tmp_age: Duration::from_secs(3600),
+        now: Some(SystemTime::now() + Duration::from_secs(11 * 60)),
+        ..Default::default()
+    };
+    assert_eq!(sync_down_with(&be, &a, &hour).unwrap().stale_tmp_removed, 0);
+    assert!(a.join(".drive.tmp.U").exists());
+}
