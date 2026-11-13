@@ -93,6 +93,9 @@ scripts/build.sh check
 # Lint (clippy, warnings as errors)
 scripts/build.sh clippy
 
+# Lint only named crates (repeatable -p, same as positional names)
+scripts/build.sh clippy -p clawft-types -p clawft-core
+
 # Build WASM targets (prefer these over raw cargo)
 scripts/build.sh wasi       # wasm32-wasip2 (edge / wasmtime hosts)
 scripts/build.sh browser    # wasm32-unknown-unknown + --features browser

@@ -3192,7 +3192,7 @@ ${BOLD}Commands:${NC}
                   --features ecc fails on that target (WEFT-504). CI hard gate
                   twin: pr-gates.yml job wasm-kernel-no-mesh.
   clippy-onnx     Run clippy (warnings as errors) on clawft-voice-onnx with --features onnx
-  clippy          Run clippy with warnings-as-errors
+  clippy          Run clippy with warnings-as-errors (scope: -p <crate>, repeatable)
   audit           Run cargo audit with residual ignore-list (deny warnings).
                   Requires: cargo install --locked cargo-audit
                   Followups: WEFT-551/552 DONE; WEFT-553 residual paste+bincode
@@ -3399,10 +3399,10 @@ parse_args() {
 
     # Capture positional args for test command (package scoping):
     #   scripts/build.sh test [<package>…]
-    #   scripts/build.sh clippy [<package>…]
+    #   scripts/build.sh clippy [<package>… | -p <package>…]
     #   scripts/build.sh check [<package>…]
     if [ "$COMMAND" = "test" ] || [ "$COMMAND" = "clippy" ] || [ "$COMMAND" = "check" ] || [ "$COMMAND" = "check-tests" ]; then
-        while [ $# -gt 0 ] && [[ "$1" != --* ]]; do
+        while [ $# -gt 0 ] && [[ "$1" != -* ]]; do
             TEST_PACKAGES+=("$1")
             shift
         done
@@ -3465,6 +3465,15 @@ parse_args() {
                 need_value "--profile" "${2-}" "a value"
                 PROFILE="$2"
                 shift 2
+                ;;
+            -p|--package)
+                need_value "$1" "${2-}" "a package name"
+                TEST_PACKAGES+=("$2")
+                shift 2
+                ;;
+            --all-targets)
+                # clippy/check already lint all targets; accepted for symmetry.
+                shift
                 ;;
             --test)
                 need_value "--test" "${2-}" "an integration-test binary name"

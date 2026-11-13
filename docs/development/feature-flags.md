@@ -14,6 +14,7 @@ Related:
 - Product/install oriented catalog: [`docs/weftos/feature-flags.md`](../weftos/feature-flags.md)
   (may lag; verify against `Cargo.toml`)
 - Build entrypoints: `scripts/build.sh --help`
+- Per-crate lint: `scripts/build.sh clippy -p <crate> [-p <crate>…] [--features f]` (warnings as errors, `--no-deps`)
 - Browser WASM size budgets: [`docs/architecture/wasm-bundle-size.md`](../architecture/wasm-bundle-size.md)
 
 ---
