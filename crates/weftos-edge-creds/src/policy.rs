@@ -54,10 +54,10 @@ pub fn validate_key(key: &str) -> Result<(), NameError> {
     Ok(())
 }
 
-/// ADR-126 section 2: node store is bucket `n-<node id>`.
+/// ADR-126 section 2: node store is bucket `node-<node id>`.
 pub fn node_bucket(node_id: &str) -> Result<String, NameError> {
     validate_node_id(node_id)?;
-    Ok(format!("n-{node_id}"))
+    Ok(format!("node-{node_id}"))
 }
 
 /// The RustFS user the parent holds for a node. Its long-lived key never
@@ -76,7 +76,7 @@ const OBJECT_ACTIONS: &[&str] = &[
 ];
 
 /// Session policy for a whole-bucket STS lease: object actions on
-/// `n-<id>/*` and listing on `n-<id>`. Nothing else.
+/// `node-<id>/*` and listing on `node-<id>`. Nothing else.
 pub fn bucket_session_policy(bucket: &str, access: Access) -> String {
     let object_actions: Vec<&str> = match access {
         Access::Write => OBJECT_ACTIONS.to_vec(),

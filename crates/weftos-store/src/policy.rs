@@ -108,7 +108,7 @@ mod tests {
         assert_eq!(st.len(), 1);
         let acts: Vec<&str> = st[0]["Action"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
         assert!(acts.contains(&"s3:GetObject") && !acts.contains(&"s3:PutObject"));
-        assert_eq!(st[0]["Resource"][0], "arn:aws:s3:::n-n1");
+        assert_eq!(st[0]["Resource"][0], "arn:aws:s3:::node-n1");
         assert!(for_grants(&[g(&s, Access::Write, false)])["Statement"].as_array().unwrap().is_empty());
     }
 

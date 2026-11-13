@@ -108,7 +108,7 @@ fn wasm_node_writes_to_its_bucket_with_only_a_short_lived_session() {
         node.put("readings/2026-11-07.json", b"{\"t\":21.5}").await.unwrap();
         assert_eq!(node.get("readings/2026-11-07.json").await.unwrap().unwrap(), b"{\"t\":21.5}");
     });
-    assert_eq!(r.store.object("n-wasm-7", "readings/2026-11-07.json").unwrap(), b"{\"t\":21.5}");
+    assert_eq!(r.store.object("node-wasm-7", "readings/2026-11-07.json").unwrap(), b"{\"t\":21.5}");
     // The store only ever saw STS access keys (ASIA...), never a static AKIA key.
     let log = r.store.log();
     assert!(!log.is_empty() && log.iter().all(|(_, ak, _, _)| ak.starts_with("ASIA")));
@@ -141,7 +141,7 @@ fn presigned_put_needs_no_credentials_on_the_edge() {
     r.grants.grant("wasm-7", &[Access::Write]);
     let node = edge(&r, "wasm-7");
     run(async { node.put_presigned("blob/a.bin", b"payload", 120).await.unwrap() });
-    assert_eq!(r.store.object("n-wasm-7", "blob/a.bin").unwrap(), b"payload");
+    assert_eq!(r.store.object("node-wasm-7", "blob/a.bin").unwrap(), b"payload");
 }
 
 // ---- scope ------------------------------------------------------------------
@@ -159,11 +159,11 @@ fn a_node_cannot_reach_another_nodes_bucket() {
         let LeaseResponse::Sts { credentials, region, .. } = lease else { panic!() };
         let signer = HeaderSigner { access_key: &credentials.access_key, secret_key: &credentials.secret_key, session_token: Some(&credentials.session_token), region: &region, now: T0 };
         let base = vec![("host".to_string(), "pg.tailnet:9000".to_string())];
-        let headers = signer.sign("PUT", "/n-node-b/stolen", &[], &base, b"x");
-        let resp = r.store.send(HttpRequest { method: "PUT".into(), scheme: "http".into(), host: "pg.tailnet:9000".into(), path: "/n-node-b/stolen".into(), query: vec![], headers, body: b"x".to_vec() }).await.unwrap();
+        let headers = signer.sign("PUT", "/node-node-b/stolen", &[], &base, b"x");
+        let resp = r.store.send(HttpRequest { method: "PUT".into(), scheme: "http".into(), host: "pg.tailnet:9000".into(), path: "/node-node-b/stolen".into(), query: vec![], headers, body: b"x".to_vec() }).await.unwrap();
         assert_eq!(resp.status, 403);
     });
-    assert!(r.store.object("n-node-b", "stolen").is_none());
+    assert!(r.store.object("node-node-b", "stolen").is_none());
 }
 
 #[test]
@@ -172,15 +172,15 @@ fn bucket_comes_from_the_authenticated_node_not_the_request() {
     r.grants.grant("node-a", &[Access::Write]);
     let resp = run(r.broker.lease("node-a", LeaseRequest::Sts)).unwrap();
     let LeaseResponse::Sts { bucket, .. } = resp else { panic!() };
-    assert_eq!(bucket, "n-node-a");
+    assert_eq!(bucket, "node-node-a");
     // The request type has no bucket field at all.
     assert!(!serde_json::to_string(&LeaseRequest::Sts).unwrap().contains("bucket"));
 }
 
 #[test]
 fn session_policy_names_only_the_node_bucket() {
-    let p = bucket_session_policy("n-x", Access::Write);
-    assert!(p.contains("arn:aws:s3:::n-x/*") && p.contains("\"arn:aws:s3:::n-x\""));
+    let p = bucket_session_policy("node-x", Access::Write);
+    assert!(p.contains("arn:aws:s3:::node-x/*") && p.contains("\"arn:aws:s3:::node-x\""));
     assert_eq!(p.matches("arn:aws:s3:::").count(), 2);
     assert!(!p.contains("s3:*") && !p.contains("\"*\""));
 }
@@ -196,10 +196,10 @@ fn presigned_url_is_bound_to_its_key() {
             let s = r.store.clone();
             async move { s.send(req).await.unwrap().status }
         };
-        assert_eq!(send("/n-wasm-7/other", "pg.tailnet:9000").await, 403, "other key");
-        assert_eq!(send("/n-node-b/a", "pg.tailnet:9000").await, 403, "other bucket");
-        assert_eq!(send("/n-wasm-7/a", "evil:9000").await, 403, "other host");
-        assert_eq!(send("/n-wasm-7/a", "pg.tailnet:9000").await, 200);
+        assert_eq!(send("/node-wasm-7/other", "pg.tailnet:9000").await, 403, "other key");
+        assert_eq!(send("/node-node-b/a", "pg.tailnet:9000").await, 403, "other bucket");
+        assert_eq!(send("/node-wasm-7/a", "evil:9000").await, 403, "other host");
+        assert_eq!(send("/node-wasm-7/a", "pg.tailnet:9000").await, 200);
     });
 }
 
@@ -257,7 +257,7 @@ fn revoking_a_node_refuses_its_very_next_request() {
         // parent, and the parent refuses too.
         let err = node.put("b", b"2").await.unwrap_err();
         assert!(matches!(err, EdgeError::Parent(LeaseRefused { code: RefusalCode::Revoked, .. })), "{err:?}");
-        assert!(r.store.object("n-wasm-7", "b").is_none());
+        assert!(r.store.object("node-wasm-7", "b").is_none());
         // Presign is refused too.
         assert!(node.put_presigned("c", b"3", 60).await.is_err());
         // Restore brings it back.
@@ -316,7 +316,7 @@ fn a_parent_that_leaks_a_long_lived_key_is_rejected_by_the_edge() {
         async fn request_lease(&self, _: LeaseRequest) -> Result<LeaseResponse, LeaseRefused> {
             Ok(LeaseResponse::Sts {
                 credentials: TempCredentials { access_key: "AKIAROOT".into(), secret_key: "root".into(), session_token: String::new(), expires_at: u64::MAX / 2 },
-                bucket: "n-x".into(),
+                bucket: "node-x".into(),
                 region: "us-east-1".into(),
                 endpoint: Endpoint { scheme: "http".into(), host: "h".into() },
             })
@@ -360,7 +360,7 @@ fn keys_and_node_ids_are_validated() {
     }
     let r = rig();
     r.grants.grant("wasm-7", &[Access::Write]);
-    let e = run(r.broker.lease("wasm-7", LeaseRequest::PresignPut { key: "../n-other/x".into(), ttl_secs: 60 })).unwrap_err();
+    let e = run(r.broker.lease("wasm-7", LeaseRequest::PresignPut { key: "../node-other/x".into(), ttl_secs: 60 })).unwrap_err();
     assert_eq!(e.code, RefusalCode::BadRequest);
     let e = run(r.broker.lease("../root", LeaseRequest::Sts)).unwrap_err();
     assert_eq!(e.code, RefusalCode::BadRequest);
