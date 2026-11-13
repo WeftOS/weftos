@@ -2571,7 +2571,7 @@ cmd_pipeline_pass() {
 #   clawft-weave-{triple}.tar.gz (weaver)
 #   weftos-{triple}.tar.gz       (weftos)
 #   clawft-gui-egui-{triple}.tar.gz (weft-gui-egui)
-# Artifacts land in target/distrib/. Requires cargo-dist (the `dist` CLI),
+# Artifacts land in $CARGO_TARGET_DIR/distrib/ (default target/distrib/). Requires cargo-dist (the `dist` CLI),
 # pinned at [workspace.metadata.dist] cargo-dist-version.
 #
 # Usage:
@@ -2610,7 +2610,11 @@ cmd_release_dry_run_impl() {
     # stubs (~11 KB) and empty files must not pass verification.
     local min_archive_bytes=102400
     local failures=0
-    local app archive checksum path bytes bin_name listing
+    local app archive checksum path bytes bin_name listing distrib_dir
+    # cargo-dist writes archives under <cargo target dir>/distrib; it has no
+    # separate output-dir setting in [workspace.metadata.dist]. TARGET_DIR
+    # honours CARGO_TARGET_DIR (the CI lane sets /target).
+    distrib_dir="${CARGO_TARGET_DIR:-$ROOT/target}/distrib"
 
     host="$(host_triple)"
     if [ -z "$host" ]; then
@@ -2649,8 +2653,8 @@ cmd_release_dry_run_impl() {
     if [ "$DRY_RUN" = true ]; then
         printf "  ${YELLOW}DRY${NC}   %s build --artifacts=local --target %s --output-format=json\n" \
             "$dist_bin" "$host"
-        printf "  ${YELLOW}DRY${NC}   verify target/distrib/{%s}-%s.tar.gz names + sizes\n" \
-            "$(IFS=,; echo "${expected_apps[*]}")" "$host"
+        printf "  ${YELLOW}DRY${NC}   verify %s/{%s}-%s.tar.gz names + sizes\n" \
+            "$distrib_dir" "$(IFS=,; echo "${expected_apps[*]}")" "$host"
         return 0
     fi
 
@@ -2674,11 +2678,11 @@ cmd_release_dry_run_impl() {
     timer_end
     pass "dist build --artifacts=local --target $host"
 
-    header "Verifying asset names + sizes (target/distrib/)"
+    header "Verifying asset names + sizes ($distrib_dir/)"
     for app in "${expected_apps[@]}"; do
         archive="${app}-${host}.tar.gz"
         checksum="${archive}.sha256"
-        path="$ROOT/target/distrib/$archive"
+        path="$distrib_dir/$archive"
 
         if [ ! -f "$path" ]; then
             fail "missing archive: $archive"
@@ -2695,7 +2699,7 @@ cmd_release_dry_run_impl() {
         report_binary_size "$path" "$archive"
         pass "archive present: $archive"
 
-        if [ ! -f "$ROOT/target/distrib/$checksum" ]; then
+        if [ ! -f "$distrib_dir/$checksum" ]; then
             fail "missing checksum: $checksum"
             failures=$((failures + 1))
         else
@@ -2730,10 +2734,10 @@ cmd_release_dry_run_impl() {
     done
 
     # Surface any extra host archives dist produced (informational).
-    if [ -d "$ROOT/target/distrib" ]; then
-        info "All host archives in target/distrib/:"
+    if [ -d "$distrib_dir" ]; then
+        info "All host archives in $distrib_dir/:"
         # shellcheck disable=SC2012
-        ls -1 "$ROOT/target/distrib"/*"${host}"*.tar.gz 2>/dev/null | while read -r f; do
+        ls -1 "$distrib_dir"/*"${host}"*.tar.gz 2>/dev/null | while read -r f; do
             report_binary_size "$f" "$(basename "$f")"
         done || true
     fi
@@ -3258,7 +3262,8 @@ ${BOLD}Commands:${NC}
   release-dry-run Rehearse the cargo-dist release for the host triple only
                   (WEFT-460). Runs: dist build --artifacts=local --target <host>
                   then verifies asset names, sizes, and archive contents under
-                  target/distrib/. Requires cargo-dist (pin: Cargo.toml
+                  \$CARGO_TARGET_DIR/distrib/ (default target/distrib/).
+                  Requires cargo-dist (pin: Cargo.toml
                   [workspace.metadata.dist] cargo-dist-version). Multi-minute
                   LTO build — not part of the default gate.
   bench <crate> <name>
