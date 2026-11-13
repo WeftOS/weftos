@@ -22,5 +22,17 @@ ok "--lib composes" '[[ $l == *"test target(s): --lib filter=foo features=x"* &&
 m=$("$b" test clawft-weave --test a --test b --dry-run 2>&1 | strip)
 ok "--test repeatable" '[[ $m == *"--test a --test b"* ]]'
 ok "--test needs a value" '[[ $("$b" test --test --dry-run 2>&1 | strip) == *"--test requires"* ]]'
+
+# Every value-taking option must exit non-zero (2) with a clear message when
+# its value is missing. (Never pass a following option here: before the fix
+# it would be swallowed as the value and the command would really run.)
+for spec in "test:--filter" "test:--test" "test:--test-filter" "test:--features" \
+            "native:--features" "native:--profile" "install:--prefix" "clean-stale:--days"; do
+    cmd=${spec%%:*}; opt=${spec#*:}
+    out=$("$b" "$cmd" "$opt" 2>&1 </dev/null) && rc=0 || rc=$?
+    out=$(printf '%s' "$out" | strip)
+    ok "$cmd $opt (last): exits 2" '[ "$rc" -eq 2 ]'
+    ok "$cmd $opt (last): message" '[[ $out == *"$opt requires"* ]]'
+done
 echo "build-test-target: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

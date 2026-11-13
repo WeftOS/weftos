@@ -3325,6 +3325,15 @@ EOF
 }
 
 # ── Argument parsing ─────────────────────────────────────────────────
+# Fail with exit 2 and a clear message when an option's value is missing
+# (absent, empty, or another option). `${2:?}` is not used: the EXIT trap's
+# `return 0` turned its error into exit status 0.
+need_value() {
+    case "${2-}" in
+        ""|-*) printf '%s requires %s\n' "$1" "${3:-a value}" >&2; exit 2 ;;
+    esac
+}
+
 parse_args() {
     if [ $# -eq 0 ]; then
         usage
@@ -3443,21 +3452,22 @@ parse_args() {
     while [ $# -gt 0 ]; do
         case "$1" in
             --features)
-                FEATURES="${2:?'--features requires a value'}"
+                need_value "--features" "${2-}" "a value"
+                FEATURES="$2"
                 shift 2
                 ;;
             --filter)
-                TEST_FILTER="${2:?'--filter requires a value'}"
+                need_value "--filter" "${2-}" "a value"
+                TEST_FILTER="$2"
                 shift 2
                 ;;
             --profile)
-                PROFILE="${2:?'--profile requires a value'}"
+                need_value "--profile" "${2-}" "a value"
+                PROFILE="$2"
                 shift 2
                 ;;
             --test)
-                case "${2:-}" in
-                    ""|-*) echo "--test requires an integration-test binary name" >&2; exit 2 ;;
-                esac
+                need_value "--test" "${2-}" "an integration-test binary name"
                 TEST_TARGETS+=(--test "$2")
                 shift 2
                 ;;
@@ -3466,7 +3476,8 @@ parse_args() {
                 shift
                 ;;
             --test-filter)
-                TEST_FILTER="${2:?'--test-filter requires a test-name substring'}"
+                need_value "--test-filter" "${2-}" "a test-name substring"
+                TEST_FILTER="$2"
                 shift 2
                 ;;
             --force|-f)
@@ -3486,11 +3497,13 @@ parse_args() {
                 shift
                 ;;
             --prefix)
-                PREFIX="${2:?'--prefix requires a directory'}"
+                need_value "--prefix" "${2-}" "a directory"
+                PREFIX="$2"
                 shift 2
                 ;;
             --days)
-                CLEAN_STALE_DAYS="${2:?'--days requires a number'}"
+                need_value "--days" "${2-}" "a number"
+                CLEAN_STALE_DAYS="$2"
                 shift 2
                 ;;
             --with-release-dry-run)
