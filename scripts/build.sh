@@ -2539,6 +2539,9 @@ cmd_cos_console_demo() {
 # os-patterns and --all-features are here because docs.rs builds clawft-kernel
 # (and weftos) with all features; a cfg-gated arm that names a binding the
 # default build never declares (a2a.rs `rejected_msg`) broke every such build.
+# The all-features step is clippy -D warnings (a superset of cargo check over
+# the same --all-targets set), so cfg-gated code cannot rot lint-wise either:
+# the default-feature clippy in check 2 never compiles it.
 check_kernel_diskann_and_bench_matrix() {
     # --tests included deliberately: cfg-gated test modules rot separately
     # from the lib (found live: stub-only cosine_distance tests failed to
@@ -2546,7 +2549,8 @@ check_kernel_diskann_and_bench_matrix() {
     cargo check -p clawft-kernel --features diskann --tests --benches \
         && cargo check -p clawft-kernel --tests --benches \
         && cargo check -p clawft-kernel --features os-patterns --tests \
-        && cargo check -p clawft-kernel --all-features --tests --benches
+        && cargo clippy -p clawft-kernel --all-targets --all-features -- -D warnings \
+        && cargo clippy -p weftos --all-targets --all-features -- -D warnings
 }
 
 # ── Gate: full phase-gate checks ────────────────────────────────────
