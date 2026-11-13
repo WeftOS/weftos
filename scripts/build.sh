@@ -39,6 +39,8 @@ BENCH_NAME=""
 CLEAN_STALE_DAYS=""
 TEST_PACKAGES=()
 TEST_FILTER=""
+# test command: --test <name> (repeatable) / --lib narrow to specific test targets
+TEST_TARGETS=()
 # WEFT-460: optional gate step — cargo-dist host-triple rehearsal
 WITH_RELEASE_DRY_RUN=false
 # agents-catalog: verify agents/catalog.json is up to date instead of writing it
@@ -834,6 +836,7 @@ run_standalone() {
     local verb="$1" pkg dir rc=0
     local feat=()
     [ -n "$FEATURES" ] && feat=(--features "$FEATURES")
+    local tgt=(${TEST_TARGETS[@]+"${TEST_TARGETS[@]}"})
     # Standalone crates with native deps (SDL2 in weftos-leaf-sim) link against
     # Homebrew libraries on macOS, which the linker does not search by default.
     if [ "$(uname -s)" = Darwin ] && [ -d /opt/homebrew/lib ]; then
@@ -849,7 +852,7 @@ run_standalone() {
             case "$verb" in
                 check)  (cd "$dir" && cargo check --all-targets ${feat[@]+"${feat[@]}"}) || rc=$? ;;
                 clippy) (cd "$dir" && cargo clippy --all-targets ${feat[@]+"${feat[@]}"} -- -D warnings) || rc=$? ;;
-                test)   (cd "$dir" && cargo test ${feat[@]+"${feat[@]}"}) || rc=$? ;;
+                test)   (cd "$dir" && cargo test ${tgt[@]+"${tgt[@]}"} ${feat[@]+"${feat[@]}"}) || rc=$? ;;
             esac
             if [ $rc -eq 0 ]; then pass "$verb crates/$pkg"; else fail "$verb crates/$pkg"; fi
         fi
@@ -886,10 +889,15 @@ workspace_test() {
         cfilter=(-- "$TEST_FILTER")
     fi
     [ "$NO_FAIL_FAST" = true ] && extra+=(--no-fail-fast)
+    # `--test <name>` / `--lib` select target(s); both nextest and cargo test
+    # take them as-is. Doctests are a separate target kind, so they are skipped.
+    local tgt=(${TEST_TARGETS[@]+"${TEST_TARGETS[@]}"})
     # `--ignored` runs only the #[ignore]d tests (real-service tests that name their own env
     # file, such as WEFTOS_STORE_TEST_RUSTFS_ENV). nextest only: the doctest pass is skipped.
     local ign=()
     [ "$RUN_IGNORED" = true ] && ign=(--run-ignored only)
+    local skip_doc=false
+    [ ${#tgt[@]} -gt 0 ] && skip_doc=true
     # Honor `--features <f>` so feature-gated adapters (matrix, email, …)
     # are compiled and tested (WEFT-159).
     [ -n "$FEATURES" ] && extra+=(--features "$FEATURES")
@@ -921,14 +929,14 @@ workspace_test() {
         doctest_runtime cargo test "${doc[@]}" --doc ${extra[@]+"${extra[@]}"}
     }
     if command -v cargo-nextest >/dev/null 2>&1; then
-        env -u "$(cargo_runner_var)" cargo nextest run ${NEXTEST_CONFIG[@]+"${NEXTEST_CONFIG[@]}"} "${scope[@]}" ${extra[@]+"${extra[@]}"} ${ign[@]+"${ign[@]}"} ${filter[@]+"${filter[@]}"} \
-            && { [ ${#filter[@]} -gt 0 ] || [ "$RUN_IGNORED" = true ] || run_doctests; }
+        env -u "$(cargo_runner_var)" cargo nextest run ${NEXTEST_CONFIG[@]+"${NEXTEST_CONFIG[@]}"} "${scope[@]}" ${tgt[@]+"${tgt[@]}"} ${extra[@]+"${extra[@]}"} ${ign[@]+"${ign[@]}"} ${filter[@]+"${filter[@]}"} \
+            && { [ "$skip_doc" = true ] || [ ${#filter[@]} -gt 0 ] || [ "$RUN_IGNORED" = true ] || run_doctests; }
     else
         # Without nextest, --ignored goes to the libtest harness (no doctest pass for it).
         if [ "$RUN_IGNORED" = true ]; then
             if [ ${#cfilter[@]} -gt 0 ]; then cfilter+=(--ignored); else cfilter=(-- --ignored); fi
         fi
-        cargo test "${scope[@]}" ${extra[@]+"${extra[@]}"} ${cfilter[@]+"${cfilter[@]}"}
+        cargo test "${scope[@]}" ${tgt[@]+"${tgt[@]}"} ${extra[@]+"${extra[@]}"} ${cfilter[@]+"${cfilter[@]}"}
     fi
 }
 
@@ -940,14 +948,22 @@ cmd_test() {
     fi
     local scope_desc="--workspace"
     [ ${#TEST_PACKAGES[@]} -gt 0 ] && scope_desc="${TEST_PACKAGES[*]}"
+    local doc_note=" (+ doctests)"
+    [ ${#TEST_TARGETS[@]} -gt 0 ] && doc_note=" [${TEST_TARGETS[*]}]"
     if command -v cargo-nextest >/dev/null 2>&1; then
-        header "Running cargo nextest run ($scope_desc) (+ doctests)"
+        header "Running cargo nextest run ($scope_desc)$doc_note"
     else
         header "Running cargo test ($scope_desc) (cargo-nextest not installed)"
     fi
     timer_start
     if [ "$DRY_RUN" = true ]; then
-        printf "  ${YELLOW}DRY${NC}   workspace test (nextest if available, else cargo test)\n"
+        if [ ${#TEST_TARGETS[@]} -gt 0 ]; then
+            printf "  ${YELLOW}DRY${NC}   test target(s): %s%s%s (doctests skipped)\n" "${TEST_TARGETS[*]}" "${TEST_FILTER:+ filter=$TEST_FILTER}" "${FEATURES:+ features=$FEATURES}"
+            printf "  ${YELLOW}DRY${NC}   nextest: cargo nextest run <scope> %s%s\n" "${TEST_TARGETS[*]}" "${TEST_FILTER:+ $TEST_FILTER}"
+            printf "  ${YELLOW}DRY${NC}   cargo:   cargo test <scope> %s%s\n" "${TEST_TARGETS[*]}" "${TEST_FILTER:+ -- $TEST_FILTER}"
+        else
+            printf "  ${YELLOW}DRY${NC}   workspace test (nextest if available, else cargo test)\n"
+        fi
     else
         # Always show full output — tail -5 hides test results
         workspace_test 2>&1
@@ -3076,8 +3092,11 @@ ${BOLD}Commands:${NC}
                   Build both halves, then run scripts/test-wasm-project.py (signing
                   parent protocol fixture; needs python3 cryptography) in a fresh dir.
   all             Build everything (native + wasi + browser + ui)
-  test [pkg…] [--filter <substr>]
+  test [pkg…] [--filter <substr>] [--test <name>]… [--lib]
                   Run cargo test --workspace (or scoped: test clawft-channels …);
+                  --test <name> runs only that integration-test binary (repeatable),
+                  --lib only the library unit tests; both skip doctests and compose
+                  with --filter/--features/--ignored/--no-fail-fast;
                   --filter (alias --test-filter) keeps only tests whose
                   name contains <substr>
   test-pi [crate…] [--filter <test>] [--live-native] [--cogs] [--full]
@@ -3428,6 +3447,17 @@ parse_args() {
             --profile)
                 PROFILE="${2:?'--profile requires a value'}"
                 shift 2
+                ;;
+            --test)
+                case "${2:-}" in
+                    ""|-*) echo "--test requires an integration-test binary name" >&2; exit 2 ;;
+                esac
+                TEST_TARGETS+=(--test "$2")
+                shift 2
+                ;;
+            --lib)
+                TEST_TARGETS+=(--lib)
+                shift
                 ;;
             --test-filter)
                 TEST_FILTER="${2:?'--test-filter requires a test-name substring'}"

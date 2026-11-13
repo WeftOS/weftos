@@ -118,6 +118,7 @@ scripts/build.sh native --features voice-onnx
 scripts/build.sh native-debug --features voice
 scripts/build.sh install --features voice-onnx
 scripts/build.sh test --features email,matrix
+scripts/build.sh test clawft-weave --test <binary>     # one integration-test binary (--lib: lib only)
 scripts/build.sh browser --features browser-opfs
 scripts/build.sh test-browser                        # FEATURES=browser (default)
 FEATURES=browser-opfs scripts/build.sh test-browser  # also OPFS tests

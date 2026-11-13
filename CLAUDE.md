@@ -82,6 +82,11 @@ scripts/build.sh native --features voice,channels
 # Run workspace tests
 scripts/build.sh test
 
+# Run one integration-test binary (or lib unit tests only); skips doctests,
+# composes with --filter/--features/--ignored/--no-fail-fast
+scripts/build.sh test clawft-weave --test leaf_floor_reset_rpc
+scripts/build.sh test clawft-weave --lib --filter <substr>
+
 # Fast compile check (no codegen)
 scripts/build.sh check
 
