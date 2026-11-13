@@ -216,3 +216,16 @@ fn launch_writes_the_launching_daemons_lineage_into_the_runner_config() {
     let d3 = launch_json(Some(2));
     assert_eq!((d3["depth"].as_u64(), d3["parent"].as_str()), (Some(3), Some("inst-2")));
 }
+
+/// Emits, for the real-runner chain step in `scripts/test-wasm-project.py`, the
+/// launch file weave writes for a leaf launched by a depth-2 nested daemon.
+/// Without `WEFTOS_WEAVE_LAUNCH_OUT` it only checks the lineage (the runner chain
+/// is a separate build, so it cannot be called from here).
+#[test]
+fn launch_file_for_the_real_runner() {
+    let launched = launch_json(Some(2));
+    assert_eq!((launched["depth"].as_u64(), launched["parent"].as_str()), (Some(3), Some("inst-2")));
+    if let Some(out) = std::env::var_os("WEFTOS_WEAVE_LAUNCH_OUT") {
+        fs::write(out, serde_json::to_vec(&launched).unwrap()).unwrap();
+    }
+}

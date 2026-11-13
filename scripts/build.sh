@@ -559,7 +559,17 @@ cmd_test_wasm_project() {
     local root
     root="$(mktemp -d "${TMPDIR:-/tmp}/wp.XXXXXX")" || return 1
     timer_start
+    # Chain: weave's real launch path (depth-2 launcher) writes the launch file the
+    # runner then consumes in the fixture's nested step.
+    header "Weave launch file for a depth-2 launcher"
+    TEST_PACKAGES=(clawft-weave)
+    FEATURES=wasmtime-project
+    TEST_FILTER=launch_file_for_the_real_runner
+    export WEFTOS_WEAVE_LAUNCH_OUT="$root/weave-launch.json"
+    workspace_test 2>&1 && [ -s "$root/weave-launch.json" ] || { rm -rf "$root"; fail "weave launch file"; return 1; }
+    unset WEFTOS_WEAVE_LAUNCH_OUT
     python3 "$ROOT/scripts/test-wasm-project.py" --runner "$WASM_PROJECT_RUNNER" --guest "$WASM_PROJECT_GUEST" \
+        --weave-launch "$root/weave-launch.json" \
         --state-root "$root/s" --startup-timeout 60 || { rm -rf "$root"; fail "wasm project lifecycle fixture"; return 1; }
     rm -rf "$root"
     timer_end
