@@ -3252,7 +3252,7 @@ ${BOLD}Commands:${NC}
                   kernel WASM no-mesh / WEFT-114 + pipeline pass / WEFT-56 +
                   agents/ validate + catalog + leak-check / AD-1 + AD-2).
                   Pass --with-release-dry-run (or GATE_RELEASE_DRY_RUN=1)
-                  to add optional check 20: cargo-dist host-triple rehearsal.
+                  to add optional check 25: cargo-dist host-triple rehearsal.
   pipeline-pass   Fast clawft-core pipeline regression
                   (nextest -E 'test(pipeline)'; typically <5s). Also gate #15.
   release-dry-run Rehearse the cargo-dist release for the host triple only
@@ -3289,7 +3289,7 @@ ${BOLD}Options:${NC}
   --prefix <dir>  Install into <dir> instead of ~/.cargo/bin (install command)
   --days <n>      Age threshold in days (clean-stale command, default 7)
   --with-release-dry-run
-                  (gate only) Also run release-dry-run as check 20 (WEFT-460).
+                  (gate only) Also run release-dry-run as check 25 (WEFT-460).
                   Equivalent env: GATE_RELEASE_DRY_RUN=1
   --check         (agents-catalog command only) Verify agents/catalog.json is
                   up to date instead of writing it; exits non-zero if stale.
