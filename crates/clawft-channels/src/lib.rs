@@ -20,6 +20,15 @@
 //!                     Channel::start(host, cancel)
 //! ```
 //!
+//! # Supported vs experimental channels
+//!
+//! `weft gateway` registers Telegram, Slack, Discord and the in-process
+//! web channel. The `email`, `whatsapp`, `signal`, `matrix`, `irc`,
+//! `google_chat` and `teams` modules are **experimental** adapters: each
+//! sits behind its own Cargo feature, implements the plugin-trait
+//! `clawft_plugin::traits::ChannelAdapter` (not [`Channel`]), exports
+//! `EXPERIMENTAL: bool = true`, and has no caller outside its own tests.
+//!
 //! # Error handling
 //!
 //! Channel operations return [`ChannelError`](clawft_types::error::ChannelError)
@@ -55,3 +64,32 @@ pub use traits::*;
 // Re-export the canonical error type so callers do not need to depend
 // on clawft-types directly for channel errors.
 pub use clawft_types::error::ChannelError;
+
+#[cfg(test)]
+mod experimental_tests {
+    /// Every experimental adapter that is compiled in must say so. Run with
+    /// `--features email,whatsapp,signal,matrix,google-chat,irc,teams` to
+    /// cover all seven; each is skipped when its feature is off.
+    #[test]
+    fn unwired_adapters_are_marked_experimental() {
+        #[allow(unused_mut)]
+        let mut marked: Vec<(&str, bool)> = Vec::new();
+        #[cfg(feature = "email")]
+        marked.push(("email", crate::email::EXPERIMENTAL));
+        #[cfg(feature = "whatsapp")]
+        marked.push(("whatsapp", crate::whatsapp::EXPERIMENTAL));
+        #[cfg(feature = "signal")]
+        marked.push(("signal", crate::signal::EXPERIMENTAL));
+        #[cfg(feature = "matrix")]
+        marked.push(("matrix", crate::matrix::EXPERIMENTAL));
+        #[cfg(feature = "google-chat")]
+        marked.push(("google_chat", crate::google_chat::EXPERIMENTAL));
+        #[cfg(feature = "irc")]
+        marked.push(("irc", crate::irc::EXPERIMENTAL));
+        #[cfg(feature = "teams")]
+        marked.push(("teams", crate::teams::EXPERIMENTAL));
+        for (name, flag) in marked {
+            assert!(flag, "{name} adapter must stay marked EXPERIMENTAL until it is wired");
+        }
+    }
+}

@@ -1,8 +1,8 @@
 //! Email channel adapter (IMAP + SMTP).
 //!
-//! Provides a [`ChannelAdapter`](clawft_plugin::traits::ChannelAdapter)
-//! implementation for email communication via IMAP (inbound) and SMTP
-//! (outbound). Feature-gated behind the `email` feature flag.
+//! Implements [`ChannelAdapter`](clawft_plugin::traits::ChannelAdapter) for
+//! email: IMAP polling inbound, SMTP outbound. Feature-gated behind the
+//! `email` feature flag.
 //!
 //! # Architecture
 //!
@@ -12,8 +12,10 @@
 //!   via `ChannelAdapterHost`
 //! - Sends outbound replies via `lettre` (async SMTP, STARTTLS or
 //!   implicit TLS)
-//! - Supports password + `password_env` authentication; OAuth2/XOAUTH2
-//!   is typed in config but not yet wired to IMAP/SMTP SASL
+//! - Only password / `password_env` authentication works. The
+//!   `EmailAuth::OAuth2` variant exists in config, but resolving it returns
+//!   an error ("OAuth2/XOAUTH2 is not yet implemented"); there is no SASL
+//!   XOAUTH2 path in the IMAP or SMTP client
 //! - All credentials use [`SecretString`](clawft_types::secret::SecretString)
 //!
 //! # Modules
@@ -24,6 +26,22 @@
 //! - [`smtp_client`] -- Real SMTP backend
 //! - [`channel`] -- `ChannelAdapter` trait implementation
 //! - [`factory`] -- Factory for creating adapters from JSON config
+//!
+//! # Status: EXPERIMENTAL, not registered by `weft gateway`
+//!
+//! This adapter implements the plugin-trait `ChannelAdapter`
+//! (`clawft_plugin::traits::ChannelAdapter`), not the `Channel` /
+//! `ChannelFactory` pair that `PluginHost` and the gateway use. `weft gateway`
+//! (`clawft-cli/src/commands/gateway.rs`) registers only the Telegram, Slack,
+//! Discord and web channels, and no crate in the workspace enables this
+//! adapter's Cargo feature or constructs it outside its own tests. Wiring it
+//! needs a deliberate product decision (config gate, credential handling, a
+//! bridge to `Channel`, diff-gate rows). See [`EXPERIMENTAL`].
+
+/// Marks this adapter as experimental: it compiles and is unit-tested against
+/// mocks or local sockets, but nothing in the gateway or any other crate
+/// registers it.
+pub const EXPERIMENTAL: bool = true;
 
 pub mod channel;
 pub mod factory;

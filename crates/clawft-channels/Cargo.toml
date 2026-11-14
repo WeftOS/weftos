@@ -15,6 +15,11 @@ categories = ["network-programming"]
 
 [features]
 default = ["native"]
+# NOTE: the `email`, `whatsapp`, `signal`, `matrix`, `google-chat`, `irc` and
+# `teams` features below are EXPERIMENTAL. Each compiles an adapter that
+# implements the plugin-trait `ChannelAdapter`; none is registered by
+# `weft gateway` and no workspace crate enables them. Each module exports
+# `EXPERIMENTAL: bool = true`.
 native = ["clawft-plugin/native"]
 # Email channel: IMAP inbound (sync `imap` + native-tls via spawn_blocking)
 # and SMTP outbound (`lettre` async rustls). `mailparse` decodes RFC822.

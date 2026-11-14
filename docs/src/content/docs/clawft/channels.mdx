@@ -9,23 +9,23 @@ Channels are bidirectional bridges between external chat platforms and the agent
 
 clawft has channel code for eleven platforms, but `weft gateway` wires up only **four** of them: Telegram, Slack, Discord, and the in-process `web` channel served by the Axum gateway. Those four are the supported channels.
 
-The other seven (`email`, `whatsapp`, `signal`, `matrix`, `irc`, `google_chat`, `teams`) are adapters in `clawft-channels` behind their own Cargo features. Each implements the plugin-trait `ChannelAdapter` with network code of its own (for example IMAP and SMTP for email, a Pub/Sub pull loop for Google Chat), but nothing in `weft gateway` registers them: the only channel factories it registers are Telegram, Slack and Discord (`crates/clawft-cli/src/commands/gateway.rs`). To use one you must embed the adapter in your own host or load it through the plugin system. Treat them as library code, not as gateway features. Google Chat's module header also says full OAuth2 is deferred.
+The other seven (`email`, `whatsapp`, `signal`, `matrix`, `irc`, `google_chat`, `teams`) are adapters in `clawft-channels` behind their own Cargo features. Each implements the plugin-trait `ChannelAdapter` with network code of its own (for example IMAP and SMTP for email, a Pub/Sub pull loop for Google Chat), but nothing in `weft gateway` registers them: the only channel factories it registers are Telegram, Slack, Discord and the in-process web channel (`crates/clawft-cli/src/commands/gateway.rs`). To use one you must embed the adapter in your own host or load it through the plugin system. Treat them as experimental library code, not as gateway features: each module exports `EXPERIMENTAL: bool = true`, and a test in `gateway.rs` pins the gateway to the Telegram, Slack, Discord and web factories. They implement `ChannelAdapter` from `clawft-plugin`, not the `Channel` / `ChannelFactory` pair the gateway uses, so wiring one also needs a bridge. Known limits: email authenticates with a password only (OAuth2/XOAUTH2 is typed in config but resolving it returns an error), and Google Chat reads a pre-issued OAuth2 bearer token from an environment variable (no token acquisition or refresh; `service_account_key_path` is ignored).
 
 | Channel | Transport | Threading | Media | Feature Gate | Status |
 |---------|-----------|-----------|-------|--------------|--------|
 | Telegram | HTTP long polling (Bot API) | No | Yes | `telegram` | Ships (gateway) |
 | Slack | WebSocket (Socket Mode) | Yes | Yes | `slack` | Ships (gateway) |
 | Discord | WebSocket (Gateway v10) | Yes | Yes | `discord` | Ships (gateway) |
-| Email | IMAP + SMTP | Yes | Yes | `email` | Adapter in library, not wired into `weft gateway` |
-| WhatsApp | WhatsApp Business API (webhook) | No | Yes | `whatsapp` | Adapter in library, not wired into `weft gateway` |
-| Signal | Signal CLI / signald bridge | No | Yes | `signal` | Adapter in library, not wired into `weft gateway` |
-| Matrix | Matrix client-server API | Yes | No | `matrix` | Adapter in library, not wired into `weft gateway` |
-| IRC | TCP / TLS (RFC 2812) | No | No | `irc` | Adapter in library, not wired into `weft gateway` |
-| Google Chat | Google Chat API (webhook / SA) | Yes | No | `google-chat` | Adapter in library, not wired into `weft gateway` |
-| Microsoft Teams | Bot Framework / Graph API | Yes | Yes | `teams` | Adapter in library, not wired into `weft gateway` |
+| Email | IMAP + SMTP | Yes | Yes | `email` | Experimental adapter, not wired into `weft gateway` |
+| WhatsApp | WhatsApp Business API (webhook) | No | Yes | `whatsapp` | Experimental adapter, not wired into `weft gateway` |
+| Signal | `signal-cli daemon` over TCP JSON-RPC | No | Yes | `signal` | Experimental adapter, not wired into `weft gateway` |
+| Matrix | Matrix client-server API | Yes | No | `matrix` | Experimental adapter, not wired into `weft gateway` |
+| IRC | TCP / TLS (RFC 2812) | No | No | `irc` | Experimental adapter, not wired into `weft gateway` |
+| Google Chat | Cloud Pub/Sub pull + Chat REST (bearer token from env) | Yes | No | `google-chat` | Experimental adapter, not wired into `weft gateway` |
+| Microsoft Teams | Bot Framework / Graph API | Yes | Yes | `teams` | Experimental adapter, not wired into `weft gateway` |
 | Discord Resume | WebSocket (Gateway v10, resume) | Yes | Yes | `discord-resume` | Folded into Discord (E1) |
 
-All channels share the same trait-based interface and lifecycle.
+The gateway channels share the `Channel` / `ChannelFactory` interface and lifecycle. The experimental adapters use the separate `ChannelAdapter` plugin trait.
 
 ## Architecture
 

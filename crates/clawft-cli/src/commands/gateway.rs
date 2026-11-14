@@ -923,6 +923,50 @@ fn build_api_state(
 
 #[cfg(test)]
 mod tests {
+
+    /// Pins which channel factories the gateway registers. Wiring another
+    /// adapter (email, whatsapp, signal, matrix, irc, google_chat, teams) is
+    /// a product decision (credentials, network exposure, diff-gate rows);
+    /// when it happens this test must be edited on purpose.
+    #[test]
+    fn gateway_registers_exactly_the_supported_channel_factories() {
+        let src = include_str!("gateway.rs");
+        let prod = &src[..src.find("#[cfg(test)]\nmod tests {").unwrap()];
+        let mut factories: Vec<String> = Vec::new();
+        let needle = "register_factory(";
+        let mut rest = prod;
+        while let Some(pos) = rest.find(needle) {
+            rest = &rest[pos + needle.len()..];
+            let call: String = rest.chars().take(80).collect();
+            let call = call.split_whitespace().collect::<Vec<_>>().join(" ");
+            let name = call
+                .trim_start_matches("Arc::new(")
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .next()
+                .unwrap_or("")
+                .to_string();
+            factories.push(name);
+        }
+        // `fn register_factory(` definitions do not occur in this file.
+        assert_eq!(
+            factories,
+            vec![
+                "TelegramChannelFactory",
+                "SlackChannelFactory",
+                "DiscordChannelFactory",
+                "WebChannelFactory",
+            ],
+            "gateway channel registrations changed; update this pin deliberately"
+        );
+        for experimental in [
+            "email", "whatsapp", "signal", "matrix", "irc", "google_chat", "teams",
+        ] {
+            assert!(
+                !prod.contains(&format!("clawft_channels::{experimental}")),
+                "gateway must not import the experimental {experimental} adapter"
+            );
+        }
+    }
     use super::*;
 
     #[test]
