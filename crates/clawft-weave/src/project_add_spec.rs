@@ -166,6 +166,7 @@ pub fn plan_add(input: &str, slug: Option<&str>, path: Option<&str>, branch: Opt
         slug: Some(slug.clone()),
         sources,
         primary: None,
+        fileservers: vec![],
     };
     Ok(AddPlan { fetch: choose_fetcher(&spec), spec, slug, target, request })
 }

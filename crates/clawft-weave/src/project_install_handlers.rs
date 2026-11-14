@@ -65,7 +65,7 @@ impl InstallEnv {
     fn no_fetcher(&self, req: &InstallRequest) -> String {
         let base = "no fetcher can serve this request on this node".to_owned();
         let (Some(primary), Some(dir)) = (&req.primary, &self.pair_requests_dir) else { return base };
-        match crate::mesh_pair_requests::record(dir, &primary.node_id, std::slice::from_ref(&req.project_ulid)) {
+        match crate::mesh_pair_requests::record_with(dir, &primary.node_id, std::slice::from_ref(&req.project_ulid), &req.fileservers) {
             Ok(r) => format!(
                 "{base}; pair request {} recorded for primary {} (approve it in the dashboard, then retry the install)",
                 r.request_id, primary.node_id

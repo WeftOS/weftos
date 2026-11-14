@@ -42,6 +42,10 @@ pub struct InstallRequest {
     /// The project's primary node, when the dashboard knows it (mesh fetch).
     #[serde(default)]
     pub primary: Option<PrimaryRef>,
+    /// Fileserver targets (`pg`, `seedcone`, ...) a pair request made for this
+    /// install asks for. Optional; absent or empty means PG only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fileservers: Vec<String>,
 }
 
 /// One repository of a project.
@@ -87,6 +91,8 @@ pub enum InstallRequestError {
     Source(usize, &'static str),
     #[error("no source and no primary: nothing to fetch from")]
     NothingToFetch,
+    #[error("fileservers: {0}")]
+    Fileservers(String),
 }
 
 fn is_ulid(s: &str) -> bool {
@@ -140,6 +146,7 @@ impl InstallRequest {
         if self.sources.len() > MAX_REPOS {
             return Err(InstallRequestError::TooManyRepos);
         }
+        crate::mesh_pair_requests::fileservers_ok(&self.fileservers).map_err(InstallRequestError::Fileservers)?;
         let mut dirs = std::collections::HashSet::new();
         for (i, s) in self.sources.iter().enumerate() {
             url_ok(&s.url).map_err(|e| InstallRequestError::Source(i, e))?;

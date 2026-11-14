@@ -222,7 +222,7 @@ async fn bench_clone_of_a_large_tree_before_and_after() {
     let plane = r.plane().await.unwrap();
     let f = MeshFetcher::with_plane(plane, None).with_mesh(mesh_names());
     let dest = r.dest();
-    let req = InstallRequest { project_ulid: ULID.into(), target_path: Some(dest.to_string_lossy().into_owned()), slug: None, sources: vec![], primary: Some(PrimaryRef { node_id: r.host_id.clone() }) };
+    let req = InstallRequest { project_ulid: ULID.into(), target_path: Some(dest.to_string_lossy().into_owned()), slug: None, sources: vec![], primary: Some(PrimaryRef { node_id: r.host_id.clone() }), fileservers: vec![] };
     let t0 = Instant::now();
     let rep = f.fetch(&req, &dest).await.unwrap();
     report(format!("[bench install] {} repos, {:.1} MiB non-git in {:.2}s", rep.repos.len(), rep.bytes as f64 / 1048576.0, t0.elapsed().as_secs_f64()));

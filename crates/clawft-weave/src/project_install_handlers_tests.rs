@@ -182,6 +182,35 @@ async fn no_usable_fetcher_with_a_primary_records_a_pair_request() {
 }
 
 #[tokio::test]
+async fn the_install_path_records_fileservers_on_its_pair_request() {
+    let f = fx(0);
+    let primary = "0123456789abcdef0123456789abcdef";
+    let mesh_only = InstallHandler::new(f.env.clone(), vec![]);
+    let mut payload = install_payload("~/p", TWO());
+    payload["primary"] = json!({ "node_id": primary });
+    payload["fileservers"] = json!(["pg", "seedcone"]);
+    let out = mesh_only.handle(&action("install", payload)).await;
+    assert_eq!(out.status, "failed");
+    let run = f.env.pair_requests_dir.as_ref().unwrap();
+    let reqs = crate::mesh_pair_requests::list(run).unwrap();
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0].fileservers, vec!["pg".to_owned(), "seedcone".to_owned()]);
+}
+
+#[tokio::test]
+async fn a_bad_fileserver_name_fails_the_install_request_before_any_work() {
+    let f = fx(0);
+    let mut payload = install_payload("~/p", TWO());
+    payload["primary"] = json!({ "node_id": "0123456789abcdef0123456789abcdef" });
+    payload["fileservers"] = json!(["Bad Name"]);
+    let out = InstallHandler::new(f.env.clone(), vec![]).handle(&action("install", payload)).await;
+    assert_eq!(out.status, "failed");
+    assert!(out.result["error"].as_str().unwrap().contains("fileservers"), "{}", out.result);
+    let run = f.env.pair_requests_dir.as_ref().unwrap();
+    assert!(crate::mesh_pair_requests::list(run).unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_missing_weft_binary_fails_before_fetching() {
     let mut f = fx(0);
     f.env.weft = Some(f.home.join("no-such-weft"));

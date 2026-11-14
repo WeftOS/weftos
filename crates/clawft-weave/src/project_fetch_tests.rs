@@ -212,6 +212,7 @@ fn request(r: &Rig) -> InstallRequest {
         slug: None,
         sources: vec![],
         primary: Some(PrimaryRef { node_id: r.host_id.clone() }),
+        fileservers: vec![],
     }
 }
 
@@ -412,7 +413,7 @@ fn can_fetch_needs_a_named_primary() {
     let id = node_id_from_pubkey(&key.verifying_key().to_bytes());
     let plane = Arc::new(PlacementControlPlane::new(key, gate(&chain), chain.clone(), exchange(&id, &chain), TrustAnchors::default(), Arc::new(MeshConnector::new(false))));
     let f = MeshFetcher::with_plane(plane, None);
-    let mut req = InstallRequest { project_ulid: ULID.into(), target_path: None, slug: Some("demo".into()), sources: vec![], primary: None };
+    let mut req = InstallRequest { project_ulid: ULID.into(), target_path: None, slug: Some("demo".into()), sources: vec![], primary: None, fileservers: vec![] };
     assert!(!f.can_fetch(&req));
     req.primary = Some(PrimaryRef { node_id: "nobody".into() });
     assert!(!f.can_fetch(&req), "an unknown node is not a paired peer");

@@ -12,7 +12,7 @@ fn src(url: &Path, dir: &str, branch: Option<&str>) -> SourceRepo {
 }
 
 fn req(sources: Vec<SourceRepo>) -> InstallRequest {
-    InstallRequest { project_ulid: ULID.into(), target_path: None, slug: Some("demo".into()), sources, primary: None }
+    InstallRequest { project_ulid: ULID.into(), target_path: None, slug: Some("demo".into()), sources, primary: None, fileservers: vec![] }
 }
 
 fn fetcher() -> GitRemoteFetcher {

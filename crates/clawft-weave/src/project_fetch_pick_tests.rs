@@ -12,6 +12,7 @@ fn req(r: &Rig) -> InstallRequest {
         slug: None,
         sources: vec![],
         primary: Some(PrimaryRef { node_id: r.host_id.clone() }),
+        fileservers: vec![],
     }
 }
 
