@@ -126,14 +126,26 @@ fn projects_param(params: &Value) -> Result<Vec<String>, String> {
     }
 }
 
+fn fileservers_param(params: &Value) -> Result<Vec<String>, String> {
+    match params.get("fileservers") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|p| p.as_str().map(str::to_owned).ok_or_else(|| "`fileservers` must be an array of strings".to_owned()))
+            .collect(),
+        Some(_) => Err("`fileservers` must be an array of strings".into()),
+    }
+}
+
 async fn handle_inner(method: &str, params: Value) -> Result<Value, String> {
     let dir = runtime_dir().ok_or("pairing needs the placement control plane (not initialised on this node)")?;
     match method {
         REQUEST => {
             let with = str_param(&params, "with_node")?.to_owned();
             let projects = projects_param(&params)?;
+            let fileservers = fileservers_param(&params)?;
             let dir2 = dir.clone();
-            let r = tokio::task::spawn_blocking(move || mesh_pair_requests::record(&dir, &with, &projects))
+            let r = tokio::task::spawn_blocking(move || mesh_pair_requests::record_with(&dir, &with, &projects, &fileservers))
                 .await
                 .map_err(|e| e.to_string())??;
             let listen = MESH_LISTEN.get().cloned().flatten();
@@ -185,6 +197,10 @@ mod tests {
         assert!(projects_param(&json!({ "projects": "x" })).is_err());
         assert!(projects_param(&json!({ "projects": [1] })).is_err());
         assert_eq!(projects_param(&json!({})).unwrap(), Vec::<String>::new());
+        assert!(fileservers_param(&json!({ "fileservers": "x" })).is_err());
+        assert!(fileservers_param(&json!({ "fileservers": [1] })).is_err());
+        assert_eq!(fileservers_param(&json!({ "fileservers": ["pg"] })).unwrap(), vec!["pg".to_owned()]);
+        assert!(fileservers_param(&json!({})).unwrap().is_empty());
         assert!(str_param(&json!({ "with_node": "" }), "with_node").is_err());
         assert!(str_param(&json!({}), "request_id").is_err());
     }

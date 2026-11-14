@@ -36,8 +36,17 @@ paired peer records one automatically. Each beat carries the pending requests
 
 ```json
 "pair_requests": [{"request_id": "<uuid v4>", "with_node": "<mesh node id of the other side>",
-                   "projects": ["<ULID>"], "requested_at": "<rfc3339>"}]
+                   "projects": ["<ULID>"], "fileservers": ["pg"], "requested_at": "<rfc3339>"}]
 ```
+
+`fileservers` is optional (WO-070): the fileserver targets the request is for
+(`pg`, `seedcone`, ...; lower-case `a-z 0-9 . _ -`, at most 64 characters each, at
+most 16, no duplicates). Absent or empty means PG only, and a node omits it when
+empty, so a dashboard that does not know the field ignores it. `weaver mesh pair
+request --fileserver <name>` (repeatable) sets it. The dashboard titles the card
+`{Project} - {node} | Request to Join PG` for a PG-only request and
+`{Project} - {node} | Request to Join` otherwise, with a fileservers section.
+The field is display only: it changes no pairing, trust or authorization.
 
 **Dashboard.** The heartbeat ingest upserts these into `pair_requests`
 (workspace, requesting dashboard node, request_id, with_node, projects, status

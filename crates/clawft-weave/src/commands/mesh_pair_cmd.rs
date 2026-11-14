@@ -23,6 +23,10 @@ pub enum PairCmd {
         /// Project ULID the pairing is for (repeatable; none means any project).
         #[arg(long = "project")]
         projects: Vec<String>,
+        /// Fileserver target the request is for (repeatable: pg, seedcone, ...;
+        /// none means PG only). Lower-case a-z 0-9 . _ -, up to 64 characters.
+        #[arg(long = "fileserver", value_parser = parse_fileserver)]
+        fileservers: Vec<String>,
         /// Print the raw JSON reply.
         #[arg(long)]
         json: bool,
@@ -39,6 +43,11 @@ pub enum PairCmd {
         #[arg(long)]
         json: bool,
     },
+}
+
+/// Clap value parser for `--fileserver`: same rules the daemon enforces.
+fn parse_fileserver(s: &str) -> Result<String, String> {
+    crate::mesh_pair_requests::fileservers_ok(&[s.to_owned()]).map(|mut v| v.remove(0))
 }
 
 async fn call(method: &str, params: Value) -> Result<Value> {
@@ -82,8 +91,8 @@ pub fn no_advertise_warning(reply: &Value) -> Option<&'static str> {
 /// Run one `pair` verb, writing to `w` (tests capture it).
 pub async fn run(cmd: PairCmd, w: &mut dyn Write) -> Result<()> {
     match cmd {
-        PairCmd::Request { with_node, projects, json: raw } => {
-            let v = call("mesh.pair.request", json!({ "with_node": with_node, "projects": projects })).await?;
+        PairCmd::Request { with_node, projects, fileservers, json: raw } => {
+            let v = call("mesh.pair.request", json!({ "with_node": with_node, "projects": projects, "fileservers": fileservers })).await?;
             if raw {
                 writeln!(w, "{}", serde_json::to_string_pretty(&v)?)?;
             } else {
@@ -124,6 +133,31 @@ pub async fn run(cmd: PairCmd, w: &mut dyn Write) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(clap::Parser, Debug)]
+    struct Cli {
+        #[command(subcommand)]
+        cmd: PairCmd,
+    }
+
+    fn parse(args: &[&str]) -> Result<Vec<String>, clap::Error> {
+        use clap::Parser;
+        let mut argv = vec!["weaver", "request", "--with", "0123456789abcdef0123456789abcdef"];
+        argv.extend_from_slice(args);
+        match Cli::try_parse_from(argv)?.cmd {
+            PairCmd::Request { fileservers, .. } => Ok(fileservers),
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn fileserver_flag_is_repeatable_optional_and_validated() {
+        assert!(parse(&[]).unwrap().is_empty());
+        assert_eq!(parse(&["--fileserver", "pg", "--fileserver", "seedcone"]).unwrap(), vec!["pg", "seedcone"]);
+        assert!(parse(&["--fileserver", "Bad Name"]).is_err());
+        assert!(parse(&["--fileserver", ""]).is_err());
+        assert!(parse(&["--fileserver", &"x".repeat(65)]).is_err());
+    }
 
     #[test]
     fn warns_only_when_this_node_has_no_advertise_address() {

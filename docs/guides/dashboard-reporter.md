@@ -242,8 +242,11 @@ oldest first):
 
 ```json
 "pair_requests": [{"request_id": "<uuid v4>", "with_node": "<32 hex>",
-                   "projects": ["<ULID>"], "requested_at": "<rfc3339>"}]
+                   "projects": ["<ULID>"], "fileservers": ["pg"], "requested_at": "<rfc3339>"}]
 ```
+
+`fileservers` is optional and omitted when empty (PG only); set it with
+`weaver mesh pair request --fileserver <name>` (repeatable). It is display only.
 
 The RPCs are `mesh.pair.request` and `mesh.pair.cancel` (Admin) and
 `mesh.pair.list` (Read); `--with` takes the mesh node id (the other node's

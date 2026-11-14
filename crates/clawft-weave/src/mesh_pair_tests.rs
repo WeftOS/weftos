@@ -303,7 +303,7 @@ async fn the_report_carries_mesh_identity_and_pair_requests_only_when_there_are_
     assert!(r.get("pair_requests").is_none());
 
     // Mesh off: identity omitted, requests still reported.
-    let req = PairRequest { request_id: "r1".into(), with_node: peer(1).1, projects: vec![ULID_A.into()], requested_at: "2026-10-08T00:00:00Z".into() };
+    let req = PairRequest { request_id: "r1".into(), with_node: peer(1).1, projects: vec![ULID_A.into()], fileservers: vec![], requested_at: "2026-10-08T00:00:00Z".into() };
     let dash = dashboard(config(&fake.url, &path));
     dash.set_pair_source(Arc::new(Src(None, vec![req.clone()])));
     assert_eq!(dash.heartbeat_once().await, Beat::Ok);

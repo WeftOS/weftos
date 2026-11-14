@@ -89,6 +89,7 @@ fn attach_reports_at_most_eight_oldest_first() {
             request_id: format!("r{i}"),
             with_node: NODE.into(),
             projects: vec![],
+            fileservers: vec![],
             requested_at: format!("2026-10-08T00:00:{i:02}Z"),
         })
         .collect();
@@ -111,4 +112,39 @@ fn a_loose_file_is_refused() {
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o666)).unwrap();
     assert!(list(d.path()).is_err());
     assert!(record(d.path(), OTHER, &[]).is_err());
+}
+
+#[test]
+fn fileservers_are_optional_on_the_wire_in_both_directions() {
+    // An older payload without the field reads as no fileservers.
+    let old: PairRequest = serde_json::from_value(json!({
+        "request_id": "r1", "with_node": NODE, "projects": [], "requested_at": "2026-10-08T00:00:00Z"
+    }))
+    .unwrap();
+    assert!(old.fileservers.is_empty());
+    // And is not written back when empty, so older dashboards see the old shape.
+    assert!(serde_json::to_value(&old).unwrap().get("fileservers").is_none());
+    // A new payload with the field keeps it.
+    let new: PairRequest = serde_json::from_value(json!({
+        "request_id": "r2", "with_node": NODE, "projects": [], "fileservers": ["pg", "seedcone"], "requested_at": "2026-10-08T00:00:00Z"
+    }))
+    .unwrap();
+    assert_eq!(new.fileservers, v(&["pg", "seedcone"]));
+    assert_eq!(serde_json::to_value(&new).unwrap()["fileservers"], json!(["pg", "seedcone"]));
+}
+
+#[test]
+fn fileserver_names_are_validated_and_make_a_distinct_request() {
+    assert_eq!(fileservers_ok(&v(&["pg", "seedcone", "pg"])).unwrap(), v(&["pg", "seedcone"]));
+    for bad in ["", "PG", "-x", "a b", "a/b", &"x".repeat(MAX_FILESERVER_LEN + 1)] {
+        assert!(fileservers_ok(&v(&[bad])).is_err(), "{bad:?}");
+    }
+    let many: Vec<String> = (0..=MAX_FILESERVERS).map(|i| format!("fs{i}")).collect();
+    assert!(fileservers_ok(&many).is_err());
+    let d = tempfile::tempdir().unwrap();
+    let a = record(d.path(), NODE, &[]).unwrap();
+    let b = record_with(d.path(), NODE, &[], &v(&["seedcone"])).unwrap();
+    assert_ne!(a.request_id, b.request_id);
+    assert_eq!(record_with(d.path(), NODE, &[], &v(&["seedcone"])).unwrap(), b, "idempotent");
+    assert!(record_with(d.path(), NODE, &[], &v(&["Bad"])).is_err());
 }

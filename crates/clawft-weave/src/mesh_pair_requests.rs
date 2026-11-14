@@ -12,7 +12,8 @@
 //! ```json
 //! {"version": 1,
 //!  "requests": [{"request_id": "<uuid v4>", "with_node": "<mesh node id>",
-//!                "projects": ["<ULID>"], "requested_at": "<rfc3339>"}]}
+//!                "projects": ["<ULID>"], "fileservers": ["pg"],
+//!                "requested_at": "<rfc3339>"}]}
 //! ```
 
 use std::path::Path;
@@ -26,6 +27,10 @@ pub const REQUESTS_FILE: &str = "pair-requests.json";
 pub const MAX_REPORTED: usize = 8;
 /// Most requests the file holds; a new one past this is refused.
 pub const MAX_STORED: usize = 32;
+/// Most fileserver targets one request names.
+pub const MAX_FILESERVERS: usize = 16;
+/// Longest fileserver target name.
+pub const MAX_FILESERVER_LEN: usize = 64;
 /// Most projects one request names.
 pub const MAX_PROJECTS: usize = 32;
 const VERSION: u64 = 1;
@@ -41,6 +46,10 @@ pub struct PairRequest {
     /// Project ULIDs the pairing is for (may be empty: "any project").
     #[serde(default)]
     pub projects: Vec<String>,
+    /// Fileserver targets the request is for (`pg`, `seedcone`, ...). Optional:
+    /// absent or empty means PG only, and older dashboards ignore the field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fileservers: Vec<String>,
     /// RFC 3339.
     pub requested_at: String,
 }
@@ -77,6 +86,28 @@ pub fn projects_ok(projects: &[String]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// Validate fileserver target names: lower-case `[a-z0-9][a-z0-9._-]*`, at most
+/// [`MAX_FILESERVER_LEN`] long, deduplicated, at most [`MAX_FILESERVERS`].
+pub fn fileservers_ok(names: &[String]) -> Result<Vec<String>, String> {
+    if names.len() > MAX_FILESERVERS {
+        return Err(format!("more than {MAX_FILESERVERS} fileservers"));
+    }
+    let mut out: Vec<String> = Vec::with_capacity(names.len());
+    for n in names {
+        let ok = !n.is_empty()
+            && n.len() <= MAX_FILESERVER_LEN
+            && n.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'));
+        if !ok {
+            return Err(format!("{n:?} is not a fileserver name (lower-case a-z 0-9 . _ -, up to {MAX_FILESERVER_LEN})"));
+        }
+        if !out.contains(n) {
+            out.push(n.clone());
+        }
+    }
+    Ok(out)
+}
+
 fn read(dir: &Path) -> Result<File, String> {
     let path = dir.join(REQUESTS_FILE);
     let Ok(m) = std::fs::metadata(&path) else {
@@ -103,12 +134,19 @@ fn write(dir: &Path, f: &File) -> Result<(), String> {
 /// request for the same node and the same projects is returned as it is
 /// (no duplicate); a different project set is a new request.
 pub fn record(dir: &Path, with_node: &str, projects: &[String]) -> Result<PairRequest, String> {
+    record_with(dir, with_node, projects, &[])
+}
+
+/// [`record`] with fileserver targets; the same node and projects with a
+/// different fileserver set is a new request.
+pub fn record_with(dir: &Path, with_node: &str, projects: &[String], fileservers: &[String]) -> Result<PairRequest, String> {
     if !clawft_kernel::is_node_id(with_node) {
         return Err(format!("{with_node:?} is not a mesh node id (32 lower-case hex)"));
     }
     let projects = projects_ok(projects)?;
+    let fileservers = fileservers_ok(fileservers)?;
     let mut f = read(dir)?;
-    if let Some(r) = f.requests.iter().find(|r| r.with_node == with_node && same_set(&r.projects, &projects)) {
+    if let Some(r) = f.requests.iter().find(|r| r.with_node == with_node && same_set(&r.projects, &projects) && same_set(&r.fileservers, &fileservers)) {
         return Ok(r.clone());
     }
     if f.requests.len() >= MAX_STORED {
@@ -118,6 +156,7 @@ pub fn record(dir: &Path, with_node: &str, projects: &[String]) -> Result<PairRe
         request_id: uuid::Uuid::new_v4().to_string(),
         with_node: with_node.to_owned(),
         projects,
+        fileservers,
         requested_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
     };
     f.requests.push(r.clone());
