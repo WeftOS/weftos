@@ -3,6 +3,7 @@
 - **Status**: Accepted — partially implemented (2026-10-07; owner decisions in §7). TM1-TM3 start now.
 - **Updated**: 2026-12-04 (ADR audit: TM1 to TM3 are built on `target-0.8.5`; TM4 is partly met by `agents/teams/weftos-core`; TM5 and TM6 are not built. See "Implementation status (2026-12-04)")
 - **Deciders**: owner
+- **Updated**: 2026-11-14. Team spec v1 fields are all applied by `weftos init` / `weftos team apply` (WO-118, `agents/teams/SCHEMA.md`); a `schema: 1` team is read strictly, so no declared field is silently ignored, and the agent directory reports them as `applied`. Only legacy teams (no `schema`) still report `declared_not_enforced`. TM2's remaining parts (collision and birth reports, uninstall) are unchanged by this.
 - **Extends**: the Agent Directory decision
   ([`docs/research/agent-directory/adr-draft-agent-directory.md`](../research/agent-directory/adr-draft-agent-directory.md),
   Accepted 2026-09-28; tickets AD-1..AD-23). This ADR does not replace it; it sets the team

@@ -48,12 +48,15 @@ directory needs them, so it uses `all_package_ids`.
   `requires`), and `teams[]`: one membership per team that lists it, with `team`, `lead`
   (true only if the team's `lead` is this package), `active`, `phase`, `position`, `nickname`,
   the team's `shared_skills` (these load into the lead session, per SCHEMA.md, not into the
-  member), and `declared_not_enforced`.
+  member), `applied` and `declared_not_enforced`.
 - Teams are not agents. They are a top-level `teams` section of `agent_list` (name, schema,
-  description, lead, shared_skills, members, `declared_not_enforced`), chosen over nesting
+  description, lead, shared_skills, members, `applied`, `declared_not_enforced`), chosen over nesting
   because a team is not a key in the `weftos://agent/` namespace and the per-entry membership
   already answers "which teams is this agent in".
-- Enforcement label: `weftos init` honours only `lead`, `members[].agent`, `members[].active`
+- Enforcement label (updated 2026-11-14, WO-118): for a `schema: 1` team `weftos init`
+  applies every declared field or refuses the run, so those fields sit under `applied` and
+  `declared_not_enforced` is empty. For a legacy team (no `schema`) the rest of this bullet
+  still holds: `weftos init` honours only `lead`, `members[].agent`, `members[].active`
   and `shared_skills`. Everything else the file declares (`model_tier`, `authority`, `owner`,
   `must_not`, `tiers`, `one_job`, `tools`, and team-level `edges`, `write_authority`,
   `team_rules`, `presets`, `hosts`) appears only under `declared_not_enforced`: declared data,

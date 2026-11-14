@@ -297,8 +297,9 @@ pub struct MemberDecl {
 }
 
 /// A team.yaml read for listing. `declared_unenforced` holds `edges`,
-/// `write_authority`, `team_rules`, `presets` and `hosts` as declared data
-/// that `weftos init` ignores.
+/// `write_authority`, `team_rules`, `presets` and `hosts` as declared data;
+/// `weftos init` applies them for a `schema: 1` team and ignores them for a
+/// legacy one (the directory reports which).
 pub struct TeamDecl {
     pub name: String,
     pub schema: Option<u64>,

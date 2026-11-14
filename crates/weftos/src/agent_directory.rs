@@ -158,8 +158,11 @@ pub fn tree_digest(src: &crate::init::source::AgentSource) -> String {
 }
 
 /// Every team in the tree, as declared in its team.yaml. Teams are not
-/// agents: they are a separate section of the directory. Fields `weftos init`
-/// ignores sit under `declared_not_enforced`.
+/// agents: they are a separate section of the directory. For a `schema: 1`
+/// team `weftos init` applies every declared field or refuses the run (WO-118,
+/// agents/teams/SCHEMA.md), so they sit under `applied`. A legacy team (no
+/// `schema`) is still read loosely: the fields init ignores sit under
+/// `declared_not_enforced`.
 pub fn teams_of(src: &crate::init::source::AgentSource) -> Source<Vec<Value>> {
     use crate::init::package::team_decl;
     let mut out = Vec::new();
@@ -177,7 +180,8 @@ pub fn teams_of(src: &crate::init::source::AgentSource) -> Source<Vec<Value>> {
                 "agent": m.agent, "active": m.active, "pinned": m.pinned,
                 "nickname": m.nickname, "position": m.position, "phase": m.phase,
             })).collect::<Vec<_>>(),
-            "declared_not_enforced": d.declared_unenforced,
+            "applied": if d.schema == Some(1) { d.declared_unenforced.clone() } else { json!({}) },
+            "declared_not_enforced": if d.schema == Some(1) { json!({}) } else { d.declared_unenforced },
         }));
     }
     Ok(out)
@@ -219,7 +223,7 @@ pub fn rows_of(src: &crate::init::source::AgentSource, teams: Option<&Vec<Value>
         let mut memberships = Vec::new();
         for t in teams.into_iter().flatten() {
             let name = t["name"].as_str().unwrap_or_default();
-            // Re-read the member's own declared data (init ignores it).
+            // Re-read the member's own declared data (applied by init for schema 1).
             let Some(d) = team_decl(src, name).ok().flatten() else { continue };
             for mem in d.members.iter().filter(|m| m.agent == id) {
                 memberships.push(json!({
@@ -231,7 +235,8 @@ pub fn rows_of(src: &crate::init::source::AgentSource, teams: Option<&Vec<Value>
                     "nickname": mem.nickname,
                     "pinned": mem.pinned,
                     "shared_skills": d.shared_skills,
-                    "declared_not_enforced": mem.rest,
+                    "applied": if d.schema == Some(1) { mem.rest.clone() } else { json!({}) },
+                    "declared_not_enforced": if d.schema == Some(1) { json!({}) } else { mem.rest.clone() },
                 }));
             }
         }
@@ -902,8 +907,9 @@ mod team_tests {
         assert_eq!(core["active"], true);
         assert_eq!(core["lead"], false);
         assert_eq!(core["shared_skills"], json!(["doctrine"]));
-        assert_eq!(core["declared_not_enforced"]["model_tier"], "mid");
-        assert_eq!(core["declared_not_enforced"]["authority"], "supervised");
+        assert_eq!(core["applied"]["model_tier"], "mid");
+        assert_eq!(core["applied"]["authority"], "supervised");
+        assert_eq!(core["declared_not_enforced"], json!({}));
         let doc = rows.iter().find(|r| r["id"] == "doc").unwrap();
         assert_eq!(doc["state"], "inactive");
         assert_eq!(doc["teams"][0]["active"], false);
@@ -925,9 +931,32 @@ mod team_tests {
         assert!(d["agents"].as_array().unwrap().iter().all(|a| a["id"] != "weftos://agent/core"));
         assert_eq!(d["sources"]["declared"]["teams"]["count"], 2);
         let core = d["teams"].as_array().unwrap().iter().find(|t| t["name"] == "core").unwrap();
-        assert_eq!(core["declared_not_enforced"]["edges"][0]["kind"], "consults");
-        assert_eq!(core["declared_not_enforced"]["write_authority"]["code"], "dev");
+        assert_eq!(core["applied"]["edges"][0]["kind"], "consults");
+        assert_eq!(core["applied"]["write_authority"]["code"], "dev");
+        assert_eq!(core["declared_not_enforced"], json!({}));
         assert_eq!(core["members"][1]["agent"], "doc");
+    }
+
+    #[test]
+    fn a_legacy_team_still_reports_its_fields_as_not_enforced() {
+        let s = src_of(&[
+            ("dev/weftos-package.yaml", "name: dev\nkind: lane\n"),
+            ("teams/old/team.yaml", "name: old\nmembers:\n  - agent: dev\n    model_tier: mid\nedges:\n  - {from: dev, to: dev, kind: consults}\n"),
+        ]);
+        let teams = teams_of(&s).unwrap();
+        assert_eq!(teams[0]["applied"], json!({}));
+        assert_eq!(teams[0]["declared_not_enforced"]["edges"][0]["kind"], "consults");
+        let rows = rows_of(&s, Some(&teams)).unwrap();
+        assert_eq!(rows[0]["teams"][0]["declared_not_enforced"]["model_tier"], "mid");
+        assert_eq!(rows[0]["teams"][0]["applied"], json!({}));
+    }
+
+    #[test]
+    fn the_embedded_weftos_core_reports_nothing_as_not_enforced() {
+        let teams = teams_of(&AgentSource::embedded()).unwrap();
+        let core = teams.iter().find(|t| t["name"] == "weftos-core").unwrap();
+        assert_eq!(core["declared_not_enforced"], json!({}));
+        assert!(core["applied"]["edges"].is_array() && core["applied"]["hosts"].is_object());
     }
 
     #[test]
