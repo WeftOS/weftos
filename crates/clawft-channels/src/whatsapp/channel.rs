@@ -456,17 +456,17 @@ mod tests {
 
     // -- Mock host -------------------------------------------------------
 
+    type DeliveredRow = (
+        String,
+        String,
+        String,
+        MessagePayload,
+        HashMap<String, serde_json::Value>,
+    );
+
     #[derive(Default)]
     struct MockHost {
-        delivered: Mutex<
-            Vec<(
-                String,
-                String,
-                String,
-                MessagePayload,
-                HashMap<String, serde_json::Value>,
-            )>,
-        >,
+        delivered: Mutex<Vec<DeliveredRow>>,
     }
 
     #[async_trait]

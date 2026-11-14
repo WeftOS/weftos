@@ -433,10 +433,10 @@ async fn handshake<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
 
     // Step 2: PASS (optional, for nickserv-on-connect or server pwd),
     // NICK, USER.
-    if cfg.auth_method == "nickserv" {
-        if let Some(pw) = IrcChannelAdapter::read_secret(cfg.password_env.as_deref()) {
-            send_line(writer, &format!("PASS {pw}")).await?;
-        }
+    if cfg.auth_method == "nickserv"
+        && let Some(pw) = IrcChannelAdapter::read_secret(cfg.password_env.as_deref())
+    {
+        send_line(writer, &format!("PASS {pw}")).await?;
     }
     send_line(writer, &format!("NICK {}", cfg.nickname)).await?;
     let user = if cfg.nickname.is_empty() {
@@ -781,8 +781,10 @@ mod tests {
         }
     }
 
+    type DeliveredRows = Vec<(String, String, String, String)>;
+
     struct CapturingHost {
-        delivered: Arc<StdMutex<Vec<(String, String, String, String)>>>,
+        delivered: Arc<StdMutex<DeliveredRows>>,
     }
     #[async_trait]
     impl ChannelAdapterHost for CapturingHost {
@@ -885,7 +887,7 @@ mod tests {
         let server = MockServer::spawn(welcome_script).await;
         let cfg = make_config_for_port(server.port);
         let adapter = Arc::new(IrcChannelAdapter::new(cfg));
-        let delivered: Arc<StdMutex<Vec<(String, String, String, String)>>> =
+        let delivered: Arc<StdMutex<DeliveredRows>> =
             Arc::new(StdMutex::new(Vec::new()));
         let host: Arc<dyn ChannelAdapterHost> = Arc::new(CapturingHost {
             delivered: delivered.clone(),

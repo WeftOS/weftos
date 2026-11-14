@@ -134,11 +134,11 @@ impl MatrixClient {
             "{}/_matrix/client/v3/sync?timeout={}",
             self.homeserver_url, timeout_ms
         );
-        if let Some(token) = since {
-            if !token.is_empty() {
-                url.push_str("&since=");
-                url.push_str(&encode_query_value(token));
-            }
+        if let Some(token) = since
+            && !token.is_empty()
+        {
+            url.push_str("&since=");
+            url.push_str(&encode_query_value(token));
         }
 
         trace!(%url, "matrix: GET /sync");

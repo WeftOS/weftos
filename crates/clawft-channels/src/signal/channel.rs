@@ -243,20 +243,20 @@ async fn handle_frame(
         .ok_or_else(|| "frame is not an object".to_string())?;
 
     // Response: id present, no method.
-    if let Some(id_val) = obj.get("id") {
-        if let Some(id) = id_val.as_u64() {
-            let mut guard = pending.lock().await;
-            if let Some(tx) = guard.remove(&id) {
-                if let Some(err) = obj.get("error") {
-                    let _ = tx.send(Err(err.to_string()));
-                } else if let Some(result) = obj.get("result") {
-                    let _ = tx.send(Ok(result.clone()));
-                } else {
-                    let _ = tx.send(Ok(Value::Null));
-                }
+    if let Some(id_val) = obj.get("id")
+        && let Some(id) = id_val.as_u64()
+    {
+        let mut guard = pending.lock().await;
+        if let Some(tx) = guard.remove(&id) {
+            if let Some(err) = obj.get("error") {
+                let _ = tx.send(Err(err.to_string()));
+            } else if let Some(result) = obj.get("result") {
+                let _ = tx.send(Ok(result.clone()));
+            } else {
+                let _ = tx.send(Ok(Value::Null));
             }
-            return Ok(());
         }
+        return Ok(());
     }
 
     // Notification: method present.
@@ -759,9 +759,10 @@ mod tests {
     }
 
     /// Loopback mock daemon that:
-    ///   1. for each newline-delimited request, parses it,
-    ///   2. responds with `{"timestamp": <next_ts>}` echoing the id,
-    ///   3. before its first response, pushes one `receive` notification.
+    /// 1. for each newline-delimited request, parses it,
+    /// 2. responds with `{"timestamp": <next_ts>}` echoing the id,
+    /// 3. before its first response, pushes one `receive` notification.
+    ///
     /// Returns the bound address.
     async fn spawn_mock_daemon(notify_first: bool) -> (String, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -849,14 +850,9 @@ mod tests {
         assert_eq!(id, "1700000001000");
 
         // Give the read loop a moment to deliver the inbound notification.
-        for _ in 0..20 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            // We can't easily downcast `host`, but the same Arc points
-            // to a `RecordingHost`, so we can re-cast via a trick: build
-            // a fresh recording host? Instead, just confirm the second
-            // send still works (proves the read-loop is alive).
-            break;
-        }
+        // We can't easily downcast `host`, so just confirm the second send
+        // still works (proves the read-loop is alive).
+        tokio::time::sleep(Duration::from_millis(20)).await;
 
         // Second send to prove ids are monotonic + matched.
         let id2 = adapter.send("+15550000002", &payload).await.unwrap();
