@@ -2,6 +2,11 @@
 //! parsers, binding expression evaluator, and composer runtime that
 //! drives the shared canon primitives in [`clawft_canon`].
 //!
+//! `ADR-NNN` references in this crate point at the compositional-UI
+//! symposium series in `.planning/symposiums/compositional-ui/adrs/`
+//! (ADR-016 there is the surface-description format), not `docs/adr/`, where
+//! `adr-016` is multi-target theming and `adr-001` is lockstep semver.
+//!
 //! This crate is the **M1.5 subset** of ADR-016 — sufficient for the
 //! WeftOS Admin reference panel (session-10 §6.1). Governance /
 //! GEPA affordance intersection (WEFT-277 / ADR-006 rule 2 + ADR-008)

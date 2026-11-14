@@ -1,8 +1,12 @@
-//! Unified persistence coordinator for kernel state.
+//! Persistence helper for kernel state.
 //!
-//! Provides a single entry point to save and restore all kernel
-//! subsystems (CausalGraph, HNSW index, ExoChain) to a data directory.
-//! Uses file-based JSON persistence — no external database required.
+//! Saves and restores the CausalGraph and HNSW index (plus an optional
+//! ExoChain event) to a data directory as JSON — no external database.
+//!
+//! **Not wired in.** At d45a9751b nothing outside this file calls
+//! `save_all`, `load_all` or `PersistenceConfig`; kernel boot and shutdown do
+//! not use it, and there is no `Kernel::boot_with_state`. It is a tested
+//! building block until a caller is added.
 
 use std::path::PathBuf;
 

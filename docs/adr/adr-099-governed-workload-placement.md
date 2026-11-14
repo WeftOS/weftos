@@ -1,6 +1,7 @@
 # ADR-099: Governed workload placement across the mesh
 
 - **Status**: Accepted (2026-09-29; decisions settled 2026-09-29, implementation tracked on cards mesh-placement-01..23)
+- **Updated**: 2026-11-14 (card 5201562c: the Context row on `ContainerManager::start_container` is the 2026-09 baseline; since then a non-simulated manager rejects every start with `DockerNotAvailable` and real workloads run through `workload_runtime`'s engine adapters)
 - **Date**: 2026-09-28 (rewritten same day; supersedes the earlier draft titled "Cog workloads and mesh placement", which is now ADR-100 plus this ADR)
 - **Deciders**: Platform / ops. Open questions settled 2026-09-29 (defaults accepted by user); status is Accepted (2026-09-29) and the decisions below are settled, with implementation tracked on the cards named in Status.
 - **Depends-On**: ADR-022 (mandatory ExoChain audit), ADR-024 (Noise), ADR-025 (Ed25519 node identity), ADR-031 (rvf-wire mesh format), ADR-033 (three-branch governance), ADR-092 (governance rule distribution), ADR-094 (spawn permission)

@@ -44,7 +44,7 @@ pub struct RestartBudget {
 }
 ```
 
-`record_restart` returns false once the restart count in the window exceeds `max_restarts`. The window resets after `within_secs` elapses (`check_window`). On exhaustion `AgentSupervisor::handle_exit` logs a warning ("restart budget exhausted for pid, escalating") and returns no restarts; there is no parent supervisor in the code to notify, so "escalation" here means the agent stays down.
+`record_restart` returns false once the restart count in the window exceeds `max_restarts`. The window resets after `within_secs` elapses (`check_window`). On exhaustion `AgentSupervisor::handle_exit` logs a warning ("restart budget exhausted; no parent supervisor, giving up") and returns no restarts; there is no parent supervisor in the code to notify, so "escalation" here means the agent stays down.
 
 ## Exponential Backoff
 

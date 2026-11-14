@@ -106,7 +106,7 @@ Agent-to-agent routing with per-agent inboxes. When the governance gate is wired
 
 ## Feature flags
 
-`default = ["native", "exochain", "cluster", "tilezero", "ecc", "mesh", "quic", "workload-runtime"]`. Off by default: `wasm-sandbox`, `containers`, `os-patterns`, `treesitter`, `http-api`, `sensor`, `onnx-embeddings`, `diskann`, `mesh-rvf` (experimental), `quantum-pasqal` and `quantum-braket` (experimental; interface only, stubs return `NotImplemented`). Source: `crates/clawft-kernel/Cargo.toml`, `[features]`.
+`default = ["native", "exochain", "cluster", "tilezero", "ecc", "mesh", "quic", "workload-runtime"]`. Off by default: `wasm-sandbox`, `containers`, `os-patterns`, `treesitter`, `http-api`, `sensor`, `onnx-embeddings`, `diskann`, `mesh-rvf` (experimental), `quantum-pasqal` (experimental; live Pasqal Cloud client) and `quantum-braket` (experimental; stub, submissions return `NotImplemented`). Source: `crates/clawft-kernel/Cargo.toml`, `[features]`.
 
 | Feature | Pulls in |
 |---------|----------|

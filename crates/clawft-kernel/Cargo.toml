@@ -71,7 +71,9 @@ quic = ["mesh", "dep:quinn", "dep:rcgen", "dep:rustls"]
 # change the production default.
 mesh-rvf = ["mesh"]
 ecc = ["clawft-core/vector-memory", "dep:blake3", "dep:clawft-bvh"]
-# EXPERIMENTAL (0.6.x): quantum backends — interface only, stubs return NotImplemented.
+# EXPERIMENTAL (0.6.x): quantum backends. quantum-pasqal is a live Pasqal Cloud
+# client (quantum_pasqal.rs); quantum-braket is a stub whose submissions return
+# NotImplemented (quantum_braket.rs).
 quantum-pasqal = ["ecc", "dep:reqwest"]
 quantum-braket = ["ecc", "dep:reqwest"]
 diskann = ["ecc", "dep:ruvector-diskann"]
