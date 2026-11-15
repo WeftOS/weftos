@@ -142,3 +142,24 @@ fn symlink_entries_by_flag_and_by_default() {
         assert_eq!(std::fs::read_link(d.join("root/l.txt")).unwrap().to_string_lossy(), "a.txt", "unix makes real symlinks; the flag is not needed");
     }
 }
+
+/// The devtools kill point (`SEEDDRIVE_KILL=3`: the layer is saved, the index is not): `kill -9` on unix, `abort()` on Windows.
+/// Run with `--features devtools`; without the feature the kill points never fire.
+#[cfg(feature = "devtools")]
+#[test]
+fn devtools_kill_point_then_restart_loses_nothing() {
+    let d = scratch("killpoint");
+    let (root, state) = (d.join("root"), d.join("state"));
+    w(&root, "a.txt", b"alpha\n");
+    w(&root, "dir/b.txt", b"bravo\n");
+    let mut died = bin();
+    died.args(["up", "--offline", "--root"]).arg(&root).arg("--state").arg(&state).env("SEEDDRIVE_KILL", "3").stdout(Stdio::null()).stderr(Stdio::null());
+    let st = died.status().unwrap();
+    assert!(!st.success(), "the drive dies at kill point 3");
+    assert!(log_of(&state).contains("\"ev\":\"kill\""), "{}", log_of(&state));
+    let c = up_offline(&root, &state, 300);
+    wait_log(&state, "\"ev\":\"watching\"", 1);
+    hard_kill(c);
+    let want: BTreeMap<&str, &[u8]> = BTreeMap::from([("a.txt", &b"alpha\n"[..]), ("dir/b.txt", b"bravo\n")]);
+    assert!(check(&root, &state, &want, &d));
+}
