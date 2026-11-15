@@ -8,7 +8,6 @@ use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256};
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use weftos_pq_sign::dual::DualSignature;
 use weftos_pq_sign::{keyfile, MlDsa65SigningKey, MlDsa65VerifyingKey, PqStatus, RejectReason, SigSuite, Verdict};
@@ -98,7 +97,7 @@ pub fn keygen(secret: &Path, public: &Path) -> Res<Value> {
 }
 
 fn write_new_0600(p: &Path, data: &[u8]) -> Res<()> {
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    let mut f = crate::fsx::create_new_secret(p).map_err(|e| format!("{}: {e}", p.display()))?;
     f.write_all(data)?;
     f.sync_all()?;
     Ok(())

@@ -168,24 +168,7 @@ fn mtime_ns(m: &std::fs::Metadata) -> i64 {
     m.mtime() * 1_000_000_000 + m.mtime_nsec()
 }
 
-/// Copy-on-write when the file system can; hard link (read-only) when it cannot; copy last.
-pub fn cow_file(src: &Path, dst: &Path, mode: u32) -> Res<()> {
-    if dst.symlink_metadata().is_ok() {
-        std::fs::remove_file(dst)?;
-    }
-    if cfg!(target_os = "macos") {
-        if reflink_copy::reflink(src, dst).is_err() {
-            std::fs::copy(src, dst)?;
-        }
-        std::fs::set_permissions(dst, std::fs::Permissions::from_mode(mode))?;
-    } else if mode & 0o111 == 0 && std::fs::hard_link(src, dst).is_ok() {
-        // shares the read-only blob inode; a writer must go through an overlay or break the link
-    } else {
-        std::fs::copy(src, dst)?;
-        std::fs::set_permissions(dst, std::fs::Permissions::from_mode(mode))?;
-    }
-    Ok(())
-}
+pub use crate::fsx::cow_file;
 
 /// Put a local file into the blob cache without moving bytes (clone or link).
 fn ingest(cfg: &Cfg, src: &Path, hash: &str) -> Res<()> {

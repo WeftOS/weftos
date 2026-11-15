@@ -30,6 +30,9 @@ sha2 = "0.10"
 base64 = "0.22"
 rayon = "1"
 reflink-copy = "0.1"
+url = "2"
+
+# write path only (client, ring): the load path builds without them
+[target.'cfg(unix)'.dependencies]
 xattr = "1"
 libc = "0.2"
-url = "2"

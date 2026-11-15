@@ -6,7 +6,6 @@ use rayon::prelude::*;
 use serde_json::{json, Value};
 use sha1::{Digest as _, Sha1};
 use std::collections::{BTreeMap, BTreeSet};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
@@ -373,9 +372,9 @@ fn place(cache: &Path, out: &Path, path: &str, e: &Ent) -> Res<()> {
         std::fs::remove_file(&dst)?;
     }
     if let Some(t) = &e.link {
-        std::os::unix::fs::symlink(t, &dst)?;
+        crate::fsx::symlink(t, &dst)?;
     } else {
-        crate::client::cow_file(&cas_path(cache, &e.hash), &dst, e.mode)?;
+        crate::fsx::cow_file(&cas_path(cache, &e.hash), &dst, e.mode)?;
     }
     Ok(())
 }
@@ -409,6 +408,8 @@ pub fn join_verified(g: &Gcs, cache: &Path, out: &Path, skip: &[String], threads
         Some(i) => serde_json::from_slice(&std::fs::read(cache.join("trees").join(format!("{i}.json")))?)?,
         None => Tree::new(),
     };
+    #[cfg(windows)]
+    crate::fsx::winpath::validate(target.keys().map(|p| p.as_str()).filter(|p| !skipped(skip, p)), out)?;
     let ops: Vec<OpW> = diff_trees(&cur, &target).into_iter().filter(|o| !skipped(skip, o.path())).collect();
     // blobs to fetch
     let t = Instant::now();
@@ -538,7 +539,7 @@ pub fn treehash(cache: &Path, out: &Path, skip: &[String]) -> Res<Value> {
                 let (mode, body) = if md.file_type().is_symlink() {
                     ("120000", std::fs::read_link(&fp)?.to_string_lossy().as_bytes().to_vec())
                 } else {
-                    (if md.permissions().mode() & 0o111 != 0 { "100755" } else { "100644" }, std::fs::read(&fp)?)
+                    (if crate::fsx::mode_of(&md) & 0o111 != 0 { "100755" } else { "100644" }, std::fs::read(&fp)?)
                 };
                 let mut h = Sha1::new();
                 h.update(format!("blob {}\0", body.len()).as_bytes());
@@ -605,8 +606,7 @@ pub fn sign_all(g: &Gcs, email: &str, ttl: u64, extra: &[String], out: &Path) ->
     let urls: Res<Vec<(String, String)>> = pool(8).install(|| keys.par_iter().map(|k| Ok((g.full(k), sign_get(g, email, k, ttl)?))).collect());
     let map: BTreeMap<String, String> = urls?.into_iter().collect();
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(out)?;
+        let mut f = crate::fsx::create_trunc_secret(out)?;
         std::io::Write::write_all(&mut f, &serde_json::to_vec(&map)?)?;
     }
     Ok(json!({"urls": map.len(), "ttl_s": ttl, "ms": ms(t), "file": out}))

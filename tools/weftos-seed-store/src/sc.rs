@@ -13,7 +13,6 @@ use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 pub const PUB_KEY: &str = "keys/sc-ed25519.pub";
@@ -29,7 +28,7 @@ pub fn fingerprint(pk: &[u8; 32]) -> String {
 pub fn keygen(secret: &Path, public: &Path) -> Res<Value> {
     let key = SigningKey::generate(&mut rand_core::OsRng);
     {
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(secret)?;
+        let mut f = crate::fsx::create_new_secret(secret)?;
         std::io::Write::write_all(&mut f, format!("{}\n", hex(&key.to_bytes())).as_bytes())?;
     }
     let pk = key.verifying_key().to_bytes();

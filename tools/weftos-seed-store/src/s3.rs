@@ -33,8 +33,7 @@ pub fn cas_write(dest: &Path, data: &[u8]) -> Res<()> {
     }
     let tmp = dest.with_extension(format!("tmp{}_{}", std::process::id(), data.len()));
     std::fs::write(&tmp, data)?;
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644))?;
+    crate::fsx::set_mode(&tmp, 0o644)?;
     std::fs::rename(&tmp, dest)?;
     Ok(())
 }
@@ -218,8 +217,7 @@ impl S3 {
         }
         let tmp = dest.with_extension(format!("tmp{}", std::process::id()));
         std::fs::write(&tmp, &data)?;
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644))?;
+        crate::fsx::set_mode(&tmp, 0o644)?;
         std::fs::rename(&tmp, dest)?;
         Ok(data.len() as u64)
     }
