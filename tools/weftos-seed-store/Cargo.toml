@@ -10,7 +10,7 @@ description = "Seed-store client library for the WeftOS seed drive: GCS object c
 readme = "README.md"
 keywords = ["weftos", "gcs", "content-addressed", "ed25519", "ml-dsa"]
 categories = ["filesystem", "cryptography"]
-include = ["src/**", "Cargo.toml", "README.md", "LICENSE-MIT"]
+include = ["src/**", "Cargo.toml", "README.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 # Out of the weftos workspace on purpose: the drive and this crate build on their own lockfile.
 [workspace]
