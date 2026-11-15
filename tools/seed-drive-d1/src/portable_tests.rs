@@ -26,6 +26,9 @@ fn set(paths: &[&str]) -> BTreeSet<String> {
 fn w(root: &Path, rel: &str, data: &[u8]) {
     let p = root.join(rel);
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    // replace, not rewrite in place: on Linux the join hard-links non-executable files to their content-store blob (`fsx::cow_file`),
+    // so an in-place write would change the blob and every other file sharing it (D1 was written for clonefile; D2 uses an overlay)
+    let _ = std::fs::remove_file(&p);
     std::fs::write(p, data).unwrap();
 }
 
