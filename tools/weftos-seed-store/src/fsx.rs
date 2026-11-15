@@ -188,23 +188,17 @@ pub fn place_link(tree: &Tree, cache: &Path, path: &str, target: &str, dst: &Pat
     Ok(Some(e.hash.clone()))
 }
 
-/// Copy-on-write when the file system can; hard link (read-only) when it cannot; copy last.
+/// Copy-on-write when the file system can (clonefile, FICLONE on btrfs/XFS/ReFS), a plain copy otherwise. Never a hard link: a
+/// linked file shares its inode with the content-store blob, so an in-place edit (open for write, truncate, append) would change
+/// the blob and every other file placed from it. The copy has its own inode and its own mode.
 pub fn cow_file(src: &Path, dst: &Path, mode: u32) -> Res<()> {
     if dst.symlink_metadata().is_ok() {
         std::fs::remove_file(dst)?;
     }
-    if cfg!(target_os = "macos") || cfg!(windows) {
-        // Windows: reflink works on ReFS / Dev Drive, else a plain copy (hard links would share the read-only blob)
-        if reflink_copy::reflink(src, dst).is_err() {
-            std::fs::copy(src, dst)?;
-        }
-        set_mode(dst, mode)?;
-    } else if mode & 0o111 == 0 && std::fs::hard_link(src, dst).is_ok() {
-        // shares the read-only blob inode; a writer must go through an overlay or break the link
-    } else {
+    if reflink_copy::reflink(src, dst).is_err() {
         std::fs::copy(src, dst)?;
-        set_mode(dst, mode)?;
     }
+    set_mode(dst, mode)?;
     Ok(())
 }
 
