@@ -445,6 +445,16 @@ impl GovernanceGate {
         self
     }
 
+    /// Set the per-socket-peer-uid aggregate `governance.check` ceiling
+    /// (evaluations per second; callers validate the value first).
+    pub fn with_peer_eval_rate_per_sec(self, per_sec: u32) -> Self {
+        self.engine.set_peer_eval_rate_limit(crate::rate_limit::RateLimitConfig {
+            max_per_window: per_sec,
+            window: std::time::Duration::from_secs(1),
+        });
+        self
+    }
+
     /// Take over the runtime configuration of the gate this one replaces:
     /// per-action exemptions, rate limit and scorer. Rules, threshold and
     /// chain are the new gate's own.
@@ -752,6 +762,16 @@ mod tests {
     use crate::process::{ProcessEntry, ProcessState, ProcessTable, ResourceUsage};
     use std::sync::Arc;
     use tokio_util::sync::CancellationToken;
+
+    #[test]
+    fn governance_gate_peer_ceiling_defaults_to_1024_and_applies_configured_value() {
+        let g = GovernanceGate::open();
+        assert_eq!(g.engine.peer_eval_rate_limit().max_per_window, 1024);
+        let g = GovernanceGate::open().with_peer_eval_rate_per_sec(77);
+        let c = g.engine.peer_eval_rate_limit();
+        assert_eq!(c.max_per_window, 77);
+        assert_eq!(c.window, std::time::Duration::from_secs(1));
+    }
 
     fn make_gate_with_agent(caps: AgentCapabilities) -> (CapabilityGate, u64) {
         let table = Arc::new(ProcessTable::new(16));

@@ -218,6 +218,7 @@ Table `[kernel.governance]`. Struct `GovernanceConfig` at `crates/clawft-types/s
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `outside_project` (alias `outsideProject`) | `Option<OutsideProjectPolicy>` | unset | Policy for requests outside any project. `None` (unset) resolves to [`default_outside_policy`]; an explicit value always wins. |
+| `peer_eval_rate_per_sec` (alias `peerEvalRatePerSec`) | `Option<u32>` | unset | Aggregate `governance.check` ceiling per socket peer uid, in evaluations per second across every connection and process that uid holds. Unset: [`DEFAULT_PEER_EVAL_RATE_PER_SEC`] (1024). Must be in `1..=`[`MAX_PEER_EVAL_RATE_PER_SEC`]; anything else is refused at boot, never clamped. |
 
 ## kernel.mesh
 
@@ -480,7 +481,7 @@ What one cog lets another node take from its topics (ADR-122 section 14). All fo
 
 ### TopicClass
 
-`crates/clawft-types/src/cog_topics/mod.rs:101`
+`crates/clawft-types/src/cog_topics/mod.rs:111`
 
 | Value | Meaning |
 |-------|---------|
@@ -490,7 +491,7 @@ What one cog lets another node take from its topics (ADR-122 section 14). All fo
 
 ### InputPolicy
 
-`crates/clawft-types/src/cog_topics/mod.rs:125`
+`crates/clawft-types/src/cog_topics/mod.rs:135`
 
 | Value | Meaning |
 |-------|---------|

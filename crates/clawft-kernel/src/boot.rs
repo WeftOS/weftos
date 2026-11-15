@@ -306,6 +306,11 @@ impl<P: Platform> Kernel<P> {
         platform: Arc<P>,
         binding: NodeBinding,
     ) -> KernelResult<Self> {
+        // Refuse an out-of-range governance ceiling before anything starts.
+        let peer_eval_rate = kernel_config
+            .governance
+            .effective_peer_eval_rate_per_sec()
+            .map_err(KernelError::Boot)?;
         let (node_key_seed, node_ml_key, service_node_id) = match binding {
             NodeBinding::Key(seed, ml) => (seed, ml, None),
             NodeBinding::Service(id) => (None, None, Some(id)),
@@ -1741,7 +1746,9 @@ impl<P: Platform> Kernel<P> {
                     .map_or((0.7, false), |p| p.engine_params());
 
                 let mut gate =
-                    GovernanceGate::new(risk_threshold, human_approval).with_chain(Arc::clone(cm));
+                    GovernanceGate::new(risk_threshold, human_approval)
+                        .with_peer_eval_rate_per_sec(peer_eval_rate)
+                        .with_chain(Arc::clone(cm));
 
                 // ── Genesis governance rules (immutable chain entries) ────
                 // These are the constitutional rules that govern all agent
@@ -3345,6 +3352,23 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("noise_key_path"), "error should name the key: {msg}");
         assert!(msg.contains("16 bytes"), "error should give the length: {msg}");
+    }
+
+    /// An out-of-range `kernel.governance.peer_eval_rate_per_sec` fails boot,
+    /// naming the key.
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn boot_refuses_out_of_range_governance_peer_rate() {
+        for bad in [0u32, clawft_types::config::MAX_PEER_EVAL_RATE_PER_SEC + 1] {
+            let mut kconfig = test_kernel_config();
+            kconfig.governance.peer_eval_rate_per_sec = Some(bad);
+            let err = Kernel::boot(test_config(), kconfig, Arc::new(NativePlatform::new()))
+                .await
+                .err()
+                .expect("boot must refuse an out-of-range ceiling");
+            let msg = err.to_string();
+            assert!(msg.contains("kernel.governance.peer_eval_rate_per_sec"), "{msg}");
+        }
     }
 
     /// A wildcard leaf bind without `leaf_listen_any` fails boot, naming the key.

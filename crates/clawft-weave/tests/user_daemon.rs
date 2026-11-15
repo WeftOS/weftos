@@ -288,6 +288,7 @@ async fn outside_project_policy_by_profile_over_the_wire() {
     // (d) explicit allow_all on the user profile allows the unclaimed call.
     let allow = clawft_types::config::GovernanceConfig {
         outside_project: Some(clawft_types::config::OutsideProjectPolicy::AllowAll),
+        ..Default::default()
     };
     let (sock_allow, _s2) = spawn_test_daemon_with(allow).await;
     let r = call_in(&sock_allow, WRITE_METHOD, params.clone(), "admin", None).await;

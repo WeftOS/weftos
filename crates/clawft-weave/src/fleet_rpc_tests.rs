@@ -296,7 +296,7 @@ fn outside_a_project_the_snapshot_passes_and_the_label_needs_admin() {
 
 async fn kernel() -> KernelRef {
     let kcfg = KernelConfig {
-        governance: GovernanceConfig { outside_project: Some(OutsideProjectPolicy::ReadOnly) },
+        governance: GovernanceConfig { outside_project: Some(OutsideProjectPolicy::ReadOnly), ..Default::default() },
         chain: Some(ChainConfig::isolated_in(&tempfile::tempdir().unwrap().keep())),
         ..KernelConfig::default()
     };
