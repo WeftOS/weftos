@@ -31,3 +31,26 @@ Card 4dbc483c (Tapestry decision Q9, bwrap/Landlock backend). Read-only probes p
 2. Landlock is available everywhere probed (ABI 7 to 10), so the file-system rules are portable. Network rules (ABI 4+) and scoping (ABI 6+) are present on all three.
 3. Apply Landlock inside the bwrap child. Not yet tested on any host, nor are Landlock read-restriction rules.
 4. The unknown is the SC. Until it is probed, the SC cannot be assumed to support the sandbox route or fanotify.
+
+## Landlock inside the bwrap child (card ec776bd7, 2026-11-15)
+
+Run through the fork's real backend (`BwrapBackend` with `with_scoped_view` + `with_landlock_fs_helper`, helper `helper/landlock_exec.rs` built static) on fork branch `w2/card-ec776bd7` (commit 9f9e7c00, tests in `bwrap_landlock_e2e_tests.rs`). `cargo test -p tapestry-sandbox --lib landlock`, Rust 1.95, throwaway dirs removed afterwards. The CI host and SC were not run.
+
+| Check | PG (kernel 7.0.0-43, ABI 8, bwrap 0.11.1) | ARM VM (kernel 7.2.12, ABI 10, bwrap 0.12.0) |
+|---|---|---|
+| bwrap makes its namespaces | pass, with `apparmor_restrict_unprivileged_userns=1` still set; no refusal, no SKIP | pass |
+| Write outside the grant refused (`/dev/newfile`, `/newroot`, `/proc/newfile`); control without helper shows `/dev` writable | pass | pass |
+| Allowed write (`/work`, `/tmp`) and allowed read (root image) succeed | pass | pass |
+| Host file outside the view unreadable, host `/etc/passwd` not visible | pass (mount namespace, see below) | pass |
+| Read outside a narrow read allow-list refused (`cat /etc/passwd`: Permission denied, rc 1; allowed `/usr/bin/true` read ok) | pass, ABI 8, 13 rules | pass, ABI 10, 10 rules |
+| Write to a writable bwrap bind the helper does not grant refused (control: writable without helper) | pass | pass |
+| Receipt: helper is the program, `--abi-min 1 --report`, `--exec-children /`, `--rw /work`, `net_degraded` None, nothing unrendered; helper prints `landlock-exec: abi=N rules=M` | pass (`abi=8 rules=16`) | pass (`abi=10 rules=15`) |
+| Whole run | 13 passed, 0 failed, 0 SKIP | 13 passed, 0 failed, 0 SKIP |
+
+PG note: bwrap's own AppArmor profile let it create the namespaces; Landlock is applied after bwrap's mounts by the helper, so nothing needed `unshare` from the launcher.
+
+### Findings
+
+1. The backend has no Landlock read deny list. The view plan grants read+execute on every child of `/` (`--exec-children /`), so inside the view Landlock refuses no read. The read boundary is the view's mount namespace: host files are absent, not denied. Landlock read refusal is real on both hosts, but only when the helper is given a narrower list; the new test proves that by driving the helper directly under bwrap with `--exec-children /usr`. A read allow-list in the view plan is a feature that does not exist; this card did not add it.
+2. The receipt has no Landlock-filesystem field. "Applied, not degraded" is inferred from the argv, `net_degraded == None` and the helper's runtime report line. A `landlock_fs: {abi, rules}` field on `RenderedPolicy::Bwrap` would make it explicit; not done here (needs an owner call on the receipt shape).
+3. No defects found; no backend code changed.
