@@ -10,7 +10,7 @@ description = "ADR-131 D1 prototype: Mac drive daemon (clone-place, FSEvents, se
 
 [dependencies]
 # The mesh mock is the existing format and store client (unversioned; plan step S0 puts it under git).
-weftos-mesh-mock = { path = "../../../../research/weftos-mesh-mock" }
+weftos-seed-store = { path = "../weftos-seed-store" }
 notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }

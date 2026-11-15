@@ -16,8 +16,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
-use weftos_mesh_mock::common::Res;
-use weftos_mesh_mock::gcs::Gcs;
+use weftos_seed_store::common::Res;
+use weftos_seed_store::gcs::Gcs;
 
 #[derive(Parser)]
 struct A {

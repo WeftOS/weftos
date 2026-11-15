@@ -290,36 +290,60 @@ pub(crate) fn cas_path(cache: &Path, h: &str) -> PathBuf {
     cache.join("cas").join(&h[..2]).join(&h[2..])
 }
 
-/// The composed tree at `id` (cached composed trees first), plus the blob locations learned on the way.
-fn load_tree(g: &Gcs, cache: &Path, id: &str, locs: &mut BTreeMap<String, Loc>, psize: &mut BTreeMap<String, u64>, fetched: &mut Vec<Value>, ver: Option<&crate::sc::Ver>, head_sha: Option<&str>) -> Res<Tree> {
-    let tp = cache.join("trees").join(format!("{id}.json"));
-    if let Ok(b) = std::fs::read(&tp) {
-        return Ok(serde_json::from_slice(&b)?);
-    }
-    let t = Instant::now();
-    let (mf, _) = g.get(&format!("manifest/{id}"), None)?.ok_or_else(|| format!("manifest {id} not found"))?;
-    let mut sig_ms = 0;
-    let mut suite = "none";
+/// Signature, head binding, parse and lineage of one manifest.
+pub fn check_manifest(g: &Gcs, id: &str, o: &crate::metacache::Obj, ver: Option<&crate::sc::Ver>, head_sha: Option<&str>, suite: &mut &'static str, sig_ms: &mut u64) -> Res<Manifest> {
+    let mf = &o.mf;
     if let Some(v) = ver {
         // after the cutover only a v2 dual signature (`.sig2`) counts; before it, `.sig2` is preferred, `.sig` accepted
         let ts = Instant::now();
         let pq = v.pq_required();
-        let sg = match g.get(&format!("manifest/{id}.sig2"), None)? {
-            Some((sg, _)) => sg,
-            None if pq => return err(format!("manifest {}: has no ed25519+ml-dsa-65/v2 signature (.sig2) and this reader has cut over", &id[..12])),
-            None => g.get(&format!("manifest/{id}.sig"), None)?.ok_or_else(|| format!("manifest {id} has no signature"))?.0,
-        };
-        v.verify_manifest_v(id, &mf, &sg, pq).map_err(|e| format!("manifest {}: {e}", &id[..12]))?;
-        suite = if serde_json::from_slice::<Value>(&sg).map(|d| d["v"] == 2).unwrap_or(false) { "ed25519+ml-dsa-65/v2" } else { "ed25519" };
-        sig_ms = ms(ts);
+        let sg = o.sig.as_deref().ok_or_else(|| format!("manifest {id} has no signature"))?;
+        v.verify_manifest_v(id, mf, sg, pq).map_err(|e| format!("manifest {}: {e}", &id[..12]))?;
+        *suite = if serde_json::from_slice::<Value>(sg).map(|d| d["v"] == 2).unwrap_or(false) { "ed25519+ml-dsa-65/v2" } else { "ed25519" };
+        *sig_ms = ms(ts);
         // the head names its manifest's hash too (signed); a validly signed manifest that is not that one is refused
-        if head_sha.is_some_and(|h| h != shake_bytes(&[&mf])) {
+        if head_sha.is_some_and(|h| h != shake_bytes(&[mf])) {
             return err(format!("manifest {}: not the manifest the head signed (manifest_sha differs)", &id[..12]));
         }
     }
-    let m: Manifest = serde_json::from_slice(&gunzip(&mf).map_err(|_| format!("manifest {}: not gzip", &id[..12]))?).map_err(|_| format!("manifest {}: malformed", &id[..12]))?;
+    let m: Manifest = serde_json::from_slice(&gunzip(mf).map_err(|_| format!("manifest {}: not gzip", &id[..12]))?).map_err(|_| format!("manifest {}: malformed", &id[..12]))?;
     if let Some(v) = ver.filter(|v| v.lineage) {
         v.check_lineage(g, id, &m)?;
+    }
+    Ok(m)
+}
+
+/// The composed tree at `id` (cached composed trees first), plus the blob locations learned on the way.
+fn load_tree(g: &Gcs, cache: &Path, id: &str, locs: &mut BTreeMap<String, Loc>, psize: &mut BTreeMap<String, u64>, fetched: &mut Vec<Value>, ver: Option<&crate::sc::Ver>, head_sha: Option<&str>) -> Res<Tree> {
+    let tp = cache.join("trees").join(format!("{id}.json"));
+    if let Ok(b) = std::fs::read(&tp) {
+        // a cached tree skips the store, but under a verifier only if these pins verified this manifest (metacache marker)
+        if crate::metacache::tree_trusted(cache, id, ver, head_sha) {
+            if let Ok(t) = serde_json::from_slice(&b) {
+                return Ok(t);
+            }
+        }
+    }
+    let t = Instant::now();
+    let mut sig_ms = 0;
+    let mut suite = "none";
+    let mut obj = crate::metacache::fetch(g, cache, id, ver.is_some(), ver.map(|v| v.pq_required()).unwrap_or(false), true)?;
+    // bytes from the cache that no longer verify or parse are dropped and fetched once more from the store
+    let (mf, m) = loop {
+        match check_manifest(g, id, &obj, ver, head_sha, &mut suite, &mut sig_ms) {
+            Ok(m) => break (std::mem::take(&mut obj.mf), m),
+            Err(e) if obj.cached => {
+                crate::metacache::purge(cache, id);
+                obj = crate::metacache::fetch(g, cache, id, ver.is_some(), ver.map(|v| v.pq_required()).unwrap_or(false), false)?;
+                let _ = e;
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    obj.mf = mf.clone();
+    crate::metacache::keep(cache, id, &obj);
+    if let Some(v) = ver {
+        crate::metacache::mark_verified(cache, id, &mf, v);
     }
     fetched.push(json!({"manifest": &id[..12], "kind": m.kind, "gz_bytes": mf.len(), "ms": ms(t), "sig_verified": ver.is_some(), "sig_suite": suite, "lineage_checked": ver.map(|v| v.lineage).unwrap_or(false), "sig_ms": sig_ms}));
     locs.extend(m.locs);
@@ -439,10 +463,13 @@ pub fn join_verified(g: &Gcs, cache: &Path, out: &Path, skip: &[String], threads
     }
     let mat_ms = ms(t);
     let files = target.iter().filter(|(p, _)| !skipped(skip, p)).count();
+    let mut pins = vec![h.head.clone()];
+    pins.extend(cur_id.clone());
+    let (ev_n, ev_b) = crate::metacache::enforce(cache, &pins);
     Ok(json!({
         "head": h.head, "head_generation": hgen, "seq": h.seq, "head_version": h.v, "head_signer": h.signer_key_id, "head_mldsa_signer": h.mldsa_key_id, "was": cur_id, "tree_files": files, "ops": ops.len(),
         "blobs_fetched": need.len(), "packs_whole": whole_n.load(Relaxed), "packs_ranged": range_n.load(Relaxed), "pack_objects_read": by_pack.len(),
-        "pack_bytes_read": pack_bytes.load(Relaxed), "manifests": fetched,
+        "pack_bytes_read": pack_bytes.load(Relaxed), "manifests": fetched, "meta_cache": crate::metacache::stats(cache), "meta_evicted": ev_n, "meta_evicted_bytes": ev_b,
         "gcs_gets": GETS.load(Relaxed), "gcs_bytes_down": DOWN.load(Relaxed), "retries": RETRIES.load(Relaxed),
         "head_ms": head_ms, "manifest_ms": manifest_ms, "fetch_ms": fetch_ms, "materialise_ms": mat_ms, "total_ms": ms(t0),
     }))

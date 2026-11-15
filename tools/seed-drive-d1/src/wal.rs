@@ -7,7 +7,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-use weftos_mesh_mock::common::{shake_bytes, Res};
+use weftos_seed_store::common::{shake_bytes, Res};
 
 const MAGIC: u32 = 0x5744_4c31; // "WDL1"
 
@@ -143,7 +143,7 @@ pub fn fsbench(dir: &Path, n: usize, size: usize) -> Res<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use weftos_mesh_mock::ring::RING_SMALL_MAX;
+    use weftos_seed_store::ring::RING_SMALL_MAX;
 
     fn dir(name: &str) -> PathBuf {
         let p = std::env::var_os("SEEDDRIVE_TEST_DIR").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("seeddrive-d1tests"))

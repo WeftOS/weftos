@@ -59,12 +59,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ascii"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d92bec98840b8f03a5ff5413de5293bfcd8bf96467cf5452609f939ec6f5de16"
-
-[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -128,12 +122,6 @@ name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
-
-[[package]]
-name = "chunked_transfer"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e4de3bc4ea267985becf712dc6d9eed8b04c953b3fcfb339ebc87acd9804901"
 
 [[package]]
 name = "clap"
@@ -215,15 +203,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
 dependencies = [
  "libc",
-]
-
-[[package]]
-name = "crc32c"
-version = "0.6.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f132a176423ee852e8f0a35d43088d1850966b50745be818a88b76f64b1c6cb"
-dependencies = [
- "rustc_version",
 ]
 
 [[package]]
@@ -496,12 +475,6 @@ checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
 dependencies = [
  "digest 0.10.7",
 ]
-
-[[package]]
-name = "httpdate"
-version = "1.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 
 [[package]]
 name = "hybrid-array"
@@ -1066,74 +1039,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rvf-crypto"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5ead789e36e9e7a1da12d65107b52719d7fae89b452958755e001ae26737a87"
-dependencies = [
- "ed25519-dalek",
- "rvf-types",
- "sha2",
- "sha3",
-]
-
-[[package]]
-name = "rvf-index"
-version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29241a6f9e9caf621d9387ec8a2c6961ba0c56c2f285c8b9479eda59ace98280"
-
-[[package]]
-name = "rvf-quant"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "117813739bf05e6bb841696ef7af3253a9a72d80c12f70f04666a46edafdb05e"
-dependencies = [
- "rvf-types",
-]
-
-[[package]]
-name = "rvf-runtime"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d53a48ac544366af702d62e8bf277469a4964236f379b54f777e8802ec9ab58c"
-dependencies = [
- "crc32fast",
- "ed25519-dalek",
- "log",
- "rvf-crypto",
- "rvf-index",
- "rvf-quant",
- "rvf-types",
- "rvf-wire",
-]
-
-[[package]]
-name = "rvf-types"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b65e20c402b49339610381c3a468958df6bfb6fce78d7a79b385c7c36d36828f"
-dependencies = [
- "ed25519-dalek",
- "rand_core 0.6.4",
-]
-
-[[package]]
-name = "rvf-wire"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97aa71ad17c93e987a71a7cfca50567b9087a9152ef8626d45a506df70fe8996"
-dependencies = [
- "crc32c",
- "ed25519-dalek",
- "rvf-crypto",
- "rvf-types",
- "sha3",
- "subtle",
- "xxhash-rust",
-]
-
-[[package]]
 name = "same-file"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1152,7 +1057,7 @@ dependencies = [
  "notify",
  "serde",
  "serde_json",
- "weftos-mesh-mock",
+ "weftos-seed-store",
  "xattr",
 ]
 
@@ -1416,18 +1321,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tiny_http"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "389915df6413a2e74fb181895f933386023c71110878cd0825588928e64cdc82"
-dependencies = [
- "ascii",
- "chunked_transfer",
- "httpdate",
- "log",
-]
-
-[[package]]
 name = "tinystr"
 version = "0.8.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1546,41 +1439,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "weftos-integrator-spike"
-version = "0.0.0"
-dependencies = [
- "sha3",
- "weftos-tree-spike",
-]
-
-[[package]]
-name = "weftos-mesh-mock"
-version = "0.0.0"
-dependencies = [
- "base64 0.22.1",
- "clap",
- "ed25519-dalek",
- "flate2",
- "libc",
- "rand_core 0.6.4",
- "rayon",
- "reflink-copy",
- "rusty-s3",
- "serde",
- "serde_json",
- "sha1",
- "sha2",
- "sha3",
- "tiny_http",
- "ureq",
- "url",
- "weftos-integrator-spike",
- "weftos-pq-sign",
- "weftos-tree-spike",
- "xattr",
-]
-
-[[package]]
 name = "weftos-pq-sign"
 version = "0.8.4"
 dependencies = [
@@ -1593,11 +1451,26 @@ dependencies = [
 ]
 
 [[package]]
-name = "weftos-tree-spike"
-version = "0.0.0"
+name = "weftos-seed-store"
+version = "0.1.0"
 dependencies = [
- "rvf-runtime",
- "rvf-types",
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "flate2",
+ "libc",
+ "rand_core 0.6.4",
+ "rayon",
+ "reflink-copy",
+ "rusty-s3",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "sha3",
+ "ureq",
+ "url",
+ "weftos-pq-sign",
+ "xattr",
 ]
 
 [[package]]
@@ -1816,12 +1689,6 @@ dependencies = [
  "libc",
  "rustix",
 ]
-
-[[package]]
-name = "xxhash-rust"
-version = "0.8.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "550a2b930b62486a393c52d5c3b84bff264b28aa437ed64694d31e93b1757af7"
 
 [[package]]
 name = "yoke"

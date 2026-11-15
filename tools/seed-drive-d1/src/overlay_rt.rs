@@ -20,10 +20,10 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use weftos_mesh_mock::client::cow_file;
-use weftos_mesh_mock::common::*;
-use weftos_mesh_mock::gcs::{gz, Gcs, Manifest, Put};
-use weftos_mesh_mock::gcsflow::{head_set, read_head};
+use weftos_seed_store::client::cow_file;
+use weftos_seed_store::common::*;
+use weftos_seed_store::gcs::{gz, Gcs, Manifest, Put};
+use weftos_seed_store::gcsflow::{head_set, read_head};
 
 // ---- the seam ----
 

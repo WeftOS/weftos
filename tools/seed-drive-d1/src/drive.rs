@@ -8,11 +8,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-use weftos_mesh_mock::client::{cow_file, IdxEnt};
-use weftos_mesh_mock::common::*;
-use weftos_mesh_mock::gcs::Gcs;
-use weftos_mesh_mock::gcsflow;
-use weftos_mesh_mock::ring::RING_SMALL_MAX;
+use weftos_seed_store::client::{cow_file, IdxEnt};
+use weftos_seed_store::common::*;
+use weftos_seed_store::gcs::Gcs;
+use weftos_seed_store::gcsflow;
+use weftos_seed_store::ring::RING_SMALL_MAX;
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct Index {
@@ -297,7 +297,7 @@ impl Drive {
             self.snap_n += 1;
             let snap = self.state.join("snap").join(format!("{}-{}", std::process::id(), self.snap_n));
             let _ = std::fs::remove_file(&snap);
-            weftos_mesh_mock::client::cow_file(&src, &snap, 0o600)?; // clone, copy if the volume cannot
+            weftos_seed_store::client::cow_file(&src, &snap, 0o600)?; // clone, copy if the volume cannot
             #[cfg(test)]
             if let Some(hk) = self.snap_hook.as_mut() {
                 hk(attempt);
@@ -416,7 +416,7 @@ impl Drive {
         for (h, d) in &small {
             let dst = cas_path(&self.cache, h);
             if !dst.exists() {
-                weftos_mesh_mock::s3::cas_write(&dst, d)?;
+                weftos_seed_store::s3::cas_write(&dst, d)?;
             }
         }
         let meta = MetaW {
@@ -481,7 +481,7 @@ impl Drive {
         for (h, d) in &recs {
             let dst = cas_path(&self.cache, h);
             if !dst.exists() {
-                weftos_mesh_mock::s3::cas_write(&dst, d)?;
+                weftos_seed_store::s3::cas_write(&dst, d)?;
                 replayed += 1;
             }
         }

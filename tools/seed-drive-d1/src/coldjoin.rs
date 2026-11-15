@@ -14,10 +14,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::Instant;
-use weftos_mesh_mock::client::cow_file;
-use weftos_mesh_mock::common::*;
-use weftos_mesh_mock::gcs::{gunzip, Gcs, HeadDoc, Manifest, HEAD_KEY};
-use weftos_mesh_mock::sc::Ver;
+use weftos_seed_store::client::cow_file;
+use weftos_seed_store::common::*;
+use weftos_seed_store::gcs::{Gcs, HeadDoc, Manifest, HEAD_KEY};
+use weftos_seed_store::{gcsflow, metacache};
+use weftos_seed_store::sc::Ver;
 
 fn cas_path(cache: &Path, h: &str) -> PathBuf {
     cache.join("cas").join(&h[..2]).join(&h[2..])
@@ -67,31 +68,37 @@ pub fn cold_join_fast(g: &Gcs, cache: &Path, out: &Path, threads: usize, placers
     let mut manifests = Vec::new();
     loop {
         let tg = Instant::now();
-        let (mf, _) = g.get(&format!("manifest/{id}"), None)?.ok_or_else(|| format!("manifest {id} not found"))?;
+        let pq = ver.map(|v| v.pq_required()).unwrap_or(false);
+        let mut obj = metacache::fetch(g, cache, &id, ver.is_some(), pq, true)?;
         get_ms += ms(tg);
-        if chain.is_empty() && h.manifest_sha != shake_bytes(&[&mf]) {
+        let head_sha = if chain.is_empty() { Some(h.manifest_sha.as_str()) } else { None };
+        if head_sha.is_some_and(|hs| hs != shake_bytes(&[&obj.mf])) && obj.cached {
+            metacache::purge(cache, &id); // a stale cached copy is not the one the head names: ask the store
+            obj = metacache::fetch(g, cache, &id, ver.is_some(), pq, false)?;
+        }
+        if head_sha.is_some_and(|hs| hs != shake_bytes(&[&obj.mf])) {
             return err("manifest is not the one the head names (manifest_sha differs)");
         }
-        let mut suite = "none";
-        if let Some(v) = ver {
-            // same rule as the mock's load_tree: after the cutover only `.sig2` counts; before it `.sig2` is preferred, `.sig` accepted
-            let pq = v.pq_required();
-            let sg = match g.get(&format!("manifest/{id}.sig2"), None)? {
-                Some((sg, _)) => sg,
-                None if pq => return err(format!("manifest {}: has no ed25519+ml-dsa-65/v2 signature (.sig2) and this reader has cut over", &id[..12])),
-                None => g.get(&format!("manifest/{id}.sig"), None)?.ok_or_else(|| format!("manifest {id} has no signature"))?.0,
-            };
-            v.verify_manifest_v(&id, &mf, &sg, pq).map_err(|e| format!("manifest {}: {e}", &id[..12]))?;
-            suite = if serde_json::from_slice::<Value>(&sg).map(|d| d["v"] == 2).unwrap_or(false) { "ed25519+ml-dsa-65/v2" } else { "ed25519" };
-        }
+        let (mut suite, mut sig_ms) = ("none", 0u64);
         let tp = Instant::now();
-        let raw = gunzip(&mf).map_err(|_| format!("manifest {}: not gzip", &id[..12]))?;
-        let m: Manifest = serde_json::from_slice(&raw).map_err(|_| format!("manifest {}: malformed", &id[..12]))?;
+        // bytes from the cache that no longer verify or parse are dropped and fetched once more from the store
+        let m = loop {
+            match gcsflow::check_manifest(g, &id, &obj, ver, head_sha, &mut suite, &mut sig_ms) {
+                Ok(m) => break m,
+                Err(_) if obj.cached => {
+                    metacache::purge(cache, &id);
+                    obj = metacache::fetch(g, cache, &id, ver.is_some(), pq, false)?;
+                }
+                Err(e) => return Err(e),
+            }
+        };
         parse_ms += ms(tp);
-        if let Some(v) = ver.filter(|v| v.lineage) {
-            v.check_lineage(g, &id, &m)?;
+        metacache::keep(cache, &id, &obj);
+        if let Some(v) = ver {
+            metacache::mark_verified(cache, &id, &obj.mf, v);
         }
-        manifests.push(json!({"manifest": &id[..12], "kind": m.kind, "gz_bytes": mf.len(), "raw_bytes": raw.len(), "sig_verified": ver.is_some(), "sig_suite": suite}));
+        let (mf, raw_len) = (&obj.mf, 0usize);
+        manifests.push(json!({"manifest": &id[..12], "kind": m.kind, "gz_bytes": mf.len(), "raw_bytes": raw_len, "meta_cached": obj.cached, "sig_verified": ver.is_some(), "sig_suite": suite}));
         let next = if m.kind == "full" { None } else { Some(m.parent.clone().ok_or("delta without parent")?) };
         chain.push(m);
         match next {
@@ -265,8 +272,12 @@ pub fn cold_join_fast(g: &Gcs, cache: &Path, out: &Path, threads: usize, placers
     if let Some(v) = ver {
         v.commit()?; // only now: the head, every manifest and every blob it needed have verified
     }
+    let mut pins = vec![h.head.clone()];
+    pins.extend(std::fs::read(cache.join("state.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v["layer"].as_str().map(String::from)));
+    let (ev_n, ev_b) = metacache::enforce(cache, &pins);
     let cache_ms = ms(t);
     Ok(json!({
+        "meta_cache": metacache::stats(cache), "meta_evicted": ev_n, "meta_evicted_bytes": ev_b,
         "engine": "fast", "sig_verified": ver.is_some(), "head": h.head, "head_generation": hgen, "seq": h.seq, "head_version": h.v, "tree_files": entries.len(), "ops": entries.len(),
         "blobs_fetched": need, "packs_whole": jobs.iter().filter(|j| j.whole).count(), "packs_ranged": jobs.iter().filter(|j| !j.whole).count(),
         "pack_objects_read": jobs.len(), "pack_bytes_read": pack_bytes.load(Relaxed), "placed": placed.load(Relaxed), "manifests": manifests,

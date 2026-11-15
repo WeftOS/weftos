@@ -13,9 +13,9 @@
 //!                          out of band: refuse Ed25519-only heads and manifest signatures from the first join (pin both fingerprints).
 //!                          Anything else is an error.
 //! State: `<state_dir>/head-state.json` records the last accepted head seq and manifest; a head with a lower seq is refused.
-use weftos_mesh_mock::common::Res;
-use weftos_mesh_mock::gcs::Gcs;
-use weftos_mesh_mock::sc::Ver;
+use weftos_seed_store::common::Res;
+use weftos_seed_store::gcs::Gcs;
+use weftos_seed_store::sc::Ver;
 use std::path::{Path, PathBuf};
 
 pub const ENV_PIN: &str = "SEEDDRIVE_VERIFY_PIN";

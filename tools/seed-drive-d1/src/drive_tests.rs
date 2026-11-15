@@ -534,13 +534,13 @@ fn ent_for(content: &[u8]) -> Ent {
 
 /// Put a blob in the cache and the file on disk, as the join would for a non-skipped path.
 fn join_place(u: &Up, rel: &str, content: &[u8]) -> Ent {
-    weftos_mesh_mock::s3::cas_write(&cas_path(&u.d.cache, &hh(content)), content).unwrap();
+    weftos_seed_store::s3::cas_write(&cas_path(&u.d.cache, &hh(content)), content).unwrap();
     w(&u.e, rel, content);
     ent_for(content)
 }
 
 fn cache_blob(u: &Up, content: &[u8]) {
-    weftos_mesh_mock::s3::cas_write(&cas_path(&u.d.cache, &hh(content)), content).unwrap();
+    weftos_seed_store::s3::cas_write(&cas_path(&u.d.cache, &hh(content)), content).unwrap();
 }
 
 #[test]

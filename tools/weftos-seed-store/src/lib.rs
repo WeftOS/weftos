@@ -8,6 +8,7 @@ pub mod common;
 pub mod gcs;
 pub mod gcsflow;
 pub mod head;
+pub mod metacache;
 pub mod pq;
 pub mod ring;
 pub mod s3;
