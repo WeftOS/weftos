@@ -38,3 +38,8 @@
 Six rows, verbatim in `/Volumes/ai-models/research/weftos-agent-notes/scratch/mathew-proposal-20261115-hub-land-rows.md`: new-dep xai-tool-protocol git pin, new-dep hub standard deps, new-dep weave optional dep, and three `net` rows (hub src, hub tests, daemon svc). They are the rows the branch carried (D1, 2026-11-09).
 
 **Reply "merge hub"** after adding the rows.
+
+## Update 2026-11-15 ~10:35 ET (lead)
+- The six owner-approved rows (D1, re-confirmed 10:09) are now committed on this branch as 14e495663.
+- Gate vs origin 1c870239e: 24 findings approved; the only FAIL is `approvals-change`, which is owner-only. Your "merge hub" covers it.
+- Open, as noted above: acceptance check 3 (health judged by hub heartbeat) has no named test. Say if you want one before the merge.
