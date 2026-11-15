@@ -21,8 +21,11 @@ serde_json = "1"
 ed25519-dalek = "2"
 # dev-only (kill -9 test points, plain-fsync comparison): the only unsafe code in the crate (2 lines, src/devtools.rs)
 libc = { version = "0.2", optional = true }
-# NEW DEPENDENCY, awaiting the diff-gate decision (not approved): safe overlayfs label reads, replaces a raw lgetxattr.
-# Linux + devtools only; the mesh mock already depends on it (same version, already in the lock).
+
+# Same crate and version as the approved row, moved to the unix target table: it does not compile on Windows (no `std::os::unix`),
+# so `--features devtools` must not build it there.
+[target.'cfg(unix)'.dependencies]
+# safe overlayfs label reads, replaces a raw lgetxattr. Linux + devtools only; the seed store already depends on it.
 xattr = { version = "1", optional = true }
 
 [features]
