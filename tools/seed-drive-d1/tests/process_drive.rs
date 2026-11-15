@@ -211,6 +211,70 @@ fn long_path_opt_in_joins_reads_back_and_cleans_up() {
     std::fs::remove_dir_all(d.join("state")).unwrap();
 }
 
+fn up_from_loopback(d: &Path, b: &test_bucket::Bucket, quiet_ms: u64, envs: &[(&str, &str)]) -> Child {
+    let urls = b.urls_file(&d.join("urls"), &[1]);
+    let mut c = bin();
+    c.args(["up", "--bucket", "loopback", "--auth"]).arg(format!("urls:{}", urls.display())).arg("--root").arg(d.join("root")).arg("--state").arg(d.join("state")).args(["--quiet-ms", &quiet_ms.to_string()]);
+    for (k, v) in envs {
+        c.env(k, v);
+    }
+    c.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()
+}
+
+fn wait_check(root: &Path, state: &Path, want: &BTreeMap<&str, &[u8]>, d: &Path, what: &str) {
+    let t = Instant::now();
+    while !check(root, state, want, d) {
+        assert!(t.elapsed() < Duration::from_secs(90), "{what}:\n{}", log_of(state));
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// Watch + seal on long paths: `up` (no --join-only) joins a loopback store whose tree holds a 400+ character path and a
+/// 255-character component, the watcher sees an edit and a new file at those paths, the drive seals after the quiet window,
+/// and after a hard kill a restart on the same state still sees the edits. The drive only ever reads the loopback store (it
+/// seals to a local layer; publishing is the seed controller's job), so a second root that joins the store afterwards gets
+/// the published base content, not the first root's local edits.
+#[test]
+fn long_path_watch_seal_and_rejoin() {
+    let d = scratch("longwatch");
+    let b = test_bucket::start();
+    let long = long_rel();
+    let wide = format!("w/{}", "k".repeat(255));
+    let fresh = format!("{}/fresh-{}.txt", long.rsplit_once('/').unwrap().0, "n".repeat(200));
+    b.publish(1, &[("README.md", b"hi\n", 0o644), (long.as_str(), b"deep v1\n", 0o644), (wide.as_str(), b"wide v1\n", 0o644)], &[]);
+    let (root, state) = (d.join("root"), d.join("state"));
+    let envs = [("SEEDDRIVE_WIN_LONG_PATHS", "1")];
+    let c = up_from_loopback(&d, &b, 300, &envs);
+    wait_log(&state, "\"ev\":\"watching\"", 1);
+    assert_eq!(std::fs::read(root.join(&long)).unwrap(), b"deep v1\n");
+    // edit at the long path, edit at the 255-character component, add a new file in the long directory
+    std::fs::write(root.join(&long), b"deep v2 edited while watching\n").unwrap();
+    std::fs::write(root.join(&wide), b"wide v2\n").unwrap();
+    std::fs::write(root.join(&fresh), b"fresh at a long path\n").unwrap();
+    let want: BTreeMap<&str, &[u8]> = BTreeMap::from([
+        ("README.md", &b"hi\n"[..]),
+        (long.as_str(), b"deep v2 edited while watching\n"),
+        (wide.as_str(), b"wide v2\n"),
+        (fresh.as_str(), b"fresh at a long path\n"),
+    ]);
+    wait_check(&root, &state, &want, &d, "the watcher never sealed the long-path edits");
+    assert!(log_of(&state).contains("\"ev\":\"sealed\""), "a seal was logged:\n{}", log_of(&state));
+    hard_kill(c);
+    assert!(check(&root, &state, &want, &d), "after a hard kill the sealed long-path edits are indexed");
+    // rejoin: the same state restarts (recovery path), still sees the edits, then a second root joins the same store
+    let c = up_from_loopback(&d, &b, 300, &envs);
+    wait_log(&state, "\"ev\":\"watching\"", 2);
+    assert!(check(&root, &state, &want, &d), "restart on the same state sees the edits at the long paths");
+    hard_kill(c);
+    let d2 = scratch("longwatch2");
+    let o = join_only(&d2, &b, &[], &envs);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(std::fs::read(d2.join("root").join(&long)).unwrap(), b"deep v1\n", "a second root gets the published head");
+    assert_eq!(std::fs::read(d2.join("root").join(&wide)).unwrap(), b"wide v1\n");
+    let _ = std::fs::remove_dir_all(&d);
+    let _ = std::fs::remove_dir_all(&d2);
+}
+
 /// The devtools kill point (`SEEDDRIVE_KILL=3`: the layer is saved, the index is not): `kill -9` on unix, `abort()` on Windows.
 /// Run with `--features devtools`; without the feature the kill points never fire.
 #[cfg(feature = "devtools")]
