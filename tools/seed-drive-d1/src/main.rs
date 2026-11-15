@@ -58,6 +58,12 @@ enum C {
     Status { #[arg(long)] root: PathBuf, #[arg(long)] state: PathBuf },
 }
 
+/// Access events that are not a write. `Access(Close(Write))` is how inotify reports IN_CLOSE_WRITE, a real change.
+fn read_only(k: &notify::EventKind) -> bool {
+    use notify::event::{AccessKind, AccessMode};
+    matches!(k, notify::EventKind::Access(a) if !matches!(a, AccessKind::Close(AccessMode::Write)))
+}
+
 fn main() {
     let a = A::parse();
     if let Err(e) = run(a) {
@@ -126,6 +132,11 @@ fn run(a: A) -> Res<()> {
             let mut last_poll = Instant::now();
             loop {
                 match rx.recv_timeout(Duration::from_millis(25)) {
+                    Ok(Ok(ev)) if read_only(&ev.kind) => {
+                        // an open or read is not a change (Linux inotify reports them, including the directory reads the drive's own
+                        // scan makes, which would otherwise keep the quiet window from ever ending)
+                        let _ = ev;
+                    }
                     Ok(Ok(ev)) => {
                         if ev.need_rescan() {
                             full = true;

@@ -79,7 +79,8 @@ fn join_edit_seal_reopen_and_a_quiet_scan() {
     let run = l.ops.iter().find_map(|o| match o { OpW::Put { path, ent } if path == "bin/run.sh" => Some(ent.clone()), _ => None }).unwrap();
     assert_eq!(run.mode, 0o755, "an edited executable keeps its recorded mode");
     assert_eq!(std::fs::metadata(dr.wal.path()).unwrap().len(), 0, "the write-ahead log is reset once the layer is saved");
-    assert!(dr.capture(&BTreeSet::new(), true).unwrap().is_none());
+    let again = dr.capture(&BTreeSet::new(), true).unwrap();
+    assert!(again.is_none(), "a second scan finds nothing new, found {:?}", again.map(|n| ops(&layers(&d.join("state")).into_iter().find(|l| l.name == n).unwrap())));
     // a second process sees the same index
     let again = Drive::open(&root, &d.join("state"), "t", true).unwrap();
     assert_eq!(again.ix.layer, name);
