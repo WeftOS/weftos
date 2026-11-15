@@ -24,6 +24,40 @@ use std::sync::{Arc, OnceLock};
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 
+/// Env override for the nested user readiness ceiling, in seconds.
+pub const READINESS_TIMEOUT_ENV: &str = "WEFTOS_NESTED_READINESS_TIMEOUT_SECS";
+/// Generous default: readiness is condition-based, so this is only the point
+/// at which a daemon that never answers is declared dead, not a boot-time guess.
+const READINESS_DEFAULT_SECS: u64 = 120;
+
+fn readiness_ceiling() -> std::time::Duration {
+    let secs = std::env::var(READINESS_TIMEOUT_ENV)
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|s| *s > 0)
+        .unwrap_or(READINESS_DEFAULT_SECS);
+    std::time::Duration::from_secs(secs)
+}
+
+/// Last lines of the nested daemon's stdout/stderr log, formatted for an error.
+fn daemon_log_tail(instance: &Instance) -> String {
+    let path = instance.contract.config.with_file_name("daemon.log");
+    match std::fs::read(&path) {
+        Ok(bytes) => {
+            let start = bytes.len().saturating_sub(2048);
+            let text = String::from_utf8_lossy(&bytes[start..]);
+            let tail: Vec<&str> = text.lines().rev().take(15).collect();
+            if tail.is_empty() {
+                "; daemon.log empty".to_string()
+            } else {
+                let tail: Vec<&str> = tail.into_iter().rev().collect();
+                format!("; daemon.log tail: {}", tail.join(" | "))
+            }
+        }
+        Err(e) => format!("; daemon.log unreadable: {e}"),
+    }
+}
+
 static GLOBAL: OnceLock<Arc<NestedSupervisor>> = OnceLock::new();
 pub fn global() -> Option<Arc<NestedSupervisor>> {
     GLOBAL.get().cloned()
@@ -47,6 +81,7 @@ pub struct NestedSupervisor {
     exe: PathBuf,
     key: SigningKey,
     depth: u32,
+    readiness: Option<std::time::Duration>,
     instances: Mutex<BTreeMap<String, Instance>>,
 }
 
@@ -106,8 +141,15 @@ impl NestedSupervisor {
             exe: exe.canonicalize()?,
             key,
             depth,
+            readiness: None,
             instances: Mutex::new(instances),
         })
+    }
+
+    /// Pin the readiness ceiling for this supervisor (overrides the env var).
+    pub fn with_readiness_ceiling(mut self, ceiling: std::time::Duration) -> Self {
+        self.readiness = Some(ceiling);
+        self
     }
 
     pub fn instance_dir(&self, id: &str) -> PathBuf {
@@ -302,43 +344,92 @@ impl NestedSupervisor {
         let mut child = command.spawn()?;
         // Keep the process handle (and stdin parent-liveness pipe) before any await.
         let pid = child.id();
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+        let ceiling = self.readiness.unwrap_or_else(readiness_ceiling);
+        let started = tokio::time::Instant::now();
+        let deadline = started + ceiling;
+        let socket = instance.contract.runtime.join("kernel.sock");
+        let mut backoff = std::time::Duration::from_millis(25);
+        let mut probes = 0u32;
         loop {
             if let Some(status) = child.try_wait()? {
-                anyhow::bail!("nested user exited before readiness: {status}");
+                anyhow::bail!(
+                    "nested user exited before readiness: {status}{}",
+                    daemon_log_tail(instance)
+                );
             }
+            probes += 1;
+            // The probe window is a per-attempt bound, not the readiness bound:
+            // a loaded host can take longer than 250 ms to answer one handshake.
             let probe = async {
-                let mut client = clawft_rpc::DaemonClient::connect_path(
-                    instance.contract.runtime.join("kernel.sock"),
-                )
-                .await?;
-                let response = client.simple_call("kernel.handshake").await.ok()?;
-                let h = response.result?;
+                let mut client = match clawft_rpc::DaemonClient::connect_path(socket.clone()).await
+                {
+                    Some(c) => c,
+                    None => return Err("socket not accepting connections".to_string()),
+                };
+                let response = client
+                    .simple_call("kernel.handshake")
+                    .await
+                    .map_err(|e| format!("handshake call failed: {e}"))?;
+                let h = response
+                    .result
+                    .ok_or_else(|| "handshake reply had no result".to_string())?;
                 let inner = clawft_types::project::canon::hex_decode::<32>(
                     &instance.contract.inner_pubkey,
-                )?;
-                (response.ok
+                )
+                .ok_or_else(|| "contract inner pubkey is not valid hex".to_string())?;
+                if response.ok
                     && h["profile"] == "user"
                     && h["project_id"].is_null()
                     && h["user_key_id"] == key_id(&inner)
                     && h["node_id"] == key_id(&inner)
                     && h["depth"] == instance.contract.instance.depth
                     && h["parent"] == instance.contract.instance.parent
-                    && h["pid"].as_u64() == pid.map(u64::from))
-                .then_some(())
+                    && h["pid"].as_u64() == pid.map(u64::from)
+                {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "handshake answered but did not match the contract (ok={}, profile={}, pid={})",
+                        response.ok, h["profile"], h["pid"]
+                    ))
+                }
             };
-            if matches!(
-                tokio::time::timeout(std::time::Duration::from_millis(250), probe).await,
-                Ok(Some(()))
-            ) {
-                break;
-            }
+            let observed = match tokio::time::timeout(std::time::Duration::from_secs(2), probe).await {
+                Ok(Ok(())) => break,
+                Ok(Err(why)) => why,
+                Err(_) => "handshake probe exceeded 2 s".to_string(),
+            };
             if tokio::time::Instant::now() >= deadline {
-                child.kill().await?;
-                anyhow::bail!("nested user readiness timed out");
+                let socket_exists = socket.exists();
+                let _ = child.kill().await;
+                let exit = match tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    child.wait(),
+                )
+                .await
+                {
+                    Ok(Ok(status)) => status.to_string(),
+                    Ok(Err(e)) => format!("wait failed: {e}"),
+                    Err(_) => "did not exit within 5 s of kill".to_string(),
+                };
+                anyhow::bail!(
+                    "nested user readiness timed out after {:.1}s (ceiling {}s; {probes} probes; \
+                     override with {READINESS_TIMEOUT_ENV}); last state: {observed}; \
+                     socket exists: {socket_exists}; child exit after kill: {exit}{}",
+                    started.elapsed().as_secs_f64(),
+                    ceiling.as_secs(),
+                    daemon_log_tail(instance)
+                );
             }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            tokio::time::sleep(backoff.min(deadline - tokio::time::Instant::now())).await;
+            backoff = (backoff * 2).min(std::time::Duration::from_millis(500));
         }
+        tracing::debug!(
+            instance = id,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            probes,
+            "nested user ready"
+        );
         instance.child = Some(child);
         Ok(
             json!({"id": id, "pid": pid, "started": true, "home": instance.contract.home, "socket": instance.contract.runtime.join("kernel.sock")}),

@@ -253,6 +253,40 @@ async fn nested_registry_recovery_preserves_identity_and_revoke() {
     assert!(third.grant(ID, NestedRegistration::Isolated).await.is_err());
 }
 
+/// The readiness wait is condition-based and, when it gives up, says what it
+/// saw: last probe state, socket existence, the child's exit status and the
+/// tail of its log. A stub that never opens a socket exercises that path
+/// without booting a real daemon.
+#[tokio::test]
+async fn nested_readiness_timeout_reports_what_it_observed() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = dir();
+    let stub = root.path().join("stub-daemon.sh");
+    std::fs::write(&stub, "#!/bin/sh\necho stub-boot-line-xyz >&2\nexec sleep 60\n").unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let sup = sup(&root.path().join("n"), &stub)
+        .with_readiness_ceiling(std::time::Duration::from_secs(2));
+    sup.register(ID, Config::default(), policy(20), OverlayFile::default())
+        .await
+        .unwrap();
+    let began = std::time::Instant::now();
+    let err = sup.start(ID).await.unwrap_err().to_string();
+    let took = began.elapsed();
+    assert!(took >= std::time::Duration::from_secs(2), "gave up early: {took:?}");
+    assert!(took < std::time::Duration::from_secs(15), "overran ceiling: {took:?}");
+    for needle in [
+        "nested user readiness timed out after",
+        "ceiling 2s",
+        "WEFTOS_NESTED_READINESS_TIMEOUT_SECS",
+        "last state: socket not accepting connections",
+        "socket exists: false",
+        "child exit after kill:",
+        "stub-boot-line-xyz",
+    ] {
+        assert!(err.contains(needle), "missing {needle:?} in: {err}");
+    }
+}
+
 async fn rpc(socket: &Path, method: &str, params: Value) -> Value {
     rpc_scoped(socket, method, params, None).await
 }
