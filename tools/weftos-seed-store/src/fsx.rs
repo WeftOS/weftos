@@ -208,8 +208,20 @@ pub fn cow_file(src: &Path, dst: &Path, mode: u32) -> Res<()> {
 pub mod winpath {
     use std::collections::BTreeMap;
 
-    /// Longest path (root included) we accept without the `\\?\` long-path prefix.
+    /// Longest path (root included) we accept by default, i.e. without the `SEEDDRIVE_WIN_LONG_PATHS=1` opt-in.
     pub const MAX_PATH: usize = 259;
+    /// NTFS: longest single path component, in UTF-16 units (checked when long paths are on).
+    pub const MAX_COMPONENT: usize = 255;
+    /// Windows: longest path through the extended-length (`\\?\`) API, in UTF-16 units (checked when long paths are on).
+    pub const MAX_LONG_PATH: usize = 32_767;
+    /// Opt-in env var: place paths past `MAX_PATH`. Rust's std converts an absolute path to the `\\?\` form on its own once it
+    /// is long, so every file call in the drive and the mock already copes; the only thing in the way is this validator.
+    pub const LONG_PATHS_ENV: &str = "SEEDDRIVE_WIN_LONG_PATHS";
+
+    /// True when `SEEDDRIVE_WIN_LONG_PATHS=1` (exactly "1", like the other Windows opt-ins).
+    pub fn long_paths_opt_in() -> bool {
+        std::env::var(LONG_PATHS_ENV).as_deref() == Ok("1")
+    }
 
     const RESERVED: &[&str] = &["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"];
 
@@ -233,16 +245,31 @@ pub mod winpath {
         None
     }
 
-    /// Every problem in `paths` when placed under a root of `root_len` characters (the root plus its separator). Empty = fine.
+    /// Every problem in `paths` when placed under a root of `root_len` characters (the root plus its separator), with the
+    /// default 259-character limit. Empty = fine.
     pub fn check<'a>(paths: impl IntoIterator<Item = &'a str>, root_len: usize) -> Vec<String> {
+        check_with(paths, root_len, false)
+    }
+
+    /// As `check`; with `long_paths` the 259 limit becomes the real ones: 255 UTF-16 units per component and 32767 in total.
+    pub fn check_with<'a>(paths: impl IntoIterator<Item = &'a str>, root_len: usize, long_paths: bool) -> Vec<String> {
+        let units = |s: &str| s.encode_utf16().count();
         let mut out = Vec::new();
         let mut folded: BTreeMap<String, String> = BTreeMap::new();
         for p in paths {
             if let Some(why) = check_one(p) {
                 out.push(format!("{p}: {why}"));
             }
-            if root_len + p.len() > MAX_PATH {
-                out.push(format!("{p}: {} characters under the root exceeds the {MAX_PATH}-character path limit", root_len + p.len()));
+            let total = root_len + units(p);
+            if long_paths {
+                if let Some(c) = p.split('/').find(|c| units(c) > MAX_COMPONENT) {
+                    out.push(format!("{p}: component of {} characters exceeds the NTFS limit of {MAX_COMPONENT} (starts {:?})", units(c), c.chars().take(24).collect::<String>()));
+                }
+                if total > MAX_LONG_PATH {
+                    out.push(format!("{p}: {total} characters under the root exceeds the {MAX_LONG_PATH}-character Windows limit"));
+                }
+            } else if total > MAX_PATH {
+                out.push(format!("{p}: {total} characters under the root exceeds the {MAX_PATH}-character path limit (set {LONG_PATHS_ENV}=1 to allow longer paths)"));
             }
             // a file and a directory clash as well: fold every prefix
             let mut pre = String::new();
@@ -268,7 +295,7 @@ pub mod winpath {
 
     /// Err listing (at most 20) offenders when `paths` cannot be placed under `root`.
     pub fn validate<'a>(paths: impl IntoIterator<Item = &'a str>, root: &std::path::Path) -> crate::common::Res<()> {
-        let bad = check(paths, root.to_string_lossy().len() + 1);
+        let bad = check_with(paths, root.to_string_lossy().encode_utf16().count() + 1, long_paths_opt_in());
         if bad.is_empty() {
             return Ok(());
         }
@@ -302,6 +329,31 @@ pub mod winpath {
             let p = format!("{}/f.txt", "d".repeat(240));
             assert!(check([p.as_str()], 30).iter().any(|s| s.contains("path limit")));
             assert!(check([p.as_str()], 5).is_empty());
+        }
+        #[test]
+        fn default_limit_error_names_the_opt_in() {
+            let p = format!("{}/f.txt", "d".repeat(240));
+            let v = check([p.as_str()], 30);
+            assert!(v.iter().any(|s| s.contains("259-character") && s.contains("SEEDDRIVE_WIN_LONG_PATHS=1")), "{v:?}");
+        }
+        #[test]
+        fn long_paths_lift_the_limit_to_the_real_ones() {
+            let p = format!("{0}/{0}/{0}/f.txt", "d".repeat(200)); // ~610 characters, every component under 255
+            assert!(check_with([p.as_str()], 30, true).is_empty());
+            assert!(!check_with([p.as_str()], 30, false).is_empty());
+            let wide = format!("a/{}/f.txt", "c".repeat(256)); // one component past the NTFS limit
+            assert!(check_with([wide.as_str()], 5, true).iter().any(|s| s.contains("NTFS limit of 255")));
+            let ok = format!("a/{}/f.txt", "c".repeat(255));
+            assert!(check_with([ok.as_str()], 5, true).is_empty());
+            let huge = vec!["e".repeat(250); 140].join("/"); // 140 * 251 > 32767
+            assert!(check_with([huge.as_str()], 5, true).iter().any(|s| s.contains("32767-character")));
+            // illegal names and case clashes stay refused in long mode
+            assert!(!check_with(["a/con", "A/x", "a/y"], 5, true).is_empty());
+        }
+        #[test]
+        fn long_limits_count_utf16_units() {
+            let comp = "\u{1F600}".repeat(128); // 128 chars = 256 UTF-16 units
+            assert!(check_with([comp.as_str()], 5, true).iter().any(|s| s.contains("NTFS limit")));
         }
         #[test]
         fn validate_lists_offenders() {

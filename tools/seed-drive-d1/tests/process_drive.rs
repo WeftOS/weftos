@@ -143,6 +143,74 @@ fn symlink_entries_by_flag_and_by_default() {
     }
 }
 
+/// A tree path past the classic 259-character limit on any realistic root: four 100-character directories plus the file.
+fn long_rel() -> String {
+    let dirs: Vec<String> = ["a", "b", "c", "d"].iter().map(|c| c.repeat(100)).collect();
+    format!("{}/leaf.txt", dirs.join("/"))
+}
+
+#[cfg(windows)]
+fn files_under(dir: &Path) -> usize {
+    std::fs::read_dir(dir).map(|rd| rd.flatten().map(|e| if e.file_type().map(|t| t.is_dir()).unwrap_or(false) { files_under(&e.path()) } else { 1 }).sum()).unwrap_or(0)
+}
+
+/// Windows without the opt-in keeps the 259-character rule: a clear error that names the env var, and nothing is materialised.
+#[cfg(windows)]
+#[test]
+fn long_path_without_the_opt_in_is_refused_with_the_env_var_named() {
+    let d = scratch("longno");
+    let b = test_bucket::start();
+    let long = long_rel();
+    b.publish(1, &[("README.md", b"hi\n", 0o644), (long.as_str(), b"deep\n", 0o644)], &[]);
+    let o = join_only(&d, &b, &[], &[("SEEDDRIVE_WIN_LONG_PATHS", "0")]);
+    assert!(!o.status.success());
+    let e = String::from_utf8_lossy(&o.stderr).to_string();
+    assert!(e.contains("259-character") && e.contains("SEEDDRIVE_WIN_LONG_PATHS=1"), "{e}");
+    assert_eq!(files_under(&d.join("root")), 0, "nothing is written before the refusal");
+}
+
+/// A component past the NTFS limit stays refused even with the opt-in (the real limit applies, not none).
+#[cfg(windows)]
+#[test]
+fn long_path_opt_in_still_refuses_an_overlong_component() {
+    let d = scratch("longcomp");
+    let b = test_bucket::start();
+    let bad = format!("x/{}.txt", "c".repeat(260));
+    b.publish(1, &[(bad.as_str(), b"nope\n", 0o644)], &[]);
+    let o = join_only(&d, &b, &[], &[("SEEDDRIVE_WIN_LONG_PATHS", "1")]);
+    assert!(!o.status.success());
+    let e = String::from_utf8_lossy(&o.stderr).to_string();
+    assert!(e.contains("NTFS limit of 255"), "{e}");
+    assert_eq!(files_under(&d.join("root")), 0);
+}
+
+/// With the opt-in a path past 259 characters joins (on Windows: through std's automatic \\?\ handling), the content is right, a
+/// 255-character component is accepted, the index and `check` see it, and the whole long tree can be deleted again.
+#[test]
+fn long_path_opt_in_joins_reads_back_and_cleans_up() {
+    let d = scratch("longyes");
+    let b = test_bucket::start();
+    let long = long_rel();
+    let wide = format!("w/{}", "k".repeat(255));
+    b.publish(1, &[("README.md", b"hi\n", 0o644), (long.as_str(), b"deep content\n", 0o644), (wide.as_str(), b"wide component\n", 0o644)], &[]);
+    let o = join_only(&d, &b, &[], &[("SEEDDRIVE_WIN_LONG_PATHS", "1")]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let root = d.join("root");
+    let on_disk = root.join(&long);
+    assert!(on_disk.to_string_lossy().len() > 259, "the test path must really be long: {}", on_disk.to_string_lossy().len());
+    assert_eq!(std::fs::read(&on_disk).unwrap(), b"deep content\n");
+    assert_eq!(std::fs::read(root.join(&wide)).unwrap(), b"wide component\n");
+    let s = bin().args(["status", "--root"]).arg(&root).arg("--state").arg(d.join("state")).output().unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&s.stdout).unwrap();
+    assert_eq!(v["indexed"], 3);
+    let want: BTreeMap<&str, &[u8]> = BTreeMap::from([("README.md", &b"hi\n"[..]), (long.as_str(), b"deep content\n"), (wide.as_str(), b"wide component\n")]);
+    assert!(check(&root, &d.join("state"), &want, &d), "check finds every file, the long ones included");
+    // cleanup: a long-path tree can be removed (std deletes through the \\?\ form on Windows)
+    std::fs::remove_dir_all(&root).unwrap_or_else(|e| panic!("could not remove the long-path tree: {e}"));
+    assert!(!root.exists());
+    std::fs::remove_dir_all(d.join("state")).unwrap();
+}
+
 /// The devtools kill point (`SEEDDRIVE_KILL=3`: the layer is saved, the index is not): `kill -9` on unix, `abort()` on Windows.
 /// Run with `--features devtools`; without the feature the kill points never fire.
 #[cfg(feature = "devtools")]

@@ -93,6 +93,9 @@ fn run(a: A) -> Res<()> {
             if win_symlink_copy {
                 weftos_seed_store::fsx::set_win_symlink_copy(true);
             }
+            // Windows long paths (SEEDDRIVE_WIN_LONG_PATHS=1): std only switches to the \\?\ form for absolute paths
+            #[cfg(windows)]
+            let (root, state) = (std::path::absolute(&root)?, std::path::absolute(&state)?);
             // RUP-8 prototype: SEEDDRIVE_SPARSE=apps/,docs/ materialises only those path prefixes. Join-only, and the state is
             // marked so no daemon ever runs on it: the watcher would read every unplaced path as a deletion and seal it.
             let sparse = crate::coldjoin::sparse_prefixes();
