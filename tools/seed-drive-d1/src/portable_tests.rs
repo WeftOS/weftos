@@ -26,14 +26,7 @@ fn set(paths: &[&str]) -> BTreeSet<String> {
 fn w(root: &Path, rel: &str, data: &[u8]) {
     let p = root.join(rel);
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-    // replace, not rewrite in place: on Linux the join hard-links non-executable files to their content-store blob (`fsx::cow_file`),
-    // so an in-place write would change the blob and every other file sharing it (D1 was written for clonefile; D2 uses an overlay)
-    let mode = std::fs::metadata(&p).ok().map(|m| weftos_seed_store::fsx::mode_of(&m) & 0o7777);
-    let _ = std::fs::remove_file(&p);
-    std::fs::write(&p, data).unwrap();
-    if let Some(m) = mode {
-        weftos_seed_store::fsx::set_mode(&p, m).unwrap(); // an edit keeps the file's mode
-    }
+    std::fs::write(&p, data).unwrap(); // in place: the join must not share an inode with the blob
 }
 
 fn gcs(b: &Bucket, d: &Path, ids: &[u8]) -> Gcs {
@@ -93,6 +86,45 @@ fn join_edit_seal_reopen_and_a_quiet_scan() {
     assert_eq!(again.ix.layer, name);
     assert_eq!(again.ix.idx.len(), dr.ix.idx.len());
     assert!(again.ix.pending.contains("new/deep/file.txt") && again.ix.pending.contains("README.md"));
+}
+
+/// Regression (ADR-131, owner 2026-11-15): on Linux the join used to hard-link non-executable files to their content-store blob, so
+/// an in-place edit (truncate-write, append) of one file also changed the blob and every other file sharing it. Two files with the
+/// same content share one blob; editing one in place must leave the other and the blob alone, and the drive must seal exactly the edit.
+#[test]
+fn an_in_place_edit_changes_neither_the_blob_nor_a_file_sharing_it() {
+    let (d, mut dr, _b, _g) = joined("inplace", FILES, &[], false);
+    let root = d.join("root");
+    let shared = b"fn main() {}\n";
+    let blob = cas_path(&dr.cache, &hh(shared));
+    assert_eq!(std::fs::read(&blob).unwrap(), shared);
+    // truncate + write, as an editor that rewrites the file would
+    w(&root, "src/lib.rs", b"fn main() { println!(); }\n");
+    assert_eq!(std::fs::read(root.join("src/copy.rs")).unwrap(), shared, "the other file sharing the blob is unchanged");
+    assert_eq!(std::fs::read(&blob).unwrap(), shared, "the content-store blob is unchanged");
+    let name = dr.capture(&set(&["src/lib.rs"]), false).unwrap().expect("the edit is sealed");
+    let l = layers(&d.join("state")).into_iter().find(|l| l.name == name).unwrap();
+    assert_eq!(ops(&l), [("src/lib.rs".to_string(), true)].into(), "only the edited file is in the layer");
+    // append to the other file
+    {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().append(true).open(root.join("src/copy.rs")).unwrap();
+        f.write_all(b"// more\n").unwrap();
+    }
+    assert_eq!(std::fs::read(&blob).unwrap(), shared, "an append does not reach the blob either");
+    assert_eq!(std::fs::read(root.join("src/lib.rs")).unwrap(), b"fn main() { println!(); }\n", "nor the file edited earlier");
+    let name = dr.capture(&set(&["src/copy.rs"]), false).unwrap().expect("the append is sealed");
+    let l = layers(&d.join("state")).into_iter().find(|l| l.name == name).unwrap();
+    assert_eq!(ops(&l), [("src/copy.rs".to_string(), true)].into());
+    // the placed files own their inodes (unix): no file of the tree is a link to the blob
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        for p in ["README.md", "src/lib.rs", "src/copy.rs", "bin/run.sh", "old.txt"] {
+            assert_eq!(std::fs::metadata(root.join(p)).unwrap().nlink(), 1, "{p} is not hard-linked");
+        }
+    }
+    assert!(dr.capture(&BTreeSet::new(), true).unwrap().is_none(), "and a scan afterwards is quiet");
 }
 
 #[test]
