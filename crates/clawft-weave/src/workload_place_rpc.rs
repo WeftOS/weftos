@@ -53,6 +53,7 @@ pub const METHODS: &[&str] = &[
     "workload.status",
     "workload.stop",
     "workload.logs",
+    "workload.forget",
 ];
 
 struct Boot {
@@ -878,12 +879,17 @@ pub async fn route(plane: &PlacementControlPlane, m: &str, params: Value) -> Res
                 for rec in plane.placements() {
                     let st = plane.instance(method::STATUS, &rec.instance_id).await;
                     rows.push(json!({ "placement": rec, "status": st.map_err(|e| e.to_string()),
-                                      "lifecycle": plane.lifecycle_of(&rec.instance_id) }));
+                                      "lifecycle": plane.lifecycle_of(&rec.instance_id),
+                                      "lost_at_ms": plane.lost_at_ms(&rec.instance_id) }));
                 }
                 let host = HOST.get().map(|h| h.advertisement());
                 Ok(json!({ "controller": plane.node_id(), "targets": plane.targets(), "instances": rows,
                            "unsettled": plane.unsettled(),
                            "workload_host": host, "served_on": SERVED.get().map(|a| a.to_string()) }))
+            }
+            "workload.forget" => {
+                let id = instance_id(&params, m)?;
+                plane.forget(&id).map_err(|e| e.to_string())
             }
             "workload.status" | "workload.stop" | "workload.logs" | "workload.unload" => {
                 let id = instance_id(&params, m)?;

@@ -53,6 +53,7 @@ pub fn event_kind_for(action: &str) -> Option<&'static str> {
         "workload.start" => chain::EVENT_KIND_WORKLOAD_START,
         "workload.stop" => chain::EVENT_KIND_WORKLOAD_STOP,
         "workload.unload" => chain::EVENT_KIND_WORKLOAD_UNLOAD,
+        "workload.forget" => chain::EVENT_KIND_WORKLOAD_FORGET,
         "workload.migrate" => chain::EVENT_KIND_WORKLOAD_MIGRATE,
         "workload.revoke" => chain::EVENT_KIND_WORKLOAD_REVOKE,
         "workload.node.bind" => chain::EVENT_KIND_WORKLOAD_NODE_BIND,

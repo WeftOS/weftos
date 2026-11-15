@@ -4665,6 +4665,7 @@ Commands:
   stop        Stop a placed instance (gated and chained on both nodes)
   logs        Captured output of a stopped instance
   revoke      Revoke a package, signer key or artifact hash: this node stops and unloads what it runs from it, drops its bytes, and (with a pinned operator key) tells every peer to do the same. Admin only
+  forget      Remove a `Lost` instance's row from the controller (governed and chained). Refused for any instance that is not `Lost`; the node is not contacted. A lost instance is never dropped automatically
   unload      Unload a placed instance, or with `--catalog` a catalogued workload by name
   node        Seed binding (ADR-106): bind, unbind, status
 
@@ -4716,6 +4717,21 @@ Options:
       --explain              Print the full explanation (always printed for `explain`)
       --json                 Print raw JSON
   -h, --help                 Print help
+```
+
+#### `weaver workload forget`
+
+```text
+Remove a `Lost` instance's row from the controller (governed and chained). Refused for any instance that is not `Lost`; the node is not contacted. A lost instance is never dropped automatically
+
+Usage: weaver workload forget [OPTIONS] <INSTANCE_ID>
+
+Arguments:
+  <INSTANCE_ID>  Instance id (shown `lost` by `weaver workload status`)
+
+Options:
+  -v, --verbose  Enable verbose (debug-level) logging
+  -h, --help     Print help
 ```
 
 #### `weaver workload inspect`

@@ -1,4 +1,4 @@
-//! `weaver workload place | explain | status | stop | logs | unload | revoke`
+//! `weaver workload place | explain | status | stop | logs | unload | forget | revoke`
 //! (ADR-099 sections 3 and 7, card mesh-placement-12).
 //!
 //! Each verb calls the daemon's placement control plane (the
@@ -56,6 +56,13 @@ pub enum WorkloadPlaceCmd {
     /// unloads what it runs from it, drops its bytes, and (with a pinned
     /// operator key) tells every peer to do the same. Admin only.
     Revoke(RevokeArgs),
+    /// Remove a `Lost` instance's row from the controller (governed and
+    /// chained). Refused for any instance that is not `Lost`; the node is not
+    /// contacted. A lost instance is never dropped automatically.
+    Forget {
+        /// Instance id (shown `lost` by `weaver workload status`).
+        instance_id: String,
+    },
     /// Unload a placed instance, or with `--catalog` a catalogued workload by name.
     Unload {
         /// Instance id (or catalog name with `--catalog`).
@@ -225,6 +232,9 @@ pub fn request(cmd: &WorkloadPlaceCmd, cwd: &Path) -> Result<(&'static str, Valu
         WorkloadPlaceCmd::Logs { instance_id } => {
             ("workload.logs", json!({ "instance_id": instance_id }))
         }
+        WorkloadPlaceCmd::Forget { instance_id } => {
+            ("workload.forget", json!({ "instance_id": instance_id }))
+        }
         WorkloadPlaceCmd::Unload {
             target,
             catalog: true,
@@ -325,9 +335,15 @@ pub fn render_placements(status: &Value) -> String {
     );
     for r in rows {
         let p = &r["placement"];
-        let state = r["status"]["Ok"]["status"]["state"]
-            .as_str()
-            .unwrap_or("unreachable");
+        // A lost row has no live status; show it as lost so the operator can
+        // `forget` it.
+        let state = if r["lifecycle"] == "lost" {
+            "lost"
+        } else {
+            r["status"]["Ok"]["status"]["state"]
+                .as_str()
+                .unwrap_or("unreachable")
+        };
         out.push_str(&format!(
             "{:<40} {:<16} {:<18} {:<10}\n",
             p["instance_id"].as_str().unwrap_or("?"),
@@ -424,6 +440,27 @@ mod tests {
         assert_eq!(p["args"], json!(["--state-dir", "/data/s", "--watch"]));
         let (_, p) = req(&parse(&["place", pkg]).unwrap());
         assert!(p.get("args").is_none(), "{p}");
+    }
+
+    #[test]
+    fn forget_sends_the_instance_id_as_workload_forget() {
+        let (m, p) = req(&parse(&["forget", "inst-1"]).unwrap());
+        assert_eq!(m, "workload.forget");
+        assert_eq!(p, json!({ "instance_id": "inst-1" }));
+        assert!(parse(&["forget"]).is_err(), "an instance id is required");
+    }
+
+    #[test]
+    fn status_table_shows_a_lost_row_as_lost() {
+        let status = json!({ "instances": [
+            { "placement": { "instance_id": "i1", "node_id": "n1", "variant": "v" },
+              "status": { "Err": "node unreachable" }, "lifecycle": "lost", "lost_at_ms": 5 },
+            { "placement": { "instance_id": "i2", "node_id": "n1", "variant": "v" },
+              "status": { "Ok": { "status": { "state": "running" } } }, "lifecycle": "running" },
+        ]});
+        let t = render_placements(&status);
+        assert!(t.lines().nth(1).unwrap().trim_end().ends_with("lost"), "{t}");
+        assert!(t.lines().nth(2).unwrap().trim_end().ends_with("running"), "{t}");
     }
 
     #[test]

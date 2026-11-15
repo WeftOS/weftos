@@ -63,6 +63,12 @@ pub struct ControllerLife {
     /// Times it was moved to another node.
     #[serde(default)]
     pub reschedules: u32,
+    /// When (ms) the instance entered `Lost`; set on entering it and cleared
+    /// on any step out of it (recovery, reschedule, unload). `None` outside
+    /// `Lost`. A state file written before this field is read through
+    /// [`Self::lost_at`], which falls back to the time the state was entered.
+    #[serde(default)]
+    pub lost_at_ms: Option<u64>,
     /// Last reason a reschedule could not happen (chained once per change).
     #[serde(default)]
     pub last_error: Option<String>,
@@ -99,6 +105,14 @@ fn yes() -> bool {
 }
 
 impl ControllerLife {
+    /// When the instance became `Lost` (ms), or `None` while it is not.
+    pub fn lost_at(&self) -> Option<u64> {
+        if self.life.state != LifecycleState::Lost {
+            return None;
+        }
+        self.lost_at_ms.or(Some(self.life.since_ms))
+    }
+
     pub(super) fn new(
         state: LifecycleState,
         policy: LifecyclePolicy,
@@ -110,6 +124,7 @@ impl ControllerLife {
             policy,
             order,
             reschedules,
+            lost_at_ms: None,
             last_error: None,
             was_running: true,
             attempts: 0,
@@ -255,7 +270,7 @@ impl PlacementControlPlane {
             .and_then(|l| l.get(instance_id).map(|c| c.life.state))
     }
 
-    /// `{state, restarts, reschedules, has_error}` the controller holds for
+    /// `{state, restarts, reschedules, lost_at_ms, has_error}` the controller holds for
     /// `instance_id`; in memory only, no peer is contacted. The error text is
     /// withheld (it can carry paths and peer detail).
     pub fn life_summary(&self, instance_id: &str) -> Option<Value> {
@@ -264,9 +279,16 @@ impl PlacementControlPlane {
                 "state": c.life.state,
                 "restarts": c.life.restarts.len(),
                 "reschedules": c.reschedules,
+                "lost_at_ms": c.lost_at(),
                 "has_error": c.last_error.is_some(),
             })
         })
+    }
+
+    /// When (ms) `instance_id` became `Lost`; `None` while it is not lost
+    /// (or unknown).
+    pub fn lost_at_ms(&self, instance_id: &str) -> Option<u64> {
+        self.life_of(instance_id).and_then(|c| c.lost_at())
     }
 
     pub(super) fn life_of(&self, instance_id: &str) -> Option<ControllerLife> {
@@ -291,7 +313,7 @@ impl PlacementControlPlane {
             if to == LifecycleState::Lost {
                 c.was_running = c.life.state.is_live();
             }
-            match c.life.transition(to, now_ms()) {
+            let f = match c.life.transition(to, now_ms()) {
                 Ok(f) => f,
                 // What the node reports wins over what the table allows.
                 Err(_) if force => {
@@ -301,7 +323,9 @@ impl PlacementControlPlane {
                     f
                 }
                 Err(_) => return,
-            }
+            };
+            c.lost_at_ms = (to == LifecycleState::Lost).then_some(c.life.since_ms);
+            f
         };
         self.chain_event(
             kind,

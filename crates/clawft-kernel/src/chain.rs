@@ -626,6 +626,8 @@ pub const EVENT_KIND_WORKLOAD_START: &str = "workload.start";
 pub const EVENT_KIND_WORKLOAD_STOP: &str = "workload.stop";
 /// Workload unload decision / event.
 pub const EVENT_KIND_WORKLOAD_UNLOAD: &str = "workload.unload";
+/// Operator removal of a `Lost` placement row (`workload.forget`).
+pub const EVENT_KIND_WORKLOAD_FORGET: &str = "workload.forget";
 /// Workload migration decision / event.
 pub const EVENT_KIND_WORKLOAD_MIGRATE: &str = "workload.migrate";
 /// Workload refusal (node admission refusal or unknown workload action).

@@ -23,6 +23,8 @@ pub const ACTION_START: &str = "workload.start";
 pub const ACTION_STOP: &str = "workload.stop";
 /// Unload an instance.
 pub const ACTION_UNLOAD: &str = "workload.unload";
+/// Remove the controller's record of a `Lost` instance.
+pub const ACTION_FORGET: &str = "workload.forget";
 /// Migrate an instance to another node.
 pub const ACTION_MIGRATE: &str = "workload.migrate";
 /// Revoke a package, signer key or artifact hash.
@@ -39,6 +41,7 @@ pub const GOVERNED_ACTIONS: &[&str] = &[
     ACTION_START,
     ACTION_STOP,
     ACTION_UNLOAD,
+    ACTION_FORGET,
     ACTION_MIGRATE,
     ACTION_REVOKE,
     ACTION_NODE_BIND,

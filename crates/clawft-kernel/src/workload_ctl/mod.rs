@@ -44,6 +44,7 @@ pub mod plane_peers;
 pub mod plane_session;
 pub mod plane_lifecycle;
 pub mod plane_place;
+mod plane_forget;
 mod plane_reschedule;
 mod plane_prepare;
 mod plane_reconcile;
@@ -88,6 +89,8 @@ mod tests_life_node;
 mod tests_life_plane;
 #[cfg(test)]
 mod tests_life_revoke;
+#[cfg(test)]
+mod tests_forget;
 #[cfg(test)]
 mod tests_life_unload;
 #[cfg(test)]

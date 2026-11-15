@@ -157,6 +157,7 @@ pub fn required_capability(method: &str) -> Capability {
         | "workload.start"
         | "workload.stop"
         | "workload.unload"
+        | "workload.forget"
         | "workload.migrate"
         // mesh-placement-12: these sign/contact peers or expose cog output.
         | "workload.explain"
@@ -625,6 +626,7 @@ mod tests {
             "workload.start",
             "workload.stop",
             "workload.unload",
+            "workload.forget",
             "workload.migrate",
             "workload.some_future_verb",
         ] {

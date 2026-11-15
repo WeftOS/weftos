@@ -55,7 +55,7 @@ Method sets here are the registration points; per-method parameters and results 
 - [`tools.*`](#tools) (1)
 - [`versions.*`](#versions) (3)
 - [`voice.*`](#voice) (2)
-- [`workload.*`](#workload) (23)
+- [`workload.*`](#workload) (24)
 - [`workspace.*`](#workspace) (8)
 
 ## agent
@@ -538,6 +538,7 @@ Extension routes (prefix match unless the name is exact):
 | `workload.cog.checkout.list` | Read | (capability table only) |
 | `workload.cog.checkout.status` | Read | (capability table only) |
 | `workload.explain` | Write | (capability table only) |
+| `workload.forget` | Write | (capability table only) |
 | `workload.inspect` | Read | (capability table only) |
 | `workload.install` | Write | (capability table only) |
 | `workload.list` | Read | (capability table only) |
