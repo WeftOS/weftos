@@ -28,8 +28,12 @@ fn w(root: &Path, rel: &str, data: &[u8]) {
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
     // replace, not rewrite in place: on Linux the join hard-links non-executable files to their content-store blob (`fsx::cow_file`),
     // so an in-place write would change the blob and every other file sharing it (D1 was written for clonefile; D2 uses an overlay)
+    let mode = std::fs::metadata(&p).ok().map(|m| weftos_seed_store::fsx::mode_of(&m) & 0o7777);
     let _ = std::fs::remove_file(&p);
-    std::fs::write(p, data).unwrap();
+    std::fs::write(&p, data).unwrap();
+    if let Some(m) = mode {
+        weftos_seed_store::fsx::set_mode(&p, m).unwrap(); // an edit keeps the file's mode
+    }
 }
 
 fn gcs(b: &Bucket, d: &Path, ids: &[u8]) -> Gcs {
