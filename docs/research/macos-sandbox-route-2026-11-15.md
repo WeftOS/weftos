@@ -80,3 +80,45 @@ Follow-up if the owner agrees (not done in this spike): measure `git status` and
 ## 6. Owner question
 
 Which macOS route should Tapestry computers use: Seatbelt-native for all macOS computers (recommended), the Linux VM for all, or Seatbelt by default with the VM only for computers that need the Linux root image?
+
+## 7. Appendix: Linux VM route measurements (card 0036b581, 2026-11-15)
+
+Host: this Mac, OrbStack 2.2.5, existing machine `weftos-arm64` (Debian trixie, arm64, 17 CPUs). No new VM, no installs, no spend. Before the stop/start runs the machine was idle: only systemd, orbstack-agent and an idle redis-server, no cargo or test jobs, no established TCP connections, load average 0.5 (1 min). Scratch clones were deleted afterwards and the machine was left running.
+
+### 7.1 Cold boot (5 runs of `orb stop` then `orb start` until `orb run -m weftos-arm64 true` succeeds)
+
+Ready times: 1056, 435, 420, 452, 400 ms. **Median 435 ms.** The `orb start` command itself returns in about 110 to 130 ms.
+
+Caveat: this is an OrbStack machine restart, not a hypervisor boot. `uptime` kept counting across the runs (9:32 before, 9:35 after), so the Linux kernel stays up for the whole OrbStack VM; only the machine's init (PID 1, systemd) and its services restart (PID 1 age was 3 s after the last run). A true VM cold boot (kernel included) was not measured and would be slower. A dedicated per-computer VM would not share that kernel warm start.
+
+### 7.2 `git status` median of 10
+
+Tree: `git clone --depth 1` of the local tapestry fork, 4493 tracked files, 108 MB (about 4.5k files, the same count on all three sides). One warm-up run, then 10 timed `git status --porcelain` runs, median of the two middle values.
+
+| Where git runs, where the tree lives | median | range |
+| --- | --- | --- |
+| In the VM, tree on the VM disk (btrfs, `/var/tmp`) | **4 ms** | 4 to 5 ms |
+| In the VM, tree on the Mac, via OrbStack's share (virtiofs at `/private`, `/mnt/mac`, `/Users`) | **36 ms** | 35 to 39 ms |
+| On the Mac, native APFS, same tree (reference) | **40 ms** | 35 to 48 ms |
+
+Reading: for a tree of this size the shared mount is not a slowdown by itself (virtiofs stat cost is about the same as native macOS here), and the VM disk is roughly 9x faster. This is not the ADR-131 NFS failure mode (26.5 s for a Linux-tree status): virtiofs is not NFS. It is a 4.5k-file tree, though; the ADR-131 trees are larger, and the per-stat cost (about 8 us per file on the share) would scale linearly, so a 100k-file tree would be on the order of 0.8 s. Not measured at that size. The `/tmp` in this VM is a tmpfs, so `/var/tmp` was used for the VM-disk copy.
+
+### 7.3 Change events on the shared mount
+
+`inotifywait` is not installed in the VM (not installed by us). A small Python watcher ran in the VM instead: raw inotify through ctypes on the directory (modify, attrib, create, delete, move) together with a 2 ms `stat` poll of the file's mtime. The Mac side appended to the file once a second, 20 times, and recorded its own timestamp (same host clock). Pairing was by mtime value.
+
+- **inotify on the shared mount: not delivered.** 1 event total across 20 Mac-side writes (and 0 across 5 in an earlier run). Treat inotify for host-side writes as unavailable.
+- **Polling `stat`:** all 20 writes were seen as an mtime change, none lost. Latency from the Mac write to the VM seeing the new mtime: median **78 ms**, 90th percentile about 500 ms, max 510 ms, min 16 ms. The three slowest sat at about 500 ms, which looks like the share's attribute-cache window. So a watcher inside the VM must poll or rescan, and should expect up to about half a second of lag.
+- The other direction (VM writes seen by Mac FSEvents) was not tested.
+
+### 7.4 mtime fidelity
+
+- Nanosecond mtime set on the Mac (`1700000000123456789`) reads back identically in the VM; set in the VM, it reads back identically on the Mac.
+- The mtimes observed in the VM for the 20 Mac writes equal the Mac's own `st_mtime_ns` exactly.
+- Whole-tree check: a hash of every file's relative path and `st_mtime_ns` (4493 files, `.git` excluded) was identical for the Mac tree, the VM's view of the share, and a `cp -a` copy on the VM disk (`30d2abdb9f6759a0`). So `(size, mtime)` index entries from ADR-131 survive both the share and a plain `cp -a` onto the VM disk.
+
+### 7.5 What this changes in sections 3 and 4
+
+- The "VM share semantics unmeasured" risk is now measured: stat speed is fine at this size, mtimes are exact, but there is no inotify for host writes, so the ADR-131 capture path inside the VM would be scan plus `(size, mtime, hash)` index (which ADR-131 already requires as a backstop), with FSEvents on the Mac side as the fast path.
+- Shape 2 (tree on the VM disk) is 9x faster for `git status` but needs a second copy or a share back; shape 1 (tree on the Mac, shared) costs about Mac-native speed at 4.5k files. Neither measurement changes the section 5 recommendation (Seatbelt by default).
+- Not measured: trees above about 5k files, `cargo` build I/O on the share, VM-to-Mac write events, a true VM kernel cold boot.
