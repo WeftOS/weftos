@@ -115,6 +115,8 @@ pub struct Drive {
     /// Windows symlink copy fallback is on (`fsx::win_symlink_copy` at open; a test may set it on any platform): symlink entries
     /// are materialised as copies of their targets and tracked in `ix.link_copies`.
     pub link_copy: bool,
+    #[cfg(test)]
+    pub(crate) lab_verify: bool,
     /// Test seam: called after the snapshot clone, before the second stat (attempt number).
     #[cfg(test)]
     pub(crate) snap_hook: Option<Box<dyn FnMut(u32)>>,
@@ -194,7 +196,17 @@ impl Drive {
             Ok(o) => return Err(format!("SEEDDRIVE_REDO={o}: expected heuristic or strict").into()),
             Err(_) => {}
         }
-        Ok(Drive { root: root.to_path_buf(), state: state.to_path_buf(), cache: state.join("cache"), ix, wal, key, machine: machine.to_string(), snap_n: 0, kill, policy, conflicts_found: vec![], placed_n: 0, link_copy: fsx::win_symlink_copy(), #[cfg(test)] snap_hook: None })
+        Ok(Drive { root: root.to_path_buf(), state: state.to_path_buf(), cache: state.join("cache"), ix, wal, key, machine: machine.to_string(), snap_n: 0, kill, policy, conflicts_found: vec![], placed_n: 0, link_copy: fsx::win_symlink_copy(), #[cfg(test)] lab_verify: false, #[cfg(test)] snap_hook: None })
+    }
+
+    /// The verifier policy for a join or refresh: the environment's (`SEEDDRIVE_VERIFY_PIN`, `SEEDDRIVE_VERIFY=off`); a test may
+    /// switch to the lab escape per drive, because the environment is process-wide and the policy tests change it.
+    fn verify_policy(&self) -> Res<crate::verify_policy::VerifyPolicy> {
+        #[cfg(test)]
+        if self.lab_verify {
+            return Ok(crate::verify_policy::VerifyPolicy::lab_off(&self.state));
+        }
+        crate::verify_policy::VerifyPolicy::from_env(&self.state)
     }
 
     pub fn log(&self, ev: &str, v: Value) {
@@ -253,7 +265,7 @@ impl Drive {
         self.scrub_tree_cache();
         // SEEDDRIVE_COLD=mock keeps the mock's serial join (the oracle); the default overlaps download and placement (coldjoin.rs)
         // ADR-131 verifier policy A: a pinned signer (SEEDDRIVE_VERIFY_PIN) and head-state rollback protection; `SEEDDRIVE_VERIFY=off` is the lab escape
-        let pol = crate::verify_policy::VerifyPolicy::from_env(&self.state)?;
+        let pol = self.verify_policy()?;
         let ver = pol.ver(g)?;
         let mut j = if std::env::var("SEEDDRIVE_COLD").as_deref() == Ok("mock") {
             gcsflow::join_verified(g, &self.cache, &self.root, &["@ignored".to_string()], 32, ver.as_ref())?
@@ -978,7 +990,7 @@ impl Drive {
         // lands in staging, never in the tree) and the drive places the diff itself, atomically
         let out = if strict { self.stage_dir() } else { self.root.clone() };
         // the same policy and head-state file as the cold join (ADR-131 verifier policy A)
-        let ver = crate::verify_policy::VerifyPolicy::from_env(&self.state)?.ver(g)?;
+        let ver = self.verify_policy()?.ver(g)?;
         let mut j = gcsflow::join_verified(g, &self.cache, &out, &skip, 32, ver.as_ref())?;
         let join_ms = tj.elapsed().as_millis() as u64;
         let ti = Instant::now();

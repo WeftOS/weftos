@@ -11,19 +11,14 @@ description = "ADR-131 D1 prototype: Mac drive daemon (clone-place, FSEvents, se
 [dependencies]
 # The mesh mock is the existing format and store client (unversioned; plan step S0 puts it under git).
 weftos-seed-store = { path = "../weftos-seed-store" }
-# Native watcher per platform: FSEvents (macos_fsevent, below), inotify on Linux and ReadDirectoryChangesW on Windows need no
-# feature (notify pulls inotify / windows-sys for those targets itself).
-notify = { version = "8", default-features = false }
+# Native watcher per platform: `macos_fsevent` is the only feature and only does anything on macOS (it is a macOS-target dependency
+# of notify); Linux uses inotify and Windows ReadDirectoryChangesW with no feature (notify pulls inotify / windows-sys itself).
+# Kept as one entry so the approved dependency row is unchanged.
+notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ed25519-dalek = "2"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
-
-# unix only (Windows has neither): the devtools kill/fsync calls and the overlay label reads
-[target.'cfg(unix)'.dependencies]
 # dev-only (kill -9 test points, plain-fsync comparison): the only unsafe code in the crate (2 lines, src/devtools.rs)
 libc = { version = "0.2", optional = true }
 # NEW DEPENDENCY, awaiting the diff-gate decision (not approved): safe overlayfs label reads, replaces a raw lgetxattr.
@@ -31,7 +26,7 @@ libc = { version = "0.2", optional = true }
 xattr = { version = "1", optional = true }
 
 [features]
-# on Windows `devtools` enables only the abort()-based kill point (std); libc and xattr are unix-only
+# on Windows `devtools` compiles the abort()-based kill point (std); the libc and xattr calls are cfg(unix) / cfg(linux) in the source
 devtools = ["dep:libc", "dep:xattr"]
 
 [profile.release]

@@ -476,17 +476,16 @@ mod tests {
         std::fs::create_dir_all(root.join("d/e")).unwrap();
         std::fs::write(root.join("d/e/f.txt"), b"hi").unwrap();
         std::fs::write(root.join("top"), b"x").unwrap();
-        weftos_seed_store::fsx::symlink("top", &root.join("lnk")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("top", root.join("lnk")).unwrap();
         let s = UpperScan::scan(&RealUpper::new(&root), &lower(&[]), &none).unwrap();
         let _ = std::fs::remove_dir_all(&root);
-        assert_eq!(
-            s.ops,
-            vec![
-                put_sz("d/e/f.txt", 2),
-                UpperOp::Put { path: "lnk".into(), content: Content::Symlink("top".into()) },
-                put_sz("top", 1),
-            ]
-        );
+        // a Windows upper dir has no symlink here (creating one needs a privilege)
+        let mut want = vec![put_sz("d/e/f.txt", 2), put_sz("top", 1)];
+        if cfg!(unix) {
+            want.insert(1, UpperOp::Put { path: "lnk".into(), content: Content::Symlink("top".into()) });
+        }
+        assert_eq!(s.ops, want);
     }
 
     fn put_sz(p: &str, size: u64) -> UpperOp {

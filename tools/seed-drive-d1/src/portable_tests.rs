@@ -15,11 +15,6 @@ fn dir(name: &str) -> PathBuf {
     d
 }
 
-/// The lab escape, process-wide and only ever set to "off" by these tests (the strict default is covered in verify_policy).
-fn lab_off() {
-    std::env::set_var("SEEDDRIVE_VERIFY", "off");
-}
-
 fn hh(d: &[u8]) -> String {
     shake_bytes(&[d])
 }
@@ -52,12 +47,12 @@ const FILES: &[(&str, &[u8], u32)] = &[("README.md", b"hello\n", 0o644), ("src/l
 
 /// A drive cold-joined from a one-head loopback store into `<dir>/root`.
 fn joined(name: &str, files: &[(&str, &[u8], u32)], links: &[(&str, &str)], link_copy: bool) -> (PathBuf, Drive, Bucket, Gcs) {
-    lab_off();
     let d = dir(name);
     let b = test_bucket::start();
     b.publish(1, files, links);
     let g = gcs(&b, &d, &[1, 2]);
     let mut dr = Drive::open(&d.join("root"), &d.join("state"), "t", true).unwrap();
+    dr.lab_verify = true; // the lab escape, per drive: the environment is shared with the verify_policy tests
     dr.link_copy = link_copy;
     dr.cold_join(&g).unwrap();
     (d, dr, b, g)
@@ -218,18 +213,19 @@ fn symlink_copy_fallback_places_link_entries_on_a_refresh_and_survives_a_reopen(
     assert_eq!(dr.ix.link_copies["src/ref.rs"], hh(b"hello v2\n"));
     let mut again = Drive::open(&root, &d.join("state"), "t", true).unwrap();
     again.link_copy = true;
+    again.lab_verify = true;
     assert!(again.capture(&BTreeSet::new(), true).unwrap().is_none(), "the recorded copies survive a restart");
 }
 
 #[test]
 fn symlink_entries_without_the_opt_in_are_a_clear_error_on_windows() {
-    lab_off();
     let d = dir("linkoff");
     let b = test_bucket::start();
     b.publish(1, FILES, LINKS);
     let g = gcs(&b, &d, &[1]);
     let mut dr = Drive::open(&d.join("root"), &d.join("state"), "t", true).unwrap();
     dr.link_copy = false;
+    dr.lab_verify = true;
     let r = dr.cold_join(&g);
     if cfg!(windows) {
         let e = r.expect_err("a symlink entry must be refused without the opt-in").to_string();
@@ -242,13 +238,13 @@ fn symlink_entries_without_the_opt_in_are_a_clear_error_on_windows() {
 
 #[test]
 fn symlink_copy_fallback_refuses_a_link_it_cannot_copy_by_name() {
-    lab_off();
     let d = dir("linkbad");
     let b = test_bucket::start();
     b.publish(1, FILES, &[("dangling", "no/such/file")]);
     let g = gcs(&b, &d, &[1]);
     let mut dr = Drive::open(&d.join("root"), &d.join("state"), "t", true).unwrap();
     dr.link_copy = true;
+    dr.lab_verify = true;
     let e = dr.cold_join(&g).expect_err("an unresolvable link").to_string();
     assert!(e.contains("dangling") && e.contains("copy fallback"), "{e}");
 }
@@ -256,12 +252,12 @@ fn symlink_copy_fallback_refuses_a_link_it_cannot_copy_by_name() {
 #[cfg(windows)]
 #[test]
 fn windows_unplaceable_paths_are_refused_before_anything_is_written() {
-    lab_off();
     let d = dir("winpath");
     let b = test_bucket::start();
     b.publish(1, &[("ok.txt", b"1", 0o644), ("src/aux.rs", b"2", 0o644), ("Readme.md", b"3", 0o644), ("readme.md", b"4", 0o644), ("a:b.txt", b"5", 0o644), ("trail.", b"6", 0o644)], &[]);
     let g = gcs(&b, &d, &[1]);
     let mut dr = Drive::open(&d.join("root"), &d.join("state"), "t", true).unwrap();
+    dr.lab_verify = true;
     let e = dr.cold_join(&g).expect_err("unplaceable names").to_string();
     for bad in ["src/aux.rs", "readme.md", "a:b.txt", "trail."] {
         assert!(e.contains(bad), "{bad} not named in: {e}");
