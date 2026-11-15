@@ -1,7 +1,8 @@
 //! Bucket-free tests for the drive core: capture/seal, recovery and the pure refresh apply step.
 //! Correctness only; nothing here depends on timing.
 use super::*;
-use std::os::unix::fs::symlink;
+#[cfg(unix)]
+use std::os::unix::fs::{symlink, PermissionsExt};
 
 fn scratch() -> PathBuf {
     std::env::var_os("SEEDDRIVE_TEST_DIR").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("seeddrive-d1tests"))
@@ -231,6 +232,7 @@ fn sibling_with_common_prefix_is_not_swept_by_a_directory_event() {
     assert_eq!(ops_of(&layer(&e, &l)), [("d/b.txt".to_string(), true)].into());
 }
 
+#[cfg(unix)]
 #[test]
 fn symlinks_are_captured_by_target_and_unchanged_ones_seal_nothing() {
     let (e, mut d, _l0) = baseline("symlink");
@@ -322,6 +324,7 @@ fn ring_small_max_boundary_small_below_big_at_and_above() {
     assert!(d.capture(&BTreeSet::new(), true).unwrap().is_none());
 }
 
+#[cfg(unix)]
 #[test]
 fn mode_change_alone_seals_and_exec_bits_normalise() {
     let (e, mut d, _l0) = baseline("mode");
@@ -1114,6 +1117,7 @@ fn redo_strict_without_the_atomic_marker_falls_back_to_the_heuristic() {
     assert!(!i.atomic, "an intent from before D1-2 reads as not atomic");
 }
 
+#[cfg(unix)]
 #[test]
 fn place_atomic_leaves_no_torn_destination_no_stray_file_and_a_quiet_scan() {
     let mut u = refresh_env("place-atomic");

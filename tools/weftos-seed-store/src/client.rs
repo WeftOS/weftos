@@ -32,11 +32,7 @@ pub struct Cfg {
     pub creds: PathBuf,
 }
 
-#[derive(Serialize, Deserialize, Clone, PartialEq)]
-pub struct IdxEnt {
-    pub ent: Ent,
-    pub mtime_ns: i64,
-}
+pub use crate::common::IdxEnt;
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct State {

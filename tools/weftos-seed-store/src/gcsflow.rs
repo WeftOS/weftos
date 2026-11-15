@@ -363,7 +363,7 @@ pub(crate) fn skipped(skip: &[String], p: &str) -> bool {
     skip.iter().any(|k| if k == "@ignored" { git_ignored(p) } else { p.starts_with(k.as_str()) })
 }
 
-fn place(cache: &Path, out: &Path, path: &str, e: &Ent) -> Res<()> {
+fn place(cache: &Path, out: &Path, path: &str, e: &Ent, tree: &Tree) -> Res<()> {
     let dst = out.join(path);
     if let Some(p) = dst.parent() {
         std::fs::create_dir_all(p)?;
@@ -372,7 +372,7 @@ fn place(cache: &Path, out: &Path, path: &str, e: &Ent) -> Res<()> {
         std::fs::remove_file(&dst)?;
     }
     if let Some(t) = &e.link {
-        crate::fsx::symlink(t, &dst)?;
+        crate::fsx::place_link(tree, cache, path, t, &dst, crate::fsx::win_symlink_copy())?;
     } else {
         crate::fsx::cow_file(&cas_path(cache, &e.hash), &dst, e.mode)?;
     }
@@ -455,7 +455,7 @@ pub fn join_verified(g: &Gcs, cache: &Path, out: &Path, skip: &[String], threads
         ops.par_iter().filter(|o| matches!(o, OpW::Rm { .. })).for_each(|o| {
             let _ = std::fs::remove_file(out.join(o.path()));
         });
-        let r: Res<Vec<()>> = ops.par_iter().filter_map(|o| if let OpW::Put { path, ent } = o { Some((path, ent)) } else { None }).map(|(p, e)| place(cache, out, p, e)).collect();
+        let r: Res<Vec<()>> = ops.par_iter().filter_map(|o| if let OpW::Put { path, ent } = o { Some((path, ent)) } else { None }).map(|(p, e)| place(cache, out, p, e, &target)).collect();
         r.map(|_| ())
     })?;
     std::fs::write(&sp, serde_json::to_vec(&json!({"layer": h.head, "out": out}))?)?;

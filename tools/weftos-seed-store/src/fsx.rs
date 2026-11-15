@@ -1,13 +1,38 @@
 //! Portability layer for the load path (ADR-131, Windows): file modes, secret files, symlinks and copy-on-write placement,
 //! with a `cfg(unix)` and a `cfg(windows)` variant of each. Unix behaviour is the code that used to be inline.
 //!
-//! Windows has no exec bit and no POSIX mode: modes read back as 0o644 and writes of a mode are no-ops, so a tree joined on
-//! Windows loses the exec bit (it is not written back by the load path, which only reads the bucket). A symlink entry is a
-//! clear error rather than a silent skip, because creating one needs a privilege (Developer Mode or admin) and a bucket
-//! that carries links cannot be materialised faithfully without it.
+//! Windows has no exec bit and no POSIX mode: modes read back as 0o644 and writes of a mode are no-ops, so a tree placed on
+//! Windows loses the exec bit (owner decision 2026-11-15: acceptable). A drive that watches such a tree reads every file as
+//! 0o644, so a file the bucket holds as 0o755 is indexed as 0o755 and never re-sealed as a mode change on Windows.
+//! A symlink entry is a clear error by default, because creating one needs a privilege (Developer Mode or admin) and silently
+//! skipping it would hand back a tree that differs from the signed one. The owner's opt-in (`SEEDDRIVE_WIN_SYMLINK_COPY=1`,
+//! `set_win_symlink_copy(true)`) materialises such an entry as a COPY of its target's content instead (`place_link`).
 use crate::common::*;
 use std::fs::{File, Metadata, OpenOptions};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::time::UNIX_EPOCH;
+
+/// The modification time of `md` in nanoseconds since the Unix epoch (negative before it; 0 when the platform has none).
+/// std only, so it is the same code on unix and Windows (NTFS keeps 100 ns).
+pub fn mtime_ns(md: &Metadata) -> i64 {
+    match md.modified().map(|t| t.duration_since(UNIX_EPOCH)) {
+        Ok(Ok(d)) => d.as_nanos() as i64,
+        Ok(Err(e)) => -(e.duration().as_nanos() as i64),
+        Err(_) => 0,
+    }
+}
+
+/// `p` as a '/'-separated string (the manifest form). On Windows the `\\` separators are converted; elsewhere it is a no-op.
+pub fn slash(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    if cfg!(windows) { s.replace('\\', "/") } else { s.into_owned() }
+}
+
+/// `p` relative to `root`, '/'-separated. None when `p` is not under `root`.
+pub fn rel_str(root: &Path, p: &Path) -> Option<String> {
+    p.strip_prefix(root).ok().map(slash)
+}
 
 /// The exec-normalised mode of a file: 0o755 when any exec bit is set, else 0o644 (always 0o644 on Windows).
 pub fn norm_mode(m: u32) -> u32 {
@@ -87,7 +112,7 @@ pub fn create_with_mode(p: &Path, mode: u32) -> std::io::Result<File> {
     o.open(p)
 }
 
-/// Create the symlink `dst` -> `target`. Windows: an error that names the entry (see the module doc).
+/// Create the symlink `dst` -> `target`. Windows: an error that names the entry and the opt-in (see the module doc).
 pub fn symlink(target: &str, dst: &Path) -> Res<()> {
     #[cfg(unix)]
     {
@@ -96,8 +121,71 @@ pub fn symlink(target: &str, dst: &Path) -> Res<()> {
     }
     #[cfg(not(unix))]
     {
-        err(format!("symlink entry {} -> {target}: this platform cannot materialise symlinks (the bucket carries a link; load it on a host with symlinks or exclude the path)", dst.display()))
+        err(format!("symlink entry {} -> {target}: this platform cannot create symlinks (the tree carries a link; set SEEDDRIVE_WIN_SYMLINK_COPY=1 to materialise links as copies of their targets, or exclude the path)", dst.display()))
     }
+}
+
+static WIN_SYMLINK_COPY: AtomicBool = AtomicBool::new(false);
+
+/// Turn the Windows symlink copy fallback on or off for this process (the `--win-symlink-copy` flag).
+pub fn set_win_symlink_copy(on: bool) {
+    WIN_SYMLINK_COPY.store(on, Relaxed);
+}
+
+/// Is the opt-in copy fallback for symlink entries active? Only ever true on Windows: elsewhere real symlinks are made.
+/// Set by `set_win_symlink_copy` or `SEEDDRIVE_WIN_SYMLINK_COPY=1`.
+pub fn win_symlink_copy() -> bool {
+    cfg!(windows) && (WIN_SYMLINK_COPY.load(Relaxed) || std::env::var("SEEDDRIVE_WIN_SYMLINK_COPY").as_deref() == Ok("1"))
+}
+
+/// The regular-file entry a symlink at `link_path` (tree path) with text `target` resolves to inside `tree`: the target is
+/// taken relative to the link's directory, `.` and `..` are folded lexically, and chains of links are followed (at most 16).
+/// None for an absolute target, one that leaves the tree, a dangling or looping link, or a target that is not a file entry
+/// (a directory has no entry of its own in a tree). Pure; tested on every platform.
+pub fn resolve_link<'a>(tree: &'a Tree, link_path: &str, target: &str) -> Option<(&'a str, &'a Ent)> {
+    let (mut at, mut tgt) = (link_path.to_string(), target.to_string());
+    for _ in 0..16 {
+        if tgt.starts_with('/') || tgt.contains('\\') || tgt.is_empty() {
+            return None;
+        }
+        let mut parts: Vec<&str> = at.split('/').collect();
+        parts.pop(); // the link's own name
+        for c in tgt.split('/') {
+            match c {
+                "" | "." => {}
+                ".." => {
+                    parts.pop()?;
+                }
+                c => parts.push(c),
+            }
+        }
+        let p = parts.join("/");
+        let (k, e) = tree.get_key_value(&p)?;
+        match &e.link {
+            None => return Some((k.as_str(), e)),
+            Some(t) => {
+                at = k.clone();
+                tgt = t.clone();
+            }
+        }
+    }
+    None
+}
+
+/// Place the symlink entry `path` -> `target` at `dst`. With `copy` false it is `symlink` (a clear error on Windows). With
+/// `copy` true the entry becomes a regular file holding its target's content, cloned from the content store under `cache`
+/// (the blob must already be there). Returns the content hash of the copy, which a drive records so it can tell the copy
+/// from an edit. A link whose target is not a file of `tree` is an error naming it, never a silent skip.
+pub fn place_link(tree: &Tree, cache: &Path, path: &str, target: &str, dst: &Path, copy: bool) -> Res<Option<String>> {
+    if !copy {
+        symlink(target, dst)?;
+        return Ok(None);
+    }
+    let Some((_, e)) = resolve_link(tree, path, target) else {
+        return err(format!("symlink entry {path} -> {target}: the copy fallback needs the target to be a file of the same tree (a directory, an absolute or outside-tree target, a dangling or looping link cannot be copied)"));
+    };
+    cow_file(&crate::gcsflow::cas_path(cache, &e.hash), dst, e.mode)?;
+    Ok(Some(e.hash.clone()))
 }
 
 /// Copy-on-write when the file system can; hard link (read-only) when it cannot; copy last.
@@ -263,6 +351,52 @@ mod tests {
     #[test]
     fn norm_mode_collapses_to_two_values() {
         assert_eq!((norm_mode(0o600), norm_mode(0o700), norm_mode(0o111)), (0o644, 0o755, 0o755));
+    }
+    fn t(items: &[(&str, Option<&str>)]) -> Tree {
+        items.iter().map(|(p, l)| (p.to_string(), Ent { mode: 0o644, size: 1, hash: if l.is_some() { String::new() } else { format!("{:0>64}", p.len()) }, link: l.map(String::from) })).collect()
+    }
+    #[test]
+    fn resolve_link_follows_relative_targets_and_chains() {
+        let tree = t(&[("a/f.txt", None), ("a/l1", Some("f.txt")), ("b/l2", Some("../a/l1")), ("top", Some("a/../a/f.txt")), ("abs", Some("/etc/x")), ("out", Some("../../x")), ("loop1", Some("loop2")), ("loop2", Some("loop1")), ("dirl", Some("a")), ("nope", Some("missing"))]);
+        let hit = |p: &str, tg: &str| resolve_link(&tree, p, tg).map(|(k, _)| k.to_string());
+        assert_eq!(hit("a/l1", "f.txt").as_deref(), Some("a/f.txt"));
+        assert_eq!(hit("b/l2", "../a/l1").as_deref(), Some("a/f.txt"), "a chain of links");
+        assert_eq!(hit("top", "a/../a/f.txt").as_deref(), Some("a/f.txt"));
+        for (p, tg) in [("abs", "/etc/x"), ("out", "../../x"), ("loop1", "loop2"), ("dirl", "a"), ("nope", "missing")] {
+            assert!(hit(p, tg).is_none(), "{p}");
+        }
+    }
+    #[test]
+    fn place_link_copy_clones_the_target_blob_and_refuses_what_it_cannot_copy() {
+        let d = tmp("plink");
+        let tree = t(&[("a/f.txt", None), ("a/l", Some("f.txt")), ("bad", Some("nowhere"))]);
+        let h = tree["a/f.txt"].hash.clone();
+        let cas = crate::gcsflow::cas_path(&d, &h);
+        std::fs::create_dir_all(cas.parent().unwrap()).unwrap();
+        std::fs::write(&cas, b"payload").unwrap();
+        let dst = d.join("l-copy");
+        assert_eq!(place_link(&tree, &d, "a/l", "f.txt", &dst, true).unwrap().as_deref(), Some(h.as_str()));
+        assert_eq!(std::fs::read(&dst).unwrap(), b"payload");
+        assert!(!dst.symlink_metadata().unwrap().file_type().is_symlink());
+        let e = place_link(&tree, &d, "bad", "nowhere", &d.join("bad"), true).unwrap_err().to_string();
+        assert!(e.contains("copy fallback"), "{e}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+    #[test]
+    fn slash_and_rel_str_are_manifest_form() {
+        let root = Path::new(if cfg!(windows) { "C:\\w\\r" } else { "/w/r" });
+        let p = root.join("a").join("b.txt");
+        assert_eq!(rel_str(root, &p).as_deref(), Some("a/b.txt"));
+        assert!(rel_str(root, Path::new("elsewhere")).is_none());
+    }
+    #[test]
+    fn mtime_ns_matches_set_time() {
+        let d = tmp("mt");
+        let f = d.join("f");
+        std::fs::write(&f, b"x").unwrap();
+        let a = mtime_ns(&std::fs::metadata(&f).unwrap());
+        assert!(a > 1_600_000_000_000_000_000, "{a}");
+        let _ = std::fs::remove_dir_all(&d);
     }
     #[cfg(windows)]
     #[test]

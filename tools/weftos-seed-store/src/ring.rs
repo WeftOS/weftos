@@ -36,7 +36,7 @@ const HDR: u64 = 64;
 const REC_HDR: u64 = 48;
 
 /// Blobs of this size or more bypass the ring.
-pub const RING_SMALL_MAX: u64 = 256 * 1024;
+pub use crate::common::RING_SMALL_MAX;
 
 #[derive(Clone)]
 pub struct RingCfg {

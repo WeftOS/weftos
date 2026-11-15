@@ -1,0 +1,144 @@
+//! The real `seed-drive-d1` binary as a process, on every platform: join from a loopback store, watch, seal after quiet, be
+//! killed hard (SIGKILL / TerminateProcess), restart and recover. This is what exercises the native file watcher
+//! (FSEvents, inotify, ReadDirectoryChangesW) and the process-level flags; the unit tests cover the logic.
+#[path = "../src/test_bucket.rs"]
+mod test_bucket;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+use weftos_seed_store::common::shake_bytes;
+
+fn bin() -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_seed-drive-d1"));
+    c.env("SEEDDRIVE_VERIFY", "off").env_remove("SEEDDRIVE_WIN_SYMLINK_COPY").env_remove("SEEDDRIVE_KILL");
+    c
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let base = std::env::var_os("SEEDDRIVE_TEST_DIR").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("seeddrive-d1tests"));
+    let d = base.join(format!("proc-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn log_of(state: &Path) -> String {
+    std::fs::read_to_string(state.join("log.jsonl")).unwrap_or_default()
+}
+
+/// Wait until the drive's log holds `needle` at least `n` times.
+fn wait_log(state: &Path, needle: &str, n: usize) {
+    let t = Instant::now();
+    while log_of(state).matches(needle).count() < n {
+        assert!(t.elapsed() < Duration::from_secs(60), "timed out waiting for {n} x {needle} in:\n{}", log_of(state));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn up_offline(root: &Path, state: &Path, quiet_ms: u64) -> Child {
+    bin().args(["up", "--offline", "--root"]).arg(root).arg("--state").arg(state).args(["--quiet-ms", &quiet_ms.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()
+}
+
+fn hard_kill(mut c: Child) {
+    c.kill().unwrap();
+    let _ = c.wait();
+}
+
+fn check(root: &Path, state: &Path, expect: &BTreeMap<&str, &[u8]>, dir: &Path) -> bool {
+    let e: BTreeMap<String, String> = expect.iter().map(|(p, d)| (p.to_string(), shake_bytes(&[d]))).collect();
+    let f = dir.join("expect.json");
+    std::fs::write(&f, serde_json::to_vec(&e).unwrap()).unwrap();
+    bin().args(["check", "--root"]).arg(root).arg("--state").arg(state).arg("--expect").arg(&f).output().unwrap().status.success()
+}
+
+fn w(root: &Path, rel: &str, data: &[u8]) {
+    let p = root.join(rel);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, data).unwrap();
+}
+
+#[test]
+fn watch_seal_hard_kill_restart_and_recover() {
+    let d = scratch("kill");
+    let (root, state) = (d.join("root"), d.join("state"));
+    w(&root, "a.txt", b"alpha\n");
+    w(&root, "dir/b.txt", b"bravo\n");
+    // run 1: baseline, then an edit the watcher must see and seal
+    let c = up_offline(&root, &state, 300);
+    wait_log(&state, "\"ev\":\"watching\"", 1);
+    w(&root, "a.txt", b"alpha v2\n");
+    w(&root, "dir/deep/new.txt", b"made while watching\n");
+    let want: BTreeMap<&str, &[u8]> = BTreeMap::from([("a.txt", &b"alpha v2\n"[..]), ("dir/b.txt", b"bravo\n"), ("dir/deep/new.txt", b"made while watching\n")]);
+    // the watcher saw both writes and sealed them (polled: event delivery and the quiet window are not instant)
+    let t = Instant::now();
+    while !check(&root, &state, &want, &d) {
+        assert!(t.elapsed() < Duration::from_secs(60), "the watcher never sealed the edits:\n{}", log_of(&state));
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    hard_kill(c);
+    assert!(check(&root, &state, &want, &d), "after a hard kill every sealed file is on disk, indexed, cached and in a layer");
+    // run 2: an edit, killed before the quiet window ends (unsealed), then recovered by the next start
+    let c = up_offline(&root, &state, 20_000);
+    wait_log(&state, "\"ev\":\"watching\"", 2);
+    w(&root, "a.txt", b"alpha v3, never sealed by run 2\n");
+    std::thread::sleep(Duration::from_millis(400));
+    hard_kill(c);
+    let c = up_offline(&root, &state, 300);
+    wait_log(&state, "\"ev\":\"recovered\"", 2); // run 2's start logged one too
+    hard_kill(c);
+    let want: BTreeMap<&str, &[u8]> = BTreeMap::from([("a.txt", &b"alpha v3, never sealed by run 2\n"[..]), ("dir/b.txt", b"bravo\n"), ("dir/deep/new.txt", b"made while watching\n")]);
+    assert!(check(&root, &state, &want, &d), "the edit the killed run never sealed is found and sealed by recovery");
+}
+
+fn join_only(d: &Path, b: &test_bucket::Bucket, extra: &[&str], envs: &[(&str, &str)]) -> std::process::Output {
+    let urls = b.urls_file(&d.join("urls"), &[1]);
+    let mut c = bin();
+    c.args(["up", "--join-only", "--bucket", "loopback", "--auth"]).arg(format!("urls:{}", urls.display())).arg("--root").arg(d.join("root")).arg("--state").arg(d.join("state")).args(extra);
+    for (k, v) in envs {
+        c.env(k, v);
+    }
+    c.output().unwrap()
+}
+
+#[test]
+fn join_from_a_loopback_store_then_status() {
+    let d = scratch("join");
+    let b = test_bucket::start();
+    b.publish(1, &[("README.md", b"hello\n", 0o644), ("src/lib.rs", b"fn main() {}\n", 0o644), ("bin/run.sh", b"#!/bin/sh\n", 0o755)], &[]);
+    let o = join_only(&d, &b, &[], &[]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(std::fs::read(d.join("root/src/lib.rs")).unwrap(), b"fn main() {}\n");
+    let s = bin().args(["status", "--root"]).arg(d.join("root")).arg("--state").arg(d.join("state")).output().unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&s.stdout).unwrap();
+    assert_eq!(v["indexed"], 3);
+    assert_eq!(v["pending_paths"], 0);
+}
+
+#[test]
+fn symlink_entries_by_flag_and_by_default() {
+    let d = scratch("links");
+    let b = test_bucket::start();
+    b.publish(1, &[("a.txt", b"target\n", 0o644)], &[("l.txt", "a.txt")]);
+    let plain = join_only(&d, &b, &[], &[]);
+    if cfg!(windows) {
+        assert!(!plain.status.success(), "no opt-in: a clear error");
+        let e = String::from_utf8_lossy(&plain.stderr).to_string();
+        assert!(e.contains("symlink entry") && e.contains("SEEDDRIVE_WIN_SYMLINK_COPY"), "{e}");
+        let _ = std::fs::remove_dir_all(d.join("root"));
+        let _ = std::fs::remove_dir_all(d.join("state"));
+        for (extra, envs) in [(vec!["--win-symlink-copy"], vec![]), (vec![], vec![("SEEDDRIVE_WIN_SYMLINK_COPY", "1")])] {
+            let _ = std::fs::remove_dir_all(d.join("root"));
+            let _ = std::fs::remove_dir_all(d.join("state"));
+            let o = join_only(&d, &b, &extra, &envs);
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            let md = std::fs::symlink_metadata(d.join("root/l.txt")).unwrap();
+            assert!(md.is_file() && !md.file_type().is_symlink());
+            assert_eq!(std::fs::read(d.join("root/l.txt")).unwrap(), b"target\n");
+        }
+    } else {
+        assert!(plain.status.success(), "{}", String::from_utf8_lossy(&plain.stderr));
+        assert_eq!(std::fs::read_link(d.join("root/l.txt")).unwrap().to_string_lossy(), "a.txt", "unix makes real symlinks; the flag is not needed");
+    }
+}

@@ -4,7 +4,7 @@
 //! Record: magic u32, hash (64 ASCII hex), len u32, data, zero pad to 8. A record is valid only when its
 //! data hashes to its hash, so a torn tail is ignored on replay.
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use weftos_seed_store::common::{shake_bytes, Res};
@@ -39,7 +39,10 @@ impl Wal {
         if let Some(p) = path.parent() {
             std::fs::create_dir_all(p)?;
         }
-        let file = OpenOptions::new().create(true).append(true).read(true).open(path)?;
+        // Not O_APPEND: on Windows an append-only handle has no FILE_WRITE_DATA, so `set_len` (the reset) is refused. The write
+        // position is kept at the end by hand instead (here, and back at 0 after a reset).
+        let mut file = OpenOptions::new().create(true).write(true).read(true).truncate(false).open(path)?;
+        file.seek(SeekFrom::End(0))?;
         Ok(Wal { path: path.to_path_buf(), file, full, appended: 0, commits: 0, commit_ms: vec![] })
     }
 
@@ -100,6 +103,7 @@ impl Wal {
     /// Drop the log once its blobs are in the cache and the layer that uses them is saved.
     pub fn reset(&mut self) -> Res<()> {
         self.file.set_len(0)?;
+        self.file.seek(SeekFrom::Start(0))?;
         sync_file(&self.file, self.full)?;
         Ok(())
     }
@@ -143,7 +147,7 @@ pub fn fsbench(dir: &Path, n: usize, size: usize) -> Res<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use weftos_seed_store::ring::RING_SMALL_MAX;
+    use weftos_seed_store::common::RING_SMALL_MAX;
 
     fn dir(name: &str) -> PathBuf {
         let p = std::env::var_os("SEEDDRIVE_TEST_DIR").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("seeddrive-d1tests"))

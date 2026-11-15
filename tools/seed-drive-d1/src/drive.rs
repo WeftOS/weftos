@@ -5,14 +5,12 @@ use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-use weftos_seed_store::client::{cow_file, IdxEnt};
 use weftos_seed_store::common::*;
+use weftos_seed_store::fsx::{self, cow_file};
 use weftos_seed_store::gcs::Gcs;
 use weftos_seed_store::gcsflow;
-use weftos_seed_store::ring::RING_SMALL_MAX;
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct Index {
@@ -27,6 +25,10 @@ pub struct Index {
     /// Lets the refresh tell "the new head holds our own layer" from "the new head holds an edit we have not seen" (D1-1).
     #[serde(default)]
     pub sealed: BTreeMap<String, Option<Ent>>,
+    /// Windows symlink copy fallback (`fsx::win_symlink_copy`): for each indexed symlink entry that is on disk as a copy of its
+    /// target, the content hash of that copy. A scan reads such a file as "the link, unchanged" while it still holds that content.
+    #[serde(default)]
+    pub link_copies: BTreeMap<String, String>,
 }
 
 /// D1-1, HEAD LINEAGE. What a refresh does with a path that is pending locally and changed in the new head.
@@ -110,6 +112,9 @@ pub struct Drive {
     /// Conflicts found by the last `apply_head_diff` (policy B).
     pub conflicts_found: Vec<Conflict>,
     placed_n: u64,
+    /// Windows symlink copy fallback is on (`fsx::win_symlink_copy` at open; a test may set it on any platform): symlink entries
+    /// are materialised as copies of their targets and tracked in `ix.link_copies`.
+    pub link_copy: bool,
     /// Test seam: called after the snapshot clone, before the second stat (attempt number).
     #[cfg(test)]
     pub(crate) snap_hook: Option<Box<dyn FnMut(u32)>>,
@@ -120,7 +125,18 @@ pub fn now_ms_u() -> u64 {
 }
 
 fn mtime_ns(m: &std::fs::Metadata) -> i64 {
-    m.mtime() * 1_000_000_000 + m.mtime_nsec()
+    fsx::mtime_ns(m)
+}
+
+/// The exec-normalised mode a scan gives the file `md` on disk. Windows has no exec bit (owner decision 2026-11-15), so the
+/// mode the index already holds for the path stands (a file the bucket holds as 0o755 must not look like a mode change), and a
+/// new file is 0o644.
+fn disk_mode(md: &std::fs::Metadata, known: Option<&IdxEnt>) -> u32 {
+    if cfg!(windows) {
+        known.filter(|k| k.ent.link.is_none()).map_or(0o644, |k| k.ent.mode)
+    } else {
+        norm_mode(fsx::mode_of(md))
+    }
 }
 
 pub fn norm_mode(m: u32) -> u32 {
@@ -157,9 +173,8 @@ impl Drive {
                 SigningKey::from_bytes(&a)
             }
             Err(_) => {
-                let k = { let mut b = [0u8; 32]; std::io::Read::read_exact(&mut std::fs::File::open("/dev/urandom")?, &mut b)?; SigningKey::from_bytes(&b) };
-                std::fs::write(&kp, hex(&k.to_bytes()))?;
-                std::fs::set_permissions(&kp, std::fs::Permissions::from_mode(0o600))?;
+                let k = new_signing_key();
+                std::io::Write::write_all(&mut fsx::create_trunc_secret(&kp)?, hex(&k.to_bytes()).as_bytes())?; // 0600 at create (unix)
                 k
             }
         };
@@ -179,7 +194,7 @@ impl Drive {
             Ok(o) => return Err(format!("SEEDDRIVE_REDO={o}: expected heuristic or strict").into()),
             Err(_) => {}
         }
-        Ok(Drive { root: root.to_path_buf(), state: state.to_path_buf(), cache: state.join("cache"), ix, wal, key, machine: machine.to_string(), snap_n: 0, kill, policy, conflicts_found: vec![], placed_n: 0, #[cfg(test)] snap_hook: None })
+        Ok(Drive { root: root.to_path_buf(), state: state.to_path_buf(), cache: state.join("cache"), ix, wal, key, machine: machine.to_string(), snap_n: 0, kill, policy, conflicts_found: vec![], placed_n: 0, link_copy: fsx::win_symlink_copy(), #[cfg(test)] snap_hook: None })
     }
 
     pub fn log(&self, ev: &str, v: Value) {
@@ -214,7 +229,19 @@ impl Drive {
                 idx.insert(p.clone(), IdxEnt { ent: e.clone(), mtime_ns: mtime_ns(&md) });
             }
         }
-        self.ix = Index { layer: head.to_string(), base: head.to_string(), idx, pending: BTreeSet::new(), sealed: BTreeMap::new() };
+        let mut link_copies = BTreeMap::new();
+        if self.link_copy {
+            for (p, e) in &t {
+                if let (Some(l), Ok(md)) = (&e.link, std::fs::symlink_metadata(self.root.join(p))) {
+                    if md.is_file() {
+                        if let Some((_, te)) = fsx::resolve_link(&t, p, l) {
+                            link_copies.insert(p.clone(), te.hash.clone());
+                        }
+                    }
+                }
+            }
+        }
+        self.ix = Index { layer: head.to_string(), base: head.to_string(), idx, pending: BTreeSet::new(), sealed: BTreeMap::new(), link_copies };
         self.save_index()?;
         Ok(self.ix.idx.len())
     }
@@ -233,7 +260,7 @@ impl Drive {
         } else {
             let th = std::env::var("SEEDDRIVE_COLD_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(32);
             let pl = std::env::var("SEEDDRIVE_COLD_PLACERS").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
-            crate::coldjoin::cold_join_fast(g, &self.cache, &self.root, th, pl, ver.as_ref())?
+            crate::coldjoin::cold_join_fast(g, &self.cache, &self.root, th, pl, ver.as_ref(), self.link_copy)?
         };
         let join_ms = t.elapsed().as_millis() as u64;
         let head = j["head"].as_str().ok_or("join: no head")?.to_string();
@@ -254,7 +281,7 @@ impl Drive {
             let Ok(rd) = std::fs::read_dir(&d) else { continue };
             for e in rd.flatten() {
                 let Ok(ft) = e.file_type() else { continue };
-                let Ok(r) = e.path().strip_prefix(&self.root).map(|p| p.to_string_lossy().to_string()) else { continue };
+                let Some(r) = fsx::rel_str(&self.root, &e.path()) else { continue };
                 if ignored(&r) {
                     continue;
                 }
@@ -297,7 +324,7 @@ impl Drive {
             self.snap_n += 1;
             let snap = self.state.join("snap").join(format!("{}-{}", std::process::id(), self.snap_n));
             let _ = std::fs::remove_file(&snap);
-            weftos_seed_store::client::cow_file(&src, &snap, 0o600)?; // clone, copy if the volume cannot
+            cow_file(&src, &snap, 0o600)?; // clone, copy if the volume cannot
             #[cfg(test)]
             if let Some(hk) = self.snap_hook.as_mut() {
                 hk(attempt);
@@ -349,7 +376,7 @@ impl Drive {
                 continue;
             }
             if md.file_type().is_symlink() {
-                let t = std::fs::read_link(self.root.join(rel))?.to_string_lossy().to_string();
+                let t = fsx::slash(&std::fs::read_link(self.root.join(rel))?);
                 let ent = Ent { mode: 0o777, size: t.len() as u64, hash: String::new(), link: Some(t) };
                 if known.as_ref().map(|k| &k.ent) != Some(&ent) {
                     ops.push(OpW::Put { path: rel.clone(), ent: ent.clone() });
@@ -357,8 +384,22 @@ impl Drive {
                 touched.push((rel.clone(), IdxEnt { ent, mtime_ns: mtime_ns(&md) }));
                 continue;
             }
+            if let (Some(k), Some(want)) = (&known, self.ix.link_copies.get(rel)) {
+                // an indexed symlink that Windows holds as a copy of its target (opt-in): the link, while the content is the copy
+                if k.ent.link.is_some() && self.link_copy {
+                    if k.mtime_ns == mtime_ns(&md) {
+                        stat_only += 1;
+                    } else if hash_file(&self.root.join(rel)).ok().as_deref() == Some(want.as_str()) {
+                        touched.push((rel.clone(), IdxEnt { ent: k.ent.clone(), mtime_ns: mtime_ns(&md) }));
+                    } else {
+                        // edited: a regular file at a link's path would silently turn the link into a file in the store, so it is not sealed
+                        self.log("link_copy_edited", json!({"path": rel, "note": "a copy of a symlink target was edited; not sealed (edit the target, or remove the entry)"}));
+                    }
+                    continue;
+                }
+            }
             if let Some(k) = &known {
-                if k.mtime_ns == mtime_ns(&md) && k.ent.size == md.len() && k.ent.link.is_none() && norm_mode(md.permissions().mode()) == k.ent.mode {
+                if k.mtime_ns == mtime_ns(&md) && k.ent.size == md.len() && k.ent.link.is_none() && disk_mode(&md, known.as_ref()) == k.ent.mode {
                     stat_only += 1;
                     continue;
                 }
@@ -370,7 +411,7 @@ impl Drive {
                 continue;
             };
             hashed += 1;
-            let ent = Ent { mode: norm_mode(m.permissions().mode()), size: m.len(), hash: h.clone(), link: None };
+            let ent = Ent { mode: disk_mode(&m, known.as_ref()), size: m.len(), hash: h.clone(), link: None };
             let ie = IdxEnt { ent: ent.clone(), mtime_ns: mtime_ns(&m) };
             if known.as_ref().map(|k| &k.ent) == Some(&ent) {
                 let _ = std::fs::remove_file(&snap); // touched, not changed
@@ -408,7 +449,8 @@ impl Drive {
         let tc = Instant::now();
         let ring_commit_ms = self.wal.commit()?;
         for f in &big {
-            let fh = std::fs::File::open(f)?;
+            // FlushFileBuffers needs a handle with write access; a read-only open serves where the file refuses one
+            let fh = std::fs::OpenOptions::new().write(true).open(f).or_else(|_| std::fs::File::open(f))?;
             sync_file(&fh, self.wal.full)?;
         }
         let durable_ms = tc.elapsed().as_secs_f64() * 1000.0;
@@ -449,10 +491,12 @@ impl Drive {
             match op {
                 OpW::Rm { path } => {
                     self.ix.idx.remove(path);
+                    self.ix.link_copies.remove(path);
                     self.ix.sealed.insert(path.clone(), None);
                     self.ix.pending.insert(path.clone());
                 }
                 OpW::Put { path, ent } => {
+                    self.ix.link_copies.remove(path);
                     if !touched.iter().any(|(p, _)| p == path) {
                         // adopted without a stat: the sentinel mtime forces the next scan to look at the file
                         self.ix.idx.insert(path.clone(), IdxEnt { ent: ent.clone(), mtime_ns: -1 });
@@ -543,7 +587,7 @@ impl Drive {
                         if let Some(d) = dst.parent() {
                             std::fs::create_dir_all(d)?;
                         }
-                        self.place_atomic(&ent, &dst)?;
+                        self.place_atomic_in(Some(new_tree), &ent, &dst)?;
                     }
                     if let Ok(md) = std::fs::symlink_metadata(self.root.join(&p)) {
                         self.ix.idx.insert(p, IdxEnt { ent, mtime_ns: mtime_ns(&md) });
@@ -613,7 +657,14 @@ impl Drive {
 
     /// Put `e` at `dst` so that `dst` is always either what it was or the complete new entry: clone from the cache to a
     /// temp name under `<root>/.weft/` (same volume, ignored by the scan), set the mode, rename over `dst`.
+    #[cfg(test)]
     pub(crate) fn place_atomic(&mut self, e: &Ent, dst: &Path) -> Res<()> {
+        self.place_atomic_in(None, e, dst)
+    }
+
+    /// `place_atomic` with the tree `e` belongs to, which the Windows symlink copy fallback resolves a link's target in
+    /// (None: the base tree).
+    pub(crate) fn place_atomic_in(&mut self, tree: Option<&Tree>, e: &Ent, dst: &Path) -> Res<()> {
         if let Some(d) = dst.parent() {
             std::fs::create_dir_all(d)?;
         }
@@ -622,10 +673,23 @@ impl Drive {
         self.placed_n += 1;
         let tmp = td.join(format!("{}-{}", std::process::id(), self.placed_n));
         let _ = std::fs::remove_file(&tmp);
+        let rel = fsx::rel_str(&self.root, dst).unwrap_or_default();
         if let Some(l) = &e.link {
-            std::os::unix::fs::symlink(l, &tmp)?;
+            let base;
+            let tree = match tree {
+                Some(t) => t,
+                None => {
+                    base = self.tree_of(&self.ix.base).unwrap_or_default();
+                    &base
+                }
+            };
+            match fsx::place_link(tree, &self.cache, &rel, l, &tmp, self.link_copy)? {
+                Some(h) => self.ix.link_copies.insert(rel, h),
+                None => self.ix.link_copies.remove(&rel),
+            };
         } else {
             cow_file(&cas_path(&self.cache, &e.hash), &tmp, e.mode)?;
+            self.ix.link_copies.remove(&rel);
         }
         if self.kill == 5 && std::env::var("SEEDDRIVE_KILL5_RENAME").is_ok() && self.placed_n >= kill5_at() {
             crate::devtools::die_now(); // test-only: the clone is complete in place-tmp, the rename has not happened
@@ -652,12 +716,49 @@ impl Drive {
                     let _ = std::fs::remove_file(&dst);
                 }
                 OpW::Put { ent, .. } => {
-                    self.place_atomic(&ent, &dst)?;
+                    self.place_atomic_in(Some(new_tree), &ent, &dst)?;
                     n += 1;
                 }
             }
         }
         Ok(n)
+    }
+
+    /// Windows symlink copy fallback: a link entry that did not change can still need a new copy, because the file it points at
+    /// did. Re-place each recorded copy whose target's hash differs in `new_tree`, unless the copy was edited locally (then it is
+    /// left alone and logged) or the path has pending local changes.
+    pub(crate) fn resync_link_copies(&mut self, new_tree: &Tree, pending: &BTreeSet<String>) -> Res<()> {
+        if !self.link_copy {
+            return Ok(());
+        }
+        let stale: Vec<(String, Ent)> = self
+            .ix
+            .link_copies
+            .iter()
+            .filter(|(p, _)| !pending.contains(*p))
+            .filter_map(|(p, have)| {
+                let e = new_tree.get(p)?;
+                let (_, te) = fsx::resolve_link(new_tree, p, e.link.as_deref()?)?;
+                (&te.hash != have).then(|| (p.clone(), e.clone()))
+            })
+            .collect();
+        for (p, e) in stale {
+            let dst = self.root.join(&p);
+            if self.link_copies_edited(&p, &dst) {
+                self.log("link_copy_edited", json!({"path": p, "note": "its target changed upstream; the locally edited copy was left alone"}));
+                continue;
+            }
+            self.place_atomic_in(Some(new_tree), &e, &dst)?;
+            if let Ok(md) = std::fs::symlink_metadata(&dst) {
+                self.ix.idx.insert(p, IdxEnt { ent: e, mtime_ns: mtime_ns(&md) });
+            }
+        }
+        Ok(())
+    }
+
+    /// Is the copy at `dst` no longer what the drive placed for the link `p`?
+    fn link_copies_edited(&self, p: &str, dst: &Path) -> bool {
+        self.ix.link_copies.get(p).is_some_and(|want| hash_file(dst).ok().as_ref() != Some(want))
     }
 
     // ---- refresh redo ----
@@ -709,7 +810,8 @@ impl Drive {
         let p = self.root.join(rel);
         let Ok(md) = std::fs::symlink_metadata(&p) else { return false };
         match &e.link {
-            Some(t) => md.file_type().is_symlink() && std::fs::read_link(&p).map(|x| x.to_string_lossy() == t.as_str()).unwrap_or(false),
+            Some(t) if md.is_file() => self.link_copy && self.ix.link_copies.get(rel).is_some_and(|w| hash_file(&p).ok().as_ref() == Some(w)),
+            Some(t) => md.file_type().is_symlink() && std::fs::read_link(&p).map(|x| fsx::slash(&x) == t.as_str()).unwrap_or(false),
             None => md.is_file() && md.len() == e.size && hash_file(&p).map(|h| h == e.hash).unwrap_or(false),
         }
     }
@@ -771,9 +873,9 @@ impl Drive {
                         if let Some(d) = dst.parent() {
                             std::fs::create_dir_all(d)?;
                         }
-                        self.place_atomic(e, &dst)?;
+                        self.place_atomic_in(Some(new_tree), e, &dst)?;
                     } else if e.link.is_none() {
-                        std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(e.mode))?;
+                        fsx::set_mode(&dst, e.mode)?;
                     }
                     if let Ok(md) = std::fs::symlink_metadata(&dst) {
                         self.ix.idx.insert(p.clone(), IdxEnt { ent: e.clone(), mtime_ns: mtime_ns(&md) });
@@ -886,6 +988,7 @@ impl Drive {
             let _ = std::fs::remove_dir_all(self.stage_dir());
         }
         let (placed, diverged) = self.apply_head_diff(&old_tree, &new_tree, &pending)?;
+        self.resync_link_copies(&new_tree, &pending)?;
         self.settle_footprint(&footprint, &new_tree, &pending)?;
         self.ix.layer = h.head.clone();
         self.ix.base = h.head.clone();
@@ -957,3 +1060,7 @@ pub fn sync_dir(p: &Path) {
 #[cfg(test)]
 #[path = "drive_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "portable_tests.rs"]
+mod portable_tests;

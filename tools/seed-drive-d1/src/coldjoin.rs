@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::Instant;
-use weftos_seed_store::client::cow_file;
+use weftos_seed_store::fsx::{self, cow_file};
 use weftos_seed_store::common::*;
 use weftos_seed_store::gcs::{Gcs, HeadDoc, Manifest, HEAD_KEY};
 use weftos_seed_store::{gcsflow, metacache};
@@ -27,9 +27,8 @@ fn cas_path(cache: &Path, h: &str) -> PathBuf {
 /// mode set at create, so a blob costs create + rename instead of mkdir-stat, create, chmod, rename.
 fn cas_put(dest: &Path, data: &[u8]) -> Res<()> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     let tmp = dest.with_extension(format!("tmp{}_{}", std::process::id(), data.len()));
-    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o644).open(&tmp)?;
+    let mut f = fsx::create_with_mode(&tmp, 0o644)?;
     f.write_all(data)?;
     drop(f);
     std::fs::rename(&tmp, dest)?;
@@ -47,7 +46,7 @@ struct Job<'a> {
 }
 
 /// `threads` download workers; each also places what it fetched.
-pub fn cold_join_fast(g: &Gcs, cache: &Path, out: &Path, threads: usize, placers: usize, ver: Option<&Ver>) -> Res<Value> {
+pub fn cold_join_fast(g: &Gcs, cache: &Path, out: &Path, threads: usize, placers: usize, ver: Option<&Ver>, link_copy: bool) -> Res<Value> {
     let t0 = Instant::now();
     let t = Instant::now();
     let (hb, hgen) = g.get(HEAD_KEY, None)?.ok_or("no head/master")?;
@@ -122,6 +121,8 @@ pub fn cold_join_fast(g: &Gcs, cache: &Path, out: &Path, threads: usize, placers
 
     // what to place: every non-ignored entry; blobs not in the cache are fetched
     let t = Instant::now();
+    #[cfg(windows)]
+    fsx::winpath::validate(tree.keys().map(|p| p.as_str()).filter(|p| !git_ignored(p)), out)?; // before anything is written
     std::fs::create_dir_all(out)?;
     let sparse = sparse_prefixes();
     let entries: Vec<(&String, &Ent)> = tree.iter().filter(|(p, _)| !git_ignored(p) && in_sparse(&sparse, p)).collect();
@@ -150,12 +151,15 @@ pub fn cold_join_fast(g: &Gcs, cache: &Path, out: &Path, threads: usize, placers
     let place_one = |path: &str, mode: u32, hash: &str| -> Res<()> {
         cow_file(&cas_path(cache, hash), &out.join(path), mode) // removes an existing dst itself
     };
-    for (p, l) in &links {
-        let dst = out.join(p);
-        if dst.symlink_metadata().is_ok() {
-            std::fs::remove_file(&dst)?;
+    // Links go in first, except as copies (Windows opt-in): a copy needs its target's blob, so those wait for the placers (below).
+    if !link_copy {
+        for (p, l) in &links {
+            let dst = out.join(p);
+            if dst.symlink_metadata().is_ok() {
+                std::fs::remove_file(&dst)?;
+            }
+            fsx::symlink(l, &dst)?;
         }
-        std::os::unix::fs::symlink(l, &dst)?;
     }
 
     // blobs already cached are placed first (nothing to download); the rest go to pack jobs
@@ -262,6 +266,12 @@ pub fn cold_join_fast(g: &Gcs, cache: &Path, out: &Path, threads: usize, placers
     });
     if let Some(e) = err_slot.lock().unwrap().take() {
         return err(e);
+    }
+    if link_copy {
+        // every blob is in the content store and placed: the links become copies of their targets (an unresolvable one is an error)
+        for (p, l) in &links {
+            fsx::place_link(&tree, cache, p, l, &out.join(p), true)?;
+        }
     }
     let fetch_place_ms = ms(tp);
 

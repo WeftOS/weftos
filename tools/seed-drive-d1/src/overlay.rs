@@ -217,20 +217,19 @@ impl RealUpper {
 
 impl UpperFs for RealUpper {
     fn list(&self, rel: &str) -> io::Result<Vec<UpperEntry>> {
-        use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
         let mut v = vec![];
         for e in std::fs::read_dir(self.abs(rel))? {
             let e = e?;
             let md = std::fs::symlink_metadata(e.path())?;
             let ft = md.file_type();
-            let kind = if ft.is_char_device() && md.rdev() == 0 {
+            let kind = if is_whiteout(&md) {
                 EntryKind::Whiteout
             } else if ft.is_symlink() {
                 EntryKind::Symlink(std::fs::read_link(e.path())?.to_string_lossy().to_string())
             } else if ft.is_dir() {
                 EntryKind::Dir
             } else if ft.is_file() {
-                EntryKind::File { mode: if md.permissions().mode() & 0o111 != 0 { 0o755 } else { 0o644 }, size: md.len() }
+                EntryKind::File { mode: weftos_seed_store::fsx::norm_mode(weftos_seed_store::fsx::mode_of(&md)), size: md.len() }
             } else {
                 continue; // fifo, socket, other device: not part of a drive
             };
@@ -246,6 +245,18 @@ impl UpperFs for RealUpper {
     fn redirect(&self, rel: &str) -> Option<String> {
         xattr_probe(&self.abs(rel), "redirect").map(|v| String::from_utf8_lossy(&v).to_string())
     }
+}
+
+/// An overlayfs whiteout: a character device with device number 0/0. Only unix has devices; a Windows upper dir has none.
+#[cfg(unix)]
+fn is_whiteout(md: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    md.file_type().is_char_device() && md.rdev() == 0
+}
+
+#[cfg(not(unix))]
+fn is_whiteout(_md: &std::fs::Metadata) -> bool {
+    false
 }
 
 /// True when [`RealUpper`] can read overlay xattrs in this build. When false, opaque directories and
@@ -465,7 +476,7 @@ mod tests {
         std::fs::create_dir_all(root.join("d/e")).unwrap();
         std::fs::write(root.join("d/e/f.txt"), b"hi").unwrap();
         std::fs::write(root.join("top"), b"x").unwrap();
-        std::os::unix::fs::symlink("top", root.join("lnk")).unwrap();
+        weftos_seed_store::fsx::symlink("top", &root.join("lnk")).unwrap();
         let s = UpperScan::scan(&RealUpper::new(&root), &lower(&[]), &none).unwrap();
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(

@@ -6,6 +6,7 @@
 //! `rt_loopback_bucket` runs the same scenario against whatever `WEFT_GCS_BASE` pointed at when the test
 //! binary started (the stdlib fake, or the RustFS facade) and skips with a message when unset or unreachable.
 use super::*;
+use std::os::unix::fs::PermissionsExt;
 use crate::overlay::{EntryKind, RealUpper, UpperEntry};
 use std::io::{BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};

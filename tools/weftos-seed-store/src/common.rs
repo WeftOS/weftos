@@ -62,6 +62,21 @@ pub struct LayerW {
 
 pub type Tree = BTreeMap<String, Ent>;
 
+/// One indexed path of a drive: the entry it was last sealed or placed as, and the mtime (ns since the epoch) it had then.
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+pub struct IdxEnt {
+    pub ent: Ent,
+    pub mtime_ns: i64,
+}
+
+/// Blobs of this size or more bypass a write-behind ring (the seed-store ring and the drive's own log share the threshold).
+pub const RING_SMALL_MAX: u64 = 256 * 1024;
+
+/// A fresh Ed25519 key from the OS random source (`getrandom`: `/dev/urandom` on unix, `BCryptGenRandom` on Windows).
+pub fn new_signing_key() -> SigningKey {
+    SigningKey::generate(&mut rand_core::OsRng)
+}
+
 /// Where a small blob lives inside a pack object.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Loc {

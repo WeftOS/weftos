@@ -18,9 +18,8 @@ use crate::overlay::{UpperFs, UpperScan};
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use weftos_seed_store::client::cow_file;
+use weftos_seed_store::fsx::{self, cow_file};
 use weftos_seed_store::common::*;
 use weftos_seed_store::gcs::{gz, Gcs, Manifest, Put};
 use weftos_seed_store::gcsflow::{head_set, read_head};
@@ -98,13 +97,13 @@ pub fn tree_digest(root: &Path) -> Res<BTreeMap<String, Node>> {
         for e in std::fs::read_dir(&d)? {
             let p = e?.path();
             let md = std::fs::symlink_metadata(&p)?;
-            let rel = p.strip_prefix(root)?.to_string_lossy().to_string();
+            let rel = fsx::rel_str(root, &p).ok_or("path outside the root")?;
             if md.file_type().is_symlink() {
-                out.insert(rel, Node::Link(std::fs::read_link(&p)?.to_string_lossy().to_string()));
+                out.insert(rel, Node::Link(fsx::slash(&std::fs::read_link(&p)?)));
             } else if md.is_dir() {
                 stack.push(p);
             } else {
-                out.insert(rel, Node::File { mode: norm_mode(md.permissions().mode()), hash: hash_file(&p)? });
+                out.insert(rel, Node::File { mode: norm_mode(fsx::mode_of(&md)), hash: hash_file(&p)? });
             }
         }
     }
@@ -119,11 +118,11 @@ pub fn copy_tree(src: &Path, dst: &Path) -> Res<()> {
         let to = dst.join(p.file_name().ok_or("no file name")?);
         let md = std::fs::symlink_metadata(&p)?;
         if md.file_type().is_symlink() {
-            std::os::unix::fs::symlink(std::fs::read_link(&p)?, &to)?;
+            fsx::symlink(&fsx::slash(&std::fs::read_link(&p)?), &to)?;
         } else if md.is_dir() {
             copy_tree(&p, &to)?;
         } else {
-            cow_file(&p, &to, norm_mode(md.permissions().mode()))?;
+            cow_file(&p, &to, norm_mode(fsx::mode_of(&md)))?;
         }
     }
     Ok(())
@@ -291,6 +290,7 @@ impl Side {
     }
 }
 
-#[cfg(test)]
+// the D2 overlay round trips need real symlinks, exec bits and overlay labels: unix only
+#[cfg(all(test, unix))]
 #[path = "overlay_rt_tests.rs"]
 mod tests;

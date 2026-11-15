@@ -7,6 +7,8 @@ mod overlay;
 mod verify_policy;
 #[allow(dead_code)]
 mod overlay_rt;
+#[cfg(test)]
+mod test_bucket;
 mod wal;
 use clap::{Parser, Subcommand};
 use drive::{ignored, Drive};
@@ -39,8 +41,11 @@ enum C {
         #[arg(long, default_value_t = 2000)] quiet_ms: u64,
         #[arg(long, default_value_t = 1)] poll_s: u64,
         #[arg(long, default_value = "mac-d1")] machine: String,
-        /// plain fsync for the ring instead of F_FULLFSYNC (for the comparison only)
+        /// plain fsync for the ring instead of the full flush (F_FULLFSYNC on macOS, FlushFileBuffers on Windows; comparison only)
         #[arg(long)] plain_fsync: bool,
+        /// Windows only: materialise a symlink entry as a copy of its target's content (default is a clear error, as creating a
+        /// symlink needs Developer Mode or admin). Same as SEEDDRIVE_WIN_SYMLINK_COPY=1; ignored where real symlinks work.
+        #[arg(long)] win_symlink_copy: bool,
         /// exit after the first join and index (no watch loop)
         #[arg(long)] join_only: bool,
         /// no bucket: baseline-seal the existing tree, then watch and seal only (kill-point and edit-to-seal tests)
@@ -78,7 +83,10 @@ fn run(a: A) -> Res<()> {
                 std::process::exit(2);
             }
         }
-        C::Up { root, state, bucket, auth, store_prefix, quiet_ms, poll_s, machine, plain_fsync, join_only, offline } => {
+        C::Up { root, state, bucket, auth, store_prefix, quiet_ms, poll_s, machine, plain_fsync, win_symlink_copy, join_only, offline } => {
+            if win_symlink_copy {
+                weftos_seed_store::fsx::set_win_symlink_copy(true);
+            }
             // RUP-8 prototype: SEEDDRIVE_SPARSE=apps/,docs/ materialises only those path prefixes. Join-only, and the state is
             // marked so no daemon ever runs on it: the watcher would read every unplaced path as a deletion and seal it.
             let sparse = crate::coldjoin::sparse_prefixes();
@@ -123,8 +131,7 @@ fn run(a: A) -> Res<()> {
                             full = true;
                         }
                         for p in &ev.paths {
-                            if let Ok(r) = p.strip_prefix(&root_c) {
-                                let r = r.to_string_lossy().to_string();
+                            if let Some(r) = weftos_seed_store::fsx::rel_str(&root_c, p) {
                                 if !r.is_empty() && !ignored(&r) {
                                     dirty.insert(r);
                                     last = Instant::now();
