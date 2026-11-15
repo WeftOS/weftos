@@ -93,6 +93,8 @@ fn run(a: A) -> Res<()> {
             if win_symlink_copy {
                 weftos_seed_store::fsx::set_win_symlink_copy(true);
             }
+            // SEEDDRIVE_WIN_LONG_PATHS=1 on Windows: refuse up front when the OS LongPathsEnabled setting is off
+            weftos_seed_store::fsx::winpath::require_os_long_paths()?;
             // Windows long paths (SEEDDRIVE_WIN_LONG_PATHS=1): std only switches to the \\?\ form for absolute paths
             #[cfg(windows)]
             let (root, state) = (std::path::absolute(&root)?, std::path::absolute(&state)?);

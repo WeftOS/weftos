@@ -223,6 +223,75 @@ pub mod winpath {
         std::env::var(LONG_PATHS_ENV).as_deref() == Ok("1")
     }
 
+    /// The OS switch behind `SEEDDRIVE_WIN_LONG_PATHS=1`.
+    pub const OS_LONG_PATHS_VALUE: &str = "LongPathsEnabled";
+    const OS_LONG_PATHS_KEY: &str = r"HKLM\SYSTEM\CurrentControlSet\Control\FileSystem";
+
+    /// Reads the OS `LongPathsEnabled` value: `Ok(Some(n))` when present, `Ok(None)` when the value or key is absent, `Err` when
+    /// the probe itself could not run.
+    pub type OsProbe = fn() -> Result<Option<u32>, String>;
+
+    /// Pure parser for `reg.exe query <key> /v LongPathsEnabled` output (the `REG_DWORD` line, `0x1` or decimal). `None` for a
+    /// missing value, a different type or anything that is not that line.
+    pub fn parse_reg_dword(out: &str) -> Option<u32> {
+        for line in out.lines() {
+            let mut t = line.split_whitespace();
+            if !t.next().is_some_and(|n| n.eq_ignore_ascii_case(OS_LONG_PATHS_VALUE)) {
+                continue;
+            }
+            if !t.next().is_some_and(|ty| ty.eq_ignore_ascii_case("REG_DWORD")) {
+                return None;
+            }
+            let v = t.next()?;
+            return match v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")) {
+                Some(h) => u32::from_str_radix(h, 16).ok(),
+                None => v.parse().ok(),
+            };
+        }
+        None
+    }
+
+    /// The text of the refusal: names both the OS setting and the drive's env var, and says how to enable it.
+    pub fn long_paths_refusal(detail: &str) -> String {
+        format!(
+            "{LONG_PATHS_ENV}=1 asks for Windows long paths, but the OS setting {OS_LONG_PATHS_VALUE} (HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem) is not enabled ({detail}). \
+             Enable it as an administrator (reg add \"{OS_LONG_PATHS_KEY}\" /v {OS_LONG_PATHS_VALUE} /t REG_DWORD /d 1 /f, or Group Policy: Computer Configuration > Administrative Templates > System > Filesystem > Enable Win32 long paths) and restart the drive, or unset {LONG_PATHS_ENV} to keep the 259-character limit."
+        )
+    }
+
+    /// The startup check with its inputs passed in (testable on every OS): a no-op unless long paths were requested on Windows;
+    /// otherwise the OS value must be present and non-zero.
+    pub fn require_os_long_paths_with(opt_in: bool, on_windows: bool, probe: OsProbe) -> crate::common::Res<()> {
+        if !(opt_in && on_windows) {
+            return Ok(());
+        }
+        match probe() {
+            Ok(Some(v)) if v != 0 => Ok(()),
+            Ok(Some(v)) => crate::common::err(long_paths_refusal(&format!("{OS_LONG_PATHS_VALUE} = {v}"))),
+            Ok(None) => crate::common::err(long_paths_refusal(&format!("{OS_LONG_PATHS_VALUE} is absent or unreadable"))),
+            Err(e) => crate::common::err(long_paths_refusal(&format!("could not read it: {e}"))),
+        }
+    }
+
+    /// Startup check used by the drive: when `SEEDDRIVE_WIN_LONG_PATHS=1` on Windows, refuse unless the OS allows long paths.
+    pub fn require_os_long_paths() -> crate::common::Res<()> {
+        require_os_long_paths_with(long_paths_opt_in(), cfg!(windows), os_probe)
+    }
+
+    /// Windows: `reg.exe query` by absolute path (no PATH lookup). Elsewhere there is nothing to read.
+    #[cfg(windows)]
+    fn os_probe() -> Result<Option<u32>, String> {
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        let reg = std::path::Path::new(&root).join("System32").join("reg.exe");
+        let o = std::process::Command::new(&reg).args(["query", OS_LONG_PATHS_KEY, "/v", OS_LONG_PATHS_VALUE]).output().map_err(|e| format!("{}: {e}", reg.display()))?;
+        // reg.exe exits 1 with "unable to find the specified registry key or value" when it is absent
+        Ok(parse_reg_dword(&String::from_utf8_lossy(&o.stdout)))
+    }
+    #[cfg(not(windows))]
+    fn os_probe() -> Result<Option<u32>, String> {
+        Ok(None)
+    }
+
     const RESERVED: &[&str] = &["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"];
 
     /// Why one path cannot be placed.
@@ -329,6 +398,39 @@ pub mod winpath {
             let p = format!("{}/f.txt", "d".repeat(240));
             assert!(check([p.as_str()], 30).iter().any(|s| s.contains("path limit")));
             assert!(check([p.as_str()], 5).is_empty());
+        }
+        const REG_ON: &str = "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\FileSystem\r\n    LongPathsEnabled    REG_DWORD    0x1\r\n\r\n";
+        #[test]
+        fn reg_output_parses() {
+            assert_eq!(parse_reg_dword(REG_ON), Some(1));
+            assert_eq!(parse_reg_dword(&REG_ON.replace("0x1", "0x0")), Some(0));
+            assert_eq!(parse_reg_dword(&REG_ON.replace("0x1", "1")), Some(1));
+            // missing key or value: reg.exe prints an error to stderr and nothing on stdout
+            assert_eq!(parse_reg_dword(""), None);
+            assert_eq!(parse_reg_dword("ERROR: The system was unable to find the specified registry key or value.\r\n"), None);
+            // garbage, wrong type, wrong value name
+            assert_eq!(parse_reg_dword("LongPathsEnabled REG_DWORD 0xzz"), None);
+            assert_eq!(parse_reg_dword("LongPathsEnabled REG_SZ 1"), None);
+            assert_eq!(parse_reg_dword("LongPathsEnabled REG_DWORD"), None);
+            assert_eq!(parse_reg_dword("OtherValue REG_DWORD 0x1"), None);
+            assert_eq!(parse_reg_dword("\u{0}\u{1}garbage"), None);
+        }
+        #[test]
+        fn os_long_paths_check_seam() {
+            let on: OsProbe = || Ok(Some(1));
+            let off: OsProbe = || Ok(Some(0));
+            let absent: OsProbe = || Ok(None);
+            let broken: OsProbe = || Err("access denied".into());
+            let never: OsProbe = || panic!("the probe must not run");
+            assert!(require_os_long_paths_with(true, true, on).is_ok());
+            // not requested, or not Windows: the OS is never asked
+            assert!(require_os_long_paths_with(false, true, never).is_ok());
+            assert!(require_os_long_paths_with(true, false, never).is_ok());
+            for (p, why) in [(off, "= 0"), (absent, "absent"), (broken, "access denied")] {
+                let e = require_os_long_paths_with(true, true, p).unwrap_err().to_string();
+                assert!(e.contains("LongPathsEnabled") && e.contains("SEEDDRIVE_WIN_LONG_PATHS") && e.contains(why), "{e}");
+                assert!(e.contains("reg add") && e.contains("REG_DWORD"), "says how to enable it: {e}");
+            }
         }
         #[test]
         fn default_limit_error_names_the_opt_in() {
