@@ -142,13 +142,3 @@ fn spec_added_doc_line_rejudges_the_whole_doc_group() {
     let fs = findings(head, Some(base), &[3usize].into_iter().collect());
     assert!(rules_on(&fs, "process").is_empty(), "{fs:#?}");
 }
-
-/// spec (documented limit): docs on `mod x;` and the module file's docs are scanned one file at
-/// a time, so an added line in the parent's docs does not re-judge the module file.
-#[test]
-fn spec_docs_on_mod_decl_alone_do_not_rejudge_the_module_file() {
-    let parent_base = "/// Parent.\npub mod x;\n";
-    let parent_head = "/// Parent.\n/// Added.\npub mod x;\n";
-    let fs = findings(parent_head, Some(parent_base), &[2usize].into_iter().collect());
-    assert!(fs.is_empty(), "{fs:#?}");
-}

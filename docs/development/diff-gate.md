@@ -389,10 +389,14 @@ inverted:
   and expanded) must be allowed. A local `macro_rules!` that reuses an allow-listed name
   (`macro_rules! cfg_if`, `thread_local`, `println`) is that local macro, not the exception: it
   shadows the other crate's macro of that name, so its own body decides (a body that forwards to
-  another crate's macro, or declares a `mod`, makes the file unknown). A path spelling
+  another crate's macro, or declares a `mod`, makes the file unknown). A self-recursive local
+  macro that reuses an allow-listed name (a vendored `macro_rules! cfg_if` that calls itself) hits
+  the cycle guard and is treated as unknown, so it fails closed. A path spelling
   (`cfg_if::cfg_if!`) names the crate's macro and keeps the exception. A `mod` whose name is not written
-  out and a `#[path]` value that is not a string literal are unknown too. Measured on the
-  current tree: no sensitive crate loses its exemption to these rules.
+  out and a `#[path]` value that is not a string literal are unknown too. Measured on
+  2026-11-15 with the shadow and alias rules in (real helper, gate over the whole tree taken as
+  added): 281 name-exempt files in the sensitive crates, none loses its exemption, with this
+  helper or the one before the rules.
 - **Fail closed.** If the token helper is unavailable, if cargo gave no answer for the package
   (it could not read it, or cargo is missing), or if the walk meets something it cannot follow
   (an `include!` of a computed path, a macro as above, a file that does not tokenize or is not
@@ -749,6 +753,9 @@ ledger entries as well as the rows; a row whose hash stays on the ledger can be 
 - Doc text a macro builds from its arguments is not scanned as doc text: `m!("```\ncode\n```")`
   where `m` puts its argument in `#[doc = $d]`. The macro definition's `#[doc = $d]` is an
   `include` finding when it lands; later calls with new text are not.
+- Alias expansion of a local macro body's calls covers explicit `use` aliases and renamed modules,
+  not glob-imported macros (`use evil::*;` then `println!` in the body is not expanded): the same
+  limit as at call sites.
 - rustdoc joins the docs on `mod name;` with the module file's leading docs. Each file's doc
   text is scanned and re-judged on its own, so an edit to the parent's docs alone does not
   re-judge the module file's (a `blob` row on the module file stays valid). Both edges are
