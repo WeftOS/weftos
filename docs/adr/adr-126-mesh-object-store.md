@@ -8,6 +8,7 @@
 - **Updated**: 2026-11-16 (card 5e5b5d23, branch `w2/card-5e5b5d23`, local, not pushed: follow-up to card 6f0bc9c8 after the owner answered Q1 to Q4; `gc` for a project admin, `store.view.*` and `store.drive.*` under the same caller check, review r2 Lows N1 to N4. Under the owner's model several roles may share one OS user, so the peer uid cannot separate them and D1-1 and D1-2 stay open; what could separate them is an owner question in "S2 status". No gate item is passed)
 - **Updated**: 2026-11-16 (card 6f0bc9c8, branch `w2/card-6f0bc9c8`, local, not pushed: verified caller identity for the `store.worktree.*` verbs and `store grant`, so several principals can share one daemon; design in "S2 status"; drill findings D1-1 and D1-2 close only under one OS uid per principal, which has not been shown end to end. Off by default: principal mode needs `WEFTOS_STORE_PRINCIPALS=1` and a vetted `store-principals.toml`, otherwise one daemon is still one trust domain. No gate item is passed)
 - **Updated**: 2026-11-16 (WO-069 §4a gate: item 8 marked passed on the owner's word, 21:18 ET, after the installed daemons on the MacBook, aepod-xpc and the production host's hub were replaced with a local build of `0992ade32`; items 1, 2, 5 and 7 are not passed)
+- **Updated**: 2026-11-16 (card 20117278: schema note for the additive manifest field `changes_recorded` (finding 6f); no code change, the field landed with WO-069 lane D3)
 - **Updated**: 2026-11-15 (WO-069: lanes A, B, E, F and the fixes from the §4a drills are together on the local branch `w2/wo069-worktree-mirror`, not on `target-0.8.5`, not pushed; drill evidence and open owner questions added to the gate in §4a; no gate item is passed)
 - **Updated**: 2026-10-29 (§4's worktree overlay is re-expressed as RVF layers and branch metadata in ADR-128)
 - **Updated**: 2026-10-29 (S0 spike applied on PG and run; results in "S0 results"; open question 1 answered: import, not in place; §6 amended: the activity log must take RustFS's own log as well as its audit stream)
@@ -357,6 +358,16 @@ finding 3a at every cut point and the follower-across-a-completed-publish window
   each entry's object generation, `bundle_sha256` + `bundle_gen`, `retiring`, `v1_retired_ms`,
   `changes_recorded` (finding 6f). Readers read schemas 1 and 2 and refuse 3 and later with an upgrade
   message; the tree digest a claim fences on is the same for one tree under either schema.
+
+  **Schema note: `changes_recorded` (finding 6f, additive).** A manifest may carry `changes_recorded: bool`.
+  `true` means the writer computed `changes` against `base_commit`, so an empty list means "changed
+  nothing". An absent field reads as `true` only when `changes` is non-empty and otherwise as "unknown"
+  (the value before the field existed). `overlaps` reports only paths changed on both sides when both
+  manifests are recorded, and falls back to comparing every differing path (a superset) when either side
+  is unknown. Why: an empty list from a worktree that changed nothing could not be told from a manifest
+  written before change lists existed, so the fallback reported every file the other worktree edited
+  (67-90% false positives measured in WO-069 round 5). The field needs no schema bump: old readers
+  ignore it, new readers default it, and a schema-1 manifest omits it while false.
 - **Publish.** Upload what is not in the pool; build the manifest with its `retiring` list (every object
   the base named that the new one drops, `since_ms` = now; carried entries keep their stamp; strays
   are recorded on first sight, because the S2 listing carries no usable modification time, it is 0 on
