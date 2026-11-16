@@ -2,7 +2,7 @@
 
 **Date**: 2026-04-03
 **Status**: Accepted — partially implemented
-**Updated**: 2026-12-04. Status audited against the code; see "Implementation status (2026-12-04)" below.
+**Updated**: 2026-12-04. Status audited against the code; see "Implementation status (2026-12-04)" below. Card 64634cdf (2026-12-13): `DistributedProcessTable`, `CrdtGossipState`, `ConsistentHashRing` and `MetadataConsensus` have no caller outside `mesh_process.rs` (EXPERIMENTAL); `FrameType::ProcessAdvert` is never sent; ADR-099 placement does not use them. The `ClusterServiceRegistry` half is live (`workload_ctl/plane.rs`). See `docs/research/k6-mesh-unwired-components-2026-11-16.md`.
 **Deciders**: K5 Symposium Panel 1 (Mesh Architecture), K6 Implementation
 
 ## Context

@@ -2,7 +2,7 @@
 
 **Date**: 2026-04-03
 **Status**: Accepted — partially implemented
-**Updated**: 2026-12-04. Status audited against the code; see "Implementation status (2026-12-04)" below.
+**Updated**: 2026-12-04. Status audited against the code; see "Implementation status (2026-12-04)" below. Card 64634cdf (2026-12-13): `HeartbeatTracker` runs in the daemon when `discovery = true`, fed by `mesh_liveness` ping/pong; the downstream cascade (`DistributedProcessTable`, `detect_chain_fork`, chain replication) has no daemon caller (EXPERIMENTAL) and `FrameType::Heartbeat` is reserved, not sent. See `docs/research/k6-mesh-unwired-components-2026-11-16.md`.
 **Deciders**: K6 Development (mesh_heartbeat.rs implementation), K6.5 mesh framework design
 
 ## Context

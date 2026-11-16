@@ -21,6 +21,17 @@ use crate::mesh::{MAX_MESSAGE_SIZE, MeshError, MeshStream};
 ///
 /// # Wire `msg_type` (WEFT-115)
 ///
+/// # Wired and unwired variants (card 64634cdf audit, 2026-11-16)
+///
+/// **EXPERIMENTAL -- reserved, not sent or received by the daemon:**
+/// `ChainSync`, `TreeSync`, `ServiceAdvert`, `ProcessAdvert`, `Heartbeat`,
+/// `JoinRequest`, `JoinResponse`. Outside this module nothing builds a
+/// frame of these types or registers a sink for them (liveness uses
+/// `mesh_liveness`, not `Heartbeat`; the `mesh_listener` join structs are
+/// never serialised into `JoinRequest`/`JoinResponse`). The byte values
+/// stay reserved so the wire format is stable. See
+/// `docs/research/k6-mesh-unwired-components-2026-11-16.md`.
+///
 /// This enum **is** the exhaustive wire `msg_type` set. Prefer the
 /// [`MsgType`] alias in documentation and external protocol maps.
 #[non_exhaustive]

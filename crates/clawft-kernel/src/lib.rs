@@ -377,6 +377,10 @@ pub mod tree_view;
 // unit-tested library orphans (no boot/daemon/CLI callers). See each
 // module's "Status (WEFT-151 audit)" docs for wiring schedule. Do not
 // hard-delete; do not apply #[deprecated] under clippy -D warnings.
+// Card 64634cdf (2026-11-16): mesh_mdns, mesh_kad (KademliaDiscovery),
+// mesh_process, mesh_chain (fork detection), mesh_tree, mesh_service and the
+// reserved FrameType variants are also unwired; each carries an EXPERIMENTAL
+// status block. See docs/research/k6-mesh-unwired-components-2026-11-16.md.
 #[cfg(feature = "mesh")]
 pub mod mesh;
 #[cfg(feature = "mesh")]

@@ -2,6 +2,17 @@
 //!
 //! Implements DNS-SD service discovery over multicast UDP (224.0.0.251:5353).
 //! Advertises `_weftos._tcp.local` service and discovers peers on the LAN.
+//!
+//! # Status (card 64634cdf audit, 2026-11-16)
+//!
+//! **EXPERIMENTAL -- unwired.** `MdnsDiscovery` has no caller outside this
+//! module and the `lib.rs` re-export (unit tests only). Boot dials
+//! `seed_peers` directly and never builds a `DiscoveryCoordinator`, so no
+//! multicast socket is ever opened by the daemon.
+//!
+//! **Disposition:** keep as experimental. Wire only with an ADR that covers
+//! multicast scope (leaf nodes, tailnet, governance-genesis namespacing) and
+//! the `DiscoveryCoordinator` boot call site. Docs: `docs/research/k6-mesh-unwired-components-2026-11-16.md`.
 
 use std::collections::HashSet;
 use std::net::{Ipv4Addr, SocketAddrV4};

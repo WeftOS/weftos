@@ -3,6 +3,20 @@
 //! Defines request/response types for incremental chain synchronization
 //! between mesh nodes. Chain events are exchanged as serialized JSON
 //! (with optional RVF segment format for efficiency).
+//!
+//! # Status (card 64634cdf audit, 2026-11-16)
+//!
+//! **EXPERIMENTAL -- partly unwired.** `detect_chain_fork`,
+//! `ChainForkStatus`, `SyncStateDigest`, `sync_strategy` and the `SyncFrame`
+//! stream types have no caller outside this module and the re-export (unit
+//! tests only). `ChainSyncRequest` / `ChainSyncResponse` are built and applied
+//! by `MeshRuntime::build_chain_sync_request` / `handle_chain_sync_response`,
+//! but nothing outside `mesh_runtime.rs` tests calls those methods, and `FrameType::ChainSync` has no
+//! registered sink, so chain replication does not run between nodes.
+//!
+//! **Disposition:** wire candidate (chain divergence is a safety signal), but
+//! it needs an ADR and a frame sink first; until then experimental.
+//! Docs: `docs/research/k6-mesh-unwired-components-2026-11-16.md`.
 
 use serde::{Deserialize, Serialize};
 

@@ -3,6 +3,19 @@
 //! Defines types for comparing and synchronizing resource tree state
 //! between mesh nodes using Merkle root hash comparison and incremental
 //! diff transfer.
+//!
+//! # Status (card 64634cdf audit, 2026-11-16)
+//!
+//! **EXPERIMENTAL -- unwired.** `compare_tree_roots`, `TreeSyncAction` and
+//! `MerkleProof` have no caller outside this module and the re-export (unit
+//! tests only). `TreeManager::tree_sync_response_from_diff` builds a
+//! [`TreeSyncResponse`] but is called only from its own test, and
+//! `FrameType::TreeSync` has no registered sink, so tree sync does not run
+//! between nodes.
+//!
+//! **Disposition:** keep as experimental; wire together with a `TreeSync`
+//! frame sink under an ADR. Docs:
+//! `docs/research/k6-mesh-unwired-components-2026-11-16.md`.
 
 use std::collections::HashMap;
 

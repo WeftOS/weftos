@@ -7,6 +7,18 @@
 //! DHT keys are **namespaced** with the governance genesis hash prefix
 //! so that nodes from different governance clusters occupy disjoint
 //! key-spaces.
+//!
+//! # Status (card 64634cdf audit, 2026-11-16)
+//!
+//! **EXPERIMENTAL -- `KademliaDiscovery` is unwired.** `KademliaTable` is
+//! live (`MeshRuntime` builds it as part of `DiscoveryState`), but the
+//! [`KademliaDiscovery`] `DiscoveryBackend` has no caller outside this module
+//! and the `lib.rs` re-export (unit tests only). Nothing in the daemon polls it
+//! or performs DHT lookups on the wire.
+//!
+//! **Disposition:** keep as experimental. Wire only with an ADR for
+//! wide-area discovery and a DHT wire frame (none exists in `mesh_framing`).
+//! Docs: `docs/research/k6-mesh-unwired-components-2026-11-16.md`.
 
 use std::collections::HashMap;
 
