@@ -9,6 +9,7 @@
 - **Updated**: 2026-11-16 (card 6f0bc9c8, branch `w2/card-6f0bc9c8`, local, not pushed: verified caller identity for the `store.worktree.*` verbs and `store grant`, so several principals can share one daemon; design in "S2 status"; drill findings D1-1 and D1-2 close only under one OS uid per principal, which has not been shown end to end. Off by default: principal mode needs `WEFTOS_STORE_PRINCIPALS=1` and a vetted `store-principals.toml`, otherwise one daemon is still one trust domain. No gate item is passed)
 - **Updated**: 2026-11-16 (WO-069 §4a gate: item 8 marked passed on the owner's word, 21:18 ET, after the installed daemons on the MacBook, aepod-xpc and the production host's hub were replaced with a local build of `0992ade32`; items 1, 2, 5 and 7 are not passed)
 - **Updated**: 2026-11-16 (card 20117278: schema note for the additive manifest field `changes_recorded` (finding 6f); no code change, the field landed with WO-069 lane D3)
+- **Updated**: 2026-11-16 (card 6b58589c, owner decision 2026-11-16 08:26 ET: content-addressed objects with a 24 h grace sweep, 100 000 files / 4 GiB. §4a "Manifest schema 2" now records the migration finding: no real schema-1 worktree bucket exists outside throwaway stores, so the one-step path applies, with schema-1 reads kept. The key keeps the `.g<generation>` suffix (layout `sha256-fan2-gen`); the owner's decision text names `sha256-fan2`, so that difference waits on an owner confirmation. Local branch `w2/card-6b58589c`, not pushed)
 - **Updated**: 2026-11-15 (WO-069: lanes A, B, E, F and the fixes from the §4a drills are together on the local branch `w2/wo069-worktree-mirror`, not on `target-0.8.5`, not pushed; drill evidence and open owner questions added to the gate in §4a; no gate item is passed)
 - **Updated**: 2026-10-29 (§4's worktree overlay is re-expressed as RVF layers and branch metadata in ADR-128)
 - **Updated**: 2026-10-29 (S0 spike applied on PG and run; results in "S0 results"; open question 1 answered: import, not in place; §6 amended: the activity log must take RustFS's own log as well as its audit stream)
@@ -386,8 +387,21 @@ finding 3a at every cut point and the follower-across-a-completed-publish window
   holding a manifest replaced less than the grace ago reads it clean. The browse cache inside its TTL
   after a republish now serves the previous version's bytes, consistent with its cached listing (owner
   decision: at most one TTL old, never wrong bytes); nothing used for fencing reads through a cache.
-- **Migration, no flag day** (whether a real schema-1 bucket exists outside throwaway stores is
-  unknown, so both are handled). The first schema-2 publish of a schema-1 bucket uploads into the pool
+- **Migration finding (2026-11-16, card 6b58589c): one step.** No real schema-1 worktree bucket
+  exists outside throwaway stores. Evidence: the schema-1 writer arrived with the S2 land `7ba34b071`
+  (2026-11-09), and the only release tag that contains it is `v0.8.5-rc.1` (tagged 2026-11-13).
+  The installed daemons predate it: the MacBook runs `0.8.4-rc.15` (`9d67f899c`, 2026-10-23) and
+  aepod-xpc runs `0.8.4` (`41c7c0406`, 2026-10-27). Neither commit contains `7ba34b071`, and the xpc
+  binary has no `store` command (gate item 8 table, WO-069 block 4 report, 2026-11-15). PG and Shasta
+  were last rolled to `rc.15`. Every WO-069 lane instruction and gate run confined store-capable
+  builds to throwaway RustFS instances and refused PG's address. No `worktree-store.sh register` state
+  exists on the MacBook. The `.agent-git.env` hooks only create the store (`store-create`); they never
+  publish. Not checked: PG's installed weaver was not queried and its store was not listed, because
+  lane rules forbid it. The owner rule (2026-11-15 09:39, repeated 2026-11-16 08:26) therefore picks
+  the one-step path: this build reads schemas 1 and 2 and writes 2. The schema-1 read path stays, for
+  throwaway stores and as cover for the PG check above. If a schema-1 bucket does turn up, the path
+  below still holds, and an rc.1 follower of that bucket fails closed until it is upgraded.
+- **Migration, no flag day** (kept for any schema-1 bucket that does exist). The first schema-2 publish of a schema-1 bucket uploads into the pool
   (a bundle it has no file for is copied server-side), stamps `v1_retired_ms`, and the `.wt/tree/`
   objects and the old bundle key are swept a grace later; a follower holding the schema-1 manifest
   reads clean meanwhile. Rollback lever: `WEFTOS_WORKTREE_MANIFEST_SCHEMA=1` makes this build write
