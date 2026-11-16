@@ -500,7 +500,23 @@ impl Walk<'_> {
                             ));
                         }
                         if !t_here {
-                            self.defs.push((nm, calls));
+                            // alias expansions count here too: `use dep::decl as println;` makes
+                            // a `println!` in this body the other crate's macro
+                            let mut all: Vec<Vec<String>> = Vec::new();
+                            for c in calls {
+                                if c.first().is_some_and(|s| s != "$crate") {
+                                    let p = RPath::new(false, c.clone());
+                                    for (e, _) in self.aliases.expand(&p) {
+                                        if !all.contains(&e.segs) {
+                                            all.push(e.segs);
+                                        }
+                                    }
+                                }
+                                if !all.contains(&c) {
+                                    all.push(c);
+                                }
+                            }
+                            self.defs.push((nm, all));
                         }
                         attrs.clear();
                         i = k + 3;
@@ -772,10 +788,9 @@ pub fn reach(root: &Path, roots: &[String]) -> Reach {
     // expression macros (a body that declares modules is already unknown above).
     let mut memo: BTreeMap<String, bool> = BTreeMap::new();
     for (f, shown, cands) in calls {
-        let ok = cands.iter().all(|c| {
-            item_macro_ok(c)
-                || local_macro_name(c).is_some_and(|n| clean_def(n, &defs, &mut memo, 0))
-        });
+        let ok = cands
+            .iter()
+            .all(|c| call_ok(c, &defs, &mut memo, 0, item_macro_ok));
         if !ok {
             out.unknown.entry(f).or_insert(format!(
                 "{shown}! in item position may declare a module (macros are not expanded)"
@@ -804,12 +819,29 @@ fn clean_def(
     }
     memo.insert(n.to_string(), false); // a cycle reads as not clean
     let ok = calls.iter().all(|c| {
-        expr_macro_ok(c)
-            || item_macro_ok(c)
-            || local_macro_name(c).is_some_and(|m| clean_def(m, defs, memo, depth + 1))
+        call_ok(c, defs, memo, depth + 1, |c| {
+            expr_macro_ok(c) || item_macro_ok(c)
+        })
     });
     memo.insert(n.to_string(), ok);
     ok
+}
+
+/// A macro call `c` is fine when it names a local `macro_rules!` that is clean, or, when no
+/// local macro has that name, when `builtin` allows it. A local macro that reuses an
+/// allow-listed name (`macro_rules! cfg_if`, `thread_local`, `println`) is that local macro:
+/// it shadows the other crate's, so its own body decides.
+fn call_ok(
+    c: &[String],
+    defs: &BTreeMap<String, Vec<Vec<String>>>,
+    memo: &mut BTreeMap<String, bool>,
+    depth: usize,
+    builtin: impl Fn(&[String]) -> bool,
+) -> bool {
+    match local_macro_name(c) {
+        Some(n) if defs.contains_key(n) => clean_def(n, defs, memo, depth),
+        _ => builtin(c),
+    }
 }
 
 #[cfg(test)]

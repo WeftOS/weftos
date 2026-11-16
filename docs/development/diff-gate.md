@@ -223,6 +223,15 @@ Since round 4 the helper does not look for code blocks at all; the fence parser 
 - **Bare crate names in prose.** In doc text a crate name on its own (`hyper`, `curl`,
   `reqwest`) is prose, not a path; `use reqwest`, `extern crate reqwest` and `reqwest::get` still
   count, and so do the by-name types (`TcpStream`, `Command::new`).
+- **Rows and doc text.** A doc-text occurrence carries no token spans, so a finding's group is the
+  whole text of its line (the line as the gate shows it: `///` included). A narrow row, a pattern
+  that is not `"*"`, clears it when the pattern matches that line's text and the row's `rule`
+  and `path` fit: `pattern = "signal-cli"` clears ``/// Wraps `Command::new("signal-cli")` ``
+  and not a second doc line naming `Command::new("sh")`. Findings are per line (the line the
+  construct is on), so a row for one line does not approve another, and a row is per rule: a
+  `process` row does not clear an `unsafe` finding on the same line. A line re-judged because
+  another line of its group was edited is matched on its own text. `"*"` is not needed for
+  prose; it approves every occurrence in the file, so keep a narrow pattern.
 - **Cost.** Prose that names a sensitive path is a finding that an approval row clears:
   "`signal-cli` is invoked with `Command::new(...)`", "wraps a [`reqwest::Client`]", "this is
   unsafe because". Measured on 2026-11-15: over the current tree, every line taken as added
@@ -374,7 +383,14 @@ inverted:
   and `pub`), unless it is std's `thread_local!` or `compile_error!`, `cfg_if!` (its expansion
   is its own body, which the walk reads), or a `macro_rules!` defined in the walked files whose
   body invokes only std macros and other such local macros. Alias expansions count: with
-  `use evil::mk as thread_local;`, `thread_local!` is unknown. A `mod` whose name is not written
+  `use evil::mk as thread_local;`, `thread_local!` is unknown, and so is a `println!` in a
+  local macro's body when `use evil::mk as println;` is in the file: the body's calls are
+  expanded through the file's `use` aliases as call sites are, and every spelling (as written
+  and expanded) must be allowed. A local `macro_rules!` that reuses an allow-listed name
+  (`macro_rules! cfg_if`, `thread_local`, `println`) is that local macro, not the exception: it
+  shadows the other crate's macro of that name, so its own body decides (a body that forwards to
+  another crate's macro, or declares a `mod`, makes the file unknown). A path spelling
+  (`cfg_if::cfg_if!`) names the crate's macro and keeps the exception. A `mod` whose name is not written
   out and a `#[path]` value that is not a string literal are unknown too. Measured on the
   current tree: no sensitive crate loses its exemption to these rules.
 - **Fail closed.** If the token helper is unavailable, if cargo gave no answer for the package
@@ -736,7 +752,9 @@ ledger entries as well as the rows; a row whose hash stays on the ledger can be 
 - rustdoc joins the docs on `mod name;` with the module file's leading docs. Each file's doc
   text is scanned and re-judged on its own, so an edit to the parent's docs alone does not
   re-judge the module file's (a `blob` row on the module file stays valid). Both edges are
-  checked for a construct split across the files ([Doc text](#doc-text)).
+  checked for a construct split across the files ([Doc text](#doc-text)). The scripts/tests
+  fixture "docs added on mod x; re-judge the module file's joined docs" states the ideal and is
+  a `KNOWN_GAP` (`r5-mod-docs`) until the helper reads both files.
 - The cargo that judges is the runner's default toolchain (`rustup which cargo` in the gate's
   temp directory), not the pinned toolchain that builds. A manifest key that a newer building
   cargo honours and an older judging cargo ignores would be invisible to the cargo step; today
@@ -877,6 +895,17 @@ attribute names, computed includes, a `%` in a root, build.rs and proc-macro roo
 bench roots that stay exempt); row trust; and doc text (every R4-D1/D2/D3 form, a prose quote
 before code that hides `use` behind `"//"`, prose naming `Command::new`, a re-judged fence, the
 cross-file edges and a URL control).
+
+Section 16 (`scripts/tests/diff-gate-test-r5-conformance.sh`, 2026-11-15) holds conformance
+cases named after the rule they check ("spec: ..."): a local `macro_rules!` that reuses an
+allow-listed macro name (`cfg_if`, `thread_local`) is judged by its body, with controls for a
+std-only local one and the path spelling `cfg_if::cfg_if!`; `use` aliases expanded inside local
+macro bodies (a std-named alias, a chain of local macros, a module alias); narrow approval rows
+on doc-text findings (matching line, other line, other rule, other path, a re-judged unchanged
+line), run with the real helper; an added line in the middle, at the end, across an attribute
+and inside a `/** */` block re-judging the whole doc group, with controls for another group and
+a code line; and the `mod x;` docs limit as a `KNOWN_GAP`. The helper's own cases are in
+`tools/diff-gate-tokens/tests/r5_conformance.rs`.
 
 `NEEDS_REACH=1` before a `case_run` marks a case that expects a name-exempt file to stay
 exempt. Only the real helper's module walk can establish that, so under the stub the case
