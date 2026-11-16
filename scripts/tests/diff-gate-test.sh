@@ -731,5 +731,11 @@ fi
 # shellcheck source=scripts/tests/diff-gate-test-review4.sh
 . "$ROOT/scripts/tests/diff-gate-test-review4.sh"
 
+# 16. Round 5 conformance (2026-11-15): rules in docs/development/diff-gate.md that round 5
+# left untested: local macros that reuse an allow-listed name, alias expansion in macro bodies,
+# narrow approval rows on doc text, and doc-group re-judging.
+# shellcheck source=scripts/tests/diff-gate-test-r5-conformance.sh
+. "$ROOT/scripts/tests/diff-gate-test-r5-conformance.sh"
+
 echo "diff-gate fixtures: $pass passed, $fail failed, $gaps known gaps"
 [ "$fail" -eq 0 ]
