@@ -103,6 +103,27 @@ async fn an_unverified_pong_feeds_the_heartbeat_and_nothing_else() {
     assert!(!lv.on_pong("u1", n, false, None));
 }
 
+/// An unverified id is a claim, so the heartbeat entry a pong created for it
+/// must not outlive the connection: otherwise connect, answer one ping,
+/// disconnect, repeat grows the tracker without bound.
+#[tokio::test]
+async fn the_heartbeat_entry_of_an_unverified_peer_is_dropped_once_it_disconnects() {
+    let (rt, _rx, mut rx2) = rig();
+    let lv = Liveness::new(&rt, LivenessConfig::default());
+    lv.tick().await;
+    let n = ping_nonce(&rx2.try_recv().unwrap()).unwrap();
+    let tracked = rt.heartbeat_tracked();
+    lv.on_peer_control(&ctx("u1", false), 0, &json!({"t": "pong", "n": n}));
+    assert_eq!(rt.heartbeat_tracked(), tracked + 1, "the pong added u1 to the tracker");
+    // Still connected: the entry stays across rounds.
+    lv.tick().await;
+    assert_eq!(rt.heartbeat_tracked(), tracked + 1);
+    rt.disconnect_peer("u1");
+    lv.tick().await;
+    assert_eq!(rt.heartbeat_tracked(), tracked, "gone with the connection");
+    assert!(lv.state.lock().unwrap().fed_unverified.is_empty());
+}
+
 #[tokio::test]
 async fn a_pong_never_counts_across_the_verified_line() {
     let (rt, mut rx, mut rx2) = rig();
@@ -128,6 +149,7 @@ async fn a_pong_never_counts_across_the_verified_line() {
 /// in cluster membership past the 600 s stale limit when it answers pings,
 /// and goes `Unreachable` when it does not. The stale check runs on an
 /// injected clock.
+#[cfg(feature = "native")]
 #[tokio::test]
 async fn an_unverified_peer_that_answers_pings_stays_active_past_the_stale_limit() {
     use crate::cluster::{ClusterConfig, ClusterMembership, NodeState, STALE_REMOVE_AFTER, STALE_UNREACHABLE_AFTER};

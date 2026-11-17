@@ -26,7 +26,7 @@
 //!
 //! Everything here is in memory; nothing is persisted.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -76,6 +76,10 @@ struct State {
     /// verified then (the pong must come from a connection of the same kind).
     outstanding: HashMap<(String, u64), (Instant, bool)>,
     peers: HashMap<String, PeerLiveness>,
+    /// Unverified ids whose pong fed the heartbeat tracker. An id leaves the
+    /// set, and the tracker, on the first round after it is no longer
+    /// connected, so claimed ids cannot grow the tracker without bound.
+    fed_unverified: HashSet<String>,
 }
 
 /// The liveness service for one [`MeshRuntime`].
@@ -113,19 +117,30 @@ impl Liveness {
         let Some(rt) = self.rt.upgrade() else { return };
         let targets: Vec<(String, bool)> =
             rt.peer_details().into_iter().map(|p| (p.node_id, p.verified)).collect();
-        let pings: Vec<(String, u64)> = {
+        let (pings, gone): (Vec<(String, u64)>, Vec<String>) = {
             let mut st = self.state.lock().unwrap();
             let timeout = self.cfg.timeout;
             let expired: Vec<(String, u64)> =
                 st.outstanding.iter().filter(|(_, (at, _))| at.elapsed() > timeout).map(|(k, _)| k.clone()).collect();
             for k in expired {
-                st.outstanding.remove(&k);
-                if let Some(p) = st.peers.get_mut(&k.0) {
+                // Only a ping sent to a verified peer counts as that peer's miss.
+                let sent_verified = st.outstanding.remove(&k).is_some_and(|(_, v)| v);
+                if sent_verified && let Some(p) = st.peers.get_mut(&k.0) {
                     p.missed = p.missed.saturating_add(1);
                 }
             }
             // Forget peers that are no longer connected.
             st.peers.retain(|id, _| targets.iter().any(|(t, verified)| t == id && *verified));
+            // Unverified ids this service fed a heartbeat for: stop tracking
+            // one that is verified now, and forget one that is gone.
+            let mut gone = Vec::new();
+            st.fed_unverified.retain(|id| match targets.iter().find(|(t, _)| t == id) {
+                Some((_, verified)) => !*verified,
+                None => {
+                    gone.push(id.clone());
+                    false
+                }
+            });
             let mut out = Vec::new();
             for (peer, verified) in &targets {
                 let inflight = st.outstanding.keys().filter(|(p, _)| p == peer).count();
@@ -137,8 +152,11 @@ impl Liveness {
                 st.outstanding.insert((peer.clone(), n), (Instant::now(), *verified));
                 out.push((peer.clone(), n));
             }
-            out
+            (out, gone)
         };
+        for id in &gone {
+            rt.forget_heartbeat(id);
+        }
         for (peer, n) in pings {
             let _ = rt.route_to_remote(&peer, control(json!({"t": "ping", "n": n}))).await;
         }
@@ -165,6 +183,7 @@ impl Liveness {
             }
             let Some((sent, _)) = st.outstanding.remove(&key) else { return false };
             if !verified {
+                st.fed_unverified.insert(peer.to_string());
                 drop(st);
                 if let Some(rt) = self.rt.upgrade() {
                     rt.record_heartbeat(peer);
