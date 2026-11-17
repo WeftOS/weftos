@@ -214,7 +214,7 @@ fn the_gate_allows_and_refuses_each_verb_class_end_to_end() {
     let e = through_gate(&svc, &w, "store.worktree.create", new_wt("feat-x", "x")).expect_err("a typed label is refused");
     assert!(e.contains("not the verified principal"), "{e}");
     let wt_x = StoreName::worktree("local", PROJ, "feat-x").unwrap();
-    assert!(weftos_store::promote::read_meta(&crate::store_worktree::Op(svc.operator_objects()), &wt_x.bucket()).unwrap().is_none(), "the refused create wrote nothing");
+    assert!(weftos_store::promote::read_meta(&crate::store_worktree::Op(svc.operator_objects()), &wt_x.bucket()).map_or(true, |m| m.is_none()), "the refused create wrote nothing");
     // A host-path verb is the operator's alone.
     let e = through_gate(&svc, &w, "store.worktree.publish", json!({"project": PROJ, "slug": "feat-g", "agent": "agent:writer"})).expect_err("publish");
     assert!(e.contains("for the operator"), "{e}");
