@@ -31,13 +31,15 @@ fn ping_nonce(frame: &[u8]) -> Option<u64> {
 }
 
 #[tokio::test]
-async fn a_tick_pings_only_verified_peers() {
+async fn a_tick_pings_every_connected_peer_verified_or_not() {
     let (rt, mut rx, mut rx2) = rig();
     let lv = Liveness::new(&rt, LivenessConfig::default());
     lv.tick().await;
     let frame = rx.try_recv().expect("verified peer is pinged");
     assert!(ping_nonce(&frame).is_some(), "{}", String::from_utf8_lossy(&frame));
-    assert!(rx2.try_recv().is_err(), "unverified peer is never pinged");
+    let frame2 = rx2.try_recv().expect("unverified peer is pinged too");
+    assert!(ping_nonce(&frame2).is_some(), "{}", String::from_utf8_lossy(&frame2));
+    assert!(rx.try_recv().is_err() && rx2.try_recv().is_err(), "one ping each per round");
 }
 
 #[tokio::test]
@@ -73,10 +75,99 @@ async fn pongs_that_were_not_asked_for_or_come_unverified_are_ignored() {
     lv.on_peer_control(&ctx("u1", true), 0, &json!({"t": "pong", "n": n}));
     assert!(lv.peer("p1").is_none());
     assert!(lv.peer("u1").is_none());
+    let d = rt.peer_details().into_iter().find(|d| d.node_id == "p1").unwrap();
+    assert_ne!(d.heartbeat, Some(HeartbeatState::Alive), "none of those fed p1's heartbeat");
 }
 
 #[tokio::test]
-async fn a_verified_ping_is_answered_and_an_unverified_one_is_not() {
+async fn an_unverified_pong_feeds_the_heartbeat_and_nothing_else() {
+    let (rt, _rx, mut rx2) = rig();
+    let lv = Liveness::new(&rt, LivenessConfig::default());
+    lv.tick().await;
+    let n = ping_nonce(&rx2.try_recv().unwrap()).unwrap();
+    let before = rt.peer_details().into_iter().find(|d| d.node_id == "u1").unwrap();
+    assert_ne!(before.heartbeat, Some(HeartbeatState::Alive));
+
+    // The pong claims a load; an unverified peer's load is not kept.
+    let pong = json!({"t": "pong", "n": n, "load": {"load1": 1.5, "load5": 0.25}});
+    assert!(lv.on_peer_control(&ctx("u1", false), 0, &pong).is_empty());
+
+    let d = rt.peer_details().into_iter().find(|d| d.node_id == "u1").unwrap();
+    assert_eq!(d.heartbeat, Some(HeartbeatState::Alive), "the heartbeat was fed");
+    assert!(lv.peer("u1").is_none(), "no liveness record for an unverified peer");
+    assert!(d.last_seen.is_none() && d.rtt_ms.is_none() && d.missed_pongs.is_none() && d.load.is_none());
+    assert!(!d.verified && !d.licensed, "a pong never verifies a peer");
+    assert_eq!((d.class, d.connected_at), (before.class, before.connected_at), "the route is untouched");
+
+    // A replay of the same nonce does not count again.
+    assert!(!lv.on_pong("u1", n, false, None));
+}
+
+#[tokio::test]
+async fn a_pong_never_counts_across_the_verified_line() {
+    let (rt, mut rx, mut rx2) = rig();
+    let lv = Liveness::new(&rt, LivenessConfig::default());
+    lv.tick().await;
+    let n_p1 = ping_nonce(&rx.try_recv().unwrap()).unwrap();
+    let n_u1 = ping_nonce(&rx2.try_recv().unwrap()).unwrap();
+    // An unverified connection claiming p1 cannot answer p1's ping.
+    assert!(!lv.on_pong("p1", n_p1, false, None));
+    // A verified connection naming u1 does not answer the ping sent to the unverified u1.
+    assert!(!lv.on_pong("u1", n_u1, true, None));
+    assert!(lv.peer("p1").is_none() && lv.peer("u1").is_none());
+    for id in ["p1", "u1"] {
+        let d = rt.peer_details().into_iter().find(|d| d.node_id == id).unwrap();
+        assert_ne!(d.heartbeat, Some(HeartbeatState::Alive), "{id}");
+    }
+    // Both pings are still outstanding, so the right kind of pong still counts.
+    assert!(lv.on_pong("p1", n_p1, true, None));
+    assert!(lv.on_pong("u1", n_u1, false, None));
+}
+
+/// A connected, unverified peer (every peer under `observe`) stays `Active`
+/// in cluster membership past the 600 s stale limit when it answers pings,
+/// and goes `Unreachable` when it does not. The stale check runs on an
+/// injected clock.
+#[tokio::test]
+async fn an_unverified_peer_that_answers_pings_stays_active_past_the_stale_limit() {
+    use crate::cluster::{ClusterConfig, ClusterMembership, NodeState, STALE_REMOVE_AFTER, STALE_UNREACHABLE_AFTER};
+    let membership =
+        Arc::new(ClusterMembership::new(ClusterConfig::default()).with_min_peer_interval(Duration::ZERO));
+    let rt = Arc::new(MeshRuntime::with_discovery("local".into(), [0u8; 32]));
+    membership.spawn_mesh_peer_listener(rt.subscribe_peer_events());
+    let tally = RouteTally::default();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+    let (tx2, _rx2) = tokio::sync::mpsc::channel(16);
+    rt.register_authenticated_as("answers".into(), tx, false, PeerClass::Legacy, &tally);
+    rt.register_authenticated_as("silent".into(), tx2, false, PeerClass::Legacy, &tally);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let joined = membership.get_peer("answers").expect("joined");
+    assert_eq!(joined.state, NodeState::Active, "observe counts an unverified peer as a member");
+    assert_eq!(membership.get_peer("silent").unwrap().state, NodeState::Active);
+
+    // Some time passes, then a ping round is answered by one peer only.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let lv = Liveness::new(&rt, LivenessConfig::default());
+    lv.tick().await;
+    let n = ping_nonce(&rx.try_recv().unwrap()).unwrap();
+    lv.on_peer_control(&ctx("answers", false), 0, &json!({"t": "pong", "n": n}));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let after = membership.get_peer("answers").unwrap();
+    assert!(after.last_heartbeat > joined.last_heartbeat, "the pong refreshed last_heartbeat");
+
+    // The clock is now just past 600 s after the join: stale for a peer whose
+    // last heartbeat is the join, not for one that answered a ping since.
+    let now = joined.last_heartbeat
+        + chrono::Duration::from_std(STALE_UNREACHABLE_AFTER).unwrap()
+        + chrono::Duration::milliseconds(100);
+    membership.expire_stale_at(now, STALE_UNREACHABLE_AFTER, STALE_REMOVE_AFTER);
+    assert_eq!(membership.get_peer("answers").unwrap().state, NodeState::Active);
+    assert_eq!(membership.get_peer("silent").unwrap().state, NodeState::Unreachable);
+    assert!(!rt.peer_details().iter().any(|d| d.verified), "nobody became verified");
+}
+
+#[tokio::test]
+async fn a_ping_is_answered_and_only_a_verified_peer_is_told_this_hosts_load() {
     let (rt, _rx, _rx2) = rig();
     let lv = Liveness::new(&rt, LivenessConfig::default());
     let reply = lv.on_peer_control(&ctx("p1", true), 0, &json!({"t": "ping", "n": 7}));
@@ -84,7 +175,9 @@ async fn a_verified_ping_is_answered_and_an_unverified_one_is_not() {
     assert_eq!((reply[0]["t"].as_str(), reply[0]["n"].as_u64()), (Some("pong"), Some(7)));
     #[cfg(unix)]
     assert!(LoadSample::from_json(&reply[0]["load"]).is_some(), "the pong carries this host's load: {}", reply[0]);
-    assert!(lv.on_peer_control(&ctx("x", false), 0, &json!({"t": "ping", "n": 7})).is_empty());
+    let bare = lv.on_peer_control(&ctx("x", false), 0, &json!({"t": "ping", "n": 7}));
+    assert_eq!(bare, vec![json!({"t": "pong", "n": 7})], "an unverified peer gets a bare pong, no load");
+    assert!(lv.on_peer_control(&ctx("x", false), 0, &json!({"t": "ping"})).is_empty(), "no nonce, no answer");
     assert!(lv.on_peer_control(&ctx("p1", true), 0, &json!({"t": "ping"})).is_empty(), "no nonce, no answer");
 }
 
@@ -103,7 +196,11 @@ async fn unanswered_pings_expire_count_as_misses_and_stay_bounded() {
     }
     lv.tick().await;
     assert!(lv.peer("p1").unwrap().missed >= 3);
-    assert!(lv.state.lock().unwrap().outstanding.len() <= MAX_OUTSTANDING_PER_PEER);
+    let st = lv.state.lock().unwrap();
+    for id in ["p1", "u1"] {
+        let n = st.outstanding.keys().filter(|(p, _)| p == id).count();
+        assert!(n <= MAX_OUTSTANDING_PER_PEER, "{id}: {n} outstanding");
+    }
 }
 
 #[tokio::test]
