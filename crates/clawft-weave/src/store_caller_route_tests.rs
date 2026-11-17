@@ -60,6 +60,11 @@ fn operator() -> CallerCtx {
     caller(nix::unistd::geteuid().as_raw())
 }
 
+/// The daemon's own uid, as the connection layer classes it: the owner.
+fn owner_caller(uid: u32) -> CallerCtx {
+    CallerCtx::from_auth(None).with_peer(crate::child_peer::PeerClass::Owner).with_peer_key(Some(crate::child_peer::peer_key(uid, None)))
+}
+
 fn new_wt(slug: &str, branch: &str) -> Value {
     json!({"project": PROJ, "slug": slug, "branch": branch, "base": "1", "agent": "evil-label", "host": "evil-host"})
 }
@@ -166,7 +171,6 @@ fn a_principals_worktree_verbs_record_the_principal() {
 /// it only does when the wrapper hands the actor on.
 #[tokio::test]
 async fn handle_routed_records_the_principal_and_reports_a_missing_store() {
-    let _g = mapped();
     let (_d, svc, _seen, reg) = rig();
     let act0 = reg.activity().query(None, 500).iter().map(|r| r.seq).max();
     let r = handle_on(Some(svc.clone()), "local".into(), "store.worktree.create", new_wt("feat-h", "h"), "agent:writer".into()).await;
@@ -179,7 +183,6 @@ async fn handle_routed_records_the_principal_and_reports_a_missing_store() {
     // No store on the daemon: an error that says so.
     let none = handle_on(None, "local".into(), "store.worktree.create", new_wt("feat-h", "h"), "agent:writer".into()).await;
     assert!(!none.ok && none.error.as_deref().is_some_and(|e| e.contains("not running")), "{:?}", none.error);
-    install(None);
 }
 
 /// The daemon's whole path for a store verb, in its order: `identify`, `check` (the gate's decision),
@@ -214,7 +217,7 @@ fn the_gate_allows_and_refuses_each_verb_class_end_to_end() {
     let e = through_gate(&svc, &w, "store.worktree.create", new_wt("feat-x", "x")).expect_err("a typed label is refused");
     assert!(e.contains("not the verified principal"), "{e}");
     let wt_x = StoreName::worktree("local", PROJ, "feat-x").unwrap();
-    assert!(weftos_store::promote::read_meta(&crate::store_worktree::Op(svc.operator_objects()), &wt_x.bucket()).map_or(true, |m| m.is_none()), "the refused create wrote nothing");
+    assert!(weftos_store::promote::read_meta(&crate::store_worktree::Op(svc.operator_objects()), &wt_x.bucket()).ok().flatten().is_none(), "the refused create wrote nothing");
     // A host-path verb is the operator's alone.
     let e = through_gate(&svc, &w, "store.worktree.publish", json!({"project": PROJ, "slug": "feat-g", "agent": "agent:writer"})).expect_err("publish");
     assert!(e.contains("for the operator"), "{e}");
@@ -228,6 +231,6 @@ fn the_gate_allows_and_refuses_each_verb_class_end_to_end() {
     let e = through_gate(&svc, &w, "store.view.status", view.clone()).expect_err("view");
     assert!(!e.is_empty(), "a refusal names a reason");
     let own = nix::unistd::geteuid().as_raw();
-    assert!(check(&svc, "local", &identify(installed().as_deref(), &caller(own), own).unwrap(), "store.view.status", &view).is_ok(), "the operator passes the gate");
+    assert!(check(&svc, "local", &identify(installed().as_deref(), &owner_caller(own), own).unwrap(), "store.view.status", &view).is_ok(), "the operator passes the gate");
     install(None);
 }
