@@ -438,14 +438,17 @@ pub fn run_routed(svc: &StoreService, mesh: &str, method: &str, params: Value, n
 /// [`run_routed`] on the daemon's service, off the async threads. `daemon.rs` calls this for a
 /// request [`principal_route`] answered.
 pub async fn handle_routed(method: &str, params: Value, actor: String) -> Response {
-    let Some(svc) = crate::store_rt::global() else {
+    handle_on(crate::store_rt::global(), crate::store_rt::mesh_token(), method, params, actor).await
+}
+
+/// The body of [`handle_routed`] with the service and mesh token passed in, so a test can drive the
+/// async wrapper's logic on its own service (the daemon's global is set once per process).
+async fn handle_on(svc: Option<Arc<StoreService>>, mesh: String, method: &str, params: Value, actor: String) -> Response {
+    let Some(svc) = svc else {
         return Response::error("the object store is not running on this daemon".to_string());
     };
     let method = method.to_owned();
-    let r = tokio::task::spawn_blocking(move || {
-        run_routed(&svc, &crate::store_rt::mesh_token(), &method, params, clawft_kernel::exposure::registry::now_ms(), &actor)
-    })
-    .await;
+    let r = tokio::task::spawn_blocking(move || run_routed(&svc, &mesh, &method, params, clawft_kernel::exposure::registry::now_ms(), &actor)).await;
     match r {
         Ok(Ok(v)) => Response::success(v),
         Ok(Err(e)) => Response::error(e),

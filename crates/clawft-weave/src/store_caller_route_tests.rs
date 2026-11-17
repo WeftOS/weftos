@@ -159,3 +159,75 @@ fn a_principals_worktree_verbs_record_the_principal() {
     assert!(act.iter().all(|a| a == "agent:writer"), "{act:?}");
     install(None);
 }
+
+/// R3-L1 (card 6615a1db): the async wrapper the daemon calls, not just `run_routed`. `handle_routed`
+/// is `handle_on` on the daemon's global service; this drives `handle_on` on the rig's service. A
+/// principal's `create` through it must record the principal as the actor of the activity log, which
+/// it only does when the wrapper hands the actor on.
+#[tokio::test]
+async fn handle_routed_records_the_principal_and_reports_a_missing_store() {
+    let _g = mapped();
+    let (_d, svc, _seen, reg) = rig();
+    let act0 = reg.activity().query(None, 500).iter().map(|r| r.seq).max();
+    let r = handle_on(Some(svc.clone()), "local".into(), "store.worktree.create", new_wt("feat-h", "h"), "agent:writer".into()).await;
+    assert!(r.ok, "{:?}", r.error);
+    let act: Vec<String> = reg.activity().query(None, 500).into_iter().filter(|r| Some(r.seq) > act0).map(|r| r.caller_node).collect();
+    assert!(!act.is_empty() && act.iter().all(|a| a == "agent:writer"), "{act:?}");
+    // A handler error comes back as an error response, not a panic or a success.
+    let bad = handle_on(Some(svc), "local".into(), "store.worktree.nonesuch", json!({"project": PROJ}), "agent:writer".into()).await;
+    assert!(!bad.ok);
+    // No store on the daemon: an error that says so.
+    let none = handle_on(None, "local".into(), "store.worktree.create", new_wt("feat-h", "h"), "agent:writer".into()).await;
+    assert!(!none.ok && none.error.as_deref().is_some_and(|e| e.contains("not running")), "{:?}", none.error);
+    install(None);
+}
+
+/// The daemon's whole path for a store verb, in its order: `identify`, `check` (the gate's decision),
+/// then `principal_route` and `run_routed`, or the operator path with no actor.
+fn through_gate(svc: &StoreService, who: &CallerCtx, method: &str, params: Value) -> Result<Value, String> {
+    let map = installed();
+    let own = nix::unistd::geteuid().as_raw();
+    let caller = identify(map.as_deref(), who, own)?;
+    check(svc, "local", &caller, method, &params)?;
+    match principal_route(who, method) {
+        Some(actor) => run_routed(svc, "local", method, params, 10, &actor),
+        None if is_worktree_method(method) => crate::store_worktree::run_as(svc, "local", method, params, 10, None),
+        None => crate::store_rpc::run_as(svc, method, params, "cli"),
+    }
+}
+
+/// R3-L2 (card c7f8fee2): per verb class, one call the gate allows and one it refuses, end to end.
+/// The refused ones carry what `go` sends past the gate (a typed label, another principal), so a test
+/// that skips the gate step runs them and fails.
+#[test]
+fn the_gate_allows_and_refuses_each_verb_class_end_to_end() {
+    let _g = mapped();
+    let (_d, svc, _seen, _reg) = rig();
+    let pr = StoreName::project("local", PROJ).unwrap();
+    svc.create_store(&pr, "t", Default::default()).unwrap();
+    svc.grant(&pr, p("agent:writer"), Access::Write, "t").unwrap();
+    let w = writer();
+    // Worktree verbs: the label must be the verified principal in full.
+    let mut ok = new_wt("feat-g", "g");
+    ok["agent"] = json!("agent:writer");
+    through_gate(&svc, &w, "store.worktree.create", ok).expect("a labelled create is allowed");
+    let e = through_gate(&svc, &w, "store.worktree.create", new_wt("feat-x", "x")).expect_err("a typed label is refused");
+    assert!(e.contains("not the verified principal"), "{e}");
+    let wt_x = StoreName::worktree("local", PROJ, "feat-x").unwrap();
+    assert!(weftos_store::promote::read_meta(&crate::store_worktree::Op(svc.operator_objects()), &wt_x.bucket()).unwrap().is_none(), "the refused create wrote nothing");
+    // A host-path verb is the operator's alone.
+    let e = through_gate(&svc, &w, "store.worktree.publish", json!({"project": PROJ, "slug": "feat-g", "agent": "agent:writer"})).expect_err("publish");
+    assert!(e.contains("for the operator"), "{e}");
+    // Plain verbs: the principal parameter must be the verified one.
+    let put = |who: &str| json!({"name": pr.to_string(), "key": "k", "principal": who, "text": "v"});
+    through_gate(&svc, &w, "store.put", put("agent:writer")).expect("a put as itself is allowed");
+    let e = through_gate(&svc, &w, "store.put", put("agent:other")).expect_err("a put as another principal is refused");
+    assert!(e.contains("not the verified principal"), "{e}");
+    // View and drive verbs open host directories: refused for a principal, allowed for the operator.
+    let view = json!({"name": pr.to_string(), "root": "/", "agent": "agent:writer"});
+    let e = through_gate(&svc, &w, "store.view.status", view.clone()).expect_err("view");
+    assert!(!e.is_empty(), "a refusal names a reason");
+    let own = nix::unistd::geteuid().as_raw();
+    assert!(check(&svc, "local", &identify(installed().as_deref(), &caller(own), own).unwrap(), "store.view.status", &view).is_ok(), "the operator passes the gate");
+    install(None);
+}
