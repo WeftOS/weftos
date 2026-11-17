@@ -2478,6 +2478,17 @@ cmd_cos_console() {
 # (`POST /v1/cos/ptt`) in the workspace.
 cmd_cos_host() {
     header "cos-console-host: build (window), test, clippy; weftos-cos API tests"
+    # The weftos-cos API tests rebuild the weftos-cos bin; in the shared target
+    # dir that overwrites a featured (mic,onnx) target/debug/weftos-cos with a
+    # default-features build and silently drops STT (card 75fe2325). Give them
+    # their own target dir so `scripts/build.sh cos` output is never touched.
+    local cos_test_target="$TARGET_DIR/cos-host-tests"
+    if [ "$DRY_RUN" = true ]; then
+        printf "  ${YELLOW}DRY${NC}   (cd crates/weftos-display-client && cargo test && cargo clippy --features window)\n"
+        printf "  ${YELLOW}DRY${NC}   (cd crates/weftos-cos-console && cargo build --release --features window --bin cos-console-host && cargo test && cargo clippy)\n"
+        printf "  ${YELLOW}DRY${NC}   CARGO_TARGET_DIR=%s cargo test -p weftos-cos --test ptt_api --test api_contract && cargo clippy -p weftos-cos --all-targets\n" "$cos_test_target"
+        return 0
+    fi
     timer_start
     local rc=0 v=""
     [ "$VERBOSE" = true ] && v="--verbose"
@@ -2490,7 +2501,7 @@ cmd_cos_host() {
         && cargo clippy --all-targets --features window $v -- -D warnings) || rc=$?
     # Direct (not run_cmd): a failing test must fail the lane, and its
     # output must be visible.
-    [ $rc -eq 0 ] && (cd "$ROOT" \
+    [ $rc -eq 0 ] && (cd "$ROOT" && export CARGO_TARGET_DIR="$cos_test_target" \
         && cargo test -p weftos-cos --test ptt_api --test api_contract $v \
         && cargo clippy -p weftos-cos --all-targets $v -- -D warnings) || rc=$?
     timer_end
