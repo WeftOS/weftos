@@ -14,9 +14,12 @@
 //! default). A counted pong feeds the heartbeat tracker and nothing else: no
 //! [`PeerLiveness`] entry, no RTT, no load. This keeps a connected peer from
 //! being shown as unreachable; it is not evidence of who the peer is. An
-//! unverified id is a claim, so another unverified connection that claims the
-//! same id and guesses the nonce can keep that heartbeat alive, exactly as it
-//! can already take the id's route under `observe` (ADR-103). A ping from an
+//! unverified id is a claim: another unverified connection that claims the
+//! same id takes the id's route under `observe` (ADR-103), so it receives
+//! that id's pings, sees the nonce, and can keep the heartbeat alive. The
+//! heartbeat tracker entry such a pong creates is dropped on the first round
+//! after the id is no longer connected, so claimed ids cannot grow the
+//! tracker without bound. A ping from an
 //! unverified peer is answered without this node's load. A pong never counts
 //! across the line: an unverified connection cannot answer a ping that was
 //! sent to a verified peer, and the cluster gives an `Unverified` entry no

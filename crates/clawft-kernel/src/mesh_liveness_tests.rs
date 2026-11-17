@@ -145,6 +145,24 @@ async fn a_pong_never_counts_across_the_verified_line() {
     assert!(lv.on_pong("u1", n_u1, false, None));
 }
 
+/// Poll cluster membership until `id` satisfies `ok` (the listener task
+/// applies mesh events asynchronously), or fail after five seconds.
+#[cfg(feature = "native")]
+async fn wait_peer(
+    m: &crate::cluster::ClusterMembership,
+    id: &str,
+    ok: impl Fn(&crate::cluster::PeerNode) -> bool,
+) -> crate::cluster::PeerNode {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(p) = m.get_peer(id).filter(|p| ok(p)) {
+            return p;
+        }
+        assert!(Instant::now() < deadline, "{id}: cluster membership never reached the expected state");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 /// A connected, unverified peer (every peer under `observe`) stays `Active`
 /// in cluster membership past the 600 s stale limit when it answers pings,
 /// and goes `Unreachable` when it does not. The stale check runs on an
@@ -162,30 +180,53 @@ async fn an_unverified_peer_that_answers_pings_stays_active_past_the_stale_limit
     let (tx2, _rx2) = tokio::sync::mpsc::channel(16);
     rt.register_authenticated_as("answers".into(), tx, false, PeerClass::Legacy, &tally);
     rt.register_authenticated_as("silent".into(), tx2, false, PeerClass::Legacy, &tally);
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    let joined = membership.get_peer("answers").expect("joined");
-    assert_eq!(joined.state, NodeState::Active, "observe counts an unverified peer as a member");
-    assert_eq!(membership.get_peer("silent").unwrap().state, NodeState::Active);
+    // Observe counts an unverified peer as a member.
+    let joined = wait_peer(&membership, "answers", |p| p.state == NodeState::Active).await;
+    let silent = wait_peer(&membership, "silent", |p| p.state == NodeState::Active).await;
 
-    // Some time passes, then a ping round is answered by one peer only.
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // A ping round is answered by one peer only.
     let lv = Liveness::new(&rt, LivenessConfig::default());
     lv.tick().await;
     let n = ping_nonce(&rx.try_recv().unwrap()).unwrap();
+    // The injected clock: just past 600 s after the later of the two joins.
+    let later_join = joined.last_heartbeat.max(silent.last_heartbeat);
+    let now = later_join + chrono::Duration::from_std(STALE_UNREACHABLE_AFTER).unwrap() + chrono::Duration::milliseconds(1);
+    // Answer strictly after both joins, so the refreshed heartbeat is inside the window.
+    tokio::time::sleep(Duration::from_millis(20)).await;
     lv.on_peer_control(&ctx("answers", false), 0, &json!({"t": "pong", "n": n}));
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    let after = membership.get_peer("answers").unwrap();
-    assert!(after.last_heartbeat > joined.last_heartbeat, "the pong refreshed last_heartbeat");
+    wait_peer(&membership, "answers", |p| p.last_heartbeat > later_join + chrono::Duration::milliseconds(1)).await;
 
-    // The clock is now just past 600 s after the join: stale for a peer whose
-    // last heartbeat is the join, not for one that answered a ping since.
-    let now = joined.last_heartbeat
-        + chrono::Duration::from_std(STALE_UNREACHABLE_AFTER).unwrap()
-        + chrono::Duration::milliseconds(100);
     membership.expire_stale_at(now, STALE_UNREACHABLE_AFTER, STALE_REMOVE_AFTER);
     assert_eq!(membership.get_peer("answers").unwrap().state, NodeState::Active);
     assert_eq!(membership.get_peer("silent").unwrap().state, NodeState::Unreachable);
     assert!(!rt.peer_details().iter().any(|d| d.verified), "nobody became verified");
+}
+
+/// Under `enforce` an unverified id is held as `Unverified` and gets no
+/// liveness credit: a counted pong leaves its state and `last_heartbeat` alone.
+#[cfg(feature = "native")]
+#[tokio::test]
+async fn under_enforce_an_unverified_pong_gives_no_cluster_credit() {
+    use crate::cluster::{ClusterConfig, ClusterMembership, NodeState};
+    let membership =
+        Arc::new(ClusterMembership::new(ClusterConfig::default()).with_min_peer_interval(Duration::ZERO));
+    let rt = Arc::new(MeshRuntime::with_discovery("local".into(), [0u8; 32]));
+    rt.set_enforcing(true);
+    membership.spawn_mesh_peer_listener(rt.subscribe_peer_events());
+    let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+    rt.register_authenticated_as("claim".into(), tx, false, PeerClass::Legacy, &RouteTally::default());
+    let before = wait_peer(&membership, "claim", |p| p.state == NodeState::Unverified).await;
+
+    let lv = Liveness::new(&rt, LivenessConfig::default());
+    lv.tick().await;
+    let n = ping_nonce(&rx.try_recv().unwrap()).unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(lv.on_pong("claim", n, false, None), "the pong is counted by liveness");
+    // Give the listener time to apply whatever the pong emitted.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let after = membership.get_peer("claim").unwrap();
+    assert_eq!(after.state, NodeState::Unverified);
+    assert_eq!(after.last_heartbeat, before.last_heartbeat, "no liveness credit under enforce");
 }
 
 #[tokio::test]
