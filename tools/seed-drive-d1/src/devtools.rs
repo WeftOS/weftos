@@ -1,4 +1,4 @@
-//! Test-only helpers, compiled with `--features devtools`. This file holds the crate's only `unsafe` code.
+//! Test-only helpers, compiled with `--features devtools`. This file holds the crate's only raw libc FFI.
 //! Without the feature the kill points never fire and "plain fsync" is the same full flush as the default.
 
 #[cfg(feature = "devtools")]
