@@ -136,6 +136,8 @@ hyper = { version = "1", features = ["http1", "server", "client"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 sha2 = { workspace = true }
+# Constant-time digest comparison for RuView source tokens (ruview_source_token).
+subtle = "2.6"
 # `weaver update` extracts release archives itself (regular files only, no links).
 flate2 = "1"
 tar = { version = "0.4", default-features = false }

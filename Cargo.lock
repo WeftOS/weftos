@@ -2253,6 +2253,7 @@ dependencies = [
  "serde_yaml",
  "sha2",
  "signal-hook-registry",
+ "subtle",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
