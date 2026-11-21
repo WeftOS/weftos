@@ -19,6 +19,7 @@ ed25519-dalek = { workspace = true }
 weftos-sensor-pipeline-wire = { workspace = true }
 weftos-worldmodel-core = { workspace = true, default-features = false, features = ["std"] }
 weftos-worldmodel = { workspace = true, default-features = false, features = ["std"] }
+weftos-fusion-guard = { workspace = true }
 
 [dev-dependencies]
 rand = { workspace = true }

@@ -12113,6 +12113,7 @@ dependencies = [
  "rand 0.8.8",
  "serde",
  "thiserror 2.0.21",
+ "weftos-fusion-guard",
  "weftos-sensor-pipeline-wire",
  "weftos-worldmodel",
  "weftos-worldmodel-core",

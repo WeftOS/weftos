@@ -9,6 +9,16 @@
 //! 4. **Sign** — emit [`weftos_sensor_pipeline_wire::SignedSensorFrame`]
 //!
 //! The pipeline is weight-free by default ([`HashEncoder`]/ [`NullEncoder`]).
+//!
+//! **Optional contradiction guard** ([`SensorPipeline::with_fusion_guard`]):
+//! samples collected with [`SensorPipeline::collect_with_estimate`] carry a
+//! scalar estimate, and the aggregate step runs `weftos-fusion-guard`'s
+//! leave-one-out chi-square votes and per-source latch over them. A latched
+//! source is held out of the aggregated frame until supported votes clear it.
+//! The guard is ported from RuView's C21 work (local branch
+//! `live/app-runtime-fusion`, commits 211b0402 / 05021e2f / eb2afdb2,
+//! unpushed as of 2026-11-20). It guards WeftOS's own derived data only and
+//! never assigns an evidence grade. Thresholds are EMPIRICAL DEFAULT.
 //! Identical wire format whether run in-process or as a fan-in service.
 
 #![deny(missing_docs)]
@@ -16,12 +26,11 @@
 
 use ed25519_dalek::SigningKey;
 use thiserror::Error;
+use weftos_fusion_guard::{FusionGuard, GuardInput, GuardReport};
 use weftos_sensor_pipeline_wire::{
     ConsensusFrame, ControlFrame, ControlKind, EncodedObservation, SignedSensorFrame, WireError,
 };
-use weftos_worldmodel::{
-    zero_latent, Encoder, HashEncoder, Latent, NullEncoder, LATENT_DIM,
-};
+use weftos_worldmodel::{Encoder, HashEncoder, LATENT_DIM, Latent, NullEncoder, zero_latent};
 
 /// Crate version for diagnostics.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -38,6 +47,10 @@ pub enum PipelineError {
     /// Encoder step failed.
     #[error("encode failed")]
     EncodeFailed,
+    /// The fusion guard held out every buffered sample (all their sources are
+    /// latched as persistently contradicted); the buffer was cleared.
+    #[error("every buffered sample came from a held-out source")]
+    AllHeldOut,
     /// Wire framing / signing failed.
     #[error(transparent)]
     Wire(#[from] WireError),
@@ -146,10 +159,14 @@ pub struct SensorPipeline<E: Encoder = HashEncoder> {
     pub encoder: E,
     /// Ed25519 signing key for wire frames.
     signing_key: SigningKey,
-    /// Pending collected samples.
-    buffer: Vec<RawSample>,
+    /// Pending collected samples, each with its guard input if it has one.
+    buffer: Vec<(RawSample, Option<GuardInput>)>,
     /// Monotonic burst id.
     next_burst: u64,
+    /// Optional cross-source contradiction guard for the aggregate step.
+    guard: Option<FusionGuard>,
+    /// What the guard did at the latest aggregate.
+    last_guard: Option<GuardReport>,
 }
 
 impl SensorPipeline<HashEncoder> {
@@ -175,11 +192,50 @@ impl<E: Encoder> SensorPipeline<E> {
             signing_key,
             buffer: Vec::new(),
             next_burst: 1,
+            guard: None,
+            last_guard: None,
         }
+    }
+
+    /// Builder: run `guard` in the aggregate step. Without a guard the
+    /// pipeline behaves exactly as before.
+    pub fn with_fusion_guard(mut self, guard: FusionGuard) -> Self {
+        self.guard = Some(guard);
+        self
+    }
+
+    /// The guard, if one is installed.
+    pub fn fusion_guard(&self) -> Option<&FusionGuard> {
+        self.guard.as_ref()
+    }
+
+    /// What the guard did at the latest aggregate (`None` before the first
+    /// guarded aggregate, or with no guard).
+    pub fn last_guard_report(&self) -> Option<&GuardReport> {
+        self.last_guard.as_ref()
     }
 
     /// ❶ Collect: apply transmit gate and push into the buffer.
     pub fn collect(&mut self, sample: RawSample) -> PipelineResult<()> {
+        self.collect_inner(sample, None)
+    }
+
+    /// ❶ Collect with a guard input: the same transmit gate, plus a scalar
+    /// estimate and host-set trust fields the aggregate step's guard votes on.
+    /// Without a guard installed the input is ignored.
+    pub fn collect_with_estimate(
+        &mut self,
+        sample: RawSample,
+        input: GuardInput,
+    ) -> PipelineResult<()> {
+        self.collect_inner(sample, Some(input))
+    }
+
+    fn collect_inner(
+        &mut self,
+        sample: RawSample,
+        input: Option<GuardInput>,
+    ) -> PipelineResult<()> {
         // Fail closed: `NaN < x` is false, so test the passing condition
         // (`>=`, false for NaN) and reject non-finite scores outright.
         let passes = |score: f32, min: f32| score.is_finite() && score >= min;
@@ -196,7 +252,7 @@ impl<E: Encoder> SensorPipeline<E> {
         if self.buffer.len() >= self.config.max_buffer {
             self.buffer.remove(0);
         }
-        self.buffer.push(sample);
+        self.buffer.push((sample, input));
         Ok(())
     }
 
@@ -206,9 +262,27 @@ impl<E: Encoder> SensorPipeline<E> {
     }
 
     /// ❷ Aggregate: fuse buffered samples into one frame and clear the buffer.
+    ///
+    /// With a guard installed, the guard first votes on every buffered sample
+    /// that carries a guard input, then samples from held-out sources are
+    /// dropped. Samples without a guard input are kept (the guard only judges
+    /// what it is told about).
     pub fn aggregate(&mut self) -> PipelineResult<AggregatedFrame> {
         if self.buffer.is_empty() {
             return Err(PipelineError::EmptyBuffer);
+        }
+        if let Some(guard) = self.guard.as_mut() {
+            let inputs: Vec<GuardInput> =
+                self.buffer.iter().filter_map(|(_, i)| i.clone()).collect();
+            let report = guard.observe(&inputs);
+            self.buffer.retain(|(_, i)| {
+                i.as_ref()
+                    .is_none_or(|i| !report.held_out.contains(&i.source))
+            });
+            self.last_guard = Some(report);
+            if self.buffer.is_empty() {
+                return Err(PipelineError::AllHeldOut);
+            }
         }
         let burst_episode_id = self.next_burst;
         self.next_burst = self.next_burst.saturating_add(1);
@@ -217,9 +291,9 @@ impl<E: Encoder> SensorPipeline<E> {
         let mut bytes = Vec::new();
         let mut quality_sum = 0.0f32;
         let mut timestamp_ms = 0u64;
-        let sensor_class = self.buffer[0].sensor_class.clone();
+        let sensor_class = self.buffer[0].0.sensor_class.clone();
 
-        for s in self.buffer.drain(..) {
+        for (s, _) in self.buffer.drain(..) {
             // Multi-sensor fusion: class tag + length-prefixed payload.
             bytes.extend_from_slice(s.sensor_class.as_bytes());
             bytes.push(0);
@@ -424,9 +498,10 @@ impl SensorTopicSink for InMemorySensorBus {
         }
         // Also deliver on bare topic when cluster-suffixed.
         if full != topic
-            && let Some(q) = self.subs.get_mut(topic) {
-                q.push(cbor.to_vec());
-            }
+            && let Some(q) = self.subs.get_mut(topic)
+        {
+            q.push(cbor.to_vec());
+        }
         let seq = self.next_seq;
         self.next_seq = self.next_seq.saturating_add(1);
         self.records.push(SensorBusRecord {
@@ -513,10 +588,7 @@ mod tests {
         let mut p = pipeline();
         let mut s = RawSample::new("rgb", b"frame", 1);
         s.quality = 0.0;
-        assert!(matches!(
-            p.collect(s),
-            Err(PipelineError::GateRejected(_))
-        ));
+        assert!(matches!(p.collect(s), Err(PipelineError::GateRejected(_))));
         assert_eq!(p.buffered(), 0);
     }
 
@@ -554,10 +626,8 @@ mod tests {
     #[test]
     fn collect_aggregate_encode_sign_roundtrip() {
         let mut p = pipeline();
-        p.collect(RawSample::new("rgb", b"hello-rgb", 100))
-            .unwrap();
-        p.collect(RawSample::new("imu", b"hello-imu", 110))
-            .unwrap();
+        p.collect(RawSample::new("rgb", b"hello-rgb", 100)).unwrap();
+        p.collect(RawSample::new("imu", b"hello-imu", 110)).unwrap();
         assert_eq!(p.buffered(), 2);
 
         let signed = p.flush_encoded().unwrap();
@@ -573,7 +643,9 @@ mod tests {
         // Hash encoder ⇒ non-zero latent for non-empty input.
         assert_ne!(latent, vec![0.0; LATENT_DIM]);
         assert!(obs.quality > 0.0);
-        assert!(signed.to_cbor().unwrap().len() <= weftos_sensor_pipeline_wire::MAX_ENCODED_FRAME_BYTES);
+        assert!(
+            signed.to_cbor().unwrap().len() <= weftos_sensor_pipeline_wire::MAX_ENCODED_FRAME_BYTES
+        );
         assert_eq!(p.buffered(), 0);
     }
 
@@ -612,9 +684,7 @@ mod tests {
         let cons = p
             .sign_consensus(zero_latent(), zero_latent(), 1.0, 2)
             .unwrap();
-        let ctrl = p
-            .sign_control(ControlKind::Drift, 0.1, 3, vec![])
-            .unwrap();
+        let ctrl = p.sign_control(ControlKind::Drift, 0.1, 3, vec![]).unwrap();
 
         for (f, topic) in [
             (enc, TOPIC_ENCODED),
@@ -690,5 +760,123 @@ mod tests {
         assert!(latent_from_slice(&[0.5f32; LATENT_DIM - 1]).is_none());
         assert!(latent_from_slice(&[0.5f32; LATENT_DIM + 1]).is_none());
         assert!(latent_from_slice(&[]).is_none());
+    }
+
+    // ── Fusion guard in the aggregate step ──────────────────────────────────
+
+    mod guard {
+        use super::*;
+        use weftos_fusion_guard::{CommonCause, Estimate, LatchTransition, SourceHealth};
+
+        fn input(source: &str, value: f64, group: &str, t_ms: i64) -> GuardInput {
+            GuardInput {
+                source: source.into(),
+                scope: "presence/kitchen".into(),
+                estimate: Estimate::new(value, 0.04).unwrap(),
+                t_ms,
+                common_causes: vec![CommonCause::parse_short(group).unwrap()],
+                trusted: true,
+                synthetic: false,
+                vote_blocked: false,
+                health: SourceHealth::Nominal,
+            }
+        }
+
+        /// One aggregate of three sources; `csi-1` reports `csi`.
+        fn round(
+            p: &mut SensorPipeline<HashEncoder>,
+            csi: f64,
+            t_ms: i64,
+        ) -> PipelineResult<AggregatedFrame> {
+            let ts = t_ms as u64;
+            p.collect_with_estimate(
+                RawSample::new("csi", b"c", ts),
+                input("csi-1", csi, "board:c6-11", t_ms),
+            )?;
+            p.collect_with_estimate(
+                RawSample::new("radar", b"r", ts),
+                input("radar-1", 0.9, "board:venq-01", t_ms),
+            )?;
+            p.collect_with_estimate(
+                RawSample::new("tof", b"t", ts),
+                input("tof-1", 0.85, "board:pi-02", t_ms),
+            )?;
+            p.aggregate()
+        }
+
+        fn has_class(frame: &AggregatedFrame, class: &str) -> bool {
+            frame
+                .bytes
+                .windows(class.len() + 1)
+                .any(|w| &w[..class.len()] == class.as_bytes() && w[class.len()] == 0)
+        }
+
+        #[test]
+        fn without_a_guard_estimates_are_ignored() {
+            let mut p = pipeline();
+            for t in 0..200 {
+                let f = round(&mut p, 0.0, t * 1_000).unwrap();
+                assert!(has_class(&f, "csi"));
+            }
+            assert!(p.last_guard_report().is_none());
+        }
+
+        #[test]
+        fn a_persistently_contradicted_source_is_held_out_then_restored() {
+            let mut p = pipeline().with_fusion_guard(FusionGuard::default());
+            let mut t = 0;
+            loop {
+                let f = round(&mut p, 0.0, t).unwrap();
+                if p.last_guard_report()
+                    .unwrap()
+                    .held_out
+                    .contains(&"csi-1".to_string())
+                {
+                    assert!(!has_class(&f, "csi"), "held-out source still in the frame");
+                    assert!(has_class(&f, "radar") && has_class(&f, "tof"));
+                    break;
+                }
+                assert!(has_class(&f, "csi"));
+                assert!(t < 120_000, "not held out by 120 s");
+                t += 1_000;
+            }
+            assert_eq!(t, 120_000);
+            // Twenty supported readings drain the capped count.
+            for _ in 0..20 {
+                t += 1_000;
+                round(&mut p, 0.88, t).unwrap();
+            }
+            let r = p.last_guard_report().unwrap();
+            assert!(
+                r.transitions
+                    .contains(&("csi-1".to_string(), LatchTransition::Cleared))
+            );
+            t += 1_000;
+            assert!(has_class(&round(&mut p, 0.88, t).unwrap(), "csi"));
+        }
+
+        #[test]
+        fn samples_without_an_estimate_are_kept_and_all_held_out_is_an_error() {
+            let mut p = pipeline().with_fusion_guard(FusionGuard::default());
+            for t in 0..=120 {
+                round(&mut p, 0.0, t * 1_000).unwrap();
+            }
+            p.collect(RawSample::new("imu", b"i", 200_000)).unwrap();
+            p.collect_with_estimate(
+                RawSample::new("csi", b"c", 200_000),
+                input("csi-1", 0.0, "board:c6-11", 200_000),
+            )
+            .unwrap();
+            let f = p.aggregate().unwrap();
+            assert!(has_class(&f, "imu") && !has_class(&f, "csi"));
+            // Only the held-out source buffered: nothing to aggregate.
+            p.collect_with_estimate(
+                RawSample::new("csi", b"c", 201_000),
+                input("csi-1", 0.0, "board:c6-11", 201_000),
+            )
+            .unwrap();
+            assert!(matches!(p.aggregate(), Err(PipelineError::AllHeldOut)));
+            assert_eq!(p.buffered(), 0);
+        }
     }
 }
