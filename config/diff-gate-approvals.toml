@@ -2292,3 +2292,241 @@ pattern     = "*"
 blob        = "508d585d8a1975b6e32a5aa1712833f517f5a6dd"
 reason      = "card fd0bd06d: local store keys.json written 0600 (create_new temp + rename; an existing wide file is tightened on the next save)"
 approved_by = "owner"
+
+# ADR-131 drive stack (tools/seed-drive-d1, tools/weftos-seed-store): 33 rows, owner approved 2026-11-21 10:22 ET
+# PROPOSAL ONLY (weftos-d1, 2026-11-15). Not applied: the owner pastes these into config/diff-gate-approvals.toml.
+# Covers ADR-131: tools/seed-drive-d1 (the drive), tools/weftos-seed-store (publishable reader/store library),
+# the meta-cache branch (w2/adr131-meta-cache), the Windows-load branch (w2/adr131-windows-load) and the Windows drive
+# port (w2/adr131-windows-drive @ 2c0a5819b, regenerated 2026-11-15 from the final diff vs 7612ea0eb).
+# Rows are scoped to the two tool crates; verified to take the merged branches from REJECTED to 0 failed.
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/seed-drive-d1/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])serde[[:space:]]*='
+reason      = "ADR-131 seed drive: manifest/index (de)serialisation"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/seed-drive-d1/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])serde_json[[:space:]]*='
+reason      = "ADR-131 seed drive: JSON state and logs"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/seed-drive-d1/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])ed25519-dalek[[:space:]]*='
+reason      = "ADR-131 seed drive: layer signing (already in the workspace)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/seed-drive-d1/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])clap[[:space:]]*='
+reason      = "ADR-131 seed drive: drive CLI"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/seed-drive-d1/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])notify[[:space:]]*='
+reason      = "ADR-131 seed drive: file-change watcher (macos_fsevent backend only)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/seed-drive-d1/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])weftos-seed-store[[:space:]]*='
+reason      = "ADR-131 seed drive: in-repo library path dependency (replaced by the crates.io version after publish)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/seed-drive-d1/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])(libc|xattr)[[:space:]]*='
+reason      = "ADR-131 seed drive: optional `devtools` feature only (kill-point and fsync-cost test hooks; xattr replaces a raw lgetxattr)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/weftos-seed-store/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])serde[[:space:]]*='
+reason      = "ADR-131 weftos-seed-store: (de)serialisation"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/weftos-seed-store/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])serde_json[[:space:]]*='
+reason      = "ADR-131 weftos-seed-store: JSON"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/weftos-seed-store/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])sha3[[:space:]]*='
+reason      = "ADR-131 weftos-seed-store: SHAKE content hashes"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/weftos-seed-store/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])ed25519-dalek[[:space:]]*='
+reason      = "ADR-131 weftos-seed-store: layer/head/manifest signatures"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/weftos-seed-store/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])rand_core[[:space:]]*='
+reason      = "ADR-131 weftos-seed-store: key generation"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/weftos-seed-store/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])rusty-s3[[:space:]]*='
+reason      = "ADR-131 weftos-seed-store: S3 request signing"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/weftos-seed-store/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])ureq[[:space:]]*='
+reason      = "ADR-131 weftos-seed-store: blocking HTTPS client for the bucket (rustls, no openssl)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/weftos-seed-store/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])flate2[[:space:]]*='
+reason      = "ADR-131 weftos-seed-store: gzip manifests"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/weftos-seed-store/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])sha1[[:space:]]*='
+reason      = "ADR-131 weftos-seed-store: git tree hash check"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/weftos-seed-store/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])sha2[[:space:]]*='
+reason      = "ADR-131 weftos-seed-store: key fingerprints"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/weftos-seed-store/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])base64[[:space:]]*='
+reason      = "ADR-131 weftos-seed-store: signature encoding"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/weftos-seed-store/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])rayon[[:space:]]*='
+reason      = "ADR-131 weftos-seed-store: parallel fetch and placement"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/weftos-seed-store/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])reflink-copy[[:space:]]*='
+reason      = "ADR-131 weftos-seed-store: clonefile/reflink materialisation"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/weftos-seed-store/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])url[[:space:]]*='
+reason      = "ADR-131 weftos-seed-store: URL building"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/weftos-seed-store/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])weftos-pq-sign[[:space:]]*='
+reason      = "ADR-131 weftos-seed-store: ML-DSA-65 dual signatures (in-repo crate)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/weftos-seed-store/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]_])(xattr|libc)[[:space:]]*='
+reason      = "ADR-131 weftos-seed-store: unix-only (overlay xattr labels, mknod, F_FULLFSYNC); not built on Windows"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "tools/weftos-seed-store/src/**"
+pattern     = 'ureq::|TcpStream|ToSocketAddrs|std::net::'
+reason      = "ADR-131 weftos-seed-store: GCS/S3/seed-server HTTPS client and an RTT probe; endpoints come from the caller"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "tools/weftos-seed-store/tests/**"
+pattern     = 'TcpListener|TcpStream'
+reason      = "ADR-131 loopback join test: a std HTTP server on 127.0.0.1 only"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "tools/seed-drive-d1/src/overlay_rt_tests.rs"
+pattern     = 'TcpListener|TcpStream|std::net::'
+reason      = "ADR-131 overlay runtime tests: a std HTTP server on 127.0.0.1 only"
+approved_by = "owner"
+
+[[approval]]
+rule        = "process"
+path        = "tools/weftos-seed-store/src/client.rs"
+pattern     = 'Command|std::process'
+reason      = "ADR-131 seed client write path (unix only): cp --reflink, unshare for rootless job dirs, du; fixed argv, no shell"
+approved_by = "owner"
+
+[[approval]]
+rule        = "unsafe"
+path        = "tools/weftos-seed-store/src/ring.rs"
+pattern     = 'unsafe \{ libc::fcntl\(f\.as_raw_fd\(\), libc::F_FULLFSYNC\)'
+reason      = "ADR-131 WAL/ring: macOS F_FULLFSYNC, one fcntl on an owned fd"
+approved_by = "owner"
+
+[[approval]]
+rule        = "unsafe"
+path        = "tools/weftos-seed-store/src/client.rs"
+pattern     = 'unsafe \{ libc::mknod\('
+reason      = "ADR-131 overlay whiteout char device (0,0), unix only, CString path"
+approved_by = "owner"
+
+[[approval]]
+rule        = "unsafe"
+path        = "tools/seed-drive-d1/src/devtools.rs"
+pattern     = 'unsafe \{ libc::(kill|fsync)\('
+reason      = "ADR-131 devtools feature only (off by default): kill-point SIGKILL on self and fsync cost measurement"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "tools/seed-drive-d1/src/test_bucket.rs"
+pattern     = 'TcpListener|TcpStream|std::net::'
+reason      = "ADR-131 Windows drive tests: a std loopback HTTP bucket on 127.0.0.1 only (shared by the in-process and process tests)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "process"
+path        = "tools/seed-drive-d1/tests/process_drive.rs"
+pattern     = 'Command'
+reason      = "ADR-131 process tests: spawn the seed-drive-d1 test binary (CARGO_BIN_EXE) with fixed argv against a loopback store; no shell"
+approved_by = "owner"
+
+[[approval]]
+rule        = "process"
+path        = "tools/weftos-seed-store/src/fsx.rs"
+pattern     = 'std::process::Command::new\(&reg\)'
+reason      = "ADR-131 Windows long paths: read LongPathsEnabled via %SystemRoot%\\System32\\reg.exe query (fixed argv, no shell, fails closed); avoids unsafe registry FFI or a new dependency"
+approved_by = "owner"
