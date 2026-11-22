@@ -79,6 +79,14 @@ impl ContradictionTracker {
             IngestStatus::Counted | IngestStatus::Uncounted
         );
         affected.extend(self.adopt_vote_tags(vote, reached));
+        // A pair restore or a vote-tag registration above may have re-grouped fan-out entries
+        // and pushed a rig over the limit; it is suspended already and reported here.
+        newly_suspended.extend(self.take_pending_suspensions(
+            at,
+            &mut lane_trs,
+            &mut affected,
+            &mut out.effects,
+        ));
         affected.extend(lane_trs.iter().map(|t| t.sensor.clone()));
         for name in &affected {
             let why = newly_suspended
@@ -172,7 +180,7 @@ impl ContradictionTracker {
     /// remaining rigs still come from at least two independent groups under the current map. A
     /// lane whose history cannot cover the span is left as it was; the sensor gets one
     /// [`Effect::RescoreIncomplete`] per suspension and the `rescore_incomplete` record flag.
-    fn rescore_all(
+    pub(super) fn rescore_all(
         &mut self,
         rig: &SensorId,
         now: UnixMillis,
@@ -249,6 +257,7 @@ impl ContradictionTracker {
             }
         }
         let mut out = Update::default();
+        self.report_pending_suspensions(&mut out);
         self.expire_restored_lanes(now, &mut out);
         self.release_rigs(now, &mut out);
         out

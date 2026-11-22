@@ -149,7 +149,11 @@ suspended. The groups are the tracker's sensor independence map: transitive over
 Untagged and unregistered sensors are all one group. Each (rig, target) entry stores the target's
 group, and the tracker re-groups the stored entries whenever it rebuilds the map (a sensor
 registered, a pair demoted or restored), so the count follows the current grouping at once.
-Re-grouping alone never suspends; the next contradicted vote or release check judges the new count.
+A re-grouping that raises a rig over the limit (a restored pair or a newly tagged target splits a
+group) suspends it at once, fail closed, with the same `RigSuspended` effect, re-score and latch as
+a vote-driven suspension; the operation that caused the rebuild reports it (registration, the
+ingest that restored the pair), or at the latest the next `advance`. Re-grouping never releases a
+rig: release is still decided only by the release check.
 
 Why groups: several faulty targets that share a cause (three links on one faulty clock) exclude
 each other as rigs, so every honest source is listed in all of their Contradicted votes. Counting

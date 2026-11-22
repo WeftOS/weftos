@@ -7,8 +7,9 @@ use common::{fanout_map, g};
 use core::time::Duration;
 use weftos_sensor_health::fanout::MAX_SENSORS_PER_RIG;
 use weftos_sensor_health::{
-    ContradictionTracker, FanoutEffect, FanoutMonitor, IndependenceMap, ItemTags, SensorClass,
-    SensorId, SensorSpec, TagTrust, TrackerConfig, UnixMillis,
+    ContradictionHealth, ContradictionTracker, Effect, FanoutEffect, FanoutMonitor,
+    IndependenceMap, ItemTags, SensorClass, SensorId, SensorSpec, TagTrust, TrackerConfig,
+    UnixMillis,
 };
 
 const ENTER: Duration = Duration::from_secs(300);
@@ -143,17 +144,22 @@ fn relabel_regroups_stored_entries_at_once() {
     let mut m = FanoutMonitor::new(2);
     assert!(!record_all(&mut m, &untagged, &["s1", "s2", "s3"]));
     assert_eq!(m.fanout_count(&id("rig"), t(5), ENTER), 1);
-    m.relabel(&fanout_map());
+    // A split that raises the count over the limit suspends at once (fail closed), and the rig
+    // is returned for the caller to report.
+    assert_eq!(m.relabel(&fanout_map()), vec![id("rig")]);
+    assert!(m.is_suspended(&id("rig")));
     assert_eq!(
         m.fanout_count(&id("rig"), t(5), ENTER),
         3,
         "now three groups"
     );
-    // The next contradiction judges the new count.
+    // Already suspended: neither the next contradiction nor another relabel reports it again.
     let fx = m.record_contradiction(&id("rig"), &id("s1"), g("s1"), t(6), ENTER);
-    assert_eq!(fx, Some(FanoutEffect::RigSuspended { rig: id("rig") }));
-    // And merging them back shrinks it.
-    m.relabel(&untagged);
+    assert_eq!(fx, None);
+    assert!(m.relabel(&fanout_map()).is_empty());
+    // And merging them back shrinks it (release is still decided only by try_release).
+    let _ = m.relabel(&untagged);
+    assert!(m.is_suspended(&id("rig")));
     assert_eq!(m.fanout_count(&id("rig"), t(7), ENTER), 1);
 }
 
@@ -168,7 +174,7 @@ fn release_counts_groups() {
             .is_none()
     );
     // The same entries, regrouped to one, are under the limit: release.
-    m.relabel(&IndependenceMap::default());
+    let _ = m.relabel(&IndependenceMap::default());
     let fx = m.try_release(&id("rig"), true, t(100), wide, Duration::ZERO);
     assert_eq!(fx, Some(FanoutEffect::RigReleased { rig: id("rig") }));
 }
@@ -284,16 +290,27 @@ fn tracker_registering_targets_regroups_the_stored_entries() {
     contradict(&mut kit, "s2", 1_000, "rig-c");
     contradict(&mut kit, "s3", 2_000, "rig-d");
     assert!(!rig_a_suspended(&kit));
+    let mut suspended_by = None;
     for n in ["s1", "s2", "s3"] {
         let spec = SensorSpec::new(sid(n), SensorClass::new("co2").expect("class"))
             .with_tags(&[format!("common-cause:mount:{n}")], TagTrust::Enrolled)
             .expect("tag");
-        let _update = kit.tracker.register_sensor(spec).expect("register");
+        let update = kit.tracker.register_sensor(spec).expect("register");
+        let reported = update
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::RigSuspended { rig } if *rig == sid("rig-a")));
+        if reported {
+            suspended_by.get_or_insert(n);
+        }
     }
-    assert!(!rig_a_suspended(&kit), "regrouping alone does not suspend");
-    contradict(&mut kit, "s1", 3_000, "rig-e");
-    assert!(
-        rig_a_suspended(&kit),
-        "the stored s2 and s3 now count as two more groups"
+    // s1 and s2 tagged leave {s1}, {s2}, {untagged s3}: three groups at the second registration,
+    // so the split itself suspends rig-a (fail closed) and that registration reports it.
+    assert_eq!(suspended_by, Some("s2"));
+    assert!(rig_a_suspended(&kit));
+    assert_eq!(
+        kit.tracker.health(&sid("rig-a")),
+        ContradictionHealth::Persistent,
+        "latched like a vote-driven suspension"
     );
 }

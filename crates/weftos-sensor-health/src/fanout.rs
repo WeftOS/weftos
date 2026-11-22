@@ -178,14 +178,28 @@ impl FanoutMonitor {
     }
 
     /// Re-groups every stored entry from `map`, so a sensor registered later or a pair demoted or
-    /// restored changes the count at once. The tracker calls this from every map rebuild. It never
-    /// suspends or releases by itself: the next record or release check judges the new count.
-    pub fn relabel(&mut self, map: &IndependenceMap<SensorId>) {
-        for state in self.rigs.values_mut() {
+    /// restored changes the count at once. The tracker calls this from every map rebuild.
+    ///
+    /// A re-grouping can raise a rig's count (a restored pair splits one group in two). A rig that
+    /// is now over the limit is suspended here, fail closed, exactly as a new contradiction would
+    /// have done, and is returned so the caller can report it (the tracker emits
+    /// `Effect::RigSuspended`, re-scores and latches it). Releases are never decided here.
+    #[must_use = "newly suspended rigs must be reported and latched"]
+    pub fn relabel(&mut self, map: &IndependenceMap<SensorId>) -> Vec<SensorId> {
+        let mut newly = Vec::new();
+        for (rig, state) in &mut self.rigs {
             for (sensor, entry) in &mut state.contradicted {
                 entry.group = map.group_of(sensor);
             }
+            if distinct_groups(state.contradicted.values()) > self.max_fanout {
+                state.last_over = Some(state.last_event);
+                if !state.suspended {
+                    state.suspended = true;
+                    newly.push(rig.clone());
+                }
+            }
         }
+        newly
     }
 
     /// Distinct common-cause groups among the targets `rig` contradicted that are still live at

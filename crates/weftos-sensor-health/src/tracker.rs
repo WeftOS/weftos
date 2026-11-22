@@ -61,6 +61,7 @@ mod expiry;
 mod ingest;
 pub(crate) mod install;
 mod ops;
+mod pending;
 mod query;
 mod tags;
 
@@ -166,6 +167,8 @@ pub struct ContradictionTracker {
     sensors: BTreeMap<SensorId, SensorState>,
     /// Producers whose spec was adopted from vote tags; an operator registration replaces it.
     vote_registered: BTreeSet<ProducerId>,
+    /// Rigs a map rebuild suspended (a re-grouping raised their fan-out count), not yet reported.
+    pending_suspended: BTreeSet<SensorId>,
     clock_ms: Option<i64>,
     rejected: u64,
     future_rejected: u64,
@@ -195,6 +198,7 @@ impl ContradictionTracker {
             correlation,
             sensors: BTreeMap::new(),
             vote_registered: BTreeSet::new(),
+            pending_suspended: BTreeSet::new(),
             clock_ms: None,
             rejected: 0,
             future_rejected: 0,
@@ -221,6 +225,7 @@ impl ContradictionTracker {
         }
         let mut out = Update::default();
         self.rederive(&[id], &mut out);
+        self.report_pending_suspensions(&mut out);
         Ok(out)
     }
 
@@ -250,6 +255,7 @@ impl ContradictionTracker {
             .map(|(sensor, _)| sensor.clone())
             .collect();
         self.rederive(&affected, &mut out);
+        self.report_pending_suspensions(&mut out);
         Ok(out)
     }
 
@@ -314,7 +320,8 @@ impl ContradictionTracker {
         let keys: Vec<SensorId> = items.iter().map(|(key, _)| key.clone()).collect();
         let links = self.correlation.links_for(&keys);
         self.rig_map = IndependenceMap::from_items_linked(&items, &links);
-        self.fanout.relabel(&self.rig_map);
+        let regrouped = self.fanout.relabel(&self.rig_map);
+        self.pending_suspended.extend(regrouped);
         self.producer_map = self.registry.producer_independence();
     }
 
