@@ -2,7 +2,7 @@
 //!
 //! Each tick, for every sensor `i` with a usable reading, the latent quantity is estimated from the
 //! other same-zone, same-quantity sensors (inverse of their linear models, inverse-variance
-//! weighted), `y_i` is predicted, and the innovation is scored:
+//! weighted, restricted to the mutually agreeing subset spanning the most independent causes so an outlier is not averaged in), `y_i` is predicted, and the innovation is scored:
 //! `S = R + scale^2 var(q_hat) + (sigma_t dy/dt)^2` per component, `NIS = r' S^-1 r`, reduced chi2
 //! `= NIS / dim`.
 //!
@@ -17,7 +17,7 @@
 //!   own persistence. `Contradicted` only under the attribution rule (see [`Gate::step`]);
 //!   otherwise `Supported` when the tick's reduced chi2 is at most 9.0, `Uncorroborated` when it is
 //!   above and the rig conditions fail, `Ineligible(reason)` for a flagged reading. A dropout has
-//!   no vote.
+//!   no vote and the action `Abstain`.
 //!
 //! # What fusion needs from the gate
 //!
@@ -44,7 +44,7 @@ use weftos_sensor_health::{
     RigStatus, SensorId, UnixMillis, Verdict, VoteStats,
 };
 
-use self::attribution::{SensorMeta, independent_rigs, max_pair_agreement};
+use self::attribution::{SensorMeta, agreeing_rigs, independent_rigs};
 pub use self::config::{
     Action, DEFAULT_CSI_TAG, DEFAULT_PRODUCER, GateConfig, GateError, accept_nis,
 };
@@ -239,6 +239,10 @@ impl Gate {
         if pool.is_empty() {
             return None;
         }
+        // Robust pool: only the mutually agreeing subset with the most independent groups (at the reject edge, no tag
+        // filter) estimates the latent, so one wild sensor cannot drag everyone else's estimate.
+        // With no agreeing pair the whole pool is used.
+        let (pool, _) = agreeing_rigs(&pool, &self.metas, views, self.cfg.reject_reduced_chi2);
         Some(innovation(&me.def, reading, value, views, pool))
     }
 
@@ -253,8 +257,8 @@ impl Gate {
     ) -> GateOutput {
         let base = GateOutput {
             sensor: i,
-            action: Action::PredictOnly,
-            variance_scale: self.cfg.predict_only_variance_scale,
+            action: Action::Abstain,
+            variance_scale: 1.0,
             nis: None,
             reduced_chi2: None,
             windowed_reduced_chi2: self.states[i].windowed(),
@@ -265,37 +269,32 @@ impl Gate {
             return base;
         }
         if let Some(reason) = &slot.ineligible {
-            let action = if *reason == IneligibleReason::InvalidFrame {
-                Action::Reject
-            } else {
-                Action::PredictOnly
-            };
-            let vote = self.vote(i, at_ms, Verdict::Ineligible(reason.clone()));
-            return GateOutput {
-                action,
-                variance_scale: self.scale_for(action),
-                vote: Some(vote),
-                ..base
-            };
+            return self.ineligible_output(base, at_ms, reason.clone());
         }
         let Some(inn) = innov[i].as_ref() else {
+            self.states[i].observe(at_ms, &self.cfg);
             let dim = self.metas[i].def.quantity.dim();
             let action = self.states[i].action(dim, at_ms, false, &self.cfg);
             let vote = self.vote(i, at_ms, Verdict::Uncorroborated);
             return GateOutput {
                 action,
                 variance_scale: self.scale_for(action),
+                windowed_reduced_chi2: self.states[i].windowed(),
                 vote: Some(vote),
                 ..base
             };
         };
+        let edge = self.cfg.reject_reduced_chi2;
+        let rigs = independent_rigs(i, &self.metas, views, status);
+        let (rigs, agreement) = agreeing_rigs(&rigs, &self.metas, views, edge);
+        if !inn.reduced.is_finite() || !agreement.is_finite() {
+            return self.ineligible_output(base, at_ms, IneligibleReason::InvalidNumeric);
+        }
+        self.states[i].observe(at_ms, &self.cfg);
         self.states[i].push(inn.reduced, &self.cfg);
         let csi_only = self.metas[i].is_csi && inn.pool.iter().all(|&j| self.metas[j].is_csi);
         let dim = self.metas[i].def.quantity.dim();
         let action = self.states[i].action(dim, at_ms, csi_only, &self.cfg);
-        let rigs = independent_rigs(i, &self.metas, views, status);
-        let agreement = max_pair_agreement(&rigs, views);
-        let edge = self.cfg.reject_reduced_chi2;
         let csi_rigs = self.metas[i].is_csi && rigs.iter().all(|&j| self.metas[j].is_csi);
         let attributed = rigs.len() >= 2 && agreement <= edge && !csi_rigs;
         let verdict = if inn.reduced <= edge {
@@ -330,6 +329,32 @@ impl Gate {
             windowed_reduced_chi2: self.states[i].windowed(),
             vote: Some(vote),
             min_rig_level,
+            ..base
+        }
+    }
+
+    /// The output for a reading the gate could not score. A move or a recalibration starts a new
+    /// baseline, so the window and the reject timer are cleared.
+    fn ineligible_output(
+        &mut self,
+        base: GateOutput,
+        at_ms: i64,
+        reason: IneligibleReason,
+    ) -> GateOutput {
+        let i = base.sensor;
+        if matches!(
+            reason,
+            IneligibleReason::NodeMovedUnregistered | IneligibleReason::RecalibrationInFlight
+        ) {
+            self.states[i].clear();
+        }
+        let action = ineligible::action_for(&reason);
+        let vote = self.vote(i, at_ms, Verdict::Ineligible(reason));
+        GateOutput {
+            action,
+            variance_scale: self.scale_for(action),
+            windowed_reduced_chi2: self.states[i].windowed(),
+            vote: Some(vote),
             ..base
         }
     }

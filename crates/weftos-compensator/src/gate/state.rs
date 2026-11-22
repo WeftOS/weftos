@@ -9,9 +9,40 @@ use super::config::{Action, GateConfig, accept_nis};
 pub(super) struct SensorState {
     window: VecDeque<f64>,
     reject_since_ms: Option<i64>,
+    last_ms: Option<i64>,
+    min_interval_ms: Option<i64>,
 }
 
 impl SensorState {
+    /// Notes that the sensor had a usable reading at `at_ms`, first clearing the window and the
+    /// reject timer when the gap since the previous usable reading is longer than the window's
+    /// time span (see [`GateConfig::max_gap_ms`]). Returns true when it cleared.
+    pub(super) fn observe(&mut self, at_ms: i64, cfg: &GateConfig) -> bool {
+        let mut cleared = false;
+        if let Some(last) = self.last_ms {
+            let dt = at_ms.saturating_sub(last);
+            let span = i64::try_from(cfg.window_len).unwrap_or(i64::MAX);
+            let limit = cfg
+                .max_gap_ms
+                .or_else(|| self.min_interval_ms.map(|m| m.saturating_mul(span)));
+            if limit.is_some_and(|l| dt > l) {
+                self.clear();
+                cleared = true;
+            } else if dt > 0 {
+                self.min_interval_ms = Some(self.min_interval_ms.map_or(dt, |m| m.min(dt)));
+            }
+        }
+        self.last_ms = Some(at_ms);
+        cleared
+    }
+
+    /// Forgets the window and the reject timer (a new baseline). The learned tick interval stays.
+    pub(super) fn clear(&mut self) {
+        self.window.clear();
+        self.reject_since_ms = None;
+        self.last_ms = None;
+    }
+
     /// Records one eligible tick's reduced chi2 (clipped).
     pub(super) fn push(&mut self, reduced: f64, cfg: &GateConfig) {
         if self.window.len() == cfg.window_len {

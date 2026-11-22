@@ -202,17 +202,26 @@ fn co2_events_move_the_truth_and_lag_flag_is_co2_only() {
 }
 
 #[test]
-fn derivative_matches_the_clean_signal() {
-    let f = e0(3, &E0Config::default());
-    assert_eq!(f.ticks[0].readings[s::RADAR].dydt_per_ms, vec![0.0]);
-    let change = f
-        .events
-        .iter()
-        .find(|e| e.seen_by.len() > 1)
-        .unwrap()
-        .start_ms;
-    let k = f.ticks.iter().position(|t| t.at_ms == change).unwrap();
-    assert!(f.ticks[k].readings[s::RADAR].dydt_per_ms[0].abs() > 0.0);
+fn derivative_is_the_backward_difference_of_the_sensors_own_readings() {
+    let cfg = E0Config::default();
+    let f = e0(3, &cfg);
+    let period = cfg.period_ms as f64;
+    for i in 0..f.ticks[0].readings.len() {
+        assert_eq!(f.ticks[0].readings[i].dydt_per_ms, vec![0.0]);
+        for k in 1..f.ticks.len() {
+            let now = f.ticks[k].readings[i].value.as_ref().map(|v| v[0]);
+            let before = f.ticks[k - 1].readings[i].value.as_ref().map(|v| v[0]);
+            let want = match (before, now) {
+                (Some(a), Some(b)) => (b - a) / period,
+                _ => 0.0,
+            };
+            assert_eq!(
+                f.ticks[k].readings[i].dydt_per_ms,
+                vec![want],
+                "k {k} i {i}"
+            );
+        }
+    }
 }
 
 #[test]

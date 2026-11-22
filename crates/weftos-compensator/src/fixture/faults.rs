@@ -28,7 +28,12 @@ impl FaultSpec {
         if self.len_ticks == 0 || self.start_tick >= n {
             return None;
         }
-        Some((self.start_tick + self.len_ticks - 1).min(n - 1))
+        Some(
+            self.start_tick
+                .saturating_add(self.len_ticks)
+                .saturating_sub(1)
+                .min(n - 1),
+        )
     }
 }
 

@@ -131,18 +131,11 @@ fn degraded_or_unknown_rigs_are_not_rigs() {
 
 #[test]
 fn rigs_that_disagree_do_not_contradict() {
-    let defs = standard();
+    let defs = standard()[..3].to_vec();
     let mut g = gate(&defs);
-    // rig1 20, rig2 30: difference 10, variance 8, reduced chi2 12.5 > 9.
-    let t = tick(
-        0,
-        vec![
-            reading(0, FAR),
-            reading(1, 20.0),
-            reading(2, 30.0),
-            reading(3, 25.0),
-        ],
-    );
+    // rig1 20, rig2 30: difference 10, variance 8, reduced chi2 12.5 > 9, and no third rig to
+    // form an agreeing pair with either.
+    let t = tick(0, vec![reading(0, FAR), reading(1, 20.0), reading(2, 30.0)]);
     let out = g.step(&t, known).remove(0);
     assert_eq!(verdict(&out), Verdict::Uncorroborated);
     let stats = out.vote.as_ref().unwrap().stats().unwrap();

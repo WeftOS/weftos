@@ -260,15 +260,23 @@ pub fn e0b(seed: u64, cfg: &E0bConfig) -> Fixture {
                 .map_or(n.saturating_sub(1), |e| e.min(n.saturating_sub(1))),
         )
     });
-    let own_tx = cfg
-        .own_tx
-        .filter(|s| s.len_ticks > 0)
-        .map(|s| (s.start_tick, s.start_tick + s.len_ticks - 1));
-    let cfo = cfg
-        .cfo
-        .filter(|c| c.span.len_ticks > 0)
-        .map(|c| (c, c.span.start_tick + c.span.len_ticks - 1));
+    let own_tx = cfg.own_tx.filter(|s| s.len_ticks > 0).map(|s| {
+        (
+            s.start_tick,
+            s.start_tick.saturating_add(s.len_ticks).saturating_sub(1),
+        )
+    });
+    let cfo = cfg.cfo.filter(|c| c.span.len_ticks > 0).map(|c| {
+        (
+            c,
+            c.span
+                .start_tick
+                .saturating_add(c.span.len_ticks)
+                .saturating_sub(1),
+        )
+    });
 
+    let mut prev: Vec<Option<[f64; 2]>> = vec![None; sensors.len()];
     let mut rngs: Vec<Prng> = (0..sensors.len())
         .map(|i| Prng::stream(seed, i as u64))
         .collect();
@@ -301,13 +309,13 @@ pub fn e0b(seed: u64, cfg: &E0bConfig) -> Fixture {
                         v[0] + def.sigma[0] * rng.gaussian(),
                         v[1] + def.sigma[1] * rng.gaussian(),
                     ];
-                    let dydt = if k == 0 {
-                        vec![0.0, 0.0]
-                    } else {
-                        vec![
-                            (path[k][0] - path[k - 1][0]) / period as f64,
-                            (path[k][1] - path[k - 1][1]) / period as f64,
-                        ]
+                    // Backward difference of this sensor's own previous reading, never the truth.
+                    let dydt = match prev[i].replace([value[0], value[1]]) {
+                        Some(p) => vec![
+                            (value[0] - p[0]) / period as f64,
+                            (value[1] - p[1]) / period as f64,
+                        ],
+                        None => vec![0.0, 0.0],
                     };
                     Reading {
                         sensor: i,

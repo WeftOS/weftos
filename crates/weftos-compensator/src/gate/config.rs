@@ -19,8 +19,11 @@ pub enum Action {
     Accept,
     /// Fuse with the variance inflated by [`GateConfig::predict_only_variance_scale`].
     PredictOnly,
-    /// Do not fuse this reading (abstain). This is not a "contradicted" verdict by itself.
+    /// Do not fuse this reading. This is not a "contradicted" verdict by itself.
     Reject,
+    /// There is no reading to fuse this tick (a dropout). Nothing to inflate or reject, and the
+    /// variance multiplier is 1.0 so a caller that applies it blindly changes nothing.
+    Abstain,
     /// The reading has been rejected for [`GateConfig::recalibrate_after_ms`]: recalibrate.
     Recalibrate,
 }
@@ -45,6 +48,12 @@ pub struct GateConfig {
     /// default window a single spike lifts the windowed mean to at most `(36 + 4) / 5 = 8`, below
     /// the edge.
     pub per_tick_clip: f64,
+    /// A gap in a sensor's usable readings longer than this clears its NIS window and reject
+    /// timer, ms. `None` derives it as `window_len` times the shortest interval seen between two
+    /// usable ticks of that sensor (the window's own time span); before an interval is known no
+    /// gap can be detected. A dropout and an ineligible spell both count as a gap, because only
+    /// usable readings advance the clock. Default `None`.
+    pub max_gap_ms: Option<i64>,
     /// Reject edge on reduced chi2 (windowed for the action, per tick for the vote). Strictly
     /// above rejects; exactly this value is `Supported`. Default 9.0.
     pub reject_reduced_chi2: f64,
@@ -65,6 +74,7 @@ impl Default for GateConfig {
             producer_tags: Vec::new(),
             tag_trust: TagTrust::OperatorConfigured,
             window_len: 5,
+            max_gap_ms: None,
             per_tick_clip: 36.0,
             reject_reduced_chi2: 9.0,
             predict_only_variance_scale: 3.0,
@@ -89,6 +99,9 @@ impl GateConfig {
             return Err(GateError::Config(
                 "predict_only_variance_scale must be finite and at least 1",
             ));
+        }
+        if self.max_gap_ms.is_some_and(|g| g < 0) {
+            return Err(GateError::Config("max_gap_ms must not be negative"));
         }
         if self.recalibrate_after_ms < 0 {
             return Err(GateError::Config(

@@ -29,6 +29,7 @@ impl QView {
         if !reading.dydt_per_ms.iter().all(|v| v.is_finite()) {
             return None;
         }
+        let sound = |v: f64| v.is_finite() && v > 0.0;
         let mut view = Self {
             q: Vec::with_capacity(dim),
             var: Vec::with_capacity(dim),
@@ -41,7 +42,10 @@ impl QView {
             view.timing_var
                 .push((def.sigma_t_ms * dydt / def.scale[k]).powi(2));
         }
-        Some(view)
+        let finite = view.q.iter().all(|v| v.is_finite())
+            && view.var.iter().all(|&v| sound(v))
+            && view.timing_var.iter().all(|v| v.is_finite());
+        finite.then_some(view)
     }
 
     /// Sum of the noise variances, used to pick the best of a group of rigs.

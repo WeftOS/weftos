@@ -79,15 +79,88 @@ fn var_of(views: &[Option<QView>], j: usize) -> f64 {
     views[j].as_ref().map_or(f64::INFINITY, QView::total_var)
 }
 
-/// The largest pairwise reduced chi2 of the difference between rigs; 0.0 for fewer than two.
-pub(super) fn max_pair_agreement(rigs: &[usize], views: &[Option<QView>]) -> f64 {
-    let mut worst = 0.0_f64;
-    for (n, &a) in rigs.iter().enumerate() {
-        for &b in &rigs[n + 1..] {
-            if let (Some(va), Some(vb)) = (&views[a], &views[b]) {
-                worst = worst.max(pair_reduced_chi2(va, vb));
+/// The number of independent common-cause groups among `sensors`: sensors that share a
+/// `(kind, group)` tag are one group (transitively), and all untagged sensors together are one
+/// group (fail-safe, the same rule as the tracker).
+fn group_count(sensors: impl Iterator<Item = usize>, metas: &[SensorMeta]) -> usize {
+    let members: Vec<usize> = sensors.collect();
+    let mut component: Vec<usize> = (0..members.len()).collect();
+    for a in 0..members.len() {
+        for b in (a + 1)..members.len() {
+            let (ma, mb) = (&metas[members[a]], &metas[members[b]]);
+            let linked =
+                (ma.tags.is_untagged() && mb.tags.is_untagged()) || share_cause(&ma.tags, &mb.tags);
+            if linked {
+                let (keep, drop) = (component[a], component[b]);
+                for c in &mut component {
+                    if *c == drop {
+                        *c = keep;
+                    }
+                }
             }
         }
     }
-    worst
+    (0..members.len()).filter(|&i| component[i] == i).count()
+}
+
+/// The rigs that may vote, and how well they agree.
+///
+/// Returns a subset of `rigs` (at least two) whose members all agree pairwise (reduced
+/// chi2 of the difference at most `edge`), with the worst pairwise value inside it. One
+/// disagreeing rig therefore cannot block the others. Candidate subsets are grown greedily from
+/// each rig in order. The subset spanning the most independent common-cause groups wins (three
+/// links on one clock are one cause and cannot outvote two independent sources), then the most
+/// sensors, then the lowest worst agreement, then the earliest seed, so the result is deterministic. When no agreeing pair exists, returns all of `rigs` with the
+/// largest pairwise value over all of them (above `edge`), or 0.0 when there are fewer than two.
+pub(super) fn agreeing_rigs(
+    rigs: &[usize],
+    metas: &[SensorMeta],
+    views: &[Option<QView>],
+    edge: f64,
+) -> (Vec<usize>, f64) {
+    let n = rigs.len();
+    let pair = |a: usize, b: usize| match (&views[rigs[a]], &views[rigs[b]]) {
+        (Some(va), Some(vb)) => pair_reduced_chi2(va, vb),
+        _ => f64::INFINITY,
+    };
+    let worst_of = |members: &[usize]| {
+        let mut worst = 0.0_f64;
+        for (x, &a) in members.iter().enumerate() {
+            for &b in &members[x + 1..] {
+                worst = worst.max(pair(a, b));
+            }
+        }
+        worst
+    };
+    let mut best: Option<(Vec<usize>, usize, f64)> = None;
+    for seed in 0..n {
+        let mut members = vec![seed];
+        for cand in (0..n).filter(|&c| c != seed) {
+            if members.iter().all(|&m| pair(m, cand) <= edge) {
+                members.push(cand);
+            }
+        }
+        members.sort_unstable();
+        let worst = worst_of(&members);
+        let groups = group_count(members.iter().map(|&m| rigs[m]), metas);
+        let better = best.as_ref().is_none_or(|(b, g, w)| {
+            (groups, members.len(), std::cmp::Reverse(worst)).partial_cmp(&(
+                *g,
+                b.len(),
+                std::cmp::Reverse(*w),
+            )) == Some(std::cmp::Ordering::Greater)
+        });
+        if better {
+            best = Some((members, groups, worst));
+        }
+    }
+    match best {
+        Some((members, _, worst)) if members.len() >= 2 => {
+            (members.iter().map(|&m| rigs[m]).collect(), worst)
+        }
+        _ => {
+            let all: Vec<usize> = (0..n).collect();
+            (rigs.to_vec(), worst_of(&all))
+        }
+    }
 }

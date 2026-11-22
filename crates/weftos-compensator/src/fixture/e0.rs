@@ -274,7 +274,7 @@ fn build_truth(seed: u64, cfg: &E0Config) -> Truth {
         for e in cfg
             .co2_events
             .iter()
-            .filter(|e| k >= e.start_tick && k < e.start_tick + e.len_ticks)
+            .filter(|e| k >= e.start_tick && k < e.start_tick.saturating_add(e.len_ticks))
         {
             match e.kind {
                 Co2EventKind::Plume => source += 6.0,
@@ -297,6 +297,19 @@ fn build_truth(seed: u64, cfg: &E0Config) -> Truth {
 /// Generates the E0 fixture. The same `seed` and `cfg` give the same fixture.
 ///
 /// Fault specs with an out-of-range sensor, zero length or a start past the end are ignored.
+/// Backward difference of a sensor's OWN observed series at tick `k`, per ms.
+///
+/// This is what a real pipeline can compute: it uses only what the sensor reported, never the
+/// hidden truth. It is zero for the first reading and whenever the previous reading was missing
+/// (after a dropout). Noise on the two readings shows up in the difference, as it would live.
+fn observed_dydt(series: &[Option<f64>], k: usize, period_ms: i64) -> f64 {
+    let prev = k.checked_sub(1).and_then(|p| series[p]);
+    match (prev, series[k]) {
+        (Some(a), Some(b)) => (b - a) / period_ms as f64,
+        _ => 0.0,
+    }
+}
+
 #[must_use]
 pub fn e0(seed: u64, cfg: &E0Config) -> Fixture {
     let n = cfg.ticks;
@@ -341,11 +354,7 @@ pub fn e0(seed: u64, cfg: &E0Config) -> Fixture {
                 .map(|i| Reading {
                     sensor: i,
                     value: values[i][k].map(|v| vec![v]),
-                    dydt_per_ms: vec![if k == 0 {
-                        0.0
-                    } else {
-                        (clean[i][k] - clean[i][k - 1]) / period as f64
-                    }],
+                    dydt_per_ms: vec![observed_dydt(&values[i], k, period)],
                     flags: ReadingFlags {
                         lag_transition: i == sensor::CO2 && lag_flag(k),
                         ..ReadingFlags::default()
@@ -404,7 +413,11 @@ pub fn e0(seed: u64, cfg: &E0Config) -> Fixture {
             .map(|e| TrueEvent {
                 seen_by: vec![sensor::CO2],
                 start_ms: at(e.start_tick),
-                end_ms: at((e.start_tick + e.len_ticks - 1).min(n - 1)),
+                end_ms: at(e
+                    .start_tick
+                    .saturating_add(e.len_ticks)
+                    .saturating_sub(1)
+                    .min(n - 1)),
             }),
     );
 
