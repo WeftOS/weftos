@@ -1,0 +1,186 @@
+//! Restart: rebuild a tracker from the stored health records (plan section 3.3, owner Q7).
+//!
+//! The caller reads the log and passes the records; the crate does no I/O. Only the last record
+//! per sensor matters (the highest `seq`); no votes are replayed. Rules, all fail-closed:
+//!
+//! - Persistent restores as Persistent and recovers only through fresh data and a full recover
+//!   window. Probation restarts its recover window at `now`. Clear stays Clear.
+//! - A registered sensor with no record restores as Watching with `no_persisted_state`.
+//! - A record that is unreadable, or whose state or cause is unrecognised, never restores as
+//!   Clear: the sensor restores in at least Watching and the report says why. An unknown cause
+//!   slug is kept raw and re-emitted unchanged.
+//! - Time since the last record is silence and earns no credit. Counters start empty.
+//! - A rig recorded as suspended is suspended again, so the restart does not re-admit it.
+//!
+//! The record holds the sensor's derived health, not each lane's state. Lanes are rebuilt from the
+//! producers named in the record's evidence and warning, each at the record's health (a lane named
+//! by the warning at the warning's severity), so the derived health is never below the record's.
+//! If the record names no producer, no lane is built; the sensor holds the record's health and
+//! every lane created later starts from it until the sensor reaches Clear.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::config::TrackerConfig;
+use crate::ids::{SensorId, UnixMillis};
+use crate::record::{ContradictionHealth, SensorHealthRecord};
+use crate::registry::SensorRegistry;
+use crate::tracker::ContradictionTracker;
+
+/// One item from the stored log: a record, or a note that a record could not be read.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum RestoreRecord {
+    /// A decoded record.
+    Record(Box<SensorHealthRecord>),
+    /// A record that could not be decoded or has an unrecognised version.
+    Unreadable {
+        /// The sensor it belonged to, when the reader could tell.
+        sensor: Option<SensorId>,
+        /// What went wrong, for the report.
+        detail: String,
+    },
+}
+
+impl From<SensorHealthRecord> for RestoreRecord {
+    fn from(record: SensorHealthRecord) -> Self {
+        Self::Record(Box::new(record))
+    }
+}
+
+/// What restore did for one sensor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RestoreKind {
+    /// Restored from the last record; the health now in force.
+    Restored {
+        /// The restored derived health.
+        health: ContradictionHealth,
+    },
+    /// No record: started in Watching.
+    NoPersistedState,
+    /// A record could not be read.
+    Unreadable {
+        /// The reader's description.
+        detail: String,
+    },
+    /// The record's state string is not recognised (read as degraded).
+    UnrecognisedState {
+        /// The raw state.
+        raw: String,
+    },
+    /// The record's cause slug is not recognised (kept raw and re-emitted).
+    UnrecognisedCause {
+        /// The raw slug.
+        raw: String,
+    },
+    /// The record would have restored as Clear but could not be trusted; restored as Watching.
+    FlooredToWatching,
+    /// The sensor was suspended as a rig and is suspended again.
+    RigSuspensionRestored,
+}
+
+/// One line of the [`RestoreReport`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RestoreEntry {
+    /// The sensor, when known.
+    pub sensor: Option<SensorId>,
+    /// What happened.
+    pub kind: RestoreKind,
+}
+
+/// What restore did, in sensor order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RestoreReport {
+    entries: Vec<RestoreEntry>,
+}
+
+impl RestoreReport {
+    /// Every entry.
+    #[must_use]
+    pub fn entries(&self) -> &[RestoreEntry] {
+        &self.entries
+    }
+
+    /// The entries of one sensor.
+    pub fn for_sensor<'a>(
+        &'a self,
+        sensor: &'a SensorId,
+    ) -> impl Iterator<Item = &'a RestoreEntry> {
+        self.entries
+            .iter()
+            .filter(move |e| e.sensor.as_ref() == Some(sensor))
+    }
+
+    /// True when every entry is a plain restore (nothing missing, unreadable or unrecognised).
+    #[must_use]
+    pub fn is_clean(&self) -> bool {
+        self.entries
+            .iter()
+            .all(|e| matches!(e.kind, RestoreKind::Restored { .. }))
+    }
+
+    fn push(&mut self, sensor: Option<SensorId>, kind: RestoreKind) {
+        self.entries.push(RestoreEntry { sensor, kind });
+    }
+}
+
+/// Rebuilds a tracker from the stored records. See the module docs for the rules.
+///
+/// `records` may arrive in any order and may repeat; the highest `seq` per sensor wins (ties go to
+/// the later `at_ms`, then the more severe health). `now` is the restart time.
+#[must_use]
+pub fn restore<I, R>(
+    cfg: TrackerConfig,
+    registry: SensorRegistry,
+    records: I,
+    now: UnixMillis,
+) -> (ContradictionTracker, RestoreReport)
+where
+    I: IntoIterator<Item = R>,
+    R: Into<RestoreRecord>,
+{
+    let mut report = RestoreReport::default();
+    let mut best: BTreeMap<SensorId, SensorHealthRecord> = BTreeMap::new();
+    let mut unreadable: BTreeSet<SensorId> = BTreeSet::new();
+    for item in records {
+        match item.into() {
+            RestoreRecord::Record(record) => {
+                let key = |r: &SensorHealthRecord| (r.seq, r.at_ms, r.health);
+                let wins = best
+                    .get(&record.sensor)
+                    .is_none_or(|held| key(&record) > key(held));
+                if wins {
+                    best.insert(record.sensor.clone(), *record);
+                }
+            }
+            RestoreRecord::Unreadable { sensor, detail } => {
+                if let Some(id) = &sensor {
+                    unreadable.insert(id.clone());
+                }
+                report.push(sensor, RestoreKind::Unreadable { detail });
+            }
+        }
+    }
+    let mut ids: BTreeSet<SensorId> = registry.sensor_ids().cloned().collect();
+    ids.extend(best.keys().cloned());
+    ids.extend(unreadable.iter().cloned());
+    let registered: BTreeSet<SensorId> = registry.sensor_ids().cloned().collect();
+    let mut tracker = ContradictionTracker::new(cfg, registry);
+    for id in ids {
+        match best.get(&id) {
+            Some(record) => {
+                let floor = unreadable.contains(&id);
+                for kind in tracker.install_restored(record, floor, now) {
+                    report.push(Some(id.clone()), kind);
+                }
+            }
+            None if registered.contains(&id) || unreadable.contains(&id) => {
+                tracker.install_no_state(&id, now);
+                report.push(Some(id.clone()), RestoreKind::NoPersistedState);
+            }
+            None => {}
+        }
+    }
+    (tracker, report)
+}

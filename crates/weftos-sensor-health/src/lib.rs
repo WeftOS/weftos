@@ -34,6 +34,9 @@ pub mod lane;
 mod lane_types;
 pub mod record;
 pub mod registry;
+pub mod restore;
+pub mod tracker;
+mod tracker_types;
 pub mod vote;
 pub mod voting;
 mod window;
@@ -50,14 +53,20 @@ pub use group::{
 pub use ids::{EvidenceLevel, ProducerId, SensorClass, SensorId, UnixMillis};
 pub use lane::LaneState;
 pub use lane_types::{
-    IngestStatus, LaneAudit, LaneIngest, LaneParams, LaneReason, LaneStorage,
-    LaneTransition, RecalibrationOutcome, RescoreOutcome,
+    IngestStatus, LaneAudit, LaneIngest, LaneParams, LaneReason, LaneStorage, LaneTransition,
+    RecalibrationOutcome, RescoreOutcome,
 };
 pub use record::{
     ContradictionHealth, LaneWarning, PersistentContradictionEvidence, ProducerShare, RecordFlags,
     SensorHealthRecord, ThresholdsUsed, Trigger,
 };
 pub use registry::{ProducerSpec, SensorRegistry, SensorSpec};
+pub use restore::{RestoreEntry, RestoreKind, RestoreRecord, RestoreReport, restore};
+pub use tracker::ContradictionTracker;
+pub use tracker_types::{
+    Disposition, Effect, IngestOutcome, LaneSummary, Transition, TransitionLevel, TransitionWhy,
+    Update, Urgency, VoteStatus,
+};
 pub use vote::{
     ContradictionVote, DowngradeReason, IneligibleReason, RigRef, RigResidual, RigStatus,
     ValidVote, Verdict, VoteStats,
@@ -76,4 +85,7 @@ const _: () = {
     assert_send_sync::<VoteError>();
     assert_send_sync::<ConfigError>();
     assert_send_sync::<LaneState>();
+    assert_send_sync::<ContradictionTracker>();
+    assert_send_sync::<RestoreReport>();
+    assert_send_sync::<IngestOutcome>();
 };

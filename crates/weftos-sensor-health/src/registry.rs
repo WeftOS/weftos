@@ -173,6 +173,20 @@ impl SensorRegistry {
         self.producers.get(id)
     }
 
+    /// Every registered sensor id, sorted.
+    pub fn sensor_ids(&self) -> impl Iterator<Item = &SensorId> {
+        self.sensors.keys()
+    }
+
+    /// Every registered sensor with its tags, sorted by id.
+    #[must_use]
+    pub fn sensor_tags(&self) -> Vec<(SensorId, ItemTags)> {
+        self.sensors
+            .values()
+            .map(|s| (s.id.clone(), s.tags.clone()))
+            .collect()
+    }
+
     /// Independence groups over all registered sensors (the rigs).
     #[must_use]
     pub fn sensor_independence(&self) -> IndependenceMap<SensorId> {

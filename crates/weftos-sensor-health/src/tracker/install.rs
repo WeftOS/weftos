@@ -1,0 +1,102 @@
+//! Installing restored state into a fresh tracker (used by [`restore`](crate::restore())).
+
+use std::collections::BTreeMap;
+
+use super::{Carried, ContradictionTracker, Inherit, SensorState};
+use crate::cause::DomainStateKind;
+use crate::ids::{ProducerId, SensorId, UnixMillis};
+use crate::lane::LaneState;
+use crate::record::{ContradictionHealth, SensorHealthRecord};
+use crate::restore::RestoreKind;
+
+impl ContradictionTracker {
+    /// Installs the stored record of one sensor. `floor_watching` is set when a newer record for
+    /// the sensor was unreadable, so the sensor can not come back as Clear.
+    ///
+    /// Lanes: one per producer in the record's evidence or warning (a lane named by the warning
+    /// is restored at the warning's severity, the others at the record's health). A record that
+    /// names no producers installs none: the sensor holds the record's health as inherited state,
+    /// and every lane created later starts from it until the sensor is Clear.
+    pub(crate) fn install_restored(
+        &mut self,
+        rec: &SensorHealthRecord,
+        floor_watching: bool,
+        now: UnixMillis,
+    ) -> Vec<RestoreKind> {
+        let sensor = &rec.sensor;
+        let mut kinds = Vec::new();
+        if let DomainStateKind::Unrecognised(raw) = &rec.state {
+            kinds.push(RestoreKind::UnrecognisedState { raw: raw.clone() });
+        }
+        let odd_cause = rec.cause.as_ref().filter(|c| c.is_unrecognised());
+        if let Some(cause) = odd_cause {
+            kinds.push(RestoreKind::UnrecognisedCause {
+                raw: cause.as_str().to_owned(),
+            });
+        }
+        let not_known = rec.effective_state() != DomainStateKind::Known;
+        let mut health = rec.health;
+        if health == ContradictionHealth::Clear && (not_known || floor_watching) {
+            health = ContradictionHealth::Watching;
+            kinds.push(RestoreKind::FlooredToWatching);
+        }
+        let mut producers: BTreeMap<ProducerId, ContradictionHealth> = BTreeMap::new();
+        for share in rec.evidence.iter().flat_map(|e| e.producers.iter()) {
+            producers.insert(share.producer.clone(), health);
+        }
+        for producer in rec.warning.iter().flat_map(|w| w.producers.iter()) {
+            let worst = rec.warning.as_ref().map_or(health, |w| w.worst.max(health));
+            producers.insert(producer.clone(), worst);
+        }
+        let params = self.lane_params(sensor);
+        let mut state = SensorState::new();
+        state.inherit = (health != ContradictionHealth::Clear).then_some(Inherit::Restored(health));
+        for (producer, lane_health) in producers {
+            let lane = LaneState::restored(
+                sensor.clone(),
+                producer.clone(),
+                params.clone(),
+                lane_health,
+                now,
+            );
+            state.lanes.insert(producer, lane);
+        }
+        state.carried = (not_known || odd_cause.is_some()).then(|| Carried {
+            cause: odd_cause.cloned(),
+        });
+        let in_trial = matches!(
+            health,
+            ContradictionHealth::Persistent | ContradictionHealth::Probation
+        );
+        state.last_evidence = rec.evidence.clone().filter(|_| in_trial);
+        state.probation_started = (health == ContradictionHealth::Probation).then_some(now);
+        state.seq = rec.seq.saturating_add(1);
+        state.touched_ms = now.get();
+        state.restored_flag = true;
+        let verdict = self.verdict_of(sensor, &state);
+        state.derived = self.derived_of(sensor, &state).max(health);
+        state.warning = verdict.warning;
+        if rec.flags.rig_suspended && self.fanout.suspend(sensor, now) {
+            kinds.push(RestoreKind::RigSuspensionRestored);
+        }
+        kinds.insert(
+            0,
+            RestoreKind::Restored {
+                health: state.derived,
+            },
+        );
+        self.sensors.insert(sensor.clone(), state);
+        kinds
+    }
+
+    /// A sensor with no usable record starts in `Watching` and says so.
+    pub(crate) fn install_no_state(&mut self, sensor: &SensorId, now: UnixMillis) {
+        let mut state = SensorState::new();
+        state.inherit = Some(Inherit::NoPersistedState);
+        state.derived = ContradictionHealth::Watching;
+        state.seq = 1;
+        state.touched_ms = now.get();
+        state.no_state_flag = true;
+        self.sensors.insert(sensor.clone(), state);
+    }
+}

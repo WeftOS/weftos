@@ -180,6 +180,13 @@ impl LaneState {
         self.enter.totals().fraction()
     }
 
+    /// `(eligible, contradicted)` ticks over the enter window.
+    #[must_use]
+    pub fn window_counts(&self) -> (u32, u32) {
+        let totals = self.enter.totals();
+        (totals.eligible, totals.contradicted)
+    }
+
     /// Sizes of the bounded stores.
     #[must_use]
     pub fn storage(&self) -> LaneStorage {

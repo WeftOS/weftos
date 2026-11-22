@@ -377,8 +377,14 @@ impl<K: Ord + Clone> IndependenceMap<K> {
     /// Builds the map from keyed tag sets.
     #[must_use]
     pub fn from_items(items: &[(K, ItemTags)]) -> Self {
+        Self::from_items_linked(items, &[])
+    }
+
+    /// As [`Self::from_items`], with `links` (index pairs into `items`) treated as dependent.
+    #[must_use]
+    pub fn from_items_linked(items: &[(K, ItemTags)], links: &[(usize, usize)]) -> Self {
         let tags: Vec<ItemTags> = items.iter().map(|(_, t)| t.clone()).collect();
-        let groups = IndependenceGroups::from_tags(&tags);
+        let groups = IndependenceGroups::from_tags_linked(&tags, links);
         let map = items
             .iter()
             .zip(groups.ids())

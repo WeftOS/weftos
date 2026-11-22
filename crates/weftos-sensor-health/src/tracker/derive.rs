@@ -1,0 +1,183 @@
+//! Re-deriving a sensor's health from its lanes and turning changes into transitions and effects.
+
+use super::{ContradictionTracker, SensorState};
+use crate::ids::{SensorId, UnixMillis};
+use crate::lane_types::LaneTransition;
+use crate::record::{ContradictionHealth, PersistentContradictionEvidence, ProducerShare};
+use crate::tracker_types::{
+    Effect, LaneSummary, Transition, TransitionLevel, TransitionWhy, Update, Urgency,
+};
+use crate::voting::{LaneHealth, SensorVerdict, derive_health};
+
+impl ContradictionTracker {
+    /// One summary per lane of `state`, sorted by producer.
+    pub(super) fn summaries(&self, state: &SensorState) -> Vec<LaneSummary> {
+        state
+            .lanes
+            .values()
+            .map(|lane| {
+                let (votes, contradicted) = lane.window_counts();
+                LaneSummary {
+                    producer: lane.producer().clone(),
+                    group: self.producer_map.group_of(lane.producer()),
+                    health: lane.health(),
+                    votes,
+                    contradicted,
+                }
+            })
+            .collect()
+    }
+
+    pub(super) fn verdict_of(&self, sensor: &SensorId, state: &SensorState) -> SensorVerdict {
+        let lanes: Vec<LaneHealth> = state
+            .lanes
+            .values()
+            .map(|lane| {
+                LaneHealth::new(
+                    lane.producer().clone(),
+                    self.producer_map.group_of(lane.producer()),
+                    lane.health(),
+                )
+            })
+            .collect();
+        let policy = match self.registry.sensor(sensor) {
+            Some(spec) => self.cfg.policy_for(spec.class()),
+            None => self.cfg.default_policy(),
+        };
+        derive_health(&lanes, policy)
+    }
+
+    /// The sensor's derived health. A sensor with no lane yet holds what it inherited at restore.
+    pub(super) fn derived_of(&self, sensor: &SensorId, state: &SensorState) -> ContradictionHealth {
+        if state.lanes.is_empty() {
+            state
+                .inherit
+                .map_or(ContradictionHealth::Clear, |inherit| inherit.health())
+        } else {
+            self.verdict_of(sensor, state).health
+        }
+    }
+
+    pub(super) fn fill_evidence(
+        &self,
+        evidence: &mut PersistentContradictionEvidence,
+        summaries: &[LaneSummary],
+    ) {
+        evidence.producers = summaries
+            .iter()
+            .map(|lane| ProducerShare {
+                producer: lane.producer.clone(),
+                group: lane.group,
+                votes: lane.votes,
+                contradicted: lane.contradicted,
+            })
+            .collect();
+        evidence.suspended_rigs = self.fanout.suspended_rigs();
+        evidence.demoted_pairs = self.correlation.demoted_pairs();
+    }
+
+    /// Re-derives `sensor`, appending the lane transitions that belong to it, a sensor-level
+    /// transition when the derived health changed, and warning and recalibration effects.
+    /// `why` overrides the reason of the sensor-level transition.
+    pub(super) fn reconcile(
+        &mut self,
+        sensor: &SensorId,
+        at: UnixMillis,
+        lane_trs: &[LaneTransition],
+        why: Option<TransitionWhy>,
+        out: &mut Update,
+    ) {
+        let Some(state) = self.sensors.get(sensor) else {
+            return;
+        };
+        let verdict = self.verdict_of(sensor, state);
+        let new_health = self.derived_of(sensor, state);
+        let summaries = self.summaries(state);
+        let own: Vec<&LaneTransition> = lane_trs.iter().filter(|t| &t.sensor == sensor).collect();
+        for lt in &own {
+            out.transitions.push(Transition {
+                sensor: lt.sensor.clone(),
+                level: TransitionLevel::Lane {
+                    producer: lt.producer.clone(),
+                },
+                from: lt.from,
+                to: lt.to,
+                at: lt.at,
+                why: TransitionWhy::Lane(lt.reason.clone()),
+                evidence: lt.evidence.clone(),
+            });
+        }
+        let cause = own
+            .iter()
+            .find(|t| t.to == new_health)
+            .or(own.first())
+            .map(|t| TransitionWhy::Lane(t.reason.clone()));
+        let entry_evidence = own
+            .iter()
+            .find(|t| t.to == ContradictionHealth::Persistent)
+            .and_then(|t| t.evidence.clone());
+        let mut evidence = entry_evidence;
+        if let Some(ev) = evidence.as_mut() {
+            self.fill_evidence(ev, &summaries);
+        }
+        let Some(state) = self.sensors.get_mut(sensor) else {
+            return;
+        };
+        let mut changed = false;
+        if new_health != state.derived {
+            let from = state.derived;
+            let to_persistent = new_health == ContradictionHealth::Persistent;
+            let sensor_evidence = if to_persistent {
+                evidence.or_else(|| state.last_evidence.clone())
+            } else {
+                None
+            };
+            match new_health {
+                ContradictionHealth::Persistent => {
+                    state.last_evidence.clone_from(&sensor_evidence);
+                }
+                ContradictionHealth::Probation => state.probation_started = Some(at),
+                ContradictionHealth::Clear => {
+                    state.last_evidence = None;
+                    state.inherit = None;
+                    state.carried = None;
+                    state.probation_started = None;
+                }
+                ContradictionHealth::Watching => {}
+            }
+            out.transitions.push(Transition {
+                sensor: sensor.clone(),
+                level: TransitionLevel::Sensor,
+                from,
+                to: new_health,
+                at,
+                why: why.or(cause).unwrap_or(TransitionWhy::GroupsChanged),
+                evidence: sensor_evidence,
+            });
+            if to_persistent {
+                out.effects.push(Effect::RecalibrationRequested {
+                    sensor: sensor.clone(),
+                    urgency: Urgency::Recommended,
+                });
+            }
+            state.derived = new_health;
+            changed = true;
+        }
+        if verdict.warning != state.warning {
+            out.effects.push(match &verdict.warning {
+                Some(warning) => Effect::WarningRaised {
+                    sensor: sensor.clone(),
+                    warning: warning.clone(),
+                },
+                None => Effect::WarningCleared {
+                    sensor: sensor.clone(),
+                },
+            });
+            state.warning = verdict.warning;
+            changed = true;
+        }
+        if changed {
+            state.touch(at);
+        }
+    }
+}

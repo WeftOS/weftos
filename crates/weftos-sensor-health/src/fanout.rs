@@ -175,6 +175,19 @@ impl FanoutMonitor {
         Some(FanoutEffect::RigReleased { rig: rig.clone() })
     }
 
+    /// Re-suspends `rig` after a restart. Release then needs a Clear rig and a full recover
+    /// window from `now`. Returns false when the rig was already suspended.
+    pub fn suspend(&mut self, rig: &SensorId, now: UnixMillis) -> bool {
+        if !self.rigs.contains_key(rig) && self.rigs.len() >= MAX_TRACKED_RIGS && !self.evict_one()
+        {
+            return false;
+        }
+        let state = self.rigs.entry(rig.clone()).or_default();
+        state.last_event = state.last_event.max(now.get());
+        state.last_over = Some(now.get());
+        !std::mem::replace(&mut state.suspended, true)
+    }
+
     /// Strips suspended rigs from `rigs` and decides whether at least two independent rigs remain.
     #[must_use]
     pub fn screen_rigs(
