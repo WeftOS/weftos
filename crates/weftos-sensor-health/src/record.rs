@@ -215,6 +215,10 @@ pub struct RecordFlags {
     pub no_persisted_state: bool,
     /// The sensor is suspended as a rig.
     pub rig_suspended: bool,
+    /// The sensor has fewer independent groups than the class policy's group floor. Warning-grade:
+    /// it never changes health. Omitted from JSON while false.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "is_false"))]
+    pub below_group_floor: bool,
     /// When probation started, if it did.
     pub probation_started: Option<UnixMillis>,
     /// A Q5 re-score after a rig suspension could not cover every lane (tick history overflow or
@@ -265,6 +269,15 @@ pub struct SensorHealthRecord {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub lanes: Vec<LaneRecord>,
+    /// The reading tags in force ([`ReadingTag`](crate::ReadingTag) slugs, sorted), so a consumer
+    /// of the record sees probation, unverified restored state and the like on the reading. Derived
+    /// state: restore ignores it. Kept as strings so a reader never fails on a slug from a newer
+    /// writer. Omitted when empty.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub tags: Vec<String>,
 }
 
 impl SensorHealthRecord {

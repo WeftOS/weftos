@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use crate::cause::CauseSlug;
 use crate::config::TrackerConfig;
 use crate::error::VoteError;
-use crate::group::IndependenceMap;
+use crate::group::{IndependenceMap, ItemTags};
 use crate::ids::{EvidenceLevel, ProducerId, SensorId, UnixMillis};
 
 /// Most rigs one vote may list. A longer list is rejected: rigs are copied into every lane's tick
@@ -17,6 +17,8 @@ use crate::ids::{EvidenceLevel, ProducerId, SensorId, UnixMillis};
 pub const MAX_RIGS_PER_VOTE: usize = 32;
 /// Most rig residuals one vote may carry. A longer list is rejected.
 pub const MAX_RESIDUALS_PER_VOTE: usize = 32;
+/// Most producer common-cause tags one vote may carry. A longer set is rejected.
+pub const MAX_TAGS_PER_VOTE: usize = 16;
 
 /// Why a tick cannot count. Unknown slugs from newer producers count toward nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,6 +207,9 @@ pub struct ContradictionVote {
     stats: Option<VoteStats>,
     #[cfg_attr(feature = "serde", serde(default))]
     residuals: Vec<RigResidual>,
+    // Never on the wire: tag trust is the host's decision, made after it checks the transport.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    producer_tags: Option<ItemTags>,
 }
 
 impl ContradictionVote {
@@ -226,6 +231,7 @@ impl ContradictionVote {
             rigs: Vec::new(),
             stats: None,
             residuals: Vec::new(),
+            producer_tags: None,
         }
     }
 
@@ -248,6 +254,23 @@ impl ContradictionVote {
     pub fn with_residuals(mut self, residuals: Vec<RigResidual>) -> Self {
         self.residuals = residuals;
         self
+    }
+
+    /// Attaches the producer's common-cause tags, as vetted by the host (this is not wire data:
+    /// it is skipped by serde, because the host decides the tags' trust after it checks the
+    /// transport). If the producer is not registered and the tags' trust counts for voting, the
+    /// tracker registers the producer with them when the vote reaches a lane. A registered
+    /// producer's spec always wins, and self-advertised tags are ignored.
+    #[must_use]
+    pub fn with_producer_tags(mut self, tags: ItemTags) -> Self {
+        self.producer_tags = Some(tags);
+        self
+    }
+
+    /// The producer tags attached by the host, if any.
+    #[must_use]
+    pub fn producer_tags(&self) -> Option<&ItemTags> {
+        self.producer_tags.as_ref()
     }
 
     /// The voted sensor.
@@ -298,10 +321,11 @@ impl ContradictionVote {
         &self.residuals
     }
 
-    /// Rejects a vote whose rig or residual list is over the bounds.
+    /// Rejects a vote whose rig, residual or producer tag list is over the bounds.
     ///
     /// # Errors
-    /// Returns [`VoteError::TooManyRigs`] or [`VoteError::TooManyResiduals`].
+    /// Returns [`VoteError::TooManyRigs`], [`VoteError::TooManyResiduals`] or
+    /// [`VoteError::TooManyTags`].
     pub fn check_bounds(&self) -> Result<(), VoteError> {
         if self.rigs.len() > MAX_RIGS_PER_VOTE {
             return Err(VoteError::TooManyRigs {
@@ -317,6 +341,15 @@ impl ContradictionVote {
                 producer: self.producer.clone(),
                 len: self.residuals.len(),
                 max: MAX_RESIDUALS_PER_VOTE,
+            });
+        }
+        let tag_count = self.producer_tags.as_ref().map_or(0, |t| t.groups().len());
+        if tag_count > MAX_TAGS_PER_VOTE {
+            return Err(VoteError::TooManyTags {
+                sensor: self.sensor.clone(),
+                producer: self.producer.clone(),
+                len: tag_count,
+                max: MAX_TAGS_PER_VOTE,
             });
         }
         Ok(())

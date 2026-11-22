@@ -95,6 +95,29 @@ ADR-302 Amendment 1 section 6 decisions (owner, 2026-11-21):
 - **Per-class policy is operator data.** `TrackerConfig` holds one global default `VotingPolicy`
   (1ooN for N up to 2, 2ooN from 3) and an optional per-`SensorClass` override
   (`class_policy`); neither is a constant in the code. v1 needs only the global default.
+- **No mandatory minimum number of groups (owner, 2026-11-22).** A class may be served by one
+  group of one sensor type: six microphones of one array share `common-cause:mount:mic-array-1`,
+  which is ONE group, N = 1, policy 1oo1, and that is valid. The group going Persistent makes the
+  sensor Persistent. A floor is optional operator data: `VotingPolicy::with_group_floor(n)` (default
+  none; `VotingPolicy` is not serialised, so there is no wire shape to carry). With a floor, a
+  sensor with 0 < N < floor is below the floor. That is warning-grade, like a lane warning: it never
+  changes health or disposition. It is exposed as `SensorVerdict::below_group_floor`, the
+  `below_group_floor` record flag (omitted from JSON while false) and the reading tag
+  `sensor-health:below-group-floor`. N = 0 (no lane yet) is not flagged.
+- **Tags carried by a vote (owner, 2026-11-22: "any sensor reading can carry tags").**
+  `ContradictionVote::with_producer_tags(ItemTags)` attaches the producer's common-cause tags. The
+  tags are NOT wire data (serde skips them): trust is the host's call, made after it checks the
+  transport, which is why the argument is an `ItemTags` carrying a `TagTrust`. On ingest, when the
+  producer is not registered, the tags are non-empty and their trust counts for voting, the tracker
+  registers it with them (as `register_producer` would), re-derives every sensor the producer has a
+  lane on, and puts the resulting transitions and effects in the `IngestOutcome`. Rules: a
+  registered producer's spec always wins (vote tags are ignored); self-advertised or empty tags are
+  ignored (fail safe, the producer stays untagged); the first accepted tags stick and later
+  differing tags are ignored; only a vote that reached a lane (counted or audit-counted) may
+  register, so a rejected, late or duplicate vote registers nothing. The count is bounded by
+  `MAX_TAGS_PER_VOTE` (16, `VoteError::TooManyTags`). The registration is in-memory registry state:
+  after a restart the producer is unregistered until it next votes with tags, and a later host
+  `register_producer` for a vote-registered producer returns `DuplicateProducer`.
 - **Authentication.** An external producer's result counts only when the transport authenticates
   its sender (ADR-305). That is the host's gate: results that fail it are not ingested. In this
   crate, tags that a producer only claims for itself (`TagTrust::SelfAdvertised`) give it no
@@ -170,6 +193,28 @@ while the sensor has not settled, and Clear once it has. If every lane expires a
 not settled, it falls back to the inherited floor (Watching, Probation or Persistent per the
 record), with no warning, until a vote arrives and the lanes earn Clear. A restart before expiry
 restarts the clock, because the lane's age counts from the restore.
+
+## Reading tags
+
+The state behind the 5.4 side effects is visible on the reading itself (owner, 2026-11-22: both
+side effects confirmed). `ContradictionTracker::reading_tags(&SensorId) -> Vec<ReadingTag>` returns
+the caveats in force, sorted and without duplicates. They are derived from current state, so they
+clear as the state settles. `ReadingTag` is a `non_exhaustive` enum whose `as_str()` slugs are
+stable and live in the `sensor-health:` namespace:
+
+| Slug | Set while |
+|---|---|
+| `sensor-health:probation` | the sensor derives Probation, or any counting lane is in Probation (a recalibrated sensor feeds fusion with this caveat) |
+| `sensor-health:restored-unverified` | restored state is not settled: a carried unrecognised cause or state, or an inherited restored floor, is still held (a restored record can read `known`; this is the marker) |
+| `sensor-health:no-persisted-state` | restart found no record and the inherited cautious start has not settled |
+| `sensor-health:lane-warning` | a lane is above the derived health (the `LaneWarning`) |
+| `sensor-health:below-group-floor` | 0 < N < the policy's group floor |
+| `sensor-health:rig-suspended` | the sensor is suspended as a rig (fan-out latch) |
+
+`SensorHealthRecord` carries the same slugs as `tags: Vec<String>` (serde default, omitted when
+empty). Strings, not the enum, so a reader never fails on a slug from a newer writer. `restore`
+ignores the field: it is derived, and a stored tag is not trusted. A change of the tag set alone
+bumps the record `seq`, so a consumer that follows `seq` sees it.
 
 ## Persisted shapes
 

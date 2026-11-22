@@ -2,6 +2,7 @@
 //!
 //! Every default is EMPIRICAL DEFAULT: report it with each decision (ADR-302 section 3 wording).
 
+use core::num::NonZeroUsize;
 use core::time::Duration;
 use std::collections::BTreeMap;
 
@@ -62,6 +63,7 @@ pub struct VotingRule {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VotingPolicy {
     rules: Vec<VotingRule>,
+    group_floor: Option<NonZeroUsize>,
 }
 
 impl VotingPolicy {
@@ -98,7 +100,28 @@ impl VotingPolicy {
                 });
             }
         }
-        Ok(Self { rules })
+        Ok(Self {
+            rules,
+            group_floor: None,
+        })
+    }
+
+    /// Sets a group floor: the smallest number of independent groups the class is expected to
+    /// have. A sensor with at least one but fewer groups is flagged as below the floor
+    /// ([`SensorVerdict::below_group_floor`](crate::SensorVerdict::below_group_floor), the
+    /// `below_group_floor` record flag and the `sensor-health:below-group-floor` reading tag).
+    /// The flag is warning-grade: it never changes health or disposition. A policy has no floor
+    /// by default, so a class served by one group (a six-microphone array on one mount) is valid.
+    #[must_use]
+    pub fn with_group_floor(mut self, floor: NonZeroUsize) -> Self {
+        self.group_floor = Some(floor);
+        self
+    }
+
+    /// The group floor, if one is set.
+    #[must_use]
+    pub fn group_floor(&self) -> Option<NonZeroUsize> {
+        self.group_floor
     }
 
     /// The rules, in increasing `min_groups` order.
@@ -139,6 +162,7 @@ impl Default for VotingPolicy {
                     required: 2,
                 },
             ],
+            group_floor: None,
         }
     }
 }

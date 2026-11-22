@@ -36,6 +36,7 @@ pub mod ids;
 mod independence;
 pub mod lane;
 mod lane_types;
+pub mod reading_tag;
 pub mod record;
 pub mod registry;
 pub mod restore;
@@ -60,6 +61,7 @@ pub use lane_types::{
     IngestStatus, LaneAudit, LaneIngest, LaneParams, LaneReason, LaneStorage, LaneTransition,
     RecalibrationOutcome, RescoreOutcome,
 };
+pub use reading_tag::{READING_TAG_NAMESPACE, ReadingTag};
 pub use record::{
     ContradictionHealth, LaneRecord, LaneWarning, MAX_EVIDENCE_PAIRS, MAX_EVIDENCE_RIGS,
     PersistentContradictionEvidence, ProducerShare, RecordFlags, SensorHealthRecord,
@@ -74,7 +76,8 @@ pub use tracker_types::{
 };
 pub use vote::{
     ContradictionVote, DowngradeReason, IneligibleReason, MAX_RESIDUALS_PER_VOTE,
-    MAX_RIGS_PER_VOTE, RigRef, RigResidual, RigStatus, ValidVote, Verdict, VoteStats,
+    MAX_RIGS_PER_VOTE, MAX_TAGS_PER_VOTE, RigRef, RigResidual, RigStatus, ValidVote, Verdict,
+    VoteStats,
 };
 pub use voting::{GroupVote, LaneHealth, SensorVerdict, derive_health};
 

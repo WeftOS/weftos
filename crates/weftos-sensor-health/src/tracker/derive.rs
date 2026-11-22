@@ -1,5 +1,6 @@
 //! Re-deriving a sensor's health from its lanes and turning changes into transitions and effects.
 
+use super::tags::tags_from;
 use super::{ContradictionTracker, SensorState};
 use crate::ids::{ProducerId, SensorId, UnixMillis};
 use crate::lane::LaneState;
@@ -196,6 +197,8 @@ impl ContradictionTracker {
         if let Some(ev) = evidence.as_mut() {
             self.fill_evidence(ev, &summaries);
         }
+        let below_floor = verdict.below_group_floor;
+        let suspended = self.fanout.is_suspended(sensor);
         let Some(state) = self.sensors.get_mut(sensor) else {
             return;
         };
@@ -261,6 +264,11 @@ impl ContradictionTracker {
                 },
             });
             state.warning = verdict.warning;
+            changed = true;
+        }
+        let tags = tags_from(state, below_floor, suspended);
+        if tags != state.tags {
+            state.tags = tags;
             changed = true;
         }
         if untagged.len() >= 2 && !state.untagged_notice {

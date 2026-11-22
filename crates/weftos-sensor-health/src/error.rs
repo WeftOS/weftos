@@ -212,6 +212,19 @@ pub enum VoteError {
         /// The limit.
         max: usize,
     },
+    /// The vote carries more producer tags than
+    /// [`MAX_TAGS_PER_VOTE`](crate::vote::MAX_TAGS_PER_VOTE).
+    #[error("vote for {sensor} from {producer} carries {len} producer tags, the limit is {max}")]
+    TooManyTags {
+        /// The voted sensor.
+        sensor: SensorId,
+        /// The sending producer.
+        producer: ProducerId,
+        /// Tags in the vote.
+        len: usize,
+        /// The limit.
+        max: usize,
+    },
     /// The vote is stamped further ahead of the tracker clock than `max_future_skew` allows.
     #[error(
         "vote for {sensor} from {producer} is stamped {at_ms} ms, ahead of the tracker clock {clock_ms} ms by more than {max_skew_ms} ms"

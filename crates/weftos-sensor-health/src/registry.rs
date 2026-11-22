@@ -108,6 +108,13 @@ impl ProducerSpec {
         Ok(self)
     }
 
+    /// Sets already vetted tags, for a producer registered from a vote's attached tags.
+    #[must_use]
+    pub fn with_item_tags(mut self, tags: ItemTags) -> Self {
+        self.tags = tags;
+        self
+    }
+
     /// Declares the host this software producer runs on, as an operator-configured
     /// `common-cause:host:<name>` tag.
     ///

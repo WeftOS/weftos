@@ -46,6 +46,7 @@ use crate::group::IndependenceMap;
 use crate::ids::{ProducerId, SensorId, UnixMillis};
 use crate::lane::LaneState;
 use crate::lane_types::{IngestStatus, LaneParams};
+use crate::reading_tag::ReadingTag;
 use crate::record::{ContradictionHealth, LaneWarning, PersistentContradictionEvidence};
 use crate::registry::{ProducerSpec, SensorRegistry, SensorSpec};
 use crate::tracker_types::Update;
@@ -61,6 +62,7 @@ mod ingest;
 pub(crate) mod install;
 mod ops;
 mod query;
+mod tags;
 
 /// What lanes created later for a restored or cold-started sensor must start from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +103,8 @@ pub(crate) struct SensorState {
     pub(crate) no_state_flag: bool,
     pub(crate) rescore_incomplete: bool,
     pub(crate) untagged_notice: bool,
+    /// The tags last published; a change bumps the record `seq`.
+    pub(crate) tags: Vec<ReadingTag>,
 }
 
 impl SensorState {
@@ -119,6 +123,7 @@ impl SensorState {
             no_state_flag: false,
             rescore_incomplete: false,
             untagged_notice: false,
+            tags: Vec::new(),
         }
     }
 

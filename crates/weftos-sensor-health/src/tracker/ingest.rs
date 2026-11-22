@@ -24,6 +24,12 @@ impl ContradictionTracker {
     /// the fan-out monitor; a rig that newly crosses the limit is suspended and every lane is
     /// re-scored without it (Q5). Residuals feed the correlation monitor.
     ///
+    /// Tags attached with [`ContradictionVote::with_producer_tags`] register the producer when it
+    /// is not registered, the tags' trust counts for voting and the vote reached a lane (a
+    /// rejected vote registers nothing). Affected sensors are re-derived, so the transitions and
+    /// effects of the new grouping come back in the outcome. A registered producer's spec always
+    /// wins, and the first accepted tags stick.
+    ///
     /// The vote's own timestamp never moves the tracker clock and never releases a rig; see the
     /// module docs.
     ///
@@ -31,6 +37,7 @@ impl ContradictionTracker {
     /// Returns [`VoteError::InconsistentVerdict`] when the verdict contradicts the producer's own
     /// statistic, [`VoteError::TooManyRigs`] or [`VoteError::TooManyResiduals`] over the bounds,
     /// [`VoteError::ClockNotSet`] before the first [`advance`](Self::advance),
+    /// [`VoteError::TooManyTags`] over the tag bound,
     /// [`VoteError::FutureTimestamp`] for a vote ahead of the clock by more than
     /// `max_future_skew`, and [`VoteError::CapacityExceeded`] when a new lane or sensor would
     /// pass the capacity limits. Nothing changes in any of these cases (the rejection is only
@@ -67,6 +74,11 @@ impl ContradictionTracker {
                 newly_suspended.insert(rig);
             }
         }
+        let reached = matches!(
+            ingested.status,
+            IngestStatus::Counted | IngestStatus::Uncounted
+        );
+        affected.extend(self.adopt_vote_tags(vote, reached));
         affected.extend(lane_trs.iter().map(|t| t.sensor.clone()));
         for name in &affected {
             let why = newly_suspended
@@ -105,6 +117,9 @@ impl ContradictionTracker {
         )
         .with_rigs(kept)
         .with_residuals(vote.residuals().to_vec());
+        if let Some(tags) = vote.producer_tags() {
+            rebuilt = rebuilt.with_producer_tags(tags.clone());
+        }
         if let Some(stats) = vote.stats() {
             rebuilt = rebuilt.with_stats(stats);
         }

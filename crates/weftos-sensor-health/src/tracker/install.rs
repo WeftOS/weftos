@@ -115,6 +115,11 @@ impl ContradictionTracker {
                 Err(TableFull) => kinds.push(RestoreKind::RigSuspensionLost),
             }
         }
+        state.tags = super::tags::tags_from(
+            &state,
+            verdict.below_group_floor,
+            self.fanout.is_suspended(sensor),
+        );
         state.rescore_incomplete = rec.flags.rescore_incomplete;
         state.untagged_notice = rec.flags.untagged_notice_emitted;
         kinds.insert(
@@ -157,6 +162,7 @@ impl ContradictionTracker {
         state.seq = 1;
         state.touched_ms = now.get();
         state.no_state_flag = true;
+        state.tags = super::tags::tags_from(&state, false, self.fanout.is_suspended(sensor));
         self.sensors.insert(sensor.clone(), state);
     }
 }

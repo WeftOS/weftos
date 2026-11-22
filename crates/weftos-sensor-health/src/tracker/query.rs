@@ -1,5 +1,6 @@
 //! Read-only views: health, disposition, warning, records and lane summaries.
 
+use super::tags::tags_from;
 use super::{ContradictionTracker, SensorState};
 use crate::cause::{DomainStateKind, HealthCause};
 use crate::ids::{SensorId, UnixMillis};
@@ -86,6 +87,8 @@ impl ContradictionTracker {
             None if degraded => Some(HealthCause::PersistentContradiction),
             None => None,
         };
+        let below_floor = self.verdict_of(sensor, state).below_group_floor;
+        let suspended = self.fanout.is_suspended(sensor);
         SensorHealthRecord {
             seq: state.seq,
             at_ms: UnixMillis::new(state.touched_ms),
@@ -101,13 +104,18 @@ impl ContradictionTracker {
             flags: RecordFlags {
                 restored: state.restored_flag,
                 no_persisted_state: state.no_state_flag,
-                rig_suspended: self.fanout.is_suspended(sensor),
+                rig_suspended: suspended,
+                below_group_floor: below_floor,
                 probation_started: state.probation_started,
                 rescore_incomplete: state.rescore_incomplete,
                 untagged_notice_emitted: state.untagged_notice,
             },
             warning: state.warning.clone(),
             lanes: self.lane_records(state),
+            tags: tags_from(state, below_floor, suspended)
+                .iter()
+                .map(|tag| tag.as_str().to_owned())
+                .collect(),
         }
     }
 
@@ -157,6 +165,11 @@ impl ContradictionTracker {
             },
             warning: None,
             lanes: Vec::new(),
+            tags: self
+                .reading_tags(sensor)
+                .iter()
+                .map(|tag| tag.as_str().to_owned())
+                .collect(),
         }
     }
 }

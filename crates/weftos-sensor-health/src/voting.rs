@@ -66,6 +66,9 @@ pub struct SensorVerdict {
     pub warning: Option<LaneWarning>,
     /// Every group's vote, ordered by group id.
     pub groups: Vec<GroupVote>,
+    /// True when the policy has a group floor and 0 < N < floor. Warning-grade: it never changes
+    /// `health`. N = 0 (no lane yet) is not below the floor, there is nothing to flag.
+    pub below_group_floor: bool,
 }
 
 /// Derives a sensor's health from its lanes under `policy`: `Persistent` when at least M groups
@@ -105,12 +108,16 @@ pub fn derive_health(lanes: &[LaneHealth], policy: &VotingPolicy) -> SensorVerdi
         ContradictionHealth::Clear
     };
     let warning = lane_warning(lanes, health);
+    let below_group_floor = policy
+        .group_floor()
+        .is_some_and(|floor| n_groups > 0 && n_groups < floor.get());
     SensorVerdict {
         health,
         n_groups,
         required,
         warning,
         groups,
+        below_group_floor,
     }
 }
 
