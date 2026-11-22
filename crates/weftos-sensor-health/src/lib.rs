@@ -30,31 +30,39 @@ pub mod error;
 pub mod fanout;
 pub mod group;
 pub mod ids;
+pub mod lane;
+mod lane_types;
 pub mod record;
 pub mod registry;
 pub mod vote;
 pub mod voting;
+mod window;
 
 pub use cause::{CauseSlug, DomainStateKind, HealthCause, PERSISTENT_CONTRADICTION};
 pub use config::{TrackerConfig, TrackerConfigBuilder, VotingPolicy, VotingRule};
 pub use correlation::{CorrelationEffect, CorrelationMonitor};
-pub use fanout::{FanoutEffect, FanoutMonitor, RigScreen};
 pub use error::{ConfigError, GroupError, IdError, RegistryError, VoteError, VotingPolicyError};
+pub use fanout::{FanoutEffect, FanoutMonitor, RigScreen};
 pub use group::{
     CommonCauseGroup, CommonCauseKind, GroupId, GroupName, IndependenceGroups, IndependenceMap,
     ItemTags, TagTrust,
 };
 pub use ids::{EvidenceLevel, ProducerId, SensorClass, SensorId, UnixMillis};
+pub use lane::LaneState;
+pub use lane_types::{
+    IngestStatus, LaneAudit, LaneIngest, LaneParams, LaneReason, LaneStorage,
+    LaneTransition, RecalibrationOutcome, RescoreOutcome,
+};
 pub use record::{
     ContradictionHealth, LaneWarning, PersistentContradictionEvidence, ProducerShare, RecordFlags,
     SensorHealthRecord, ThresholdsUsed, Trigger,
 };
-pub use voting::{GroupVote, LaneHealth, SensorVerdict, derive_health};
 pub use registry::{ProducerSpec, SensorRegistry, SensorSpec};
 pub use vote::{
     ContradictionVote, DowngradeReason, IneligibleReason, RigRef, RigResidual, RigStatus,
     ValidVote, Verdict, VoteStats,
 };
+pub use voting::{GroupVote, LaneHealth, SensorVerdict, derive_health};
 
 const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
@@ -67,4 +75,5 @@ const _: () = {
     assert_send_sync::<IndependenceMap<SensorId>>();
     assert_send_sync::<VoteError>();
     assert_send_sync::<ConfigError>();
+    assert_send_sync::<LaneState>();
 };
