@@ -1,0 +1,47 @@
+# Golden vectors
+
+Replayed by `tests/vectors.rs`. All data here is **SYNTHETIC**: hand-written vote streams, not
+captured from a sensor. Each `*.jsonl` file is one scenario, one JSON object per line.
+
+## Line 1: header
+
+```json
+{"vector":"enter","label":"SYNTHETIC","description":"...","sensors":["s"],"producers":{"p1":[]}}
+```
+
+- `label` must be `"SYNTHETIC"`; the replay refuses a file without it.
+- `sensors`: target sensors to register. Eight rigs, `rig-a` to `rig-h`, are always registered,
+  each in its own `common-cause:board:<rig>` group, so any two rigs are independent.
+- `producers`: producer id to its `common-cause:` tags. Untagged producers share one group.
+- The tracker runs at default configuration (EMPIRICAL DEFAULTs).
+
+## Lines 2 to N: steps
+
+| `op` | Fields | Effect |
+|---|---|---|
+| `vote` | `vote` (a `ContradictionVote` in its serde wire shape) | `ContradictionTracker::ingest` |
+| `advance` | `at` (ms) | `advance` |
+| `recalibrated` | `sensor`, `at` | `recalibration_completed` |
+| `restart` | `at` | rebuild the tracker with `restore` from its own current records |
+| `restore` | `at`, `records` (a list of `SensorHealthRecord`) | rebuild the tracker from the given records |
+
+Any step may carry `expect`. Every key is optional and compared exactly when present:
+
+- `status`: `accepted`, `downgraded`, `uncounted`, `late`, `duplicate` (votes only).
+- `transitions`: ordered list of `"<sensor>|<level>|<from>|<to>"`, level `sensor` or `lane:<producer>`,
+  health `clear`, `watching`, `probation`, `persistent`.
+- `effects`: ordered list of `recalibration_requested:<s>`, `rig_suspended:<rig>`,
+  `rig_released:<rig>`, `warning_raised:<s>`, `warning_cleared:<s>`, `pair_demoted:<a>:<b>`,
+  `pair_restored:<a>:<b>`, `rescore_incomplete:<s>:<rig>`, `fanout_table_full:<rig>`.
+- `restore`: ordered restore report labels, `restored:<s>:<health>`, `no_persisted_state:<s>`,
+  `unrecognised_state:<s>:<raw>`, `unrecognised_cause:<s>:<raw>`, `floored_to_watching:<s>`,
+  `rig_suspension_restored:<s>` (`restart` and `restore` steps only).
+- `health`, `disposition` (`contributes` or `abstains`), `cause` (slug or `null`): maps from sensor
+  to the value after the step. `warning`: map from sensor to the list of warned producers, or `null`.
+
+## Scenarios
+
+`enter`, `exit`, `probation`, `failed_probation`, `silence`, `fanout`, `restart`, `unknown_slug`,
+`second_producer`, and the Q1 M-of-N set `q1_one_dissenter`, `q1_two_of_three`,
+`q1_common_cause_counted_once`. A new scenario is a new file; `the_required_scenarios_are_present`
+lists the required names. Timestamps are milliseconds on an arbitrary epoch.
