@@ -220,7 +220,8 @@ impl ContradictionTracker {
     /// Moves the tracker clock to `now` (it never goes back), rolls every lane's windows forward
     /// and releases quiet rigs. The host calls this before the first vote and regularly after:
     /// it is the only source of the tracker's time. Silence never changes health: it only ages
-    /// windows, so it can never recover a Persistent lane.
+    /// windows, so it can never recover a Persistent lane. It also expires restored lanes that
+    /// stayed silent for `restored_lane_expiry` (see [`Effect::RestoredLaneExpired`]).
     #[must_use = "the update holds transitions and effects the host must persist"]
     pub fn advance(&mut self, now: UnixMillis) -> Update {
         let clock = self.clock_ms.map_or(now.get(), |c| c.max(now.get()));
@@ -232,6 +233,7 @@ impl ContradictionTracker {
             }
         }
         let mut out = Update::default();
+        self.expire_restored_lanes(now, &mut out);
         self.release_rigs(now, &mut out);
         out
     }

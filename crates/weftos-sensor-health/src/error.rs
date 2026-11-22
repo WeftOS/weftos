@@ -133,6 +133,9 @@ pub enum ConfigError {
     /// `recover_window` is shorter than twice `enter_window`.
     #[error("recover_window must be at least 2 x enter_window")]
     RecoverWindowTooShort,
+    /// `restored_lane_expiry` is shorter than `recover_window`, so expiry could beat earning Clear.
+    #[error("restored_lane_expiry must be at least recover_window")]
+    RestoredExpiryBeforeRecoverWindow,
     /// The rho settings do not satisfy `0 < rho_release < rho_max <= 1`.
     #[error("rho settings must satisfy 0 < rho_release < rho_max <= 1")]
     RhoOrder,

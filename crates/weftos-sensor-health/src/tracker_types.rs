@@ -132,6 +132,16 @@ pub enum Effect {
         /// The untagged producers with lanes for the sensor, sorted.
         untagged_producers: Vec<ProducerId>,
     },
+    /// A lane that restore created expired: its producer stayed silent for
+    /// [`TrackerConfig::restored_lane_expiry`](crate::TrackerConfig::restored_lane_expiry), so
+    /// the lane was dropped from `sensor`. The producer's registration is untouched and its next
+    /// vote makes a fresh lane.
+    RestoredLaneExpired {
+        /// The sensor.
+        sensor: SensorId,
+        /// The producer whose lane expired.
+        producer: ProducerId,
+    },
     /// The fan-out table is full of suspended rigs and `rig` could not be tracked. The host
     /// should treat the rig as suspect by hand.
     FanoutTableFull {

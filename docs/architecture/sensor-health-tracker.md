@@ -55,6 +55,7 @@ Ineligible ticks and silence never change health, so silence cannot recover a Pe
 | buckets / `min_buckets` | 5 / 3 |
 | `max_fanout` | 2 distinct sensors, each counted for its own enter window |
 | `max_future_skew` | 60 s |
+| `restored_lane_expiry` | 1 h (nonzero, at least `recover_window`; `ConfigError::RestoredExpiryBeforeRecoverWindow` otherwise) |
 | `rho_max` / `rho_release` / `rho_min_pairs` | 0.8 / 0.6 / 30 |
 | late tolerance, residual ring, tick history cap | 1 bucket, 256, 4096 per lane |
 
@@ -151,6 +152,24 @@ The record's health is a floor: if the rebuilt lanes derive lower, every lane is
 A record without `lanes` (an older writer) restores conservatively from the producers named in
 its evidence and warning, at the record's health, so a lone-dissent warning in such a record
 restores as a lone Persistent lane.
+
+### Expiry of silent restored lanes
+
+A lane that restore created, that has had no vote reach it since (any status, including Late and
+Duplicate; a recalibration that moves it also counts), and whose state is Watching or Probation
+expires once `advance(now)` sees `now - restored_at >= restored_lane_expiry`. The lane is dropped
+from the sensor, the sensor is re-derived (the warning can clear, and the settled rule may release
+the inherited floor if the remaining counting lanes are Clear), the record `seq` is bumped, and
+`Effect::RestoredLaneExpired { sensor, producer }` is emitted per lane. Never expiring: a restored
+Persistent lane (fail closed), a lane created by a vote, and a restored lane that took one vote.
+Expiry never touches the registry, so the producer keeps its spec and group.
+
+A producer can always come back: its next vote creates a fresh lane through the normal path, with
+no re-registration. The new lane starts from the inherit rule: from the inherited restored floor
+while the sensor has not settled, and Clear once it has. If every lane expires and the sensor has
+not settled, it falls back to the inherited floor (Watching, Probation or Persistent per the
+record), with no warning, until a vote arrives and the lanes earn Clear. A restart before expiry
+restarts the clock, because the lane's age counts from the restore.
 
 ## Persisted shapes
 

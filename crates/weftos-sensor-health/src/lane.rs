@@ -24,6 +24,7 @@ use crate::window::{
     BucketRing, SlotSet, TickHistory, TickKind, TickRecord, TickVerdict, WindowTotals,
 };
 
+mod expiry;
 mod reparam;
 mod rescore;
 
@@ -64,6 +65,10 @@ pub struct LaneState {
     latest_ms: Option<i64>,
     audit: LaneAudit,
     origin: Origin,
+    /// Set by `restored`: when restore built this lane (the expiry clock).
+    restored_at_ms: Option<i64>,
+    /// True once any vote reached the lane, or a recalibration moved it.
+    touched: bool,
 }
 
 impl LaneState {
@@ -85,6 +90,8 @@ impl LaneState {
             latest_ms: None,
             audit: LaneAudit::default(),
             origin: Origin::Fresh,
+            restored_at_ms: None,
+            touched: false,
         }
     }
 
@@ -101,6 +108,7 @@ impl LaneState {
         let mut lane = Self::new(sensor, producer, params);
         lane.health = health;
         lane.origin = Origin::Restored;
+        lane.restored_at_ms = Some(now.get());
         if health == ContradictionHealth::Probation {
             lane.probation_started_ms = Some(now.get());
         }
@@ -224,6 +232,7 @@ impl LaneState {
 
     /// Takes one validated vote.
     pub fn ingest(&mut self, vote: &ValidVote) -> LaneIngest {
+        self.touched = true;
         let at = vote.at().get();
         let kind = match vote.verdict() {
             Verdict::Supported => Some(TickKind::Supported),
@@ -477,6 +486,7 @@ impl LaneState {
         self.recover = self.params.recover_ring();
         self.probation = ProbationCounters::default();
         self.probation_started_ms = Some(at.get());
+        self.touched = true;
         self.entry = None;
         RecalibrationOutcome::MovedToProbation(Box::new(self.go(
             ContradictionHealth::Probation,

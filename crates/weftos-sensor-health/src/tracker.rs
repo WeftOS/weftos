@@ -56,6 +56,7 @@ pub const MAX_LANES_PER_SENSOR: usize = 32;
 pub const MAX_SENSORS: usize = 16_384;
 
 mod derive;
+mod expiry;
 mod ingest;
 pub(crate) mod install;
 mod ops;

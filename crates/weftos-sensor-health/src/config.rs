@@ -41,6 +41,8 @@ pub const DEFAULT_PROBATION_MIN_ELIGIBLE: u32 = 20;
 /// Default tolerance for a vote stamped ahead of the tracker clock: one enter-window bucket
 /// (the default 300 s enter window over 5 buckets).
 pub const DEFAULT_MAX_FUTURE_SKEW: Duration = Duration::from_secs(60);
+/// Default time a restored lane may stay silent before it expires.
+pub const DEFAULT_RESTORED_LANE_EXPIRY: Duration = Duration::from_secs(3600);
 /// Default cap on per-lane per-tick rig history (memory stays O(1) per lane).
 pub const DEFAULT_PER_TICK_HISTORY_CAP: u32 = 4096;
 
@@ -161,6 +163,7 @@ pub struct TrackerConfig {
     probation_min_eligible: u32,
     per_tick_history_cap: u32,
     max_future_skew: Duration,
+    restored_lane_expiry: Duration,
     default_policy: VotingPolicy,
     class_policies: BTreeMap<SensorClass, VotingPolicy>,
 }
@@ -189,6 +192,7 @@ impl TrackerConfig {
         buckets: u32, min_buckets: u32, recover_window: Duration, max_fanout: u32, rho_max: f64,
         rho_release: f64, rho_min_pairs: u32, max_late_buckets: u32, residual_ring: u32,
         probation_min_eligible: u32, per_tick_history_cap: u32, max_future_skew: Duration,
+        restored_lane_expiry: Duration,
     }
 
     /// The policy for sensors of `class`, or the default policy when the class has none.
@@ -239,6 +243,7 @@ impl Default for TrackerConfigBuilder {
                 probation_min_eligible: DEFAULT_PROBATION_MIN_ELIGIBLE,
                 per_tick_history_cap: DEFAULT_PER_TICK_HISTORY_CAP,
                 max_future_skew: DEFAULT_MAX_FUTURE_SKEW,
+                restored_lane_expiry: DEFAULT_RESTORED_LANE_EXPIRY,
                 default_policy: VotingPolicy::default(),
                 class_policies: BTreeMap::new(),
             },
@@ -264,6 +269,7 @@ impl TrackerConfigBuilder {
         buckets: u32, min_buckets: u32, recover_window: Duration, max_fanout: u32, rho_max: f64,
         rho_release: f64, rho_min_pairs: u32, max_late_buckets: u32, residual_ring: u32,
         probation_min_eligible: u32, per_tick_history_cap: u32, max_future_skew: Duration,
+        restored_lane_expiry: Duration,
     }
 
     /// Sets the policy used by classes without their own.
@@ -288,7 +294,8 @@ impl TrackerConfigBuilder {
     /// Returns [`ConfigError`] for a non-finite float, a probability outside `[0, 1]`,
     /// `p_exit >= p_enter`, `chi2_gate <= 0`, a zero count or window, `min_buckets > buckets`,
     /// `recover_window < 2 x enter_window`, `rho_min_pairs > residual_ring`, or rho settings outside `0 < rho_release < rho_max <= 1`.
-    /// `max_future_skew` must be non-zero.
+    /// `max_future_skew` and `restored_lane_expiry` must be non-zero, and `restored_lane_expiry`
+    /// at least `recover_window`.
     pub fn build(&self) -> Result<TrackerConfig, ConfigError> {
         let c = &self.inner;
         for (field, value) in [
@@ -337,6 +344,11 @@ impl TrackerConfigBuilder {
                 field: "max_future_skew",
             });
         }
+        if c.restored_lane_expiry.is_zero() {
+            return Err(ConfigError::Zero {
+                field: "restored_lane_expiry",
+            });
+        }
         if c.rho_min_pairs > c.residual_ring {
             return Err(ConfigError::RhoMinPairsExceedRing {
                 rho_min_pairs: c.rho_min_pairs,
@@ -351,6 +363,9 @@ impl TrackerConfigBuilder {
         }
         if c.recover_window < c.enter_window.saturating_mul(2) {
             return Err(ConfigError::RecoverWindowTooShort);
+        }
+        if c.restored_lane_expiry < c.recover_window {
+            return Err(ConfigError::RestoredExpiryBeforeRecoverWindow);
         }
         if !(c.rho_release > 0.0 && c.rho_release < c.rho_max && c.rho_max <= 1.0) {
             return Err(ConfigError::RhoOrder);
