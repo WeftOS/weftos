@@ -141,6 +141,9 @@ pub struct RecordFlags {
     pub rig_suspended: bool,
     /// When probation started, if it did.
     pub probation_started: Option<UnixMillis>,
+    /// A Q5 re-score after a rig suspension could not cover every lane (tick history overflow or
+    /// older than the span). Cleared when the sensor reaches Clear.
+    pub rescore_incomplete: bool,
 }
 
 /// The persisted self-health record of one sensor.

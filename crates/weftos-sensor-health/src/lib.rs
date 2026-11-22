@@ -45,7 +45,7 @@ pub use cause::{CauseSlug, DomainStateKind, HealthCause, PERSISTENT_CONTRADICTIO
 pub use config::{TrackerConfig, TrackerConfigBuilder, VotingPolicy, VotingRule};
 pub use correlation::{CorrelationEffect, CorrelationMonitor};
 pub use error::{ConfigError, GroupError, IdError, RegistryError, VoteError, VotingPolicyError};
-pub use fanout::{FanoutEffect, FanoutMonitor, RigScreen};
+pub use fanout::{FanoutEffect, FanoutMonitor, RigScreen, TableFull};
 pub use group::{
     CommonCauseGroup, CommonCauseKind, GroupId, GroupName, IndependenceGroups, IndependenceMap,
     ItemTags, TagTrust,

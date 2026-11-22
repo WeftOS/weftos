@@ -9,7 +9,7 @@ use crate::fanout::{FanoutEffect, MIN_INDEPENDENT_RIGS};
 use crate::ids::{SensorId, UnixMillis};
 use crate::lane_types::{IngestStatus, LaneTransition};
 use crate::record::ContradictionHealth;
-use crate::tracker_types::{Effect, IngestOutcome, Update, VoteStatus};
+use crate::tracker_types::{Effect, IngestOutcome, TransitionWhy, Update, VoteStatus};
 use crate::vote::{ContradictionVote, ValidVote, Verdict};
 
 impl ContradictionTracker {
@@ -55,16 +55,22 @@ impl ContradictionTracker {
         ) {
             self.observe_residuals(vote, &mut out.effects);
         }
+        let mut newly_suspended: BTreeSet<SensorId> = BTreeSet::new();
         if ingested.status == IngestStatus::Counted && *valid.verdict() == Verdict::Contradicted {
             for rig in self.record_fanout(&valid, &mut out.effects) {
-                self.rescore_all(&rig, at, &mut lane_trs, &mut affected);
+                self.rescore_all(&rig, at, &mut lane_trs, &mut affected, &mut out.effects);
+                affected.insert(rig.clone());
+                newly_suspended.insert(rig);
             }
         }
         affected.extend(lane_trs.iter().map(|t| t.sensor.clone()));
         for name in &affected {
-            self.reconcile(name, at, &lane_trs, None, &mut out);
+            let why = newly_suspended
+                .contains(name)
+                .then_some(TransitionWhy::FanOutSuspended);
+            self.reconcile(name, at, &lane_trs, why, &mut out);
         }
-        self.release_rigs(at, &mut out.effects);
+        self.release_rigs(at, &mut out);
         Ok(IngestOutcome {
             status: status_of(&valid, ingested.status),
             transitions: out.transitions,
@@ -134,29 +140,39 @@ impl ContradictionTracker {
             let effect = self
                 .fanout
                 .record_contradiction(rig, valid.sensor(), valid.at(), enter);
-            if let Some(FanoutEffect::RigSuspended { rig }) = effect {
-                effects.push(Effect::RigSuspended { rig: rig.clone() });
-                self.sensors
-                    .entry(rig.clone())
-                    .or_insert_with(super::SensorState::new)
-                    .touch(valid.at());
-                suspended.push(rig);
+            match effect {
+                Some(FanoutEffect::RigSuspended { rig }) => {
+                    effects.push(Effect::RigSuspended { rig: rig.clone() });
+                    self.sensors
+                        .entry(rig.clone())
+                        .or_insert_with(super::SensorState::new)
+                        .touch(valid.at());
+                    suspended.push(rig);
+                }
+                Some(FanoutEffect::TableFull { rig }) => {
+                    effects.push(Effect::FanoutTableFull { rig });
+                }
+                _ => {}
             }
         }
         suspended
     }
 
     /// Q5: re-scores every lane without `rig`. A tick that listed `rig` stays valid only if the
-    /// remaining rigs still come from at least two independent groups under the current map.
+    /// remaining rigs still come from at least two independent groups under the current map. A
+    /// lane whose history cannot cover the span is left as it was; the sensor gets one
+    /// [`Effect::RescoreIncomplete`] per suspension and the `rescore_incomplete` record flag.
     fn rescore_all(
         &mut self,
         rig: &SensorId,
         now: UnixMillis,
         lane_trs: &mut Vec<LaneTransition>,
         affected: &mut BTreeSet<SensorId>,
+        effects: &mut Vec<Effect>,
     ) {
         let map = &self.rig_map;
         for (sensor, state) in &mut self.sensors {
+            let mut incomplete = false;
             for lane in state.lanes.values_mut() {
                 let outcome = lane.rescore_without_rig(
                     rig,
@@ -166,23 +182,38 @@ impl ContradictionTracker {
                 if outcome.downgraded_ticks > 0 {
                     affected.insert(sensor.clone());
                 }
+                incomplete |= outcome.history_overflowed;
                 lane_trs.extend(outcome.transition);
+            }
+            if incomplete {
+                state.rescore_incomplete = true;
+                state.touch(now);
+                effects.push(Effect::RescoreIncomplete {
+                    sensor: sensor.clone(),
+                    rig: rig.clone(),
+                });
             }
         }
     }
 
-    /// Releases suspended rigs that are Clear and have been quiet for a full recover window.
-    pub(super) fn release_rigs(&mut self, now: UnixMillis, effects: &mut Vec<Effect>) {
+    /// Releases suspended rigs whose own lane vote is Clear and that have been quiet for a full
+    /// recover window. The latch itself is excluded from the Clear check, otherwise it could never
+    /// release. The released rig is re-derived, so it leaves Persistent through a sensor-level
+    /// transition ([`TransitionWhy::FanOutReleased`]).
+    pub(super) fn release_rigs(&mut self, now: UnixMillis, out: &mut Update) {
         for rig in self.fanout.suspended_rigs() {
-            let clear = self.health(&rig) == ContradictionHealth::Clear;
+            let clear = self.sensors.get(&rig).is_none_or(|state| {
+                self.lane_derived_of(&rig, state) == ContradictionHealth::Clear
+            });
             let (enter, recover) = self.windows(&rig);
             let released = self.fanout.try_release(&rig, clear, now, enter, recover);
             if let Some(FanoutEffect::RigReleased { rig }) = released {
-                effects.push(Effect::RigReleased { rig: rig.clone() });
+                out.effects.push(Effect::RigReleased { rig: rig.clone() });
                 self.sensors
-                    .entry(rig)
+                    .entry(rig.clone())
                     .or_insert_with(super::SensorState::new)
                     .touch(now);
+                self.reconcile(&rig, now, &[], Some(TransitionWhy::FanOutReleased), out);
             }
         }
     }
@@ -197,7 +228,7 @@ impl ContradictionTracker {
             }
         }
         let mut out = Update::default();
-        self.release_rigs(now, &mut out.effects);
+        self.release_rigs(now, &mut out);
         out
     }
 }

@@ -3,7 +3,7 @@
 use super::{ContradictionTracker, SensorState};
 use crate::ids::{SensorId, UnixMillis};
 use crate::lane_types::LaneTransition;
-use crate::record::{ContradictionHealth, PersistentContradictionEvidence, ProducerShare};
+use crate::record::{ContradictionHealth, PersistentContradictionEvidence, ProducerShare, Trigger};
 use crate::tracker_types::{
     Effect, LaneSummary, Transition, TransitionLevel, TransitionWhy, Update, Urgency,
 };
@@ -47,8 +47,25 @@ impl ContradictionTracker {
         derive_health(&lanes, policy)
     }
 
-    /// The sensor's derived health. A sensor with no lane yet holds what it inherited at restore.
+    /// The sensor's derived health: the lane vote, raised to at least Persistent while the sensor
+    /// is suspended as a rig (the fan-out latch, S11). The latch is a structural finding about the
+    /// sensor as a rig, not a producer vote, so it sits outside the M-of-N count.
     pub(super) fn derived_of(&self, sensor: &SensorId, state: &SensorState) -> ContradictionHealth {
+        let lanes = self.lane_derived_of(sensor, state);
+        if self.fanout.is_suspended(sensor) {
+            lanes.max(ContradictionHealth::Persistent)
+        } else {
+            lanes
+        }
+    }
+
+    /// The lane vote alone, without the fan-out latch. A sensor with no lane yet holds what it
+    /// inherited at restore. Rig release is judged on this value.
+    pub(super) fn lane_derived_of(
+        &self,
+        sensor: &SensorId,
+        state: &SensorState,
+    ) -> ContradictionHealth {
         if state.lanes.is_empty() {
             state
                 .inherit
@@ -74,6 +91,32 @@ impl ContradictionTracker {
             .collect();
         evidence.suspended_rigs = self.fanout.suspended_rigs();
         evidence.demoted_pairs = self.correlation.demoted_pairs();
+    }
+
+    /// Evidence for a fan-out latch entry. The counts are zero: the fact is the suspension, listed
+    /// in `suspended_rigs` (filled with the other tracker-wide fields).
+    fn fanout_evidence(
+        &self,
+        sensor: &SensorId,
+        at: UnixMillis,
+    ) -> PersistentContradictionEvidence {
+        let params = self.lane_params(sensor);
+        PersistentContradictionEvidence {
+            sensor: sensor.clone(),
+            window_start_ms: at.get().saturating_sub(params.enter_window_ms()),
+            window_end_ms: at.get(),
+            eligible: 0,
+            contradicted: 0,
+            buckets_hit: 0,
+            rigs: Vec::new(),
+            median_innovation_reduced_chi2: None,
+            thresholds: params.thresholds(),
+            trigger: Trigger::FanOut,
+            producers: Vec::new(),
+            suspended_rigs: Vec::new(),
+            demoted_pairs: Vec::new(),
+            soft_causes: Vec::new(),
+        }
     }
 
     /// Re-derives `sensor`, appending the lane transitions that belong to it, a sensor-level
@@ -115,7 +158,11 @@ impl ContradictionTracker {
         let entry_evidence = own
             .iter()
             .find(|t| t.to == ContradictionHealth::Persistent)
-            .and_then(|t| t.evidence.clone());
+            .and_then(|t| t.evidence.clone())
+            .or_else(|| {
+                (why == Some(TransitionWhy::FanOutSuspended))
+                    .then(|| self.fanout_evidence(sensor, at))
+            });
         let mut evidence = entry_evidence;
         if let Some(ev) = evidence.as_mut() {
             self.fill_evidence(ev, &summaries);
@@ -138,6 +185,7 @@ impl ContradictionTracker {
                 }
                 ContradictionHealth::Probation => state.probation_started = Some(at),
                 ContradictionHealth::Clear => {
+                    state.rescore_incomplete = false;
                     state.last_evidence = None;
                     state.inherit = None;
                     state.carried = None;

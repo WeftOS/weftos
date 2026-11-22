@@ -35,7 +35,7 @@ fn record_json() -> Value {
         "seq": 7, "at_ms": 5000, "sensor": "co2-1", "state": "degraded",
         "cause": "persistent_contradiction", "health": "persistent",
         "evidence": evidence_json(),
-        "flags": {"restored": true, "no_persisted_state": false, "rig_suspended": false, "probation_started": null}
+        "flags": {"restored": true, "no_persisted_state": false, "rig_suspended": false, "probation_started": null, "rescore_incomplete": false}
     })
 }
 

@@ -6,7 +6,15 @@
 //! Sensor-level [`Transition`]s are emitted only when that derived health changes; lane-level
 //! ones are returned too, tagged [`TransitionLevel::Lane`].
 //!
-//! Sensors that were never registered are accepted with the default class, no native period and
+//! Fan-out latch (S11). A sensor suspended as a rig is held at Persistent while the suspension
+//! lasts, whatever its lanes say. The latch is a structural finding about the sensor as a rig, not
+//! a producer vote, so it sits outside the M-of-N count: the derived health is the lane vote
+//! raised to at least Persistent. Suspension emits `RecalibrationRequested` and Persistent
+//! evidence with `Trigger::FanOut`; recalibration cannot lift it. Release follows the
+//! [`FanoutMonitor`] rule (the rig's own lane vote Clear, fan-out back under the limit for a
+//! full recover window), after which health falls back to the lane vote.
+//!
+//! //! Sensors that were never registered are accepted with the default class, no native period and
 //! no tags. Producers need no registration (untagged producers share one group).
 //!
 //! The crate is pure: all time comes from votes and explicit arguments, and the host persists
@@ -70,6 +78,7 @@ pub(crate) struct SensorState {
     pub(crate) probation_started: Option<UnixMillis>,
     pub(crate) restored_flag: bool,
     pub(crate) no_state_flag: bool,
+    pub(crate) rescore_incomplete: bool,
 }
 
 impl SensorState {
@@ -86,6 +95,7 @@ impl SensorState {
             probation_started: None,
             restored_flag: false,
             no_state_flag: false,
+            rescore_incomplete: false,
         }
     }
 

@@ -29,6 +29,11 @@ pub enum TransitionWhy {
     GroupsChanged,
     /// A space certificate was replaced: [`probation_all`](crate::ContradictionTracker::probation_all).
     ProbationAll,
+    /// The sensor, acting as a rig, was suspended for fan-out (S11). Its derived health is raised
+    /// to Persistent by the fan-out latch.
+    FanOutSuspended,
+    /// The fan-out latch on the sensor was released; health falls back to the lane vote.
+    FanOutReleased,
 }
 
 /// A change of state, at sensor or lane level.
@@ -105,6 +110,22 @@ pub enum Effect {
     WarningCleared {
         /// The sensor.
         sensor: SensorId,
+    },
+    /// Q5 could not re-score `sensor` after `rig` was suspended: the lane's tick history had
+    /// dropped ticks inside the span, so a missing tick might have needed that rig. Nothing was
+    /// unwound for that lane. Also recorded in
+    /// [`RecordFlags::rescore_incomplete`](crate::RecordFlags::rescore_incomplete).
+    RescoreIncomplete {
+        /// The sensor whose entries could not be re-scored.
+        sensor: SensorId,
+        /// The rig whose suspension triggered the re-score.
+        rig: SensorId,
+    },
+    /// The fan-out table is full of suspended rigs and `rig` could not be tracked. The host
+    /// should treat the rig as suspect by hand.
+    FanoutTableFull {
+        /// The rig that could not be tracked.
+        rig: SensorId,
     },
 }
 

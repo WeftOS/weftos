@@ -77,6 +77,10 @@ pub enum RestoreKind {
     FlooredToWatching,
     /// The sensor was suspended as a rig and is suspended again.
     RigSuspensionRestored,
+    /// The record said the sensor was suspended as a rig, but the fan-out table is at its hard
+    /// cap, so the suspension could not be re-installed. The sensor still restores at the
+    /// record's health.
+    RigSuspensionLost,
 }
 
 /// One line of the [`RestoreReport`].

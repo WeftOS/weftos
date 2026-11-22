@@ -99,6 +99,7 @@ impl ContradictionTracker {
                 no_persisted_state: state.no_state_flag,
                 rig_suspended: self.fanout.is_suspended(sensor),
                 probation_started: state.probation_started,
+                rescore_incomplete: state.rescore_incomplete,
             },
             warning: state.warning.clone(),
         }

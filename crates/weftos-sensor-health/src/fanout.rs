@@ -5,8 +5,15 @@
 //! stripped from later votes' rig sets, and a vote left with fewer than two independent rigs is
 //! not corroborated.
 //!
-//! Memory is bounded: at most [`MAX_TRACKED_RIGS`] rigs, each holding at most
+//! Memory is bounded: at most [`MAX_TRACKED_RIGS`] unsuspended rigs, each holding at most
 //! [`MAX_SENSORS_PER_RIG`] sensors (one timestamp per sensor, old entries pruned on every record).
+//!
+//! A suspension is never dropped to make room. When the table is full the quietest unsuspended rig
+//! is forgotten; if every entry is suspended the table grows past [`MAX_TRACKED_RIGS`] (suspended
+//! entries only) up to [`HARD_CAP_RIGS`]. Past that hard cap the rig cannot be tracked at all:
+//! [`FanoutMonitor::suspend`] returns [`TableFull`] and [`FanoutMonitor::record_contradiction`]
+//! returns [`FanoutEffect::TableFull`], so the host hears about it instead of the rig passing
+//! unnoticed.
 
 use core::time::Duration;
 use std::collections::BTreeMap;
@@ -18,6 +25,8 @@ use crate::ids::{SensorId, UnixMillis};
 pub const MAX_TRACKED_RIGS: usize = 4096;
 /// Cap on distinct contradicted sensors remembered per rig. Past it the oldest is forgotten.
 pub const MAX_SENSORS_PER_RIG: usize = 1024;
+/// Hard cap on tracked rigs, suspended ones included. See the module docs.
+pub const HARD_CAP_RIGS: usize = 2 * MAX_TRACKED_RIGS;
 /// Independent rigs a vote needs to be corroborated.
 pub const MIN_INDEPENDENT_RIGS: usize = 2;
 
@@ -35,7 +44,17 @@ pub enum FanoutEffect {
         /// The released rig.
         rig: SensorId,
     },
+    /// The table holds [`HARD_CAP_RIGS`] suspended rigs, so this rig could not be tracked.
+    TableFull {
+        /// The rig that could not be tracked.
+        rig: SensorId,
+    },
 }
+
+/// The fan-out table is at [`HARD_CAP_RIGS`] entries, all suspended.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("fan-out table full: {HARD_CAP_RIGS} suspended rigs tracked")]
+pub struct TableFull;
 
 /// The result of screening a vote's rig set against suspensions.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,9 +110,8 @@ impl FanoutMonitor {
     ) -> Option<FanoutEffect> {
         let at_ms = at.get();
         let window_ms = millis(window);
-        if !self.rigs.contains_key(rig) && self.rigs.len() >= MAX_TRACKED_RIGS && !self.evict_one()
-        {
-            return None;
+        if self.make_room(rig).is_err() {
+            return Some(FanoutEffect::TableFull { rig: rig.clone() });
         }
         let state = self.rigs.entry(rig.clone()).or_default();
         state.last_event = state.last_event.max(at_ms);
@@ -176,16 +194,30 @@ impl FanoutMonitor {
     }
 
     /// Re-suspends `rig` after a restart. Release then needs a Clear rig and a full recover
-    /// window from `now`. Returns false when the rig was already suspended.
-    pub fn suspend(&mut self, rig: &SensorId, now: UnixMillis) -> bool {
-        if !self.rigs.contains_key(rig) && self.rigs.len() >= MAX_TRACKED_RIGS && !self.evict_one()
-        {
-            return false;
-        }
+    /// window from `now`. Returns `Ok(false)` when the rig was already suspended. A suspension is
+    /// never dropped silently: on a full table the quietest unsuspended rig is forgotten, or the
+    /// table grows up to [`HARD_CAP_RIGS`].
+    ///
+    /// # Errors
+    /// Returns [`TableFull`] only when [`HARD_CAP_RIGS`] suspended rigs are already held.
+    pub fn suspend(&mut self, rig: &SensorId, now: UnixMillis) -> Result<bool, TableFull> {
+        self.make_room(rig)?;
         let state = self.rigs.entry(rig.clone()).or_default();
         state.last_event = state.last_event.max(now.get());
         state.last_over = Some(now.get());
-        !std::mem::replace(&mut state.suspended, true)
+        Ok(!std::mem::replace(&mut state.suspended, true))
+    }
+
+    /// Makes sure `rig` has a slot: evict the quietest unsuspended rig, else grow to the hard cap.
+    fn make_room(&mut self, rig: &SensorId) -> Result<(), TableFull> {
+        if self.rigs.contains_key(rig) || self.rigs.len() < MAX_TRACKED_RIGS || self.evict_one() {
+            return Ok(());
+        }
+        if self.rigs.len() < HARD_CAP_RIGS {
+            Ok(())
+        } else {
+            Err(TableFull)
+        }
     }
 
     /// Strips suspended rigs from `rigs` and decides whether at least two independent rigs remain.

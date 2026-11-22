@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use super::{Carried, ContradictionTracker, Inherit, SensorState};
 use crate::cause::DomainStateKind;
+use crate::fanout::TableFull;
 use crate::ids::{ProducerId, SensorId, UnixMillis};
 use crate::lane::LaneState;
 use crate::record::{ContradictionHealth, SensorHealthRecord};
@@ -76,9 +77,14 @@ impl ContradictionTracker {
         let verdict = self.verdict_of(sensor, &state);
         state.derived = self.derived_of(sensor, &state).max(health);
         state.warning = verdict.warning;
-        if rec.flags.rig_suspended && self.fanout.suspend(sensor, now) {
-            kinds.push(RestoreKind::RigSuspensionRestored);
+        if rec.flags.rig_suspended {
+            match self.fanout.suspend(sensor, now) {
+                Ok(true) => kinds.push(RestoreKind::RigSuspensionRestored),
+                Ok(false) => {}
+                Err(TableFull) => kinds.push(RestoreKind::RigSuspensionLost),
+            }
         }
+        state.rescore_incomplete = rec.flags.rescore_incomplete;
         kinds.insert(
             0,
             RestoreKind::Restored {
