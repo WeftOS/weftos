@@ -25,15 +25,20 @@ mod slug;
 
 pub mod cause;
 pub mod config;
+pub mod correlation;
 pub mod error;
+pub mod fanout;
 pub mod group;
 pub mod ids;
 pub mod record;
 pub mod registry;
 pub mod vote;
+pub mod voting;
 
 pub use cause::{CauseSlug, DomainStateKind, HealthCause, PERSISTENT_CONTRADICTION};
 pub use config::{TrackerConfig, TrackerConfigBuilder, VotingPolicy, VotingRule};
+pub use correlation::{CorrelationEffect, CorrelationMonitor};
+pub use fanout::{FanoutEffect, FanoutMonitor, RigScreen};
 pub use error::{ConfigError, GroupError, IdError, RegistryError, VoteError, VotingPolicyError};
 pub use group::{
     CommonCauseGroup, CommonCauseKind, GroupId, GroupName, IndependenceGroups, IndependenceMap,
@@ -44,6 +49,7 @@ pub use record::{
     ContradictionHealth, LaneWarning, PersistentContradictionEvidence, ProducerShare, RecordFlags,
     SensorHealthRecord, ThresholdsUsed, Trigger,
 };
+pub use voting::{GroupVote, LaneHealth, SensorVerdict, derive_health};
 pub use registry::{ProducerSpec, SensorRegistry, SensorSpec};
 pub use vote::{
     ContradictionVote, DowngradeReason, IneligibleReason, RigRef, RigResidual, RigStatus,
