@@ -18,7 +18,9 @@ impl ContradictionTracker {
     }
 
     /// `Abstains` exactly when the derived health is Persistent or Probation. A lane warning
-    /// never changes it.
+    /// never changes it. The vote derives only Clear or Persistent (Watching and Probation lanes
+    /// are warning-grade, ADR-302 Am.1 section 6, 5.4), so Probation here means a restored state
+    /// held with no counting lane yet.
     #[must_use]
     pub fn disposition(&self, sensor: &SensorId) -> Disposition {
         match self.health(sensor) {

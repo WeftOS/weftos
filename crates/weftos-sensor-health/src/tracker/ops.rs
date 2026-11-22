@@ -11,7 +11,7 @@ impl ContradictionTracker {
     /// A recalibration of `sensor` finished (ADR-301 cert, ADR-135 baseline, or similar).
     ///
     /// Every Persistent lane of the sensor moves to Probation; other lanes only log it. A
-    /// restored sensor that has no lane yet moves its inherited Persistent to Probation. Never
+    /// restored sensor's inherited Persistent (what later lanes start from) moves to Probation. Never
     /// clears anything by itself. An unknown sensor is ignored.
     pub fn recalibration_completed(&mut self, sensor: &SensorId, at: UnixMillis) -> Update {
         self.recalibrate(
@@ -47,9 +47,9 @@ impl ContradictionTracker {
                 lane_trs.push(*transition);
             }
         }
-        if state.lanes.is_empty()
-            && state.inherit == Some(Restored(ContradictionHealth::Persistent))
-        {
+        // An inherited Persistent moves to Probation whether or not lanes exist, so a lane
+        // created later starts from Probation, not from a Persistent the recalibration retired.
+        if state.inherit == Some(Restored(ContradictionHealth::Persistent)) {
             state.inherit = Some(Restored(ContradictionHealth::Probation));
         }
         self.reconcile(sensor, at, &lane_trs, Some(why), &mut out);

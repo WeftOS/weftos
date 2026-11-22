@@ -152,18 +152,21 @@ fn result_does_not_depend_on_input_order() {
 }
 
 #[test]
-fn probation_and_watching_levels_follow_the_same_rule() {
+fn watching_and_probation_groups_never_make_up_the_vote() {
+    // ADR-302 Am.1 section 6, 5.4: only Persistent counts toward M.
     let policy = VotingPolicy::default();
     let probation = derive_health(
         &lanes(&[("a", A, Probation), ("b", B, Probation), ("c", C, Clear)]),
         &policy,
     );
-    assert_eq!(probation.health, Probation);
+    assert_eq!(probation.health, Clear);
+    assert_eq!(probation.warning.expect("warning").worst, Probation);
     let watching = derive_health(
         &lanes(&[("a", A, Watching), ("b", B, Watching), ("c", C, Clear)]),
         &policy,
     );
-    assert_eq!(watching.health, Watching);
+    assert_eq!(watching.health, Clear);
+    assert_eq!(watching.warning.expect("warning").worst, Watching);
     let one_watching = derive_health(
         &lanes(&[("a", A, Watching), ("b", B, Clear), ("c", C, Clear)]),
         &policy,
@@ -173,15 +176,28 @@ fn probation_and_watching_levels_follow_the_same_rule() {
 }
 
 #[test]
-fn mixed_persistent_and_probation_count_toward_probation() {
+fn only_persistent_groups_count_toward_m() {
     let v = derive_health(
         &lanes(&[("a", A, Persistent), ("b", B, Probation), ("c", C, Clear)]),
         &VotingPolicy::default(),
     );
-    assert_eq!(v.health, Probation);
+    assert_eq!(v.health, Clear, "Probation is not the second vote");
     let w = v.warning.unwrap();
-    assert_eq!(w.producers, vec![p("a")]);
+    assert_eq!(
+        w.producers,
+        vec![p("a"), p("b")],
+        "every lane above Clear is warned"
+    );
     assert_eq!(w.worst, Persistent);
+    let two = derive_health(
+        &lanes(&[
+            ("a", A, Persistent),
+            ("b", B, Persistent),
+            ("c", C, Probation),
+        ]),
+        &VotingPolicy::default(),
+    );
+    assert_eq!(two.health, Persistent);
 }
 
 #[test]

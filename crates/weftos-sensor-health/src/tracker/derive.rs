@@ -216,8 +216,6 @@ impl ContradictionTracker {
                 ContradictionHealth::Clear => {
                     state.rescore_incomplete = false;
                     state.last_evidence = None;
-                    state.inherit = None;
-                    state.carried = None;
                     state.probation_started = None;
                 }
                 ContradictionHealth::Watching => {}
@@ -238,6 +236,18 @@ impl ContradictionTracker {
                 });
             }
             state.derived = new_health;
+            changed = true;
+        }
+        // Restored state (the inherited floor and a carried unrecognised cause or state) is
+        // released only once the sensor is Clear with no lane above Clear. Watching and Probation
+        // lanes are warning-grade (5.4) and leave the vote Clear, so releasing on the vote alone
+        // would let an untrusted record read as healthy after one vote.
+        let settled = new_health == ContradictionHealth::Clear
+            && verdict.warning.is_none()
+            && verdict.n_groups > 0;
+        if settled && (state.inherit.is_some() || state.carried.is_some()) {
+            state.inherit = None;
+            state.carried = None;
             changed = true;
         }
         if verdict.warning != state.warning {

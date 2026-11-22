@@ -6,8 +6,11 @@
 //! - Persistent restores as Persistent and recovers only through fresh data and a full recover
 //!   window. Probation restarts its recover window at `now`. Clear stays Clear.
 //! - A registered sensor with no record restores as Watching with `no_persisted_state`.
-//! - A record that is unreadable, or whose state or cause is unrecognised, never restores as
-//!   Clear: the sensor restores in at least Watching and the report says why. An unknown cause
+//! - A record that is unreadable, or whose state or cause is unrecognised, never restores
+//!   silently as Clear: with no lane the sensor holds Watching; with a lane vector every lane is
+//!   raised to at least Watching, so the sensor carries a Watching lane warning (Watching is
+//!   warning-grade, ADR-302 Am.1 section 6, 5.4). The floor and a carried unrecognised state or
+//!   cause are released only once every counting lane has earned Clear. The report says why. An unknown cause
 //!   slug is kept raw and re-emitted unchanged.
 //! - Time since the last record is silence and earns no credit. Counters start empty.
 //! - A rig recorded as suspended is suspended again, so the restart does not re-admit it.
@@ -15,12 +18,13 @@
 //! The record carries the full lane vector (producer, canonical group name, state) of every lane
 //! that counts toward N. Restore rebuilds every lane at its recorded state, so N, M, the derived
 //! health and a lone-dissent warning come back exactly as they were: a warning never turns into
-//! a Persistent. The record's health is only a floor: if the rebuilt lanes derive lower (a policy
-//! or tag change since, or a floor from an unreadable newer record), every lane is raised to it.
+//! a Persistent. A Persistent record is a floor: if the rebuilt lanes derive lower (a policy or
+//! tag change since), every lane is raised to it. A Watching or Probation record's lanes come
+//! back at their states and the vote decides, so it usually restores Clear with a lane warning.
 //!
 //! A record without a lane vector (written before it existed) restores conservatively: one lane
 //! per producer named in its evidence and warning, each at the record's health (a lane named by
-//! the warning at the warning's severity), so the derived health is never below the record's, at
+//! the warning at the warning's severity), so a Persistent record never derives lower, at
 //! the cost that a lone-dissent warning in such a record restores as a lone lane. If it names no
 //! producer, no lane is built; the sensor holds the record's health and every lane created later
 //! starts from it until the sensor reaches Clear.
@@ -82,7 +86,8 @@ pub enum RestoreKind {
         /// The raw slug.
         raw: String,
     },
-    /// The record would have restored as Clear but could not be trusted; restored as Watching.
+    /// The record would have restored as Clear but could not be trusted: the sensor holds Watching
+    /// (no lane) or every lane is raised to Watching (a lane warning) until the lanes earn Clear.
     FlooredToWatching,
     /// The sensor was suspended as a rig and is suspended again.
     RigSuspensionRestored,

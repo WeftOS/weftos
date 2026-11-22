@@ -188,7 +188,16 @@ fn fanout_scenario() -> (Kit, i64) {
 #[test]
 fn fanout_suspends_the_rig_and_q5_unwinds_a_sensor_that_entered_through_it() {
     let (kit, _) = fanout_scenario();
-    assert_eq!(kit.health("s1"), H::Watching, "rescored without rig-a");
+    assert_eq!(
+        kit.health("s1"),
+        H::Clear,
+        "rescored without rig-a: the lane is Watching, which is warning-grade (5.4)"
+    );
+    assert_eq!(kit.tracker.lanes(&sid("s1"))[0].health, H::Watching);
+    assert_eq!(
+        kit.tracker.warning(&sid("s1")).expect("warning").worst,
+        H::Watching
+    );
     assert_eq!(
         kit.tracker.disposition(&sid("s1")),
         Disposition::Contributes
@@ -211,7 +220,7 @@ fn fanout_suspends_the_rig_and_q5_unwinds_a_sensor_that_entered_through_it() {
         .into_iter()
         .find(|t| t.from == H::Persistent)
         .expect("sensor-level transition");
-    assert_eq!(sensor_tr.to, H::Watching);
+    assert_eq!(sensor_tr.to, H::Clear);
     assert!(kit.tracker.is_rig_suspended(&sid("rig-a")));
     assert!(kit.tracker.record(&sid("rig-a")).flags.rig_suspended);
     assert!(!kit.tracker.is_rig_suspended(&sid("rig-b")));
@@ -307,25 +316,30 @@ fn rho_demotion_downgrades_votes_that_need_the_pair_as_distinct() {
 }
 
 #[test]
-fn recalibration_moves_persistent_to_probation_and_abstains() {
+fn recalibration_moves_lanes_to_probation_and_the_sensor_contributes() {
     let mut kit = Kit::new(&["s"], &THREE);
     let last = kit.persist("s", "p1", 0);
     let update = kit
         .tracker
         .recalibration_completed(&sid("s"), UnixMillis::new(last + 1_000));
-    assert_eq!(kit.health("s"), H::Probation);
-    assert_eq!(kit.tracker.disposition(&sid("s")), Disposition::Abstains);
+    // Probation is warning-grade (ADR-302 Am.1 section 6, 5.4): the sensor goes Clear.
+    assert_eq!(kit.health("s"), H::Clear);
+    assert_eq!(kit.tracker.disposition(&sid("s")), Disposition::Contributes);
+    assert_eq!(kit.tracker.lanes(&sid("s"))[0].health, H::Probation);
+    assert_eq!(
+        kit.tracker.warning(&sid("s")).expect("warning").worst,
+        H::Probation
+    );
     assert!(
         update
             .transitions
             .iter()
-            .any(|t| t.level == TransitionLevel::Sensor && t.to == H::Probation)
+            .any(|t| t.level == TransitionLevel::Sensor
+                && t.from == H::Persistent
+                && t.to == H::Clear)
     );
-    let record = kit.tracker.record(&sid("s"));
-    assert_eq!(
-        record.flags.probation_started,
-        Some(UnixMillis::new(last + 1_000))
-    );
+    // The sensor-level probation flag belongs to a Probation sensor, which no longer exists.
+    assert_eq!(kit.tracker.record(&sid("s")).flags.probation_started, None);
     // On a Clear sensor it is logged only.
     let mut clear = Kit::new(&["c"], &THREE);
     let none = clear
@@ -342,8 +356,14 @@ fn probation_all_covers_every_listed_sensor() {
     let update = kit
         .tracker
         .probation_all(&[sid("s1"), sid("s2")], UnixMillis::new(500_000));
-    assert_eq!(kit.health("s1"), H::Probation);
-    assert_eq!(kit.health("s2"), H::Probation);
+    for s in ["s1", "s2"] {
+        assert_eq!(kit.health(s), H::Clear, "Probation is warning-grade (5.4)");
+        assert_eq!(kit.tracker.lanes(&sid(s))[0].health, H::Probation);
+        assert_eq!(
+            kit.tracker.warning(&sid(s)).expect("warning").worst,
+            H::Probation
+        );
+    }
     assert!(
         update
             .transitions

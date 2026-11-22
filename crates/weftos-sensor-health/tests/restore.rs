@@ -66,14 +66,15 @@ fn probation_record() -> SensorHealthRecord {
 fn watching_record() -> SensorHealthRecord {
     let mut kit = Kit::new(&["s"], &THREE);
     kit.drive("s", "p1", (0, 7_000), 3, true, &AB);
-    assert_eq!(kit.health("s"), H::Watching);
+    assert_eq!(kit.health("s"), H::Clear, "Watching is warning-grade (5.4)");
+    assert_eq!(kit.tracker.lanes(&sid("s"))[0].health, H::Watching);
     kit.tracker.record(&sid("s"))
 }
 
 fn clear_record() -> SensorHealthRecord {
     let mut kit = Kit::new(&["s"], &THREE);
     kit.ingest(&vote("s", "p1", 0, true, &AB));
-    assert_eq!(kit.health("s"), H::Watching);
+    assert_eq!(kit.tracker.lanes(&sid("s"))[0].health, H::Watching);
     kit.drive("s", "p1", (400_000, 7_000), 25, false, &AB);
     assert_eq!(kit.health("s"), H::Clear);
     kit.tracker.record(&sid("s"))
@@ -99,25 +100,36 @@ fn round_trip_persistent() {
 #[test]
 fn round_trip_probation_restarts_the_recover_window() {
     let (mut kit, _) = restore_into(&["s"], vec![rec(probation_record())]);
-    assert_eq!(kit.health("s"), H::Probation);
-    assert_eq!(kit.tracker.disposition(&sid("s")), Disposition::Abstains);
+    // The sensor is Clear (Probation is warning-grade); the lane is in Probation.
+    assert_eq!(kit.health("s"), H::Clear);
+    assert_eq!(kit.tracker.disposition(&sid("s")), Disposition::Contributes);
+    assert_eq!(kit.tracker.lanes(&sid("s"))[0].health, H::Probation);
     assert_eq!(
-        kit.tracker.record(&sid("s")).flags.probation_started,
-        Some(UnixMillis::new(NOW))
+        kit.tracker.warning(&sid("s")).expect("warning").worst,
+        H::Probation
     );
+    // The sensor-level flag is for a Probation sensor, which no longer exists (5.4); the lane's
+    // own window restart is shown by the recover timing below.
+    assert_eq!(kit.tracker.record(&sid("s")).flags.probation_started, None);
     // 24 clean ticks in 575 s: enough data, but the window since the restart has not elapsed.
     kit.drive("s", "p1", (NOW, 25_000), 24, false, &AB);
-    assert_eq!(kit.health("s"), H::Probation);
+    assert_eq!(kit.tracker.lanes(&sid("s"))[0].health, H::Probation);
     // Past T + 600 s the recover rule can hold.
     kit.drive("s", "p1", (NOW + 600_000, 5_000), 20, false, &AB);
-    assert_eq!(kit.health("s"), H::Clear);
+    assert_eq!(kit.tracker.lanes(&sid("s"))[0].health, H::Clear);
+    assert!(kit.tracker.warning(&sid("s")).is_none());
 }
 
 #[test]
 fn round_trip_watching() {
     let (kit, _) = restore_into(&["s"], vec![rec(watching_record())]);
-    assert_eq!(kit.health("s"), H::Watching);
+    assert_eq!(kit.health("s"), H::Clear, "Watching is warning-grade (5.4)");
     assert_eq!(kit.tracker.disposition(&sid("s")), Disposition::Contributes);
+    assert_eq!(kit.tracker.lanes(&sid("s"))[0].health, H::Watching);
+    assert_eq!(
+        kit.tracker.warning(&sid("s")).expect("warning").worst,
+        H::Watching
+    );
 }
 
 #[test]
@@ -217,9 +229,29 @@ fn unreadable_record_fails_closed() {
             .for_sensor(&sid("s"))
             .any(|e| matches!(e.kind, RestoreKind::Unreadable { .. }))
     );
-    // An older Clear record cannot override the unreadable newer one.
-    let (kit, _) = restore_into(&["s"], vec![rec(clear_record()), unreadable(Some("s"))]);
-    assert_eq!(kit.health("s"), H::Watching);
+    // An older Clear record cannot override the unreadable newer one: every lane is raised to the
+    // Watching floor. The sensor derives Clear (Watching is warning-grade, 5.4) but carries a
+    // Watching lane warning until the lanes earn Clear (the record state is not an unknown one, so
+    // the warning is the only carrier of the floor).
+    let (mut kit, report) = restore_into(&["s"], vec![rec(clear_record()), unreadable(Some("s"))]);
+    assert_eq!(kit.health("s"), H::Clear);
+    assert_eq!(kit.tracker.lanes(&sid("s"))[0].health, H::Watching);
+    assert_eq!(
+        kit.tracker.warning(&sid("s")).expect("floor warning").worst,
+        H::Watching
+    );
+    assert!(
+        report
+            .for_sensor(&sid("s"))
+            .any(|e| matches!(e.kind, RestoreKind::Unreadable { .. }))
+    );
+    // One clean vote is not a clean window: the floor stays.
+    kit.ingest(&vote("s", "p1", NOW + 1_000, false, &AB));
+    assert!(kit.tracker.warning(&sid("s")).is_some());
+    // The warning clears only after a clean window.
+    kit.drive("s", "p1", (NOW + 400_000, 7_000), 25, false, &AB);
+    assert_eq!(kit.tracker.lanes(&sid("s"))[0].health, H::Clear);
+    assert!(kit.tracker.warning(&sid("s")).is_none());
     // An older Persistent record still holds.
     let (kit, _) = restore_into(
         &["s"],
@@ -254,7 +286,12 @@ fn unknown_cause_is_kept_raw_and_unknown_state_is_never_known() {
         o.insert("state".into(), json!("quarantined"));
     });
     let (kit, report) = restore_into(&["s"], vec![rec(odd_state)]);
-    assert_eq!(kit.health("s"), H::Watching, "never Clear");
+    // Fail closed: every lane is raised to the Watching floor. The sensor derives Clear
+    // (warning-grade, 5.4), the lane warns, and the raw cause and the not-"known" state stay
+    // until the lanes are clean.
+    assert_eq!(kit.health("s"), H::Clear);
+    assert_eq!(kit.tracker.lanes(&sid("s"))[0].health, H::Watching);
+    assert!(kit.tracker.warning(&sid("s")).is_some());
     assert_eq!(kit.tracker.record(&sid("s")).state.as_str(), "degraded");
     assert!(
         report
@@ -274,7 +311,14 @@ fn two_of_three_persistent_restores_all_named_lanes_persistent() {
     assert_eq!(kit.health("s"), H::Persistent);
     let (restored, _) = restore_into(&["s"], vec![rec(kit.tracker.record(&sid("s")))]);
     assert_eq!(restored.health("s"), H::Persistent);
-    assert_eq!(restored.tracker.lanes(&sid("s")).len(), 3);
+    let lanes = restored.tracker.lanes(&sid("s"));
+    assert_eq!(lanes.len(), 3);
+    let states: Vec<H> = lanes.iter().map(|l| l.health).collect();
+    assert_eq!(
+        states,
+        vec![H::Persistent, H::Persistent, H::Clear],
+        "a trusted degraded record keeps its Clear lane Clear"
+    );
 }
 
 #[test]
@@ -298,7 +342,12 @@ fn a_record_naming_no_producer_hands_its_health_to_new_lanes() {
         .tracker
         .recalibration_completed(&sid("s"), UnixMillis::new(NOW + 1));
     assert!(!update.transitions.is_empty());
-    assert_eq!(kit.health("s"), H::Probation);
+    assert_eq!(kit.tracker.lanes(&sid("s"))[0].health, H::Probation);
+    assert_eq!(
+        kit.health("s"),
+        H::Clear,
+        "Probation is warning-grade (5.4)"
+    );
 }
 
 #[test]

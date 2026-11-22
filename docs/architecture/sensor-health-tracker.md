@@ -24,8 +24,13 @@ future-dated share.
 
 ## State
 
-Health is one of `Clear < Watching < Probation < Persistent`. `Persistent` and `Probation` make
-the sensor abstain from fusion; the other two let it contribute.
+Health is one of `Clear < Watching < Probation < Persistent`. Every state applies to a producer
+lane. At sensor level the M-of-N vote gives only `Clear` or `Persistent` (see Producers): lane
+Watching and Probation are warning-grade. A sensor reads Watching or Probation only while it
+holds a restored state with no counting lane yet. `Persistent` and `Probation` make the sensor
+abstain from fusion; the other two let it contribute. So a sensor whose lanes are on probation
+after a recalibration contributes, carrying a Probation lane warning, and abstains again only if
+a lane fails probation and returns to Persistent.
 
 | Transition (lane level) | Rule |
 |---|---|
@@ -61,8 +66,9 @@ producers form one group. N counts only groups that have at least one lane that 
 tick, was restored from a record, or is above Clear: a producer whose votes are always
 Uncorroborated or Ineligible does not raise N (an owner-visible deviation from "any lane"; it stops
 a lane with no evidence turning 1-of-2 into 2-of-3 and masking a real Persistent). A group's severity is its worst lane. With N groups the policy picks
-M (default: 1 for N up to 2, 2 for N of 3 or more; configurable per `SensorClass`). The sensor's
-health is the highest severity that at least M groups reach. A lane above that health produces
+M (default: 1 for N up to 2, 2 for N of 3 or more; configurable per `SensorClass`). The sensor is
+Persistent when at least M groups are Persistent, otherwise Clear. Only Persistent votes, and
+Watching or Probation groups never count toward M. A lane above the derived health produces
 a `LaneWarning` (warning effect and record field). A warning never changes health or disposition.
 
 ADR-302 Amendment 1 section 6 decisions (owner, 2026-11-21):
@@ -81,9 +87,10 @@ ADR-302 Amendment 1 section 6 decisions (owner, 2026-11-21):
   operator-configured `common-cause:host:<name>` tag. A compensator and RuView on one host are one
   group (N counts it once, and its severity is its worst lane), but if their lanes disagree the lane
   warning still names them. Producers on independent hosts are independent votes.
-- **Intermediate lane states are warning-grade.** A producer lane in Watching or Probation never
-  trips the vote on its own below M; it surfaces as a `LaneWarning` whenever it is above the derived
-  health. (A lane reports its own state; the voting code needs no special case for it.)
+- **Intermediate lane states are warning-grade (5.4).** A producer lane in Watching or Probation
+  never counts as degraded in the vote. However many groups are in those states, they neither trip
+  the vote nor make up a missing Persistent vote. They surface only as a `LaneWarning`, and the
+  record stays `known`. `derive_health` counts only Persistent groups.
 - **Per-class policy is operator data.** `TrackerConfig` holds one global default `VotingPolicy`
   (1ooN for N up to 2, 2ooN from 3) and an optional per-`SensorClass` override
   (`class_policy`); neither is a constant in the code. v1 needs only the global default.
@@ -125,9 +132,15 @@ grows to a hard cap of 8192 rigs, past which `FanoutTableFull` is emitted.
 ## Restore
 
 The host passes the latest record per sensor to `restore` (no vote replay). Persistent restores
-Persistent, Probation restarts its window at `now`, Clear stays Clear. A registered sensor with
+Persistent (a Persistent record is a floor: lanes that would derive lower are raised to it). A
+Watching or Probation record with a lane vector restores its lanes at those states and the vote
+decides, so it usually comes back Clear with a lane warning. A Probation lane restarts its recover
+window at `now`. Clear stays Clear. A registered sensor with
 no record starts in Watching with `no_persisted_state`. An unreadable record, or an unrecognised
-state or cause, floors the sensor at Watching (never Clear) and an unknown cause slug is kept raw
+state or cause, floors the sensor at Watching (never silently Clear): with no lane the sensor
+holds Watching, and with a lane vector every lane is raised to the floor, so the sensor carries a
+Watching lane warning. The floor and any carried unrecognised state or cause are released only
+once every counting lane has earned Clear, and an unknown cause slug is kept raw
 and re-emitted. Downtime earns no credit. A rig recorded as suspended is suspended again. If the
 fan-out table is full the report says `RigSuspensionLost`.
 

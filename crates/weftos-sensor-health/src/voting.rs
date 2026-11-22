@@ -2,8 +2,12 @@
 //!
 //! Each producer's lane carries a [`ContradictionHealth`]. Lanes in one independence group are
 //! one vote: the group's severity is its worst lane. With N distinct groups the policy gives M,
-//! and the sensor's health is the highest severity `s` such that at least M groups are at `s` or
-//! worse. A lane above that health is surfaced as a [`LaneWarning`], never as health.
+//! and the sensor is `Persistent` when at least M groups are `Persistent`, otherwise `Clear`.
+//!
+//! Only `Persistent` votes (ADR-302 Amendment 1 section 6, point 5.4). The intermediate lane
+//! states `Watching` and `Probation` are warning-grade in v1: they never count as degraded in the
+//! vote, so they cannot trip it or hold it up. A lane above the derived health is surfaced as a
+//! [`LaneWarning`], never as health.
 
 use std::collections::BTreeMap;
 
@@ -64,14 +68,9 @@ pub struct SensorVerdict {
     pub groups: Vec<GroupVote>,
 }
 
-const SEVERITIES_DESC: [ContradictionHealth; 3] = [
-    ContradictionHealth::Persistent,
-    ContradictionHealth::Probation,
-    ContradictionHealth::Watching,
-];
-
-/// Derives a sensor's health from its lanes under `policy`. The result does not depend on the
-/// order of `lanes`. No lanes give `Clear` with N = 0.
+/// Derives a sensor's health from its lanes under `policy`: `Persistent` when at least M groups
+/// are `Persistent`, else `Clear`. `Watching` and `Probation` lanes only raise a warning (5.4).
+/// The result does not depend on the order of `lanes`. No lanes give `Clear` with N = 0.
 #[must_use]
 pub fn derive_health(lanes: &[LaneHealth], policy: &VotingPolicy) -> SensorVerdict {
     let mut by_group: BTreeMap<GroupId, (ContradictionHealth, Vec<ProducerId>)> = BTreeMap::new();
@@ -96,11 +95,15 @@ pub fn derive_health(lanes: &[LaneHealth], policy: &VotingPolicy) -> SensorVerdi
         .collect();
     let n_groups = groups.len();
     let required = policy.required_for(n_groups);
-    let health = SEVERITIES_DESC
-        .into_iter()
-        .find(|&level| groups.iter().filter(|g| g.severity >= level).count() >= required)
-        .filter(|_| required > 0)
-        .unwrap_or(ContradictionHealth::Clear);
+    let persistent_groups = groups
+        .iter()
+        .filter(|g| g.severity == ContradictionHealth::Persistent)
+        .count();
+    let health = if required > 0 && persistent_groups >= required {
+        ContradictionHealth::Persistent
+    } else {
+        ContradictionHealth::Clear
+    };
     let warning = lane_warning(lanes, health);
     SensorVerdict {
         health,

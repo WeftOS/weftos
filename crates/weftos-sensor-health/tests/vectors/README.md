@@ -39,6 +39,14 @@ Any step may carry `expect`. Every key is optional and compared exactly when pre
 - `health`, `disposition` (`contributes` or `abstains`), `cause` (slug or `null`): maps from sensor
   to the value after the step. `warning`: map from sensor to the list of warned producers, or `null`.
 
+## Health rule
+
+ADR-302 Am.1 section 6, 5.4: only a Persistent lane group counts toward M. `Watching` and
+`Probation` are lane-level, warning-grade states, so a `sensor` level transition only ever moves
+between `clear` and `persistent`, and `health` is `clear` or `persistent`. Lane transitions
+(`lane:<producer>`) still show `watching` and `probation`. A restored record that names no lane
+holds its recorded health (including `watching`) until a lane counts.
+
 ## Scenarios
 
 `enter`, `exit`, `probation`, `failed_probation`, `silence`, `fanout`, `restart`, `unknown_slug`,

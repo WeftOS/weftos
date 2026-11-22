@@ -15,8 +15,8 @@ impl ContradictionTracker {
     /// the sensor was unreadable, so the sensor can not come back as Clear.
     ///
     /// Lanes: a record with a lane vector rebuilds every lane at its recorded state, so N, M, the
-    /// derived health and the lone-dissent warning come back exactly (the record's health is only
-    /// a floor: if the rebuilt lanes derive lower, every lane is raised to it). A record without
+    /// derived health and the lone-dissent warning come back exactly (a Persistent record is a
+    /// floor: if the rebuilt lanes derive lower, every lane is raised to it). A record without
     /// one (older writers) is rebuilt conservatively: one lane per producer in its evidence or
     /// warning (a lane named by the warning at the warning's severity, the others at the record's
     /// health). A record that names no producers installs none: the sensor holds the record's
@@ -64,26 +64,49 @@ impl ContradictionTracker {
                 .collect()
         };
         state.lanes = build(ContradictionHealth::Clear);
-        if !rec.lanes.is_empty() && self.verdict_of(sensor, &state).health < health {
-            // The lanes derive below the record's health (a policy or tag change since it was
-            // written, or a floor from an unreadable newer record): hold the record's health by
-            // raising every lane to it, never lower.
-            state.lanes = build(health);
+        // Untrusted: a newer record was unreadable, the record was floored above, its cause is
+        // unrecognised, or its state is neither known nor degraded. A plain `degraded` record (every Persistent one) is trusted.
+        let untrusted = floor_watching
+            || kinds.contains(&RestoreKind::FlooredToWatching)
+            || odd_cause.is_some()
+            || matches!(
+                rec.state,
+                DomainStateKind::Unknown | DomainStateKind::Unrecognised(_)
+            );
+        let below_persistent = health == ContradictionHealth::Persistent
+            && self.verdict_of(sensor, &state).health < health;
+        if !rec.lanes.is_empty() {
+            // A Persistent record whose lanes derive lower (a policy or tag change since it was
+            // written) is held by raising every lane to it, never lower. An untrusted record
+            // raises every lane to at least Watching, so the floor survives as a lane warning
+            // until the lanes earn Clear. Otherwise Watching and Probation are warning-grade
+            // (ADR-302 Am.1 section 6, 5.4): the lanes come back at their recorded states and the
+            // vote decides.
+            if below_persistent {
+                state.lanes = build(health);
+            } else if untrusted {
+                state.lanes = build(ContradictionHealth::Watching);
+            }
         }
         state.carried = (not_known || odd_cause.is_some()).then(|| Carried {
             cause: odd_cause.cloned(),
         });
-        let in_trial = matches!(
-            health,
-            ContradictionHealth::Persistent | ContradictionHealth::Probation
-        );
-        state.last_evidence = rec.evidence.clone().filter(|_| in_trial);
-        state.probation_started = (health == ContradictionHealth::Probation).then_some(now);
         state.seq = rec.seq.saturating_add(1);
         state.touched_ms = now.get();
         state.restored_flag = true;
         let verdict = self.verdict_of(sensor, &state);
-        state.derived = self.derived_of(sensor, &state).max(health);
+        // With counting lanes the vote decides (raised above for a Persistent record). With none,
+        // `derived_of` holds the inherited record health.
+        state.derived = self.derived_of(sensor, &state);
+        // Evidence and the probation clock describe the sensor-level state, so they come back only
+        // when the sensor derives one: a Probation record whose lanes vote Clear keeps its trial
+        // on the lanes (each restarts its recover window at `now`), not on the sensor.
+        let in_trial = matches!(
+            state.derived,
+            ContradictionHealth::Persistent | ContradictionHealth::Probation
+        );
+        state.last_evidence = rec.evidence.clone().filter(|_| in_trial);
+        state.probation_started = (state.derived == ContradictionHealth::Probation).then_some(now);
         state.warning = verdict.warning;
         if rec.flags.rig_suspended {
             match self.fanout.suspend(sensor, now) {
