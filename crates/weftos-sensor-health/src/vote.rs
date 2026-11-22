@@ -38,6 +38,10 @@ pub enum IneligibleReason {
     InvalidFrame,
     /// The node moved without being re-registered.
     NodeMovedUnregistered,
+    /// ADR-137 phase alignment failed on the affected CSI node.
+    PhaseAlignmentFailed,
+    /// ADR-137 geometry is insufficient on the affected CSI nodes.
+    GeometryInsufficient,
     /// A statistic was NaN, infinite or negative (assigned by the tracker).
     InvalidNumeric,
     /// A reason from a newer producer.
@@ -56,6 +60,8 @@ impl IneligibleReason {
             Self::RecalibrationInFlight => "recalibration_in_flight",
             Self::InvalidFrame => "invalid_frame",
             Self::NodeMovedUnregistered => "node_moved_unregistered",
+            Self::PhaseAlignmentFailed => "phase_alignment_failed",
+            Self::GeometryInsufficient => "geometry_insufficient",
             Self::InvalidNumeric => "invalid_numeric",
             Self::Unrecognised(slug) => slug.as_str(),
         }
@@ -72,6 +78,8 @@ impl IneligibleReason {
             "recalibration_in_flight" => Self::RecalibrationInFlight,
             "invalid_frame" => Self::InvalidFrame,
             "node_moved_unregistered" => Self::NodeMovedUnregistered,
+            "phase_alignment_failed" => Self::PhaseAlignmentFailed,
+            "geometry_insufficient" => Self::GeometryInsufficient,
             "invalid_numeric" => Self::InvalidNumeric,
             other => Self::Unrecognised(CauseSlug::new(other)),
         }
