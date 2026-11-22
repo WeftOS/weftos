@@ -58,7 +58,7 @@ impl LaneState {
         }
     }
 
-    fn rebuild(&mut self) {
+    pub(super) fn rebuild(&mut self) {
         self.enter = self.params.enter_ring();
         self.recover = self.params.recover_ring();
         self.probation = ProbationCounters::default();

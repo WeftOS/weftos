@@ -139,7 +139,7 @@ fn contradictions_concentrated_in_two_buckets_never_enter() {
             );
             // Quiet gap longer than the enter window so bursts never share a window.
             let gap = rng.gen_range(310_000..700_000);
-            kit.tracker.advance(UnixMillis::new(end + gap));
+            let _ = kit.tracker.advance(UnixMillis::new(end + gap));
             t = end + gap;
         }
     }

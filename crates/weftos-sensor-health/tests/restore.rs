@@ -57,7 +57,8 @@ fn persistent_record() -> SensorHealthRecord {
 fn probation_record() -> SensorHealthRecord {
     let mut kit = Kit::new(&["s"], &THREE);
     let last = kit.persist("s", "p1", 0);
-    kit.tracker
+    let _ = kit
+        .tracker
         .recalibration_completed(&sid("s"), UnixMillis::new(last + 1_000));
     kit.tracker.record(&sid("s"))
 }
@@ -130,7 +131,7 @@ fn round_trip_clear_stays_clear() {
 #[test]
 fn restored_persistent_never_becomes_clear_through_silence_or_uncorroborated_votes() {
     let (mut kit, _) = restore_into(&["s"], vec![rec(persistent_record())]);
-    kit.tracker.advance(UnixMillis::new(NOW + 30 * 86_400_000));
+    let _ = kit.tracker.advance(UnixMillis::new(NOW + 30 * 86_400_000));
     assert_eq!(kit.health("s"), H::Persistent);
     for i in 0..200 {
         let v = weftos_sensor_health::ContradictionVote::new(
@@ -180,6 +181,7 @@ fn highest_seq_wins_under_duplicates_and_reordering() {
         o.insert("state".into(), json!("known"));
         o.insert("cause".into(), Value::Null);
         o.insert("evidence".into(), Value::Null);
+        o.remove("lanes");
     });
     let base = vec![
         old.clone(),
@@ -268,7 +270,7 @@ fn two_of_three_persistent_restores_all_named_lanes_persistent() {
         kit.ingest(&vote("s", p, 0, false, &AB));
     }
     kit.persist("s", "p1", 1_000);
-    kit.persist("s", "p2", 1_500);
+    kit.persist("s", "p2", 150_000);
     assert_eq!(kit.health("s"), H::Persistent);
     let (restored, _) = restore_into(&["s"], vec![rec(kit.tracker.record(&sid("s")))]);
     assert_eq!(restored.health("s"), H::Persistent);
@@ -279,6 +281,7 @@ fn two_of_three_persistent_restores_all_named_lanes_persistent() {
 fn a_record_naming_no_producer_hands_its_health_to_new_lanes() {
     let bare = edit(&persistent_record(), |o| {
         o.insert("evidence".into(), Value::Null);
+        o.remove("lanes");
     });
     let (mut kit, _) = restore_into(&["s"], vec![rec(bare)]);
     assert_eq!(kit.health("s"), H::Persistent, "held with no lane yet");
@@ -340,7 +343,8 @@ fn random_history(seed: u64) -> Kit {
             assert_restore_not_weaker(&kit, at, seed);
         }
         if step == 900 {
-            kit.tracker
+            let _ = kit
+                .tracker
                 .recalibration_completed(&sid("s1"), UnixMillis::new(at));
         }
     }

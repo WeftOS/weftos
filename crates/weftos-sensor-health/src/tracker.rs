@@ -3,8 +3,8 @@
 //!
 //! One [`LaneState`] is kept per (sensor, producer) and lanes are never merged. A sensor's health
 //! is the M-of-N vote of [`derive_health`](crate::derive_health) over independent producer groups.
-//! Sensor-level [`Transition`]s are emitted only when that derived health changes; lane-level
-//! ones are returned too, tagged [`TransitionLevel::Lane`].
+//! Sensor-level [`Transition`](crate::Transition)s are emitted only when that derived health changes; lane-level
+//! ones are returned too, tagged [`TransitionLevel::Lane`](crate::TransitionLevel::Lane).
 //!
 //! Fan-out latch (S11). A sensor suspended as a rig is held at Persistent while the suspension
 //! lasts, whatever its lanes say. The latch is a structural finding about the sensor as a rig, not
@@ -14,7 +14,18 @@
 //! [`FanoutMonitor`] rule (the rig's own lane vote Clear, fan-out back under the limit for a
 //! full recover window), after which health falls back to the lane vote.
 //!
-//! //! Sensors that were never registered are accepted with the default class, no native period and
+//! Time. Vote timestamps are producer-supplied and untrusted. The tracker keeps one monotone
+//! clock, fed only by [`ContradictionTracker::advance`] (and `restore`'s `now`); the host must
+//! call `advance(now)` before the first vote and regularly after. A vote stamped more than
+//! `max_future_skew` ahead of the clock is rejected ([`VoteError::FutureTimestamp`]) and counted,
+//! and never moves a window. Rig release runs only from `advance`, never from a vote's own time.
+//!
+//! Capacity. Each sensor holds at most [`MAX_LANES_PER_SENSOR`] lanes and the tracker at most
+//! [`MAX_SENSORS`] sensors; a vote that would exceed either is rejected
+//! ([`VoteError::CapacityExceeded`], counted) rather than tracked. A lane is created only once its
+//! first vote is counted or audit-counted, so rejected, late or duplicate votes allocate nothing.
+//!
+//! Sensors that were never registered are accepted with the default class, no native period and
 //! no tags. Producers need no registration (untagged producers share one group).
 //!
 //! The crate is pure: all time comes from votes and explicit arguments, and the host persists
@@ -26,14 +37,20 @@ use std::collections::BTreeMap;
 use crate::cause::HealthCause;
 use crate::config::TrackerConfig;
 use crate::correlation::CorrelationMonitor;
-use crate::error::RegistryError;
+use crate::error::{RegistryError, VoteError};
 use crate::fanout::FanoutMonitor;
 use crate::group::IndependenceMap;
 use crate::ids::{ProducerId, SensorId, UnixMillis};
 use crate::lane::LaneState;
-use crate::lane_types::LaneParams;
+use crate::lane_types::{IngestStatus, LaneParams};
 use crate::record::{ContradictionHealth, LaneWarning, PersistentContradictionEvidence};
 use crate::registry::{ProducerSpec, SensorRegistry, SensorSpec};
+use crate::tracker_types::Update;
+
+/// Most lanes one sensor holds. A vote from a new producer past this is rejected (fail closed).
+pub const MAX_LANES_PER_SENSOR: usize = 32;
+/// Most sensors the tracker holds state for. A vote for a new sensor past this is rejected.
+pub const MAX_SENSORS: usize = 16_384;
 
 mod derive;
 mod ingest;
@@ -136,8 +153,9 @@ pub struct ContradictionTracker {
     fanout: FanoutMonitor,
     correlation: CorrelationMonitor,
     sensors: BTreeMap<SensorId, SensorState>,
-    latest_ms: i64,
+    clock_ms: Option<i64>,
     rejected: u64,
+    future_rejected: u64,
 }
 
 fn duration_ms(ms: i64) -> Duration {
@@ -163,31 +181,64 @@ impl ContradictionTracker {
             fanout,
             correlation,
             sensors: BTreeMap::new(),
-            latest_ms: i64::MIN,
+            clock_ms: None,
             rejected: 0,
+            future_rejected: 0,
         };
         tracker.rebuild_maps();
         tracker
     }
 
-    /// Registers a sensor.
+    /// Registers a sensor. If the sensor already has lanes (it was voted on before registration),
+    /// its lanes are re-windowed under the registered native period and the sensor is re-derived
+    /// at once; the returned [`Update`] carries any transitions and effects.
     ///
     /// # Errors
     /// Returns [`RegistryError`] for a duplicate id or a zero native period.
-    pub fn register_sensor(&mut self, spec: SensorSpec) -> Result<(), RegistryError> {
+    pub fn register_sensor(&mut self, spec: SensorSpec) -> Result<Update, RegistryError> {
+        let id = spec.id().clone();
         self.registry.register_sensor(spec)?;
         self.rebuild_maps();
-        Ok(())
+        let params = self.lane_params(&id);
+        if let Some(state) = self.sensors.get_mut(&id) {
+            for lane in state.lanes.values_mut() {
+                lane.reparam(params.clone());
+            }
+        }
+        let mut out = Update::default();
+        self.rederive(&[id], &mut out);
+        Ok(out)
     }
 
-    /// Registers a producer's common-cause tags. Sensors are re-derived at their next vote.
+    /// Registers a producer's common-cause tags. Every sensor that has a lane from this producer
+    /// is re-derived at once, because the producer's group may merge with others and change N and
+    /// M; the returned [`Update`] carries any transitions and effects.
     ///
     /// # Errors
     /// Returns [`RegistryError::DuplicateProducer`] if the id is taken.
-    pub fn register_producer(&mut self, spec: ProducerSpec) -> Result<(), RegistryError> {
+    pub fn register_producer(&mut self, spec: ProducerSpec) -> Result<Update, RegistryError> {
+        let id = spec.id().clone();
         self.registry.register_producer(spec)?;
         self.rebuild_maps();
-        Ok(())
+        let mut out = Update::default();
+        let affected: Vec<SensorId> = self
+            .sensors
+            .iter()
+            .filter(|(_, state)| state.lanes.contains_key(&id))
+            .map(|(sensor, _)| sensor.clone())
+            .collect();
+        self.rederive(&affected, &mut out);
+        Ok(out)
+    }
+
+    /// Re-derives `sensors` at the tracker clock (or each sensor's last touch before any clock).
+    fn rederive(&mut self, sensors: &[SensorId], out: &mut Update) {
+        for sensor in sensors {
+            let at = self
+                .clock_ms
+                .or_else(|| self.sensors.get(sensor).map(|s| s.touched_ms));
+            self.reconcile(sensor, UnixMillis::new(at.unwrap_or(0)), &[], None, out);
+        }
     }
 
     /// The configuration in force.
@@ -202,10 +253,29 @@ impl ContradictionTracker {
         &self.registry
     }
 
-    /// Votes rejected as inconsistent since the tracker was built.
+    /// Votes rejected since the tracker was built, for any reason (inconsistent verdict, too
+    /// many rigs or residuals, future timestamp, missing clock, capacity).
     #[must_use]
     pub fn rejected_votes(&self) -> u64 {
         self.rejected
+    }
+
+    /// Of [`Self::rejected_votes`], those stamped further ahead of the clock than
+    /// `max_future_skew` allows.
+    #[must_use]
+    pub fn future_timestamp_votes(&self) -> u64 {
+        self.future_rejected
+    }
+
+    /// Sets the clock at restore, before any vote.
+    pub(crate) fn seed_clock(&mut self, now: UnixMillis) {
+        self.clock_ms = Some(self.clock_ms.map_or(now.get(), |c| c.max(now.get())));
+    }
+
+    /// The tracker clock: the highest time given to `advance`, `None` before the first call.
+    #[must_use]
+    pub fn clock(&self) -> Option<UnixMillis> {
+        self.clock_ms.map(UnixMillis::new)
     }
 
     /// Rebuilds the rig and producer independence maps. Demoted rig pairs count as one rig, and
@@ -242,15 +312,70 @@ impl ContradictionTracker {
         )
     }
 
-    fn ensure_lane(&mut self, sensor: &SensorId, producer: &ProducerId, at: UnixMillis) {
-        let params = self.lane_params(sensor);
-        let state = self
-            .sensors
-            .entry(sensor.clone())
-            .or_insert_with(SensorState::new);
-        if !state.lanes.contains_key(producer) {
-            let lane = state.new_lane(sensor, producer, params, at);
-            state.lanes.insert(producer.clone(), lane);
+    /// Rejects a vote the tracker will not look at: over the bounds, no clock yet, or stamped too
+    /// far ahead of the clock.
+    pub(super) fn admit(&mut self, vote: &crate::vote::ContradictionVote) -> Result<(), VoteError> {
+        vote.check_bounds()?;
+        let Some(clock) = self.clock_ms else {
+            return Err(VoteError::ClockNotSet);
+        };
+        let skew = i64::try_from(self.cfg.max_future_skew().as_millis()).unwrap_or(i64::MAX);
+        if vote.at().get() > clock.saturating_add(skew) {
+            self.future_rejected = self.future_rejected.saturating_add(1);
+            return Err(VoteError::FutureTimestamp {
+                sensor: vote.sensor().clone(),
+                producer: vote.producer().clone(),
+                at_ms: vote.at().get(),
+                clock_ms: clock,
+                max_skew_ms: skew,
+            });
         }
+        Ok(())
+    }
+
+    /// Routes a validated vote to its lane. A new lane is created only if the vote is counted or
+    /// audit-counted, and only within the capacity limits.
+    pub(super) fn lane_ingest(
+        &mut self,
+        valid: &crate::vote::ValidVote,
+    ) -> Result<crate::lane_types::LaneIngest, VoteError> {
+        let (sensor, producer) = (valid.sensor(), valid.producer());
+        if let Some(lane) = self
+            .sensors
+            .get_mut(sensor)
+            .and_then(|state| state.lanes.get_mut(producer))
+        {
+            return Ok(lane.ingest(valid));
+        }
+        let full = |what: &'static str, max: usize| VoteError::CapacityExceeded {
+            what,
+            max,
+            sensor: sensor.clone(),
+            producer: producer.clone(),
+        };
+        match self.sensors.get(sensor) {
+            None if self.sensors.len() >= MAX_SENSORS => return Err(full("sensors", MAX_SENSORS)),
+            Some(state) if state.lanes.len() >= MAX_LANES_PER_SENSOR => {
+                return Err(full("lanes per sensor", MAX_LANES_PER_SENSOR));
+            }
+            _ => {}
+        }
+        let params = self.lane_params(sensor);
+        let mut lane = match self.sensors.get(sensor) {
+            Some(state) => state.new_lane(sensor, producer, params, valid.at()),
+            None => SensorState::new().new_lane(sensor, producer, params, valid.at()),
+        };
+        let ingested = lane.ingest(valid);
+        if matches!(
+            ingested.status,
+            IngestStatus::Counted | IngestStatus::Uncounted
+        ) {
+            self.sensors
+                .entry(sensor.clone())
+                .or_insert_with(SensorState::new)
+                .lanes
+                .insert(producer.clone(), lane);
+        }
+        Ok(ingested)
     }
 }

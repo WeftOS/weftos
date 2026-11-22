@@ -149,11 +149,28 @@ impl Replay {
             "vote" => {
                 let vote: ContradictionVote =
                     serde_json::from_value(step["vote"].clone()).expect("vote shape");
+                // The host moves the clock to the vote's time first; what that releases is observed
+                // with the vote.
+                let clock = if self.tracker.clock().is_none_or(|c| vote.at() > c) {
+                    self.tracker.advance(vote.at())
+                } else {
+                    Update::default()
+                };
                 let out = self.tracker.ingest(&vote).expect("consistent vote");
                 Observed {
                     status: Some(status_label(out.status)),
-                    transitions: out.transitions.iter().map(transition_label).collect(),
-                    effects: out.effects.iter().map(effect_label).collect(),
+                    transitions: clock
+                        .transitions
+                        .iter()
+                        .chain(&out.transitions)
+                        .map(transition_label)
+                        .collect(),
+                    effects: clock
+                        .effects
+                        .iter()
+                        .chain(&out.effects)
+                        .map(effect_label)
+                        .collect(),
                     restore: Vec::new(),
                 }
             }

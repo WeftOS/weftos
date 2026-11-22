@@ -343,3 +343,28 @@ fn memory_bounded_after_1e6_votes() {
     assert!(s.dedupe_len <= small_cap as usize, "{s:?}");
     assert_eq!(l.audit().eligible, 1_000_000);
 }
+
+#[test]
+fn a_rescore_out_of_persistent_clears_the_stale_probation_clock() {
+    let mut l = lane();
+    let last = make_persistent(&mut l);
+    let _ = l.recalibration_completed(UnixMillis::new(last + 1_000));
+    assert_eq!(l.health(), H::Probation);
+    assert!(l.probation_started().is_some());
+    // Twenty contradicted ticks naming rig-a fail probation and re-enter Persistent.
+    let mut at = last + 2_000;
+    for _ in 0..20 {
+        at += 7_000;
+        let _ = tick(&mut l, at, true);
+    }
+    assert_eq!(l.health(), H::Persistent);
+    let rig = SensorId::new("rig-a").expect("id");
+    let out = l.rescore_without_rig(&rig, |_| false, UnixMillis::new(at));
+    assert!(out.transition.is_some(), "the entry no longer holds");
+    assert_eq!(l.health(), H::Watching);
+    assert_eq!(
+        l.probation_started(),
+        None,
+        "a later Persistent entry must not inherit the old probation gate"
+    );
+}

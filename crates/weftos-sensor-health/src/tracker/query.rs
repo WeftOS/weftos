@@ -3,7 +3,9 @@
 use super::{ContradictionTracker, SensorState};
 use crate::cause::{DomainStateKind, HealthCause};
 use crate::ids::{SensorId, UnixMillis};
-use crate::record::{ContradictionHealth, LaneWarning, RecordFlags, SensorHealthRecord};
+use crate::record::{
+    ContradictionHealth, LaneRecord, LaneWarning, RecordFlags, SensorHealthRecord,
+};
 use crate::tracker_types::{Disposition, LaneSummary};
 
 impl ContradictionTracker {
@@ -102,7 +104,24 @@ impl ContradictionTracker {
                 rescore_incomplete: state.rescore_incomplete,
             },
             warning: state.warning.clone(),
+            lanes: self.lane_records(state),
         }
+    }
+
+    /// The lanes that count toward N, as persisted.
+    fn lane_records(&self, state: &SensorState) -> Vec<LaneRecord> {
+        state
+            .lanes
+            .values()
+            .filter(|lane| lane.counts_toward_n())
+            .map(|lane| {
+                LaneRecord::new(
+                    lane.producer().clone(),
+                    self.producer_map.label_of(lane.producer()),
+                    lane.health(),
+                )
+            })
+            .collect()
     }
 
     /// Records of every sensor the tracker holds state for, sorted by sensor.
@@ -134,6 +153,7 @@ impl ContradictionTracker {
                 ..RecordFlags::default()
             },
             warning: None,
+            lanes: Vec::new(),
         }
     }
 }

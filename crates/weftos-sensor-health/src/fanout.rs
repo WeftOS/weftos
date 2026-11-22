@@ -5,6 +5,10 @@
 //! stripped from later votes' rig sets, and a vote left with fewer than two independent rigs is
 //! not corroborated.
 //!
+//! Each (rig, sensor) entry lives for the enter window of the contradicted sensor itself, so a
+//! slow sensor's contradiction is not forgotten because a fast sensor was contradicted later and
+//! detection does not depend on the order of events.
+//!
 //! Memory is bounded: at most [`MAX_TRACKED_RIGS`] unsuspended rigs, each holding at most
 //! [`MAX_SENSORS_PER_RIG`] sensors (one timestamp per sensor, old entries pruned on every record).
 //!
@@ -69,8 +73,8 @@ pub struct RigScreen {
 
 #[derive(Debug, Default)]
 struct RigState {
-    /// Last time this rig contradicted each sensor.
-    contradicted: BTreeMap<SensorId, i64>,
+    /// Last time this rig contradicted each sensor, with that sensor's own window in ms.
+    contradicted: BTreeMap<SensorId, (i64, i64)>,
     suspended: bool,
     /// Last time the fan-out count was over the limit.
     last_over: Option<i64>,
@@ -99,8 +103,8 @@ impl FanoutMonitor {
     }
 
     /// Records that `rig` was in the rig set of an accepted Contradicted vote against `sensor`
-    /// at `at`. `window` is the enter window of the contradicted sensor; use the same value for
-    /// one rig. Returns [`FanoutEffect::RigSuspended`] the first time the rig goes over the limit.
+    /// at `at`. `window` is the enter window of the contradicted `sensor` itself: the entry is
+    /// kept for that long, whatever other sensors the rig contradicts. Returns [`FanoutEffect::RigSuspended`] the first time the rig goes over the limit.
     pub fn record_contradiction(
         &mut self,
         rig: &SensorId,
@@ -115,15 +119,20 @@ impl FanoutMonitor {
         }
         let state = self.rigs.entry(rig.clone()).or_default();
         state.last_event = state.last_event.max(at_ms);
-        let slot = state.contradicted.entry(sensor.clone()).or_insert(at_ms);
-        *slot = (*slot).max(at_ms);
-        let horizon = state.last_event.saturating_sub(window_ms);
-        state.contradicted.retain(|_, &mut t| t > horizon);
+        let slot = state
+            .contradicted
+            .entry(sensor.clone())
+            .or_insert((at_ms, window_ms));
+        *slot = (slot.0.max(at_ms), window_ms);
+        let last_event = state.last_event;
+        state
+            .contradicted
+            .retain(|_, &mut (t, w)| t > last_event.saturating_sub(w));
         if state.contradicted.len() > MAX_SENSORS_PER_RIG
             && let Some(oldest) = state
                 .contradicted
                 .iter()
-                .min_by_key(|&(_, &t)| t)
+                .min_by_key(|&(_, &(t, _))| t)
                 .map(|(s, _)| s.clone())
         {
             state.contradicted.remove(&oldest);
@@ -138,15 +147,17 @@ impl FanoutMonitor {
         None
     }
 
-    /// Distinct sensors `rig` contradicted in the `window` ending at `now`.
+    /// Distinct sensors `rig` contradicted that are still live at `now`: each entry counts while
+    /// `now` is inside the larger of its own sensor's window and `window`. Pass
+    /// [`Duration::ZERO`] to use the entries' own windows only.
     #[must_use]
     pub fn fanout_count(&self, rig: &SensorId, now: UnixMillis, window: Duration) -> usize {
-        let horizon = now.get().saturating_sub(millis(window));
+        let floor = millis(window);
         self.rigs.get(rig).map_or(0, |state| {
             state
                 .contradicted
                 .values()
-                .filter(|&&t| t > horizon && t <= now.get())
+                .filter(|&&(t, w)| t > now.get().saturating_sub(w.max(floor)) && t <= now.get())
                 .count()
         })
     }
@@ -169,7 +180,8 @@ impl FanoutMonitor {
 
     /// Releases `rig` when its own health is Clear (`rig_is_clear`), its fan-out count is at or
     /// under the limit now, and it has not been over the limit for a full `recover` window.
-    /// `enter` is the rig's enter window.
+    /// `enter` is a floor on how long a fan-out entry counts (see [`Self::fanout_count`]); the
+    /// tracker passes [`Duration::ZERO`] so each entry lives for its own sensor's window.
     pub fn try_release(
         &mut self,
         rig: &SensorId,

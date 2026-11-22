@@ -12,11 +12,20 @@
 //! - Time since the last record is silence and earns no credit. Counters start empty.
 //! - A rig recorded as suspended is suspended again, so the restart does not re-admit it.
 //!
-//! The record holds the sensor's derived health, not each lane's state. Lanes are rebuilt from the
-//! producers named in the record's evidence and warning, each at the record's health (a lane named
-//! by the warning at the warning's severity), so the derived health is never below the record's.
-//! If the record names no producer, no lane is built; the sensor holds the record's health and
-//! every lane created later starts from it until the sensor reaches Clear.
+//! The record carries the full lane vector (producer, canonical group name, state) of every lane
+//! that counts toward N. Restore rebuilds every lane at its recorded state, so N, M, the derived
+//! health and a lone-dissent warning come back exactly as they were: a warning never turns into
+//! a Persistent. The record's health is only a floor: if the rebuilt lanes derive lower (a policy
+//! or tag change since, or a floor from an unreadable newer record), every lane is raised to it.
+//!
+//! A record without a lane vector (written before it existed) restores conservatively: one lane
+//! per producer named in its evidence and warning, each at the record's health (a lane named by
+//! the warning at the warning's severity), so the derived health is never below the record's, at
+//! the cost that a lone-dissent warning in such a record restores as a lone lane. If it names no
+//! producer, no lane is built; the sensor holds the record's health and every lane created later
+//! starts from it until the sensor reaches Clear.
+//!
+//! The restore sets the tracker clock to `now`; time earlier than that is never trusted again.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -171,6 +180,7 @@ where
     ids.extend(unreadable.iter().cloned());
     let registered: BTreeSet<SensorId> = registry.sensor_ids().cloned().collect();
     let mut tracker = ContradictionTracker::new(cfg, registry);
+    tracker.seed_clock(now);
     for id in ids {
         match best.get(&id) {
             Some(record) => {

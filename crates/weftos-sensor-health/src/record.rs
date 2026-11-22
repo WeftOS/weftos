@@ -5,8 +5,15 @@
 //! Readers ignore unknown fields, and unknown cause or state strings read as degraded.
 
 use crate::cause::{CauseSlug, DomainStateKind, HealthCause};
-use crate::group::GroupId;
+use crate::group::GroupLabel;
 use crate::ids::{ProducerId, SensorId, UnixMillis};
+
+/// Most rigs listed in evidence (`rigs`, `suspended_rigs`); the rest are counted in the matching
+/// `*_truncated` field. With the other caps this keeps one evidence line near 12 KiB for typical
+/// (about 40 byte) ids, under the ADR-111 16 KiB line cap.
+pub const MAX_EVIDENCE_RIGS: usize = 64;
+/// Most demoted rig pairs listed in evidence; the rest are counted in `demoted_pairs_truncated`.
+pub const MAX_EVIDENCE_PAIRS: usize = 32;
 
 /// Health of a sensor with respect to contradiction, ordered by severity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -40,6 +47,7 @@ pub enum Trigger {
 /// The thresholds in force when the evidence was recorded.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct ThresholdsUsed {
     /// Chi2 gate.
     pub chi2_gate: f64,
@@ -62,15 +70,54 @@ pub struct ThresholdsUsed {
 /// One producer's share of the votes in the evidence window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct ProducerShare {
     /// The producer.
     pub producer: ProducerId,
-    /// The producer's independence group.
-    pub group: GroupId,
+    /// The producer's independence group, by its canonical name (stable across restarts).
+    pub group: GroupLabel,
     /// Eligible votes from this producer.
     pub votes: u32,
     /// Of those, contradicted.
     pub contradicted: u32,
+}
+
+impl ProducerShare {
+    /// One producer's share.
+    #[must_use]
+    pub fn new(producer: ProducerId, group: GroupLabel, votes: u32, contradicted: u32) -> Self {
+        Self {
+            producer,
+            group,
+            votes,
+            contradicted,
+        }
+    }
+}
+
+/// One producer lane as persisted, enough to rebuild the lane vector at restore.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct LaneRecord {
+    /// The producer.
+    pub producer: ProducerId,
+    /// The producer's independence group, by its canonical name.
+    pub group: GroupLabel,
+    /// The lane's state when the record was made.
+    pub health: ContradictionHealth,
+}
+
+impl LaneRecord {
+    /// A lane record.
+    #[must_use]
+    pub fn new(producer: ProducerId, group: GroupLabel, health: ContradictionHealth) -> Self {
+        Self {
+            producer,
+            group,
+            health,
+        }
+    }
 }
 
 /// Everything behind a Persistent entry. Field names match the sensing card text.
@@ -90,7 +137,7 @@ pub struct PersistentContradictionEvidence {
     pub contradicted: u32,
     /// Buckets that held a contradicted tick.
     pub buckets_hit: u32,
-    /// The rigs that voted.
+    /// The rigs that voted (at most [`MAX_EVIDENCE_RIGS`]).
     pub rigs: Vec<SensorId>,
     /// Median innovation chi2 of the contradicted ticks, when stats were sent.
     pub median_innovation_reduced_chi2: Option<f64>,
@@ -102,15 +149,29 @@ pub struct PersistentContradictionEvidence {
     /// Per-producer provenance (every lane, with its group).
     #[cfg_attr(feature = "serde", serde(default))]
     pub producers: Vec<ProducerShare>,
-    /// Rigs suspended for fan-out at the time.
+    /// Rigs suspended for fan-out at the time (at most [`MAX_EVIDENCE_RIGS`], sorted).
     #[cfg_attr(feature = "serde", serde(default))]
     pub suspended_rigs: Vec<SensorId>,
-    /// Rig pairs demoted for correlated residuals at the time.
+    /// Rig pairs demoted for correlated residuals at the time (at most [`MAX_EVIDENCE_PAIRS`]).
     #[cfg_attr(feature = "serde", serde(default))]
     pub demoted_pairs: Vec<(SensorId, SensorId)>,
+    /// Rigs that voted but were left out of `rigs` by the cap.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_zero"))]
+    pub rigs_truncated: u32,
+    /// Suspended rigs left out of `suspended_rigs` by the cap.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_zero"))]
+    pub suspended_rigs_truncated: u32,
+    /// Demoted pairs left out of `demoted_pairs` by the cap.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_zero"))]
+    pub demoted_pairs_truncated: u32,
     /// Every soft cause that matched.
     #[cfg_attr(feature = "serde", serde(default))]
     pub soft_causes: Vec<CauseSlug>,
+}
+
+#[cfg(feature = "serde")]
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 #[cfg(feature = "serde")]
@@ -121,6 +182,7 @@ fn default_trigger() -> Trigger {
 /// A lone dissenting lane above the derived sensor health. It never changes health or disposition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct LaneWarning {
     /// Producers whose lanes are above the derived health.
     pub producers: Vec<ProducerId>,
@@ -128,10 +190,19 @@ pub struct LaneWarning {
     pub worst: ContradictionHealth,
 }
 
+impl LaneWarning {
+    /// A warning naming `producers`, the worst of them at `worst`.
+    #[must_use]
+    pub fn new(producers: Vec<ProducerId>, worst: ContradictionHealth) -> Self {
+        Self { producers, worst }
+    }
+}
+
 /// Facts about how a record came to be.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct RecordFlags {
     /// Restored from a stored record after a restart.
     pub restored: bool,
@@ -175,6 +246,15 @@ pub struct SensorHealthRecord {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub warning: Option<LaneWarning>,
+    /// Every producer lane that counts toward N, with its state. Restore rebuilds the lane vector
+    /// from it, so the derived health, M-of-N and any lone-dissent warning come back as they were.
+    /// Omitted when empty; a record without it (older writers) restores conservatively, from the
+    /// producers named in its evidence and warning (see [`restore`](crate::restore())).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub lanes: Vec<LaneRecord>,
 }
 
 impl SensorHealthRecord {

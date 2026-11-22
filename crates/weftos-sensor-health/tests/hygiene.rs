@@ -1,4 +1,5 @@
-//! T-HYG: the crate stays pure. No wall clock, no `unsafe`, in any file under `src/`.
+//! T-HYG: the crate stays pure. No wall clock in any file under `src/`, and the crate root keeps
+//! its `forbid` lint attribute, which is the compile-time guard.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,16 +29,6 @@ fn sources() -> Vec<(PathBuf, String)> {
         .collect()
 }
 
-/// True when `word` occurs in `text` as a whole identifier (not inside `unsafe_code`).
-fn has_word(text: &str, word: &str) -> bool {
-    text.match_indices(word).any(|(i, _)| {
-        let before = text[..i].chars().next_back();
-        let after = text[i + word.len()..].chars().next();
-        let ident = |c: char| c.is_alphanumeric() || c == '_';
-        !before.is_some_and(ident) && !after.is_some_and(ident)
-    })
-}
-
 #[test]
 fn source_has_no_wall_clock() {
     for (path, text) in sources() {
@@ -52,25 +43,11 @@ fn source_has_no_wall_clock() {
 }
 
 #[test]
-fn source_has_no_unsafe() {
-    for (path, text) in sources() {
-        assert!(
-            !has_word(&text, "unsafe"),
-            "{} uses `unsafe`",
-            path.display()
-        );
-    }
+fn crate_root_forbids_unsafe_code() {
     let lib = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs"))
         .expect("read lib.rs");
     assert!(
         lib.contains("#![forbid(unsafe_code)]"),
         "lib.rs must forbid unsafe_code"
     );
-}
-
-#[test]
-fn word_matcher_ignores_the_forbid_attribute() {
-    assert!(!has_word("#![forbid(unsafe_code)]", "unsafe"));
-    assert!(has_word("unsafe { x }", "unsafe"));
-    assert!(has_word("pub unsafe fn f()", "unsafe"));
 }

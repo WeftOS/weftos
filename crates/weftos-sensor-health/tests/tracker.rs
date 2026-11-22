@@ -83,7 +83,7 @@ fn q1_two_of_three_is_persistent_with_one_recalibration_request() {
     open_three_lanes(&mut kit, 0);
     kit.persist("s", "p1", 1_000);
     assert_ne!(kit.health("s"), H::Persistent);
-    kit.persist("s", "p2", 1_500);
+    kit.persist("s", "p2", 150_000);
     assert_eq!(kit.health("s"), H::Persistent);
     assert_eq!(recal_count(&kit), 1);
     // More contradictions change nothing and request nothing more.
@@ -109,7 +109,7 @@ fn q1_common_cause_producers_count_once() {
         kit.ingest(&vote("s", p, 0, false, &AB));
     }
     kit.persist("s", "p1", 1_000);
-    kit.persist("s", "p2", 1_500);
+    kit.persist("s", "p2", 150_000);
     let lanes = kit.tracker.lanes(&sid("s"));
     let persistent = lanes.iter().filter(|l| l.health == H::Persistent).count();
     assert_eq!(persistent, 2, "both lanes are Persistent");
@@ -257,14 +257,8 @@ fn quiet_rig_is_released_after_a_recover_window() {
 
 fn residual_vote(i: i64, x: f64, y: f64) -> weftos_sensor_health::ContradictionVote {
     vote("s", "p1", i * 1_000, false, &AB).with_residuals(vec![
-        RigResidual {
-            rig: sid("rig-a"),
-            standardized: x,
-        },
-        RigResidual {
-            rig: sid("rig-b"),
-            standardized: y,
-        },
+        RigResidual::new(sid("rig-a"), x),
+        RigResidual::new(sid("rig-b"), y),
     ])
 }
 
@@ -363,7 +357,7 @@ fn probation_all_covers_every_listed_sensor() {
 fn silence_never_recovers_a_persistent_sensor() {
     let mut kit = Kit::new(&["s"], &THREE);
     let last = kit.persist("s", "p1", 0);
-    kit.tracker.advance(UnixMillis::new(last + 30 * 86_400_000));
+    let _ = kit.tracker.advance(UnixMillis::new(last + 30 * 86_400_000));
     assert_eq!(kit.health("s"), H::Persistent);
 }
 
@@ -416,8 +410,17 @@ fn determinism_across_cross_sensor_interleavings() {
         let mut tracker =
             ContradictionTracker::new(TrackerConfig::default(), registry(&sensors, &THREE));
         let mut next = [0usize; 2];
+        // The host's clock is ahead of every vote, so no vote is future-dated and no lane rolls
+        // before it has data: the result depends only on each lane's own order.
+        let last = streams
+            .iter()
+            .flatten()
+            .map(|v| v.at())
+            .max()
+            .expect("votes");
+        let _ = tracker.advance(last);
         for &which in order {
-            tracker.ingest(&streams[which][next[which]]).expect("vote");
+            let _ = tracker.ingest(&streams[which][next[which]]).expect("vote");
             next[which] += 1;
         }
         tracker.records()

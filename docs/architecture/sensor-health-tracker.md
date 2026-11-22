@@ -1,9 +1,26 @@
 # Sensor health tracker (`weftos-sensor-health`)
 
 The crate turns contradiction votes into a per-sensor health state, the effects the host acts on,
-and the records it persists. It is pure: no I/O, no clock, no async, no `unsafe`, std-only
+and the records it persists. It is pure: no I/O, no wall clock, no async, safe Rust only, std-only
 (`serde` is an additive feature). Time enters only as `UnixMillis` inside votes and explicit
 arguments. Every default below is an **EMPIRICAL DEFAULT**: report it with each decision.
+
+## Time and bounds
+
+Vote timestamps are producer-supplied and untrusted. The tracker keeps one monotone clock, fed
+only by `advance(now)` (and by `restore`'s `now`). The host calls `advance` before the first vote
+(`VoteError::ClockNotSet` otherwise) and regularly after; `advance` also rolls every lane's
+windows to the clock, so a vote more than one bucket behind it is Late. A vote stamped more than
+`max_future_skew` (default 60 s, one enter-window bucket; must be above zero) ahead of the clock is
+rejected as `FutureTimestamp`, counted, and never moves a window; votes never move the clock.
+Fan-out release runs only from `advance`, never from a vote's own time.
+
+Votes are bounded at the boundary: at most 32 rigs and 32 residuals (`TooManyRigs`,
+`TooManyResiduals`). The tracker holds at most 32 lanes per sensor and 16,384 sensors; a vote that
+would pass either is rejected (`CapacityExceeded`, counted, nothing allocated). A lane is created
+only when its first vote is counted or audit-counted, so late, duplicate and rejected votes
+allocate nothing. `rejected_votes()` totals every rejection; `future_timestamp_votes()` is the
+future-dated share.
 
 ## State
 
@@ -31,7 +48,8 @@ Ineligible ticks and silence never change health, so silence cannot recover a Pe
 | `min_eligible` / `probation_min_eligible` | 20 / 20 |
 | `p_enter` / `p_exit` | 0.5 / 0.1 |
 | buckets / `min_buckets` | 5 / 3 |
-| `max_fanout` | 2 distinct sensors per enter window |
+| `max_fanout` | 2 distinct sensors, each counted for its own enter window |
+| `max_future_skew` | 60 s |
 | `rho_max` / `rho_release` / `rho_min_pairs` | 0.8 / 0.6 / 30 |
 | late tolerance, residual ring, tick history cap | 1 bucket, 256, 4096 per lane |
 
@@ -39,10 +57,20 @@ Ineligible ticks and silence never change health, so silence cannot recover a Pe
 
 State is kept per (sensor, producer) lane and lanes are never merged. Producers that share any
 `common-cause:<kind>:<group>` tag (transitively) are one independent group; all untagged
-producers form one group. A group's severity is its worst lane. With N groups the policy picks
+producers form one group. N counts only groups that have at least one lane that counted an eligible
+tick, was restored from a record, or is above Clear: a producer whose votes are always
+Uncorroborated or Ineligible does not raise N (an owner-visible deviation from "any lane"; it stops
+a lane with no evidence turning 1-of-2 into 2-of-3 and masking a real Persistent). A group's severity is its worst lane. With N groups the policy picks
 M (default: 1 for N up to 2, 2 for N of 3 or more; configurable per `SensorClass`). The sensor's
 health is the highest severity that at least M groups reach. A lane above that health produces
 a `LaneWarning` (warning effect and record field). A warning never changes health or disposition.
+
+## Vote validation
+
+Beyond the downgrade-only rules, the target of a vote never corroborates itself, and a rig that
+shares a trusted common-cause group (or a demoted-pair link) with the target is dropped before
+counting, because it shares a cause with the thing it vouches about. The shared untagged group does
+not exclude (spec extension: owner to confirm).
 
 ## Q5 rescore
 
@@ -55,14 +83,15 @@ rig }` and sets `rescore_incomplete` in the record flags until the sensor is Cle
 
 ## Fan-out latch (S11)
 
-A rig that contradicts more than `max_fanout` distinct sensors within one enter window is
-suspended. Suspended rigs are stripped from later votes. The rig, as a sensor, is held at
+A rig that contradicts more than `max_fanout` distinct sensors is suspended. Each (rig, sensor)
+entry lives for the enter window of the contradicted sensor itself (a CO2 sensor's 1200 s, a
+radar's 300 s), so detection does not depend on the order of events. Suspended rigs are stripped from later votes. The rig, as a sensor, is held at
 Persistent by a tracker-level latch with `Trigger::FanOut` evidence (`suspended_rigs` lists the
 rig; counts are zero) and a `RecalibrationRequested` effect. The latch is a structural finding,
 not a producer vote, so it sits outside the M-of-N count: derived health is the lane vote raised
 to at least Persistent. Recalibration does not lift it. Release needs the rig's own lane vote
 Clear, its fan-out count back at or under the limit, and a full recover window since it was last
-over; health then falls back to the lane vote with a sensor transition (`FanOutReleased`). The
+over, judged at the tracker clock; silence alone cannot release a rig whose own lane is Persistent; health then falls back to the lane vote with a sensor transition (`FanOutReleased`). The
 fan-out table never drops a suspension: a full table evicts the quietest unsuspended rig, then
 grows to a hard cap of 8192 rigs, past which `FanoutTableFull` is emitted.
 
@@ -72,10 +101,26 @@ The host passes the latest record per sensor to `restore` (no vote replay). Pers
 Persistent, Probation restarts its window at `now`, Clear stays Clear. A registered sensor with
 no record starts in Watching with `no_persisted_state`. An unreadable record, or an unrecognised
 state or cause, floors the sensor at Watching (never Clear) and an unknown cause slug is kept raw
-and re-emitted. Downtime earns no credit. A rig recorded as suspended is suspended again. A rig
-latched Persistent restores with its lanes at Persistent too, because the record holds one
-derived health; it needs a recalibration to leave. If the fan-out table is full the report says
-`RigSuspensionLost`.
+and re-emitted. Downtime earns no credit. A rig recorded as suspended is suspended again. If the
+fan-out table is full the report says `RigSuspensionLost`.
+
+The record carries the full lane vector (`lanes`: producer, canonical group name, state) of every
+lane that counts toward N. Restore rebuilds every lane at its recorded state, so N, M, the derived
+health and a lone-dissent warning come back as they were; a warning never restores as Persistent.
+The record's health is a floor: if the rebuilt lanes derive lower, every lane is raised to it.
+A record without `lanes` (an older writer) restores conservatively from the producers named in
+its evidence and warning, at the record's health, so a lone-dissent warning in such a record
+restores as a lone Persistent lane.
+
+## Persisted shapes
+
+Groups are persisted by canonical name (`GroupLabel`: the smallest `kind:group` tag in the group,
+or `untagged`), never by the positional in-process `GroupId`. Evidence lists are capped so one
+evidence line stays under the ADR-111 16 KiB line cap for typical (about 40 byte) ids: 64 `rigs`,
+64 `suspended_rigs`, 32 `demoted_pairs`, with `*_truncated` counts for what was left out (omitted
+from JSON when zero). Output records (`SensorHealthRecord`, `Transition`, `SensorVerdict` and the
+like) are `non_exhaustive` with public fields: downstream reads them and builds them only through
+serde or the crate's constructors.
 
 ## Host durability contract
 

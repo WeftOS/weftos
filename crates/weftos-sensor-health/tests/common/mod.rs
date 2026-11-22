@@ -41,10 +41,12 @@ pub fn independence() -> IndependenceMap<SensorId> {
 pub fn rig_refs(names: &[&str]) -> Vec<RigRef> {
     names
         .iter()
-        .map(|n| RigRef {
-            sensor: SensorId::new(*n).expect("valid id"),
-            status: RigStatus::Known,
-            level: EvidenceLevel::new(1).expect("level"),
+        .map(|n| {
+            RigRef::new(
+                SensorId::new(*n).expect("valid id"),
+                RigStatus::Known,
+                EvidenceLevel::new(1).expect("level"),
+            )
         })
         .collect()
 }
@@ -82,10 +84,7 @@ pub fn vote_stats(at_ms: i64, contradicted: bool) -> ValidVote {
     };
     base(at_ms, verdict)
         .with_rigs(rig_refs(&["rig-a", "rig-b"]))
-        .with_stats(VoteStats {
-            innovation_reduced_chi2: chi2,
-            rig_agreement_reduced_chi2: 1.0,
-        })
+        .with_stats(VoteStats::new(chi2, 1.0))
         .validate(&cfg(), &independence())
         .expect("consistent vote")
 }

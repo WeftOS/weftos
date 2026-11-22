@@ -38,6 +38,9 @@ pub const DEFAULT_MAX_LATE_BUCKETS: u32 = 1;
 pub const DEFAULT_RESIDUAL_RING: u32 = 256;
 /// Default eligible ticks needed to fail probation.
 pub const DEFAULT_PROBATION_MIN_ELIGIBLE: u32 = 20;
+/// Default tolerance for a vote stamped ahead of the tracker clock: one enter-window bucket
+/// (the default 300 s enter window over 5 buckets).
+pub const DEFAULT_MAX_FUTURE_SKEW: Duration = Duration::from_secs(60);
 /// Default cap on per-lane per-tick rig history (memory stays O(1) per lane).
 pub const DEFAULT_PER_TICK_HISTORY_CAP: u32 = 4096;
 
@@ -154,6 +157,7 @@ pub struct TrackerConfig {
     residual_ring: u32,
     probation_min_eligible: u32,
     per_tick_history_cap: u32,
+    max_future_skew: Duration,
     default_policy: VotingPolicy,
     class_policies: BTreeMap<SensorClass, VotingPolicy>,
 }
@@ -181,7 +185,7 @@ impl TrackerConfig {
         chi2_gate: f64, enter_window: Duration, min_eligible: u32, p_enter: f64, p_exit: f64,
         buckets: u32, min_buckets: u32, recover_window: Duration, max_fanout: u32, rho_max: f64,
         rho_release: f64, rho_min_pairs: u32, max_late_buckets: u32, residual_ring: u32,
-        probation_min_eligible: u32, per_tick_history_cap: u32,
+        probation_min_eligible: u32, per_tick_history_cap: u32, max_future_skew: Duration,
     }
 
     /// The policy for sensors of `class`, or the default policy when the class has none.
@@ -231,6 +235,7 @@ impl Default for TrackerConfigBuilder {
                 residual_ring: DEFAULT_RESIDUAL_RING,
                 probation_min_eligible: DEFAULT_PROBATION_MIN_ELIGIBLE,
                 per_tick_history_cap: DEFAULT_PER_TICK_HISTORY_CAP,
+                max_future_skew: DEFAULT_MAX_FUTURE_SKEW,
                 default_policy: VotingPolicy::default(),
                 class_policies: BTreeMap::new(),
             },
@@ -255,7 +260,7 @@ impl TrackerConfigBuilder {
         chi2_gate: f64, enter_window: Duration, min_eligible: u32, p_enter: f64, p_exit: f64,
         buckets: u32, min_buckets: u32, recover_window: Duration, max_fanout: u32, rho_max: f64,
         rho_release: f64, rho_min_pairs: u32, max_late_buckets: u32, residual_ring: u32,
-        probation_min_eligible: u32, per_tick_history_cap: u32,
+        probation_min_eligible: u32, per_tick_history_cap: u32, max_future_skew: Duration,
     }
 
     /// Sets the policy used by classes without their own.
@@ -279,7 +284,8 @@ impl TrackerConfigBuilder {
     /// # Errors
     /// Returns [`ConfigError`] for a non-finite float, a probability outside `[0, 1]`,
     /// `p_exit >= p_enter`, `chi2_gate <= 0`, a zero count or window, `min_buckets > buckets`,
-    /// `recover_window < 2 x enter_window`, or rho settings outside `0 < rho_release < rho_max <= 1`.
+    /// `recover_window < 2 x enter_window`, `rho_min_pairs > residual_ring`, or rho settings outside `0 < rho_release < rho_max <= 1`.
+    /// `max_future_skew` must be non-zero.
     pub fn build(&self) -> Result<TrackerConfig, ConfigError> {
         let c = &self.inner;
         for (field, value) in [
@@ -321,6 +327,17 @@ impl TrackerConfigBuilder {
         if c.enter_window.is_zero() {
             return Err(ConfigError::Zero {
                 field: "enter_window",
+            });
+        }
+        if c.max_future_skew.is_zero() {
+            return Err(ConfigError::Zero {
+                field: "max_future_skew",
+            });
+        }
+        if c.rho_min_pairs > c.residual_ring {
+            return Err(ConfigError::RhoMinPairsExceedRing {
+                rho_min_pairs: c.rho_min_pairs,
+                residual_ring: c.residual_ring,
             });
         }
         if c.min_buckets > c.buckets {

@@ -12,6 +12,12 @@ use crate::error::VoteError;
 use crate::group::IndependenceMap;
 use crate::ids::{EvidenceLevel, ProducerId, SensorId, UnixMillis};
 
+/// Most rigs one vote may list. A longer list is rejected: rigs are copied into every lane's tick
+/// history and paired for the correlation check, so the size must be bounded at the boundary.
+pub const MAX_RIGS_PER_VOTE: usize = 32;
+/// Most rig residuals one vote may carry. A longer list is rejected.
+pub const MAX_RESIDUALS_PER_VOTE: usize = 32;
+
 /// Why a tick cannot count. Unknown slugs from newer producers count toward nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -112,6 +118,7 @@ pub enum RigStatus {
 /// One rig that took part in a vote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct RigRef {
     /// The rig sensor.
     pub sensor: SensorId,
@@ -121,9 +128,22 @@ pub struct RigRef {
     pub level: EvidenceLevel,
 }
 
+impl RigRef {
+    /// A rig reference.
+    #[must_use]
+    pub fn new(sensor: SensorId, status: RigStatus, level: EvidenceLevel) -> Self {
+        Self {
+            sensor,
+            status,
+            level,
+        }
+    }
+}
+
 /// The producer's own statistics. Absent for sign-based votes, whose verdict is taken as attested.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct VoteStats {
     /// Reduced chi2 of the target's innovation.
     pub innovation_reduced_chi2: f64,
@@ -132,6 +152,15 @@ pub struct VoteStats {
 }
 
 impl VoteStats {
+    /// Statistics from a producer.
+    #[must_use]
+    pub fn new(innovation_reduced_chi2: f64, rig_agreement_reduced_chi2: f64) -> Self {
+        Self {
+            innovation_reduced_chi2,
+            rig_agreement_reduced_chi2,
+        }
+    }
+
     fn is_valid(self) -> bool {
         [
             self.innovation_reduced_chi2,
@@ -145,11 +174,20 @@ impl VoteStats {
 /// A standardized residual of one rig, feeding the correlation check.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct RigResidual {
     /// The rig.
     pub rig: SensorId,
     /// Its standardized residual.
     pub standardized: f64,
+}
+
+impl RigResidual {
+    /// A residual of `rig`.
+    #[must_use]
+    pub fn new(rig: SensorId, standardized: f64) -> Self {
+        Self { rig, standardized }
+    }
 }
 
 /// A vote as sent by a producer.
@@ -260,9 +298,52 @@ impl ContradictionVote {
         &self.residuals
     }
 
+    /// Rejects a vote whose rig or residual list is over the bounds.
+    ///
+    /// # Errors
+    /// Returns [`VoteError::TooManyRigs`] or [`VoteError::TooManyResiduals`].
+    pub fn check_bounds(&self) -> Result<(), VoteError> {
+        if self.rigs.len() > MAX_RIGS_PER_VOTE {
+            return Err(VoteError::TooManyRigs {
+                sensor: self.sensor.clone(),
+                producer: self.producer.clone(),
+                len: self.rigs.len(),
+                max: MAX_RIGS_PER_VOTE,
+            });
+        }
+        if self.residuals.len() > MAX_RESIDUALS_PER_VOTE {
+            return Err(VoteError::TooManyResiduals {
+                sensor: self.sensor.clone(),
+                producer: self.producer.clone(),
+                len: self.residuals.len(),
+                max: MAX_RESIDUALS_PER_VOTE,
+            });
+        }
+        Ok(())
+    }
+
+    /// The rigs that can corroborate this vote: the target itself is dropped (a sensor cannot
+    /// corroborate itself), and so is any rig that shares a trusted common-cause group, or a
+    /// demoted-pair link, with the target (it shares a cause with the thing it vouches about).
+    /// The shared untagged group is not a common cause and does not exclude.
+    fn corroborating_rigs(&self, independence: &IndependenceMap<SensorId>) -> Vec<RigRef> {
+        let target_group = independence.group_of(&self.sensor);
+        self.rigs
+            .iter()
+            .filter(|r| r.sensor != self.sensor)
+            .filter(|r| {
+                target_group.is_untagged() || independence.group_of(&r.sensor) != target_group
+            })
+            .cloned()
+            .collect()
+    }
+
     /// Validates the vote against the tracker's rules. Downgrade-only:
     ///
-    /// 1. fewer than two distinct rigs gives `Uncorroborated`;
+    /// 0. more than [`MAX_RIGS_PER_VOTE`] rigs or [`MAX_RESIDUALS_PER_VOTE`] residuals is
+    ///    rejected;
+    /// 1. fewer than two distinct rigs (the target itself and rigs sharing a common cause with it
+    ///    do not count) gives `Uncorroborated`;
     /// 2. rigs from fewer than two independence groups (untagged or untrusted tags share one
     ///    group) give `Uncorroborated`;
     /// 3. a rig whose status is not `Known`, or whose level is below the target's, gives
@@ -277,19 +358,25 @@ impl ContradictionVote {
     ///
     /// # Errors
     /// Returns [`VoteError::InconsistentVerdict`] when the verdict contradicts the producer's
-    /// own innovation statistic.
+    /// own innovation statistic, or the bounds error of [`Self::check_bounds`].
     pub fn validate(
         &self,
         cfg: &TrackerConfig,
         independence: &IndependenceMap<SensorId>,
     ) -> Result<ValidVote, VoteError> {
+        self.check_bounds()?;
+        let rigs = self.corroborating_rigs(independence);
         if !self.verdict.is_eligible() {
-            return Ok(self.finish(self.verdict.clone(), None));
+            return Ok(self.finish(self.verdict.clone(), None, rigs));
         }
         let gate = cfg.chi2_gate();
         if let Some(stats) = self.stats {
             if !stats.is_valid() {
-                return Ok(self.finish(Verdict::Ineligible(IneligibleReason::InvalidNumeric), None));
+                return Ok(self.finish(
+                    Verdict::Ineligible(IneligibleReason::InvalidNumeric),
+                    None,
+                    rigs,
+                ));
             }
             let over_gate = stats.innovation_reduced_chi2 > gate;
             if over_gate != (self.verdict == Verdict::Contradicted) {
@@ -302,9 +389,9 @@ impl ContradictionVote {
                 });
             }
         }
-        match self.downgrade_reason(gate, independence) {
-            Some(reason) => Ok(self.finish(Verdict::Uncorroborated, Some(reason))),
-            None => Ok(self.finish(self.verdict.clone(), None)),
+        match self.downgrade_reason(gate, independence, &rigs) {
+            Some(reason) => Ok(self.finish(Verdict::Uncorroborated, Some(reason), rigs)),
+            None => Ok(self.finish(self.verdict.clone(), None, rigs)),
         }
     }
 
@@ -312,18 +399,19 @@ impl ContradictionVote {
         &self,
         gate: f64,
         independence: &IndependenceMap<SensorId>,
+        rigs: &[RigRef],
     ) -> Option<DowngradeReason> {
-        let distinct: BTreeSet<&SensorId> = self.rigs.iter().map(|r| &r.sensor).collect();
+        let distinct: BTreeSet<&SensorId> = rigs.iter().map(|r| &r.sensor).collect();
         if distinct.len() < 2 {
             return Some(DowngradeReason::TooFewRigs);
         }
         if independence.distinct_groups_of(distinct.iter().copied()) < 2 {
             return Some(DowngradeReason::RigsNotIndependent);
         }
-        if self.rigs.iter().any(|r| r.status != RigStatus::Known) {
+        if rigs.iter().any(|r| r.status != RigStatus::Known) {
             return Some(DowngradeReason::RigNotKnown);
         }
-        if self.rigs.iter().any(|r| r.level < self.target_level) {
+        if rigs.iter().any(|r| r.level < self.target_level) {
             return Some(DowngradeReason::RigLevelBelowTarget);
         }
         if self
@@ -335,7 +423,12 @@ impl ContradictionVote {
         None
     }
 
-    fn finish(&self, verdict: Verdict, downgrade: Option<DowngradeReason>) -> ValidVote {
+    fn finish(
+        &self,
+        verdict: Verdict,
+        downgrade: Option<DowngradeReason>,
+        rigs: Vec<RigRef>,
+    ) -> ValidVote {
         ValidVote {
             sensor: self.sensor.clone(),
             at: self.at,
@@ -343,101 +436,12 @@ impl ContradictionVote {
             verdict,
             downgrade,
             target_level: self.target_level,
-            rigs: self.rigs.clone(),
+            rigs,
             stats: self.stats,
             residuals: self.residuals.clone(),
         }
     }
 }
 
-/// Why a vote was downgraded to `Uncorroborated`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum DowngradeReason {
-    /// Fewer than two distinct rigs.
-    TooFewRigs,
-    /// Rigs fall in fewer than two independence groups.
-    RigsNotIndependent,
-    /// A rig is not `Known`.
-    RigNotKnown,
-    /// A rig's evidence level is below the target's.
-    RigLevelBelowTarget,
-    /// Rig agreement chi2 is above the gate.
-    RigsDisagree,
-}
-
-/// A vote that passed validation. Its verdict is what the lanes may count.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ValidVote {
-    sensor: SensorId,
-    at: UnixMillis,
-    producer: ProducerId,
-    verdict: Verdict,
-    downgrade: Option<DowngradeReason>,
-    target_level: EvidenceLevel,
-    rigs: Vec<RigRef>,
-    stats: Option<VoteStats>,
-    residuals: Vec<RigResidual>,
-}
-
-impl ValidVote {
-    /// The voted sensor.
-    #[must_use]
-    pub fn sensor(&self) -> &SensorId {
-        &self.sensor
-    }
-
-    /// The vote time.
-    #[must_use]
-    pub fn at(&self) -> UnixMillis {
-        self.at
-    }
-
-    /// The sending producer.
-    #[must_use]
-    pub fn producer(&self) -> &ProducerId {
-        &self.producer
-    }
-
-    /// The verdict after validation.
-    #[must_use]
-    pub fn verdict(&self) -> &Verdict {
-        &self.verdict
-    }
-
-    /// Why the verdict was downgraded to `Uncorroborated`, if it was.
-    #[must_use]
-    pub fn downgrade(&self) -> Option<DowngradeReason> {
-        self.downgrade
-    }
-
-    /// The evidence level the target was held to.
-    #[must_use]
-    pub fn target_level(&self) -> EvidenceLevel {
-        self.target_level
-    }
-
-    /// The rigs that took part.
-    #[must_use]
-    pub fn rigs(&self) -> &[RigRef] {
-        &self.rigs
-    }
-
-    /// The producer's statistics, if sent.
-    #[must_use]
-    pub fn stats(&self) -> Option<VoteStats> {
-        self.stats
-    }
-
-    /// True when the producer sent no statistics (sign-based vote taken as attested).
-    #[must_use]
-    pub fn stats_absent(&self) -> bool {
-        self.stats.is_none()
-    }
-
-    /// The rig residuals.
-    #[must_use]
-    pub fn residuals(&self) -> &[RigResidual] {
-        &self.residuals
-    }
-}
+mod valid;
+pub use valid::{DowngradeReason, ValidVote};

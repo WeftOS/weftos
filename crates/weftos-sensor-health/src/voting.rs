@@ -14,6 +14,7 @@ use crate::record::{ContradictionHealth, LaneWarning};
 
 /// One producer lane: who, which independence group, how severe.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct LaneHealth {
     /// The producer.
     pub producer: ProducerId,
@@ -122,5 +123,5 @@ fn lane_warning(lanes: &[LaneHealth], health: ContradictionHealth) -> Option<Lan
     }
     producers.sort();
     producers.dedup();
-    Some(LaneWarning { producers, worst })
+    Some(LaneWarning::new(producers, worst))
 }

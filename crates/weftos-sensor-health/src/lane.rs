@@ -16,12 +16,15 @@ use crate::lane_types::{
     IngestStatus, LaneAudit, LaneIngest, LaneParams, LaneReason, LaneStorage, LaneTransition,
     RecalibrationOutcome,
 };
-use crate::record::{ContradictionHealth, PersistentContradictionEvidence, Trigger};
+use crate::record::{
+    ContradictionHealth, MAX_EVIDENCE_RIGS, PersistentContradictionEvidence, Trigger,
+};
 use crate::vote::{ValidVote, Verdict};
 use crate::window::{
     BucketRing, SlotSet, TickHistory, TickKind, TickRecord, TickVerdict, WindowTotals,
 };
 
+mod reparam;
 mod rescore;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -142,6 +145,17 @@ impl LaneState {
             self.health,
             ContradictionHealth::Persistent | ContradictionHealth::Probation
         )
+    }
+
+    /// True when the lane counts toward N, the number of independent groups with a lane: it has
+    /// counted at least one eligible tick, was restored from a record, or is above `Clear`. A lane
+    /// that only ever saw Uncorroborated, Ineligible, Late or Duplicate votes is not an
+    /// independent view of the sensor and must not change M-of-N.
+    #[must_use]
+    pub fn counts_toward_n(&self) -> bool {
+        self.audit.eligible > 0
+            || self.origin == Origin::Restored
+            || self.health != ContradictionHealth::Clear
     }
 
     /// True when built by [`LaneState::restored`].
@@ -335,7 +349,14 @@ impl LaneState {
     ) -> LaneTransition {
         let from = self.health;
         self.health = to;
-        if to == ContradictionHealth::Clear {
+        let left_trial = matches!(
+            from,
+            ContradictionHealth::Persistent | ContradictionHealth::Probation
+        ) && matches!(
+            to,
+            ContradictionHealth::Clear | ContradictionHealth::Watching
+        );
+        if to == ContradictionHealth::Clear || left_trial {
             self.entry = None;
             self.probation_started_ms = None;
             self.probation = ProbationCounters::default();
@@ -410,13 +431,18 @@ impl LaneState {
         counts: (u32, u32, u32),
         median: Option<f64>,
     ) -> PersistentContradictionEvidence {
-        let rigs: BTreeSet<&SensorId> = self
+        let mut rigs: Vec<&SensorId> = self
             .history
             .iter()
             .filter(|t| t.verdict != TickVerdict::Downgraded)
             .filter(|t| t.at_ms >= window.0 && t.at_ms <= window.1)
             .flat_map(|t| t.rigs.iter())
+            .collect::<BTreeSet<&SensorId>>()
+            .into_iter()
             .collect();
+        let rigs_truncated =
+            u32::try_from(rigs.len().saturating_sub(MAX_EVIDENCE_RIGS)).unwrap_or(u32::MAX);
+        rigs.truncate(MAX_EVIDENCE_RIGS);
         PersistentContradictionEvidence {
             sensor: self.sensor.clone(),
             window_start_ms: window.0,
@@ -425,6 +451,9 @@ impl LaneState {
             contradicted: counts.1,
             buckets_hit: counts.2,
             rigs: rigs.into_iter().cloned().collect(),
+            rigs_truncated,
+            suspended_rigs_truncated: 0,
+            demoted_pairs_truncated: 0,
             median_innovation_reduced_chi2: median,
             thresholds: self.params.thresholds(),
             trigger,

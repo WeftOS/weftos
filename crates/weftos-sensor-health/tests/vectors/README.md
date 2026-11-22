@@ -19,7 +19,7 @@ captured from a sensor. Each `*.jsonl` file is one scenario, one JSON object per
 
 | `op` | Fields | Effect |
 |---|---|---|
-| `vote` | `vote` (a `ContradictionVote` in its serde wire shape) | `ContradictionTracker::ingest` |
+| `vote` | `vote` (a `ContradictionVote` in its serde wire shape) | `advance` to the vote's time when it is ahead of the tracker clock (as the host's clock does), then `ContradictionTracker::ingest`; what `advance` releases is observed with the vote |
 | `advance` | `at` (ms) | `advance` |
 | `recalibrated` | `sensor`, `at` | `recalibration_completed` |
 | `restart` | `at` | rebuild the tracker with `restore` from its own current records |
@@ -44,4 +44,6 @@ Any step may carry `expect`. Every key is optional and compared exactly when pre
 `enter`, `exit`, `probation`, `failed_probation`, `silence`, `fanout`, `restart`, `unknown_slug`,
 `second_producer`, and the Q1 M-of-N set `q1_one_dissenter`, `q1_two_of_three`,
 `q1_common_cause_counted_once`. A new scenario is a new file; `the_required_scenarios_are_present`
-lists the required names. Timestamps are milliseconds on an arbitrary epoch.
+lists the required names. Timestamps are milliseconds on an arbitrary epoch. Each producer's votes must not go back in time
+relative to the tracker clock by more than one bucket, because `advance` rolls every lane to the
+clock: stream producers one after another rather than rewinding.

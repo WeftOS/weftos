@@ -2,6 +2,8 @@
 
 use std::collections::BTreeSet;
 
+use core::time::Duration;
+
 use super::ContradictionTracker;
 use crate::correlation::CorrelationEffect;
 use crate::error::VoteError;
@@ -22,30 +24,32 @@ impl ContradictionTracker {
     /// the fan-out monitor; a rig that newly crosses the limit is suspended and every lane is
     /// re-scored without it (Q5). Residuals feed the correlation monitor.
     ///
+    /// The vote's own timestamp never moves the tracker clock and never releases a rig; see the
+    /// module docs.
+    ///
     /// # Errors
     /// Returns [`VoteError::InconsistentVerdict`] when the verdict contradicts the producer's own
-    /// statistic. Nothing changes in that case (the rejection is only counted).
+    /// statistic, [`VoteError::TooManyRigs`] or [`VoteError::TooManyResiduals`] over the bounds,
+    /// [`VoteError::ClockNotSet`] before the first [`advance`](Self::advance),
+    /// [`VoteError::FutureTimestamp`] for a vote ahead of the clock by more than
+    /// `max_future_skew`, and [`VoteError::CapacityExceeded`] when a new lane or sensor would
+    /// pass the capacity limits. Nothing changes in any of these cases (the rejection is only
+    /// counted).
     pub fn ingest(&mut self, vote: &ContradictionVote) -> Result<IngestOutcome, VoteError> {
+        let result = self.ingest_checked(vote);
+        if result.is_err() {
+            self.rejected = self.rejected.saturating_add(1);
+        }
+        result
+    }
+
+    fn ingest_checked(&mut self, vote: &ContradictionVote) -> Result<IngestOutcome, VoteError> {
+        self.admit(vote)?;
         let (screened, stripped_rigs) = self.screen(vote);
-        let valid = match screened.validate(&self.cfg, &self.rig_map) {
-            Ok(valid) => valid,
-            Err(err) => {
-                self.rejected = self.rejected.saturating_add(1);
-                return Err(err);
-            }
-        };
+        let valid = screened.validate(&self.cfg, &self.rig_map)?;
         let at = valid.at();
-        self.latest_ms = self.latest_ms.max(at.get());
         let sensor = valid.sensor().clone();
-        self.ensure_lane(&sensor, valid.producer(), at);
-        let ingested = match self
-            .sensors
-            .get_mut(&sensor)
-            .and_then(|state| state.lanes.get_mut(valid.producer()))
-        {
-            Some(lane) => lane.ingest(&valid),
-            None => return Ok(Self::empty_outcome(VoteStatus::Uncounted, stripped_rigs)),
-        };
+        let ingested = self.lane_ingest(&valid)?;
         let mut out = Update::default();
         let mut lane_trs: Vec<LaneTransition> = ingested.transition.into_iter().collect();
         let mut affected: BTreeSet<SensorId> = BTreeSet::from([sensor.clone()]);
@@ -70,22 +74,12 @@ impl ContradictionTracker {
                 .then_some(TransitionWhy::FanOutSuspended);
             self.reconcile(name, at, &lane_trs, why, &mut out);
         }
-        self.release_rigs(at, &mut out);
         Ok(IngestOutcome {
             status: status_of(&valid, ingested.status),
             transitions: out.transitions,
             effects: out.effects,
             stripped_rigs,
         })
-    }
-
-    fn empty_outcome(status: VoteStatus, stripped_rigs: Vec<SensorId>) -> IngestOutcome {
-        IngestOutcome {
-            status,
-            transitions: Vec::new(),
-            effects: Vec::new(),
-            stripped_rigs,
-        }
     }
 
     /// Strips suspended rigs from the vote. Whether two independent rigs remain is decided by
@@ -197,16 +191,21 @@ impl ContradictionTracker {
     }
 
     /// Releases suspended rigs whose own lane vote is Clear and that have been quiet for a full
-    /// recover window. The latch itself is excluded from the Clear check, otherwise it could never
-    /// release. The released rig is re-derived, so it leaves Persistent through a sensor-level
-    /// transition ([`TransitionWhy::FanOutReleased`]).
-    pub(super) fn release_rigs(&mut self, now: UnixMillis, out: &mut Update) {
+    /// recover window, judged at the tracker clock. Called only from [`Self::advance`]: a vote's
+    /// own time is never trusted to release a rig. The latch itself is excluded from the Clear
+    /// check, otherwise it could never release; the rig's own lanes must have recovered through
+    /// fresh data (S9), so silence alone cannot release a rig whose lane is Persistent. The
+    /// released rig is re-derived, so it leaves Persistent through a sensor-level transition
+    /// ([`TransitionWhy::FanOutReleased`]).
+    fn release_rigs(&mut self, now: UnixMillis, out: &mut Update) {
         for rig in self.fanout.suspended_rigs() {
             let clear = self.sensors.get(&rig).is_none_or(|state| {
                 self.lane_derived_of(&rig, state) == ContradictionHealth::Clear
             });
-            let (enter, recover) = self.windows(&rig);
-            let released = self.fanout.try_release(&rig, clear, now, enter, recover);
+            let (_, recover) = self.windows(&rig);
+            let released = self
+                .fanout
+                .try_release(&rig, clear, now, Duration::ZERO, recover);
             if let Some(FanoutEffect::RigReleased { rig }) = released {
                 out.effects.push(Effect::RigReleased { rig: rig.clone() });
                 self.sensors
@@ -218,10 +217,15 @@ impl ContradictionTracker {
         }
     }
 
-    /// Rolls every lane's windows forward to `now` and releases quiet rigs. Silence never
-    /// changes health: it only ages windows, so it can never recover a Persistent lane.
+    /// Moves the tracker clock to `now` (it never goes back), rolls every lane's windows forward
+    /// and releases quiet rigs. The host calls this before the first vote and regularly after:
+    /// it is the only source of the tracker's time. Silence never changes health: it only ages
+    /// windows, so it can never recover a Persistent lane.
+    #[must_use = "the update holds transitions and effects the host must persist"]
     pub fn advance(&mut self, now: UnixMillis) -> Update {
-        self.latest_ms = self.latest_ms.max(now.get());
+        let clock = self.clock_ms.map_or(now.get(), |c| c.max(now.get()));
+        self.clock_ms = Some(clock);
+        let now = UnixMillis::new(clock);
         for state in self.sensors.values_mut() {
             for lane in state.lanes.values_mut() {
                 lane.advance(now);

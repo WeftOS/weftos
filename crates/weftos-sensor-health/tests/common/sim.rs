@@ -105,10 +105,11 @@ pub fn run(seed_rng: &mut StdRng, ticks: i64, sc: &Scenario) -> Tally {
         }
         let contradicted = innovation > GATE;
         let at = i * STEP_MS;
-        let v = vote("target", "p1", at, contradicted, &RIGS).with_stats(VoteStats {
-            innovation_reduced_chi2: innovation,
-            rig_agreement_reduced_chi2: agree,
-        });
+        let v = vote("target", "p1", at, contradicted, &RIGS)
+            .with_stats(VoteStats::new(innovation, agree));
+        if tracker.clock().is_none_or(|c| v.at() > c) {
+            let _ = tracker.advance(v.at());
+        }
         let out = tracker.ingest(&v).expect("consistent vote");
         tally.ticks += 1;
         match out.status {

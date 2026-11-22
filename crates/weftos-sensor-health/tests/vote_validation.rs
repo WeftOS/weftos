@@ -15,11 +15,7 @@ fn level(n: u8) -> EvidenceLevel {
 }
 
 fn rig(name: &str, status: RigStatus, lvl: u8) -> RigRef {
-    RigRef {
-        sensor: sid(name),
-        status,
-        level: level(lvl),
-    }
+    RigRef::new(sid(name), status, level(lvl))
 }
 
 /// Two enrolled rigs in different groups, plus helpers to build votes against them.
@@ -50,10 +46,7 @@ fn vote(verdict: Verdict, rigs: Vec<RigRef>, chi2: Option<(f64, f64)>) -> Contra
     )
     .with_rigs(rigs);
     if let Some((innovation, agreement)) = chi2 {
-        v = v.with_stats(VoteStats {
-            innovation_reduced_chi2: innovation,
-            rig_agreement_reduced_chi2: agreement,
-        });
+        v = v.with_stats(VoteStats::new(innovation, agreement));
     }
     v
 }

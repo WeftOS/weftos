@@ -1,6 +1,6 @@
 //! Public value types returned by the tracker: transitions, effects, outcomes, lane summaries.
 
-use crate::group::GroupId;
+use crate::group::{GroupId, GroupLabel};
 use crate::ids::{ProducerId, SensorId, UnixMillis};
 use crate::lane_types::LaneReason;
 use crate::record::{ContradictionHealth, LaneWarning, PersistentContradictionEvidence};
@@ -158,6 +158,7 @@ pub enum VoteStatus {
 /// The result of [`ingest`](crate::ContradictionTracker::ingest).
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
+#[must_use = "the outcome holds transitions and effects the host must persist"]
 pub struct IngestOutcome {
     /// What happened to the vote.
     pub status: VoteStatus,
@@ -172,6 +173,7 @@ pub struct IngestOutcome {
 /// Transitions and effects from an operation other than a vote.
 #[derive(Debug, Clone, Default, PartialEq)]
 #[non_exhaustive]
+#[must_use = "the update holds transitions and effects the host must persist"]
 pub struct Update {
     /// Lane-level transitions, then sensor-level ones.
     pub transitions: Vec<Transition>,
@@ -185,8 +187,10 @@ pub struct Update {
 pub struct LaneSummary {
     /// The producer.
     pub producer: ProducerId,
-    /// Its independence group.
+    /// Its independence group, as an in-process id (positional, not stable across registrations).
     pub group: GroupId,
+    /// Its independence group by canonical name; this is what records persist.
+    pub group_label: GroupLabel,
     /// The lane's state.
     pub health: ContradictionHealth,
     /// Eligible ticks in the enter window.

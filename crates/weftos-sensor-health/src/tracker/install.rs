@@ -14,10 +14,13 @@ impl ContradictionTracker {
     /// Installs the stored record of one sensor. `floor_watching` is set when a newer record for
     /// the sensor was unreadable, so the sensor can not come back as Clear.
     ///
-    /// Lanes: one per producer in the record's evidence or warning (a lane named by the warning
-    /// is restored at the warning's severity, the others at the record's health). A record that
-    /// names no producers installs none: the sensor holds the record's health as inherited state,
-    /// and every lane created later starts from it until the sensor is Clear.
+    /// Lanes: a record with a lane vector rebuilds every lane at its recorded state, so N, M, the
+    /// derived health and the lone-dissent warning come back exactly (the record's health is only
+    /// a floor: if the rebuilt lanes derive lower, every lane is raised to it). A record without
+    /// one (older writers) is rebuilt conservatively: one lane per producer in its evidence or
+    /// warning (a lane named by the warning at the warning's severity, the others at the record's
+    /// health). A record that names no producers installs none: the sensor holds the record's
+    /// health as inherited state, and every lane created later starts from it until Clear.
     pub(crate) fn install_restored(
         &mut self,
         rec: &SensorHealthRecord,
@@ -41,26 +44,31 @@ impl ContradictionTracker {
             health = ContradictionHealth::Watching;
             kinds.push(RestoreKind::FlooredToWatching);
         }
-        let mut producers: BTreeMap<ProducerId, ContradictionHealth> = BTreeMap::new();
-        for share in rec.evidence.iter().flat_map(|e| e.producers.iter()) {
-            producers.insert(share.producer.clone(), health);
-        }
-        for producer in rec.warning.iter().flat_map(|w| w.producers.iter()) {
-            let worst = rec.warning.as_ref().map_or(health, |w| w.worst.max(health));
-            producers.insert(producer.clone(), worst);
-        }
         let params = self.lane_params(sensor);
         let mut state = SensorState::new();
         state.inherit = (health != ContradictionHealth::Clear).then_some(Inherit::Restored(health));
-        for (producer, lane_health) in producers {
-            let lane = LaneState::restored(
-                sensor.clone(),
-                producer.clone(),
-                params.clone(),
-                lane_health,
-                now,
-            );
-            state.lanes.insert(producer, lane);
+        let named = Self::restored_lane_vector(rec, health);
+        let build = |floor: ContradictionHealth| -> BTreeMap<ProducerId, LaneState> {
+            named
+                .iter()
+                .map(|(producer, lane_health)| {
+                    let lane = LaneState::restored(
+                        sensor.clone(),
+                        producer.clone(),
+                        params.clone(),
+                        (*lane_health).max(floor),
+                        now,
+                    );
+                    (producer.clone(), lane)
+                })
+                .collect()
+        };
+        state.lanes = build(ContradictionHealth::Clear);
+        if !rec.lanes.is_empty() && self.verdict_of(sensor, &state).health < health {
+            // The lanes derive below the record's health (a policy or tag change since it was
+            // written, or a floor from an unreadable newer record): hold the record's health by
+            // raising every lane to it, never lower.
+            state.lanes = build(health);
         }
         state.carried = (not_known || odd_cause.is_some()).then(|| Carried {
             cause: odd_cause.cloned(),
@@ -93,6 +101,28 @@ impl ContradictionTracker {
         );
         self.sensors.insert(sensor.clone(), state);
         kinds
+    }
+
+    /// Producer to lane health for the record: the lane vector when present, else the legacy rule.
+    fn restored_lane_vector(
+        rec: &SensorHealthRecord,
+        health: ContradictionHealth,
+    ) -> BTreeMap<ProducerId, ContradictionHealth> {
+        let mut producers = BTreeMap::new();
+        if !rec.lanes.is_empty() {
+            for lane in &rec.lanes {
+                producers.insert(lane.producer.clone(), lane.health);
+            }
+            return producers;
+        }
+        for share in rec.evidence.iter().flat_map(|e| e.producers.iter()) {
+            producers.insert(share.producer.clone(), health);
+        }
+        for producer in rec.warning.iter().flat_map(|w| w.producers.iter()) {
+            let worst = rec.warning.as_ref().map_or(health, |w| w.worst.max(health));
+            producers.insert(producer.clone(), worst);
+        }
+        producers
     }
 
     /// A sensor with no usable record starts in `Watching` and says so.

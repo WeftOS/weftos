@@ -53,7 +53,7 @@ fn producers_are_never_summed() {
     let mut kit = Kit::new(&["s"], &THREE);
     // 10 contradicted ticks each: 20 in total, but neither lane reaches min_eligible 20.
     kit.drive("s", "p1", (0, 14_000), 10, true, &RIGS_AB);
-    kit.drive("s", "p2", (7_000, 14_000), 10, true, &RIGS_AB);
+    kit.drive("s", "p2", (140_000, 14_000), 10, true, &RIGS_AB);
     assert_ne!(kit.health("s"), ContradictionHealth::Persistent);
     assert_eq!(kit.tracker.disposition(&sid("s")), Disposition::Contributes);
     assert_eq!(

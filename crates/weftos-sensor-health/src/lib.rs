@@ -10,7 +10,10 @@
 //! - **Std-only and pure.** No I/O, no async, no threads, safe Rust only. `serde` support is the
 //!   additive `serde` feature (on by default).
 //! - **No clock.** The crate never reads the wall clock. Time enters only as [`UnixMillis`]
-//!   values inside votes and as explicit arguments.
+//!   values inside votes and as explicit arguments. Vote time is untrusted: the tracker's own
+//!   clock moves only through `advance(now)`, and a vote stamped too far ahead of it is rejected.
+//! - **Output records.** Records, transitions and verdicts are `non_exhaustive` with public
+//!   fields; downstream reads them, and builds them only through serde or the crate constructors.
 //! - **Host durability contract.** The crate returns transitions, effects and records as data.
 //!   The host persists them. A transition counts as committed only after the host confirms the
 //!   append (ordered, on disk, confirmed by a watermark); the host replays the latest record per
@@ -30,6 +33,7 @@ pub mod error;
 pub mod fanout;
 pub mod group;
 pub mod ids;
+mod independence;
 pub mod lane;
 mod lane_types;
 pub mod record;
@@ -47,8 +51,8 @@ pub use correlation::{CorrelationEffect, CorrelationMonitor};
 pub use error::{ConfigError, GroupError, IdError, RegistryError, VoteError, VotingPolicyError};
 pub use fanout::{FanoutEffect, FanoutMonitor, RigScreen, TableFull};
 pub use group::{
-    CommonCauseGroup, CommonCauseKind, GroupId, GroupName, IndependenceGroups, IndependenceMap,
-    ItemTags, TagTrust,
+    CommonCauseGroup, CommonCauseKind, GroupId, GroupLabel, GroupName, IndependenceGroups,
+    IndependenceMap, ItemTags, TagTrust,
 };
 pub use ids::{EvidenceLevel, ProducerId, SensorClass, SensorId, UnixMillis};
 pub use lane::LaneState;
@@ -57,19 +61,20 @@ pub use lane_types::{
     RecalibrationOutcome, RescoreOutcome,
 };
 pub use record::{
-    ContradictionHealth, LaneWarning, PersistentContradictionEvidence, ProducerShare, RecordFlags,
-    SensorHealthRecord, ThresholdsUsed, Trigger,
+    ContradictionHealth, LaneRecord, LaneWarning, MAX_EVIDENCE_PAIRS, MAX_EVIDENCE_RIGS,
+    PersistentContradictionEvidence, ProducerShare, RecordFlags, SensorHealthRecord,
+    ThresholdsUsed, Trigger,
 };
 pub use registry::{ProducerSpec, SensorRegistry, SensorSpec};
 pub use restore::{RestoreEntry, RestoreKind, RestoreRecord, RestoreReport, restore};
-pub use tracker::ContradictionTracker;
+pub use tracker::{ContradictionTracker, MAX_LANES_PER_SENSOR, MAX_SENSORS};
 pub use tracker_types::{
     Disposition, Effect, IngestOutcome, LaneSummary, Transition, TransitionLevel, TransitionWhy,
     Update, Urgency, VoteStatus,
 };
 pub use vote::{
-    ContradictionVote, DowngradeReason, IneligibleReason, RigRef, RigResidual, RigStatus,
-    ValidVote, Verdict, VoteStats,
+    ContradictionVote, DowngradeReason, IneligibleReason, MAX_RESIDUALS_PER_VOTE,
+    MAX_RIGS_PER_VOTE, RigRef, RigResidual, RigStatus, ValidVote, Verdict, VoteStats,
 };
 pub use voting::{GroupVote, LaneHealth, SensorVerdict, derive_health};
 

@@ -2,12 +2,23 @@
 
 use super::{ContradictionTracker, SensorState};
 use crate::ids::{SensorId, UnixMillis};
+use crate::lane::LaneState;
 use crate::lane_types::LaneTransition;
-use crate::record::{ContradictionHealth, PersistentContradictionEvidence, ProducerShare, Trigger};
+use crate::record::{
+    ContradictionHealth, MAX_EVIDENCE_PAIRS, MAX_EVIDENCE_RIGS, PersistentContradictionEvidence,
+    ProducerShare, Trigger,
+};
 use crate::tracker_types::{
     Effect, LaneSummary, Transition, TransitionLevel, TransitionWhy, Update, Urgency,
 };
 use crate::voting::{LaneHealth, SensorVerdict, derive_health};
+
+/// Truncates `items` to `max` and returns how many were dropped.
+fn cap<T>(items: &mut Vec<T>, max: usize) -> u32 {
+    let dropped = items.len().saturating_sub(max);
+    items.truncate(max);
+    u32::try_from(dropped).unwrap_or(u32::MAX)
+}
 
 impl ContradictionTracker {
     /// One summary per lane of `state`, sorted by producer.
@@ -20,6 +31,7 @@ impl ContradictionTracker {
                 LaneSummary {
                     producer: lane.producer().clone(),
                     group: self.producer_map.group_of(lane.producer()),
+                    group_label: self.producer_map.label_of(lane.producer()),
                     health: lane.health(),
                     votes,
                     contradicted,
@@ -32,6 +44,7 @@ impl ContradictionTracker {
         let lanes: Vec<LaneHealth> = state
             .lanes
             .values()
+            .filter(|lane| lane.counts_toward_n())
             .map(|lane| {
                 LaneHealth::new(
                     lane.producer().clone(),
@@ -66,7 +79,7 @@ impl ContradictionTracker {
         sensor: &SensorId,
         state: &SensorState,
     ) -> ContradictionHealth {
-        if state.lanes.is_empty() {
+        if !state.lanes.values().any(LaneState::counts_toward_n) {
             state
                 .inherit
                 .map_or(ContradictionHealth::Clear, |inherit| inherit.health())
@@ -82,15 +95,21 @@ impl ContradictionTracker {
     ) {
         evidence.producers = summaries
             .iter()
-            .map(|lane| ProducerShare {
-                producer: lane.producer.clone(),
-                group: lane.group,
-                votes: lane.votes,
-                contradicted: lane.contradicted,
+            .map(|lane| {
+                ProducerShare::new(
+                    lane.producer.clone(),
+                    lane.group_label.clone(),
+                    lane.votes,
+                    lane.contradicted,
+                )
             })
             .collect();
-        evidence.suspended_rigs = self.fanout.suspended_rigs();
-        evidence.demoted_pairs = self.correlation.demoted_pairs();
+        let mut suspended = self.fanout.suspended_rigs();
+        evidence.suspended_rigs_truncated = cap(&mut suspended, MAX_EVIDENCE_RIGS);
+        evidence.suspended_rigs = suspended;
+        let mut pairs = self.correlation.demoted_pairs();
+        evidence.demoted_pairs_truncated = cap(&mut pairs, MAX_EVIDENCE_PAIRS);
+        evidence.demoted_pairs = pairs;
     }
 
     /// Evidence for a fan-out latch entry. The counts are zero: the fact is the suspension, listed
@@ -115,6 +134,9 @@ impl ContradictionTracker {
             producers: Vec::new(),
             suspended_rigs: Vec::new(),
             demoted_pairs: Vec::new(),
+            rigs_truncated: 0,
+            suspended_rigs_truncated: 0,
+            demoted_pairs_truncated: 0,
             soft_causes: Vec::new(),
         }
     }

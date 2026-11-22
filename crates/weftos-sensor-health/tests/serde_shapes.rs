@@ -23,7 +23,7 @@ fn evidence_json() -> Value {
             "buckets": 5, "min_buckets": 3, "enter_window_ms": 300000, "recover_window_ms": 600000
         },
         "trigger": "failed_probation",
-        "producers": [{"producer": "weftos.compensator", "group": 0, "votes": 40, "contradicted": 30}],
+        "producers": [{"producer": "weftos.compensator", "group": "board:b0", "votes": 40, "contradicted": 30}],
         "suspended_rigs": [],
         "demoted_pairs": [["r1", "r2"]],
         "soft_causes": ["soft_one"]
@@ -172,10 +172,10 @@ fn record_carries_a_lane_warning() {
     let parsed: SensorHealthRecord = serde_json::from_value(rec.clone()).unwrap();
     assert_eq!(
         parsed.warning,
-        Some(LaneWarning {
-            producers: vec![ProducerId::new("ruview.source_fusion").unwrap()],
-            worst: ContradictionHealth::Persistent
-        })
+        Some(LaneWarning::new(
+            vec![ProducerId::new("ruview.source_fusion").unwrap()],
+            ContradictionHealth::Persistent
+        ))
     );
     assert_eq!(
         serde_json::to_value(&parsed).unwrap()["warning"],

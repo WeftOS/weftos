@@ -193,16 +193,7 @@ fn feed(
     for _ in 0..n {
         let x = gauss(rng);
         let y = rho * x + (1.0 - rho * rho).sqrt() * gauss(rng);
-        out.extend(m.observe(&[
-            RigResidual {
-                rig: id("a"),
-                standardized: x,
-            },
-            RigResidual {
-                rig: id("b"),
-                standardized: y,
-            },
-        ]));
+        out.extend(m.observe(&[RigResidual::new(id("a"), x), RigResidual::new(id("b"), y)]));
     }
     out
 }
@@ -307,10 +298,7 @@ fn independent_noise_rigs_are_never_demoted() {
         for _ in 0..3000 {
             let residuals: Vec<RigResidual> = ["a", "b", "c", "d"]
                 .iter()
-                .map(|r| RigResidual {
-                    rig: id(r),
-                    standardized: gauss(&mut rng),
-                })
+                .map(|r| RigResidual::new(id(r), gauss(&mut rng)))
                 .collect();
             let fx = m.observe(&residuals);
             assert!(fx.is_empty(), "seed {seed}: {fx:?}");

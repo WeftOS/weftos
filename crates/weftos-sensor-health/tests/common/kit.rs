@@ -5,7 +5,7 @@ use weftos_sensor_health::{
     ContradictionHealth, ContradictionTracker, ContradictionVote, Effect, EvidenceLevel,
     IngestOutcome, ProducerId, ProducerSpec, RigRef, RigStatus, SensorClass, SensorId,
     SensorRegistry, SensorSpec, TagTrust, TrackerConfig, Transition, TransitionLevel, UnixMillis,
-    Verdict, VoteStats,
+    Update, Verdict, VoteStats,
 };
 
 pub const RIGS: [&str; 8] = [
@@ -53,10 +53,12 @@ pub const THREE: [(&str, &[&str]); 3] = [
 
 pub fn rig_refs(rigs: &[&str]) -> Vec<RigRef> {
     rigs.iter()
-        .map(|r| RigRef {
-            sensor: sid(r),
-            status: RigStatus::Known,
-            level: EvidenceLevel::new(1).expect("level"),
+        .map(|r| {
+            RigRef::new(
+                sid(r),
+                RigStatus::Known,
+                EvidenceLevel::new(1).expect("level"),
+            )
         })
         .collect()
 }
@@ -92,10 +94,18 @@ pub fn vote_stats(
     contradicted: bool,
     rigs: &[&str],
 ) -> ContradictionVote {
-    vote(sensor, producer, at_ms, contradicted, rigs).with_stats(VoteStats {
-        innovation_reduced_chi2: if contradicted { 10.0 } else { 1.0 },
-        rig_agreement_reduced_chi2: 1.0,
-    })
+    vote(sensor, producer, at_ms, contradicted, rigs)
+        .with_stats(VoteStats::new(if contradicted { 10.0 } else { 1.0 }, 1.0))
+}
+
+/// An ingest outcome the kit has already recorded, so a test may ignore it.
+pub struct Seen(IngestOutcome);
+
+impl core::ops::Deref for Seen {
+    type Target = IngestOutcome;
+    fn deref(&self) -> &IngestOutcome {
+        &self.0
+    }
 }
 
 /// A tracker that records everything it returns.
@@ -126,11 +136,24 @@ impl Kit {
         }
     }
 
-    pub fn ingest(&mut self, vote: &ContradictionVote) -> IngestOutcome {
+    /// Moves the tracker clock forward to the vote's time when it is ahead (as a host's clock
+    /// does), then ingests the vote. A vote behind the clock leaves the clock alone.
+    pub fn ingest(&mut self, vote: &ContradictionVote) -> Seen {
+        if self.tracker.clock().is_none_or(|c| vote.at() > c) {
+            let _ = self.advance(vote.at());
+        }
         let out = self.tracker.ingest(vote).expect("consistent vote");
         self.transitions.extend(out.transitions.iter().cloned());
         self.effects.extend(out.effects.iter().cloned());
-        out
+        Seen(out)
+    }
+
+    /// Advances the tracker clock and records what it returns.
+    pub fn advance(&mut self, now: UnixMillis) -> Update {
+        let update = self.tracker.advance(now);
+        self.transitions.extend(update.transitions.iter().cloned());
+        self.effects.extend(update.effects.iter().cloned());
+        update
     }
 
     /// `n` ticks from `from_ms`, `step_ms` apart.
