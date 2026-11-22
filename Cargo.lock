@@ -12324,6 +12324,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "weftos-compensator"
+version = "0.8.5-rc.2"
+dependencies = [
+ "weftos-sensor-health",
+]
+
+[[package]]
 name = "weftos-cos"
 version = "0.8.5-rc.2"
 dependencies = [

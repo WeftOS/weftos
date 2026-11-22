@@ -1,0 +1,12 @@
+[package]
+name = "weftos-compensator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Compensator (C3): leave-one-out innovation gate producing ContradictionVotes, plus the E0/E0b fault-injection fixtures and metrics (C2). Pure, std-only, no clock, no I/O."
+
+[dependencies]
+weftos-sensor-health = { workspace = true }

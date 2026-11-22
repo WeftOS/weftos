@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/weftos-sensor-health",
+    "crates/weftos-compensator",
     "crates/clawft-types",
     "crates/clawft-platform",
     "crates/clawft-core",
@@ -460,6 +461,9 @@ weftos-worldmodel = { version = "0.8.5-rc.2", path = "crates/weftos-worldmodel",
 weftos-sensor-pipeline-wire = { version = "0.8.5-rc.2", path = "crates/weftos-sensor-pipeline-wire" }
 weftos-sensor-pipeline = { version = "0.8.5-rc.2", path = "crates/weftos-sensor-pipeline" }
 weftos-fusion-guard = { version = "0.8.5-rc.2", path = "crates/weftos-fusion-guard" }
+# C3 (compensator vote producer) uses the C5 sensor-health tracker types; owner-approved row,
+# scratch/mathew-decisions-20261122-1359-c3-c2-go.md (2026-11-22 1:59 PM ET).
+weftos-sensor-health = { version = "0.8.5-rc.2", path = "crates/weftos-sensor-health" }
 clawft-delegation = { version = "0.8.5-rc.2", path = "crates/clawft-delegation" }
 clawft-graphify = { version = "0.8.5-rc.2", path = "crates/clawft-graphify", default-features = false }
 clawft-security = { version = "0.8.5-rc.2", path = "crates/clawft-security" }
