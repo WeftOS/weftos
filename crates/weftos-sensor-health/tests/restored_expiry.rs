@@ -164,3 +164,35 @@ fn config_defaults_and_validation() {
     );
     assert!(build(c.recover_window()).is_ok(), "equal is allowed");
 }
+
+/// Review fix: expiry never beats the sensor's own recover window, which a long native period
+/// stretches past `restored_lane_expiry`.
+#[test]
+fn expiry_waits_for_a_long_native_period_recover_window() {
+    use weftos_sensor_health::{LaneParams, SensorClass, SensorSpec};
+    let cfg = TrackerConfig::default();
+    let period = Duration::from_secs(600);
+    let recover_ms = LaneParams::from_config(&cfg, Some(period)).recover_window_ms();
+    assert!(
+        recover_ms > EXPIRY_MS,
+        "the period must stretch the window past the expiry"
+    );
+
+    let mut items: Vec<RestoreRecord> = vec![watching_record().into()];
+    items.push(RestoreRecord::Unreadable {
+        sensor: Some(sid("s")),
+        detail: "torn write".into(),
+    });
+    let mut reg = registry(&[], &THREE);
+    let spec = SensorSpec::new(sid("s"), SensorClass::new("co2").expect("class"))
+        .with_native_period(period);
+    reg.register_sensor(spec).expect("register sensor");
+    let (tracker, _) = restore(cfg, reg, items, UnixMillis::new(NOW));
+    let mut kit = Kit::from_tracker(tracker);
+    assert_eq!(kit.tracker.lanes(&sid("s")).len(), 3);
+
+    let _ = kit.advance(UnixMillis::new(NOW + EXPIRY_MS));
+    assert_eq!(expired(&kit), 0, "the global expiry alone is too soon");
+    let _ = kit.advance(UnixMillis::new(NOW + recover_ms));
+    assert_eq!(expired(&kit), 3);
+}

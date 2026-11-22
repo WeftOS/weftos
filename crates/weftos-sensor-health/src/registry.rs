@@ -199,6 +199,12 @@ impl SensorRegistry {
         Ok(())
     }
 
+    /// Replaces (or inserts) a producer's spec. Used only by the tracker, when the operator
+    /// registers a producer whose spec was adopted from vote tags.
+    pub(crate) fn replace_producer(&mut self, spec: ProducerSpec) {
+        self.producers.insert(spec.id.clone(), spec);
+    }
+
     /// The spec of `id`, if registered.
     #[must_use]
     pub fn sensor(&self, id: &SensorId) -> Option<&SensorSpec> {

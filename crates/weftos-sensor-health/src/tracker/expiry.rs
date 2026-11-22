@@ -6,13 +6,16 @@ use crate::tracker_types::{Effect, Update};
 
 impl ContradictionTracker {
     /// Drops every restored lane that is warning-grade, has had no vote since restore and is older
-    /// than `restored_lane_expiry`, then re-derives each affected sensor. The registry is never
+    /// than `restored_lane_expiry` (or the sensor's recover window, if longer), then re-derives each affected sensor. The registry is never
     /// touched, so the producer keeps its spec and group, and its next vote makes a fresh lane.
     pub(super) fn expire_restored_lanes(&mut self, now: UnixMillis, out: &mut Update) {
         let expiry_ms =
             i64::try_from(self.cfg.restored_lane_expiry().as_millis()).unwrap_or(i64::MAX);
         let mut due: Vec<(SensorId, Vec<ProducerId>)> = Vec::new();
         for (sensor, state) in &self.sensors {
+            // Never sooner than the sensor's own recover window (stretched by a long native
+            // period), so a lane can not expire before it could have earned Clear.
+            let expiry_ms = expiry_ms.max(self.lane_params(sensor).recover_window_ms());
             let producers: Vec<ProducerId> = state
                 .lanes
                 .iter()

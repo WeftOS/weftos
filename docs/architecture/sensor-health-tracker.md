@@ -116,8 +116,10 @@ ADR-302 Amendment 1 section 6 decisions (owner, 2026-11-21):
   differing tags are ignored; only a vote that reached a lane (counted or audit-counted) may
   register, so a rejected, late or duplicate vote registers nothing. The count is bounded by
   `MAX_TAGS_PER_VOTE` (16, `VoteError::TooManyTags`). The registration is in-memory registry state:
-  after a restart the producer is unregistered until it next votes with tags, and a later host
-  `register_producer` for a vote-registered producer returns `DuplicateProducer`.
+  after a restart the producer is unregistered until it next votes with tags. A spec adopted from
+  vote tags is not an operator registration: a later host `register_producer` for that producer
+  replaces it (once; a second operator registration is `DuplicateProducer` as usual), so a wrong
+  vote tag can always be corrected.
 - **Authentication.** An external producer's result counts only when the transport authenticates
   its sender (ADR-305). That is the host's gate: results that fail it are not ingested. In this
   crate, tags that a producer only claims for itself (`TagTrust::SelfAdvertised`) give it no
@@ -180,7 +182,8 @@ restores as a lone Persistent lane.
 
 A lane that restore created, that has had no vote reach it since (any status, including Late and
 Duplicate; a recalibration that moves it also counts), and whose state is Watching or Probation
-expires once `advance(now)` sees `now - restored_at >= restored_lane_expiry`. The lane is dropped
+expires once `advance(now)` sees `now - restored_at` at or past the longer of
+`restored_lane_expiry` and the sensor's own recover window (a long native period stretches it). The lane is dropped
 from the sensor, the sensor is re-derived (the warning can clear, and the settled rule may release
 the inherited floor if the remaining counting lanes are Clear), the record `seq` is bumped, and
 `Effect::RestoredLaneExpired { sensor, producer }` is emitted per lane. Never expiring: a restored

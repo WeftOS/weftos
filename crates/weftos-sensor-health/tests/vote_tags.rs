@@ -203,3 +203,40 @@ fn tags_are_not_wire_data() {
     let back: ContradictionVote = serde_json::from_str(&json).expect("deserialise");
     assert!(back.producer_tags().is_none());
 }
+
+/// Review fix: a spec adopted from vote tags is not an operator registration, so the operator can
+/// replace it once (a mistaken vote tag is always correctable); a second operator registration is
+/// a duplicate as before.
+#[test]
+fn an_operator_registration_replaces_a_vote_adopted_spec_once() {
+    use weftos_sensor_health::{ProducerSpec, RegistryError};
+    let mut kit = Kit::new(&["s"], &[]);
+    kit.ingest(&tagged("m1", 0, &["common-cause:mount:typo"]));
+    assert_eq!(
+        registered_tags(&kit, "m1"),
+        Some(vec!["common-cause:mount:typo".to_owned()])
+    );
+    let spec = || {
+        ProducerSpec::new(pid("m1"))
+            .with_tags(&["common-cause:mount:arr-1"], TagTrust::OperatorConfigured)
+            .expect("tags")
+    };
+    let _ = kit
+        .tracker
+        .register_producer(spec())
+        .expect("replaces the vote spec");
+    assert_eq!(
+        registered_tags(&kit, "m1"),
+        Some(vec!["common-cause:mount:arr-1".to_owned()])
+    );
+    assert!(matches!(
+        kit.tracker.register_producer(spec()),
+        Err(RegistryError::DuplicateProducer(_))
+    ));
+    // Vote tags still never override the operator's spec.
+    kit.ingest(&tagged("m1", 1_000, &["common-cause:mount:other"]));
+    assert_eq!(
+        registered_tags(&kit, "m1"),
+        Some(vec!["common-cause:mount:arr-1".to_owned()])
+    );
+}

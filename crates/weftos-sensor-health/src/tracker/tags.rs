@@ -82,6 +82,7 @@ impl ContradictionTracker {
         if self.registry.register_producer(spec).is_err() {
             return Vec::new();
         }
+        self.vote_registered.insert(producer.clone());
         self.rebuild_maps();
         self.sensors
             .iter()

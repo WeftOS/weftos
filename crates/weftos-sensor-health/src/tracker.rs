@@ -35,7 +35,7 @@
 //! the returned transitions, effects and records.
 
 use core::time::Duration;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::cause::HealthCause;
 use crate::config::TrackerConfig;
@@ -164,6 +164,8 @@ pub struct ContradictionTracker {
     fanout: FanoutMonitor,
     correlation: CorrelationMonitor,
     sensors: BTreeMap<SensorId, SensorState>,
+    /// Producers whose spec was adopted from vote tags; an operator registration replaces it.
+    vote_registered: BTreeSet<ProducerId>,
     clock_ms: Option<i64>,
     rejected: u64,
     future_rejected: u64,
@@ -192,6 +194,7 @@ impl ContradictionTracker {
             fanout,
             correlation,
             sensors: BTreeMap::new(),
+            vote_registered: BTreeSet::new(),
             clock_ms: None,
             rejected: 0,
             future_rejected: 0,
@@ -225,11 +228,19 @@ impl ContradictionTracker {
     /// is re-derived at once, because the producer's group may merge with others and change N and
     /// M; the returned [`Update`] carries any transitions and effects.
     ///
+    /// A spec the tracker adopted from a vote's tags is not an operator registration: registering
+    /// that producer here replaces it (once), so a mistaken or stale vote tag can always be
+    /// corrected by the operator.
+    ///
     /// # Errors
-    /// Returns [`RegistryError::DuplicateProducer`] if the id is taken.
+    /// Returns [`RegistryError::DuplicateProducer`] if the id is taken by an operator registration.
     pub fn register_producer(&mut self, spec: ProducerSpec) -> Result<Update, RegistryError> {
         let id = spec.id().clone();
-        self.registry.register_producer(spec)?;
+        if self.vote_registered.remove(&id) {
+            self.registry.replace_producer(spec);
+        } else {
+            self.registry.register_producer(spec)?;
+        }
         self.rebuild_maps();
         let mut out = Update::default();
         let affected: Vec<SensorId> = self
