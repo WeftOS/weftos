@@ -159,7 +159,9 @@ fn rescore_incomplete_is_an_effect_and_a_record_flag() {
 mod table {
     use core::time::Duration;
     use weftos_sensor_health::fanout::{HARD_CAP_RIGS, MAX_TRACKED_RIGS};
-    use weftos_sensor_health::{FanoutEffect, FanoutMonitor, SensorId, TableFull, UnixMillis};
+    use weftos_sensor_health::{
+        FanoutEffect, FanoutMonitor, IndependenceMap, SensorId, TableFull, UnixMillis,
+    };
 
     fn rig(i: usize) -> SensorId {
         SensorId::new(format!("rig-{i}")).expect("valid id")
@@ -171,8 +173,9 @@ mod table {
         let now = UnixMillis::new(1_000);
         let window = Duration::from_secs(300);
         let sensor = SensorId::new("s").expect("valid id");
+        let group = IndependenceMap::default().group_of(&sensor);
         for i in 0..MAX_TRACKED_RIGS {
-            m.record_contradiction(&rig(i), &sensor, now, window);
+            m.record_contradiction(&rig(i), &sensor, group, now, window);
         }
         assert_eq!(m.suspend(&rig(MAX_TRACKED_RIGS), now), Ok(true));
         assert!(m.is_suspended(&rig(MAX_TRACKED_RIGS)));
@@ -188,8 +191,14 @@ mod table {
         assert_eq!(m.suspended_rigs().len(), HARD_CAP_RIGS);
         assert_eq!(m.suspend(&rig(HARD_CAP_RIGS), now), Err(TableFull));
         let sensor = SensorId::new("s").expect("valid id");
-        let fx =
-            m.record_contradiction(&rig(HARD_CAP_RIGS), &sensor, now, Duration::from_secs(300));
+        let group = IndependenceMap::default().group_of(&sensor);
+        let fx = m.record_contradiction(
+            &rig(HARD_CAP_RIGS),
+            &sensor,
+            group,
+            now,
+            Duration::from_secs(300),
+        );
         assert_eq!(
             fx,
             Some(FanoutEffect::TableFull {

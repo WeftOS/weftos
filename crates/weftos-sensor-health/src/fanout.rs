@@ -1,7 +1,12 @@
 //! Rig fan-out suspension (S11).
 //!
-//! A rig that contradicts more than `max_fanout` distinct sensors inside one enter window is more
-//! likely broken than right about all of them, so it is suspended as a rig. A suspended rig is
+//! A rig that contradicts more than `max_fanout` distinct common-cause groups of sensors inside one
+//! enter window is more likely broken than right about all of them, so it is suspended as a rig.
+//! Targets that share a common cause (a tag, a same-host tag, a transitive chain, a demoted
+//! correlated pair) are one group and count once: one real cause that moves several sensors is
+//! not a rig fanning out. Untagged and unregistered targets are all one group, so an untagged
+//! deployment never fans out. The grouping is the tracker's rig [`IndependenceMap`], pushed in
+//! through [`FanoutMonitor::relabel`] whenever it is rebuilt. A suspended rig is
 //! stripped from later votes' rig sets, and a vote left with fewer than two independent rigs is
 //! not corroborated.
 //!
@@ -11,6 +16,7 @@
 //!
 //! Memory is bounded: at most [`MAX_TRACKED_RIGS`] unsuspended rigs, each holding at most
 //! [`MAX_SENSORS_PER_RIG`] sensors (one timestamp per sensor, old entries pruned on every record).
+//! The cap is on sensors, not groups, so it bounds memory whatever the grouping.
 //!
 //! A suspension is never dropped to make room. When the table is full the quietest unsuspended rig
 //! is forgotten; if every entry is suspended the table grows past [`MAX_TRACKED_RIGS`] (suspended
@@ -20,9 +26,9 @@
 //! unnoticed.
 
 use core::time::Duration;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::group::IndependenceMap;
+use crate::group::{GroupId, IndependenceMap};
 use crate::ids::{SensorId, UnixMillis};
 
 /// Cap on rigs tracked at once. Past it the quietest unsuspended rig is forgotten.
@@ -38,7 +44,7 @@ pub const MIN_INDEPENDENT_RIGS: usize = 2;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum FanoutEffect {
-    /// The rig contradicted too many sensors and is now suspended.
+    /// The rig contradicted too many common-cause groups and is now suspended.
     RigSuspended {
         /// The suspended rig.
         rig: SensorId,
@@ -71,10 +77,24 @@ pub struct RigScreen {
     pub corroborated: bool,
 }
 
+/// One live contradiction: last time, the contradicted sensor's own window (ms) and its group.
+#[derive(Debug, Clone, Copy)]
+struct Entry {
+    at: i64,
+    window: i64,
+    group: GroupId,
+}
+
+/// Distinct groups among `entries`.
+fn distinct_groups<'a>(entries: impl Iterator<Item = &'a Entry>) -> usize {
+    entries.map(|e| e.group).collect::<BTreeSet<_>>().len()
+}
+
 #[derive(Debug, Default)]
 struct RigState {
-    /// Last time this rig contradicted each sensor, with that sensor's own window in ms.
-    contradicted: BTreeMap<SensorId, (i64, i64)>,
+    /// Last time this rig contradicted each sensor, with that sensor's own window in ms and the
+    /// sensor's current common-cause group.
+    contradicted: BTreeMap<SensorId, Entry>,
     suspended: bool,
     /// Last time the fan-out count was over the limit.
     last_over: Option<i64>,
@@ -93,7 +113,8 @@ fn millis(window: Duration) -> i64 {
 }
 
 impl FanoutMonitor {
-    /// A monitor that suspends a rig contradicting more than `max_fanout` distinct sensors.
+    /// A monitor that suspends a rig contradicting more than `max_fanout` distinct common-cause
+    /// groups of sensors.
     #[must_use]
     pub fn new(max_fanout: u32) -> Self {
         Self {
@@ -103,12 +124,16 @@ impl FanoutMonitor {
     }
 
     /// Records that `rig` was in the rig set of an accepted Contradicted vote against `sensor`
-    /// at `at`. `window` is the enter window of the contradicted `sensor` itself: the entry is
-    /// kept for that long, whatever other sensors the rig contradicts. Returns [`FanoutEffect::RigSuspended`] the first time the rig goes over the limit.
+    /// at `at`. `group` is the contradicted `sensor`'s common-cause group in the tracker's map.
+    /// `window` is the enter window of the contradicted `sensor` itself: the entry is kept for
+    /// that long, whatever other sensors the rig contradicts. Returns
+    /// [`FanoutEffect::RigSuspended`] the first time the rig's live entries span more than
+    /// `max_fanout` distinct groups.
     pub fn record_contradiction(
         &mut self,
         rig: &SensorId,
         sensor: &SensorId,
+        group: GroupId,
         at: UnixMillis,
         window: Duration,
     ) -> Option<FanoutEffect> {
@@ -119,25 +144,30 @@ impl FanoutMonitor {
         }
         let state = self.rigs.entry(rig.clone()).or_default();
         state.last_event = state.last_event.max(at_ms);
-        let slot = state
-            .contradicted
-            .entry(sensor.clone())
-            .or_insert((at_ms, window_ms));
-        *slot = (slot.0.max(at_ms), window_ms);
+        let slot = state.contradicted.entry(sensor.clone()).or_insert(Entry {
+            at: at_ms,
+            window: window_ms,
+            group,
+        });
+        *slot = Entry {
+            at: slot.at.max(at_ms),
+            window: window_ms,
+            group,
+        };
         let last_event = state.last_event;
         state
             .contradicted
-            .retain(|_, &mut (t, w)| t > last_event.saturating_sub(w));
+            .retain(|_, e| e.at > last_event.saturating_sub(e.window));
         if state.contradicted.len() > MAX_SENSORS_PER_RIG
             && let Some(oldest) = state
                 .contradicted
                 .iter()
-                .min_by_key(|&(_, &(t, _))| t)
+                .min_by_key(|&(_, e)| e.at)
                 .map(|(s, _)| s.clone())
         {
             state.contradicted.remove(&oldest);
         }
-        if state.contradicted.len() > self.max_fanout {
+        if distinct_groups(state.contradicted.values()) > self.max_fanout {
             state.last_over = Some(state.last_event);
             if !state.suspended {
                 state.suspended = true;
@@ -147,18 +177,27 @@ impl FanoutMonitor {
         None
     }
 
-    /// Distinct sensors `rig` contradicted that are still live at `now`: each entry counts while
-    /// `now` is inside the larger of its own sensor's window and `window`. Pass
-    /// [`Duration::ZERO`] to use the entries' own windows only.
+    /// Re-groups every stored entry from `map`, so a sensor registered later or a pair demoted or
+    /// restored changes the count at once. The tracker calls this from every map rebuild. It never
+    /// suspends or releases by itself: the next record or release check judges the new count.
+    pub fn relabel(&mut self, map: &IndependenceMap<SensorId>) {
+        for state in self.rigs.values_mut() {
+            for (sensor, entry) in &mut state.contradicted {
+                entry.group = map.group_of(sensor);
+            }
+        }
+    }
+
+    /// Distinct common-cause groups among the targets `rig` contradicted that are still live at
+    /// `now`: each entry counts while `now` is inside the larger of its own sensor's window and
+    /// `window`. Pass [`Duration::ZERO`] to use the entries' own windows only.
     #[must_use]
     pub fn fanout_count(&self, rig: &SensorId, now: UnixMillis, window: Duration) -> usize {
         let floor = millis(window);
         self.rigs.get(rig).map_or(0, |state| {
-            state
-                .contradicted
-                .values()
-                .filter(|&&(t, w)| t > now.get().saturating_sub(w.max(floor)) && t <= now.get())
-                .count()
+            distinct_groups(state.contradicted.values().filter(|e| {
+                e.at > now.get().saturating_sub(e.window.max(floor)) && e.at <= now.get()
+            }))
         })
     }
 
@@ -178,8 +217,8 @@ impl FanoutMonitor {
             .collect()
     }
 
-    /// Releases `rig` when its own health is Clear (`rig_is_clear`), its fan-out count is at or
-    /// under the limit now, and it has not been over the limit for a full `recover` window.
+    /// Releases `rig` when its own health is Clear (`rig_is_clear`), its fan-out count (distinct groups) is at
+    /// or under the limit now, and it has not been over the limit for a full `recover` window.
     /// `enter` is a floor on how long a fan-out entry counts (see [`Self::fanout_count`]); the
     /// tracker passes [`Duration::ZERO`] so each entry lives for its own sensor's window.
     pub fn try_release(

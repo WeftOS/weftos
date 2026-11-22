@@ -20,9 +20,35 @@ pub fn pid(name: &str) -> ProducerId {
     ProducerId::new(name).expect("valid id")
 }
 
-/// Registry with eight rigs (each its own board group), the given target sensors, and producers
-/// with `(name, common-cause tags)`.
+/// Registry with eight rigs (each its own board group), the given target sensors, each in its own
+/// `site` group (fan-out counts common-cause groups of targets, S11), and producers with
+/// `(name, common-cause tags)`.
 pub fn registry(sensors: &[&str], producers: &[(&str, &[&str])]) -> SensorRegistry {
+    let targets: Vec<(String, Vec<String>)> = sensors
+        .iter()
+        .map(|n| ((*n).to_owned(), vec![format!("common-cause:mount:{n}")]))
+        .collect();
+    registry_tagged_targets(&targets, producers)
+}
+
+/// Like [`registry`], but with the targets untagged: all in one group, so no rig can fan out.
+pub fn registry_untagged_targets(
+    sensors: &[&str],
+    producers: &[(&str, &[&str])],
+) -> SensorRegistry {
+    let targets: Vec<(String, Vec<String>)> = sensors
+        .iter()
+        .map(|n| ((*n).to_owned(), Vec::new()))
+        .collect();
+    registry_tagged_targets(&targets, producers)
+}
+
+/// Like [`registry`], with each target's own `common-cause:` tags: targets sharing a tag are one
+/// group for fan-out.
+pub fn registry_tagged_targets(
+    targets: &[(String, Vec<String>)],
+    producers: &[(&str, &[&str])],
+) -> SensorRegistry {
     let mut reg = SensorRegistry::new();
     for rig in RIGS {
         let tag = format!("common-cause:board:{rig}");
@@ -31,8 +57,10 @@ pub fn registry(sensors: &[&str], producers: &[(&str, &[&str])]) -> SensorRegist
             .expect("tag");
         reg.register_sensor(spec).expect("register rig");
     }
-    for name in sensors {
-        let spec = SensorSpec::new(sid(name), SensorClass::new("co2").expect("class"));
+    for (name, tags) in targets {
+        let spec = SensorSpec::new(sid(name), SensorClass::new("co2").expect("class"))
+            .with_tags(tags, TagTrust::Enrolled)
+            .expect("tags");
         reg.register_sensor(spec).expect("register sensor");
     }
     for (name, tags) in producers {

@@ -1,22 +1,28 @@
 //! M7 fan-out on the E0b fixtures.
 //!
-//! Which fixture scenarios can list one rig in contradicting votes for more than two sensors?
-//! The gate's attribution rule needs the target's rigs (at least two, independent of the target and
-//! of each other) to agree pairwise, so a rig can only be listed in a Contradicted vote when it
-//! agrees with the other rigs. That rules out a lone faulty rig fanning out: it makes the others'
-//! rig sets disagree, which turns their votes Uncorroborated. What does fan out is the opposite
-//! case: several faulty TARGETS that exclude each other as rigs (a shared common cause), because
-//! then every honest source is listed in all of their Contradicted votes. The tracker counts
-//! distinct sensors, not distinct causes, so three links on one faulty clock suspend every honest
-//! rig. The default fixture reaches that count on some seeds, through the two CFO links plus a
-//! third sensor pulled out of line by their bias.
+//! The C5 tracker suspends a rig that contradicts more than `max_fanout` (2) distinct common-cause
+//! GROUPS of targets, not more than two distinct sensors. The gate's attribution rule needs the
+//! target's rigs (at least two, independent of the target and of each other) to agree pairwise, so
+//! a rig can only be listed in a Contradicted vote when it agrees with the other rigs. A lone
+//! faulty rig therefore cannot fan out through the gate: it makes the others' rig sets disagree,
+//! which turns their votes Uncorroborated. What does list one honest rig in many Contradicted votes
+//! is the opposite case, several faulty TARGETS that exclude each other as rigs (a shared common
+//! cause, here the CFO jump on links B and C, which share `clock:xtal-2`). Counting sensors, that
+//! suspended every honest rig; counting groups, those targets are one cause and suspend nobody.
+//!
+//! A rig that really contradicts targets from more than two independent groups cannot be produced
+//! by the gate on these fixtures, so that case is built at the tracker level with hand-built votes
+//! over the fixture's registry (and so its real common-cause tags).
 
 mod m7_common;
 
-use m7_common::{Run, drive, sid};
+use m7_common::{PRODUCER, Run, build_tracker, drive, sid};
 use weftos_compensator::fixture::{E0bConfig, Prng, e0b, e0b_sensor};
 use weftos_compensator::model::{Fixture, Reading, ReadingFlags};
-use weftos_sensor_health::{ContradictionHealth, Disposition, Effect, Trigger};
+use weftos_sensor_health::{
+    ContradictionTracker, ContradictionVote, Effect, EvidenceLevel, ProducerId, RigRef, RigStatus,
+    SensorId, UnixMillis, Verdict,
+};
 
 const CFO_FIRST_TICK: usize = 1500;
 const CFO_LEN: usize = 60;
@@ -64,45 +70,19 @@ fn with_third_cfo_link(seed: u64) -> Fixture {
 }
 
 #[test]
-fn three_faulty_links_on_one_clock_suspend_every_honest_rig() {
-    for seed in [1, 2, 3] {
+fn three_faulty_links_on_one_clock_suspend_no_honest_rig() {
+    for seed in 1..=6 {
         let fx = with_third_cfo_link(seed);
         let run = drive(&fx);
         assert_eq!(run.rejected, 0, "seed {seed}");
-        let cfo_start = fx.ticks[CFO_FIRST_TICK].at_ms;
-        let cfo_end = fx.ticks[CFO_FIRST_TICK + CFO_LEN - 1].at_ms;
-        // The beam is suspended too on some seeds (when its own agreement with the biased links
-        // lets it into all three votes), so it is checked as "never a faulty link", not required.
-        let honest = [e0b_sensor::LINK_A, e0b_sensor::LINK_D, e0b_sensor::CAMERA];
         let sus = suspended(&run);
-        eprintln!("m7 fanout seed {seed}: suspended {sus:?}");
-        for s in honest {
-            let id = fx.sensors[s].id.clone();
-            let hit = sus.iter().find(|(_, rig)| *rig == id);
-            let (at, _) = hit.unwrap_or_else(|| panic!("seed {seed}: {id} was not suspended"));
+        assert!(
+            sus.is_empty(),
+            "seed {seed}: B, C and E share clock:xtal-2, one group, so nobody fans out: {sus:?}"
+        );
+        for s in 0..fx.sensors.len() {
             assert!(
-                (cfo_start..=cfo_end).contains(at),
-                "seed {seed}: {id} suspended outside the CFO window"
-            );
-            let sensor = sid(&id);
-            assert!(run.tracker.is_rig_suspended(&sensor), "seed {seed}: {id}");
-            assert_eq!(run.tracker.health(&sensor), ContradictionHealth::Persistent);
-            assert_eq!(run.tracker.disposition(&sensor), Disposition::Abstains);
-            let record = run.tracker.record(&sensor);
-            assert!(record.flags.rig_suspended, "seed {seed}: {id}");
-            assert_eq!(
-                record.evidence.as_ref().map(|e| e.trigger),
-                Some(Trigger::FanOut)
-            );
-            let recals = run.effects_matching(|e| {
-                matches!(e, Effect::RecalibrationRequested { sensor, .. } if sensor.as_str() == id)
-            });
-            assert!(!recals.is_empty(), "seed {seed}: {id}");
-        }
-        // Only honest sources are suspended: nothing suspends the faulty links.
-        for s in [e0b_sensor::LINK_B, e0b_sensor::LINK_C, fx.sensors.len() - 1] {
-            assert!(
-                !sus.iter().any(|(_, rig)| *rig == fx.sensors[s].id),
+                !run.tracker.is_rig_suspended(&sid(&fx.sensors[s].id)),
                 "seed {seed}"
             );
         }
@@ -139,32 +119,88 @@ fn a_single_faulty_source_never_fans_out() {
 }
 
 #[test]
-fn default_fixture_suspensions_stay_inside_the_cfo_window_and_hit_only_independent_rigs() {
-    let mut seeds_with_suspension = 0;
+fn default_fixture_suspends_no_honest_rig() {
     for seed in 1..=6 {
-        let fx = e0b(seed, &E0bConfig::default());
-        let run = drive(&fx);
-        let cfo_start = fx.ticks[CFO_FIRST_TICK].at_ms;
-        let cfo_end = fx.ticks[CFO_FIRST_TICK + CFO_LEN - 1].at_ms;
+        let run = drive(&e0b(seed, &E0bConfig::default()));
+        assert_eq!(run.rejected, 0, "seed {seed}");
         let sus = suspended(&run);
-        eprintln!("m7 fanout default seed {seed}: {sus:?}");
-        seeds_with_suspension += usize::from(!sus.is_empty());
-        for (at, rig) in &sus {
-            assert!(
-                (cfo_start..=cfo_end).contains(at),
-                "seed {seed}: {rig} at {at}"
-            );
-            // The two CFO links count once as targets, so never as suspended rigs; the beam can
-            // be the third contradicted sensor, so it is not suspended either.
-            assert!(
-                ["csi-link-a", "csi-link-d", "track-camera"].contains(&rig.as_str()),
-                "seed {seed}: unexpected rig {rig}"
-            );
-        }
+        assert!(
+            sus.is_empty(),
+            "seed {seed}: the CFO links B and C are one group; {sus:?}"
+        );
     }
-    // Characterisation, not a goal: 2 of the 6 seeds reach the count (seeds 2 and 3).
+}
+
+/// Fixture sensors the tracker holds suspended, in fixture order.
+fn suspended_now(tracker: &ContradictionTracker, fx: &Fixture) -> Vec<SensorId> {
+    fx.sensors
+        .iter()
+        .map(|d| sid(&d.id))
+        .filter(|id| tracker.is_rig_suspended(id))
+        .collect()
+}
+
+/// One Contradicted vote against `target` listing `rigs`, ingested at `at_ms`.
+fn contradict(
+    (tracker, fx): (&mut ContradictionTracker, &Fixture),
+    target: usize,
+    rigs: &[usize],
+    at_ms: i64,
+) {
+    let refs: Vec<RigRef> = rigs
+        .iter()
+        .map(|&r| {
+            RigRef::new(
+                sid(&fx.sensors[r].id),
+                RigStatus::Known,
+                EvidenceLevel::new(1).expect("level"),
+            )
+        })
+        .collect();
+    let vote = ContradictionVote::new(
+        sid(&fx.sensors[target].id),
+        UnixMillis::new(at_ms),
+        ProducerId::new(PRODUCER).expect("producer"),
+        Verdict::Contradicted,
+        EvidenceLevel::new(1).expect("level"),
+    )
+    .with_rigs(refs);
+    let _ = tracker.advance(UnixMillis::new(at_ms));
+    let _outcome = tracker.ingest(&vote).expect("valid vote");
+}
+
+#[test]
+fn a_rig_contradicting_three_independent_groups_is_suspended_alone() {
+    use e0b_sensor::{BEAM, CAMERA, LINK_A, LINK_D};
+    let fx = e0b(1, &E0bConfig::default());
+    let mut tracker = build_tracker(&fx);
+    // Link A is a rig in every vote; the partner differs, so only A fans out. Targets: the camera,
+    // the beam router and link D sit in three independent groups.
+    contradict((&mut tracker, &fx), CAMERA, &[LINK_A, BEAM], 1_000);
+    contradict((&mut tracker, &fx), BEAM, &[LINK_A, LINK_D], 2_000);
     assert!(
-        seeds_with_suspension >= 1,
-        "the CFO window never reached the fan-out limit"
+        !tracker.is_rig_suspended(&sid(&fx.sensors[LINK_A].id)),
+        "two groups"
+    );
+    contradict((&mut tracker, &fx), LINK_D, &[LINK_A, CAMERA], 3_000);
+    let suspended = suspended_now(&tracker, &fx);
+    assert_eq!(suspended, vec![sid(&fx.sensors[LINK_A].id)], "three groups");
+}
+
+#[test]
+fn links_on_one_clock_count_once_at_the_tracker_level() {
+    use e0b_sensor::{BEAM, CAMERA, LINK_A, LINK_B, LINK_C, LINK_D};
+    let fx = e0b(1, &E0bConfig::default());
+    let mut tracker = build_tracker(&fx);
+    // Targets B, C (one clock) and the camera: two groups, the limit, so no suspension.
+    contradict((&mut tracker, &fx), LINK_B, &[LINK_A, BEAM], 1_000);
+    contradict((&mut tracker, &fx), LINK_C, &[LINK_A, LINK_D], 2_000);
+    contradict((&mut tracker, &fx), CAMERA, &[LINK_A, BEAM], 3_000);
+    assert!(suspended_now(&tracker, &fx).is_empty());
+    // A third independent group tips it.
+    contradict((&mut tracker, &fx), BEAM, &[LINK_A, LINK_D], 4_000);
+    assert_eq!(
+        suspended_now(&tracker, &fx),
+        vec![sid(&fx.sensors[LINK_A].id)]
     );
 }

@@ -10,7 +10,9 @@ captured from a sensor. Each `*.jsonl` file is one scenario, one JSON object per
 ```
 
 - `label` must be `"SYNTHETIC"`; the replay refuses a file without it.
-- `sensors`: target sensors to register. Eight rigs, `rig-a` to `rig-h`, are always registered,
+- `sensors`: target sensors to register, each in its own `common-cause:mount:<name>` group (fan-out
+  counts groups, S11), unless the header sets `"untagged_targets": true`, which leaves them
+  untagged and so one group. Eight rigs, `rig-a` to `rig-h`, are always registered,
   each in its own `common-cause:board:<rig>` group, so any two rigs are independent.
 - `producers`: producer id to its `common-cause:` tags. Untagged producers share one group.
 - The tracker runs at default configuration (EMPIRICAL DEFAULTs).
@@ -49,7 +51,7 @@ holds its recorded health (including `watching`) until a lane counts.
 
 ## Scenarios
 
-`enter`, `exit`, `probation`, `failed_probation`, `silence`, `fanout`, `restart`, `unknown_slug`,
+`enter`, `exit`, `probation`, `failed_probation`, `silence`, `fanout`, `fanout_untagged_targets`, `restart`, `unknown_slug`,
 `second_producer`, and the Q1 M-of-N set `q1_one_dissenter`, `q1_two_of_three`,
 `q1_common_cause_counted_once`, and the ADR-302 Am.1 s6 set `s6_bus_one_vote`, `s6_untagged_notice`, `s6_same_host_one_vote`. A new scenario is a new file; `the_required_scenarios_are_present`
 lists the required names. Timestamps are milliseconds on an arbitrary epoch. Each producer's votes must not go back in time

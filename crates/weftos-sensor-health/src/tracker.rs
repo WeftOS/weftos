@@ -314,6 +314,7 @@ impl ContradictionTracker {
         let keys: Vec<SensorId> = items.iter().map(|(key, _)| key.clone()).collect();
         let links = self.correlation.links_for(&keys);
         self.rig_map = IndependenceMap::from_items_linked(&items, &links);
+        self.fanout.relabel(&self.rig_map);
         self.producer_map = self.registry.producer_independence();
     }
 

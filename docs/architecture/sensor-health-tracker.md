@@ -53,7 +53,7 @@ Ineligible ticks and silence never change health, so silence cannot recover a Pe
 | `min_eligible` / `probation_min_eligible` | 20 / 20 |
 | `p_enter` / `p_exit` | 0.5 / 0.1 |
 | buckets / `min_buckets` | 5 / 3 |
-| `max_fanout` | 2 distinct sensors, each counted for its own enter window |
+| `max_fanout` | 2 distinct common-cause groups of targets, each target counted for its own enter window |
 | `max_future_skew` | 60 s |
 | `restored_lane_expiry` | 1 h (nonzero, at least `recover_window`; `ConfigError::RestoredExpiryBeforeRecoverWindow` otherwise) |
 | `rho_max` / `rho_release` / `rho_min_pairs` | 0.8 / 0.6 / 30 |
@@ -143,14 +143,28 @@ rig }` and sets `rescore_incomplete` in the record flags until the sensor is Cle
 
 ## Fan-out latch (S11)
 
-A rig that contradicts more than `max_fanout` distinct sensors is suspended. Each (rig, sensor)
-entry lives for the enter window of the contradicted sensor itself (a CO2 sensor's 1200 s, a
+A rig that contradicts more than `max_fanout` distinct common-cause groups of targets is
+suspended. The groups are the tracker's sensor independence map: transitive over shared
+`common-cause:` tags, with same-host tags as one group and demoted correlated rig pairs linked.
+Untagged and unregistered sensors are all one group. Each (rig, target) entry stores the target's
+group, and the tracker re-groups the stored entries whenever it rebuilds the map (a sensor
+registered, a pair demoted or restored), so the count follows the current grouping at once.
+Re-grouping alone never suspends; the next contradicted vote or release check judges the new count.
+
+Why groups: several faulty targets that share a cause (three links on one faulty clock) exclude
+each other as rigs, so every honest source is listed in all of their Contradicted votes. Counting
+sensors suspended every honest rig for what is one fault. Counting groups treats that as one
+cause. A rig that is really wrong across independent groups still fans out. The consequence: in a
+deployment where targets carry no `common-cause:` tags, all targets are one group and no rig
+ever fans out. Operators should tag targets (board, host, clock, power) for S11 to protect them.
+
+Each (rig, sensor) entry lives for the enter window of the contradicted sensor itself (a CO2 sensor's 1200 s, a
 radar's 300 s), so detection does not depend on the order of events. Suspended rigs are stripped from later votes. The rig, as a sensor, is held at
 Persistent by a tracker-level latch with `Trigger::FanOut` evidence (`suspended_rigs` lists the
 rig; counts are zero) and a `RecalibrationRequested` effect. The latch is a structural finding,
 not a producer vote, so it sits outside the M-of-N count: derived health is the lane vote raised
 to at least Persistent. Recalibration does not lift it. Release needs the rig's own lane vote
-Clear, its fan-out count back at or under the limit, and a full recover window since it was last
+Clear, its fan-out count (groups) back at or under the limit, and a full recover window since it was last
 over, judged at the tracker clock; silence alone cannot release a rig whose own lane is Persistent; health then falls back to the lane vote with a sensor transition (`FanOutReleased`). The
 fan-out table never drops a suspension: a full table evicts the quietest unsuspended rig, then
 grows to a hard cap of 8192 rigs, past which `FanoutTableFull` is emitted.
@@ -246,4 +260,6 @@ correlation demotion and rescoring stay on the WeftOS side.
 
 Fusion weights (C7 maps the contradicted fraction to a weight), clock and lag ineligibility
 (C3 decides it and sends Ineligible), recalibration itself, persistence, transport, and signing
-of votes. Golden vectors are in `crates/weftos-sensor-health/tests/vectors/`.
+of votes. Golden vectors are in `crates/weftos-sensor-health/tests/vectors/`. The `fanout` vector tags its
+targets one group each; `fanout_untagged_targets` (header `"untagged_targets": true`) replays the
+same stream with untagged targets and expects no suspension.

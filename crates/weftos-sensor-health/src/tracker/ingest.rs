@@ -144,11 +144,12 @@ impl ContradictionTracker {
     fn record_fanout(&mut self, valid: &ValidVote, effects: &mut Vec<Effect>) -> Vec<SensorId> {
         let (enter, _) = self.windows(valid.sensor());
         let rigs: BTreeSet<&SensorId> = valid.rigs().iter().map(|r| &r.sensor).collect();
+        let group = self.rig_map.group_of(valid.sensor());
         let mut suspended = Vec::new();
         for rig in rigs {
-            let effect = self
-                .fanout
-                .record_contradiction(rig, valid.sensor(), valid.at(), enter);
+            let effect =
+                self.fanout
+                    .record_contradiction(rig, valid.sensor(), group, valid.at(), enter);
             match effect {
                 Some(FanoutEffect::RigSuspended { rig }) => {
                     effects.push(Effect::RigSuspended { rig: rig.clone() });

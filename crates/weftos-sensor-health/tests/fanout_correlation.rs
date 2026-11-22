@@ -1,5 +1,8 @@
 //! Fan-out suspension and rig-pair correlation.
 
+mod common;
+
+use common::g;
 use core::time::Duration;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -32,20 +35,20 @@ fn rig_contradicting_three_sensors_is_suspended_and_flagged() {
     let mut m = FanoutMonitor::new(2);
     let rig = id("rig");
     assert!(
-        m.record_contradiction(&rig, &id("s1"), t(0), ENTER)
+        m.record_contradiction(&rig, &id("s1"), g("s1"), t(0), ENTER)
             .is_none()
     );
     assert!(
-        m.record_contradiction(&rig, &id("s2"), t(10), ENTER)
+        m.record_contradiction(&rig, &id("s2"), g("s2"), t(10), ENTER)
             .is_none()
     );
-    let fx = m.record_contradiction(&rig, &id("s3"), t(20), ENTER);
+    let fx = m.record_contradiction(&rig, &id("s3"), g("s3"), t(20), ENTER);
     assert_eq!(fx, Some(FanoutEffect::RigSuspended { rig: rig.clone() }));
     assert!(m.is_suspended(&rig));
     assert_eq!(m.suspended_rigs(), vec![rig.clone()]);
     // already suspended: no second effect
     assert!(
-        m.record_contradiction(&rig, &id("s4"), t(30), ENTER)
+        m.record_contradiction(&rig, &id("s4"), g("s4"), t(30), ENTER)
             .is_none()
     );
 }
@@ -56,7 +59,7 @@ fn rig_contradicting_two_sensors_is_not() {
     let rig = id("rig");
     for (i, s) in ["s1", "s2", "s1", "s2", "s1"].iter().enumerate() {
         assert!(
-            m.record_contradiction(&rig, &id(s), t(i as i64), ENTER)
+            m.record_contradiction(&rig, &id(s), g(s), t(i as i64), ENTER)
                 .is_none()
         );
     }
@@ -68,20 +71,20 @@ fn rig_contradicting_two_sensors_is_not() {
 fn fanout_window_is_enter_window() {
     let mut m = FanoutMonitor::new(2);
     let rig = id("rig");
-    m.record_contradiction(&rig, &id("s1"), t(0), ENTER);
-    m.record_contradiction(&rig, &id("s2"), t(100), ENTER);
+    m.record_contradiction(&rig, &id("s1"), g("s1"), t(0), ENTER);
+    m.record_contradiction(&rig, &id("s2"), g("s2"), t(100), ENTER);
     // s3 arrives after s1 has aged out of the 300 s window: only 2 distinct inside it.
     assert!(
-        m.record_contradiction(&rig, &id("s3"), t(301), ENTER)
+        m.record_contradiction(&rig, &id("s3"), g("s3"), t(301), ENTER)
             .is_none()
     );
     assert!(!m.is_suspended(&rig));
     // inside the window it would have suspended
     let mut n = FanoutMonitor::new(2);
-    n.record_contradiction(&rig, &id("s1"), t(0), ENTER);
-    n.record_contradiction(&rig, &id("s2"), t(100), ENTER);
+    n.record_contradiction(&rig, &id("s1"), g("s1"), t(0), ENTER);
+    n.record_contradiction(&rig, &id("s2"), g("s2"), t(100), ENTER);
     assert!(
-        n.record_contradiction(&rig, &id("s3"), t(299), ENTER)
+        n.record_contradiction(&rig, &id("s3"), g("s3"), t(299), ENTER)
             .is_some()
     );
 }
@@ -89,7 +92,7 @@ fn fanout_window_is_enter_window() {
 #[test]
 fn suspended_rig_votes_downgrade_when_fewer_than_two_independent_rigs_remain() {
     let mut m = FanoutMonitor::new(0);
-    m.record_contradiction(&id("r1"), &id("s"), t(0), ENTER);
+    m.record_contradiction(&id("r1"), &id("s"), g("s"), t(0), ENTER);
     let map = tagged(&[
         ("r1", &["common-cause:board:a"]),
         ("r2", &["common-cause:board:b"]),
@@ -103,7 +106,7 @@ fn suspended_rig_votes_downgrade_when_fewer_than_two_independent_rigs_remain() {
 #[test]
 fn suspended_rig_removed_but_two_others_still_valid_vote_stands() {
     let mut m = FanoutMonitor::new(0);
-    m.record_contradiction(&id("r1"), &id("s"), t(0), ENTER);
+    m.record_contradiction(&id("r1"), &id("s"), g("s"), t(0), ENTER);
     let map = tagged(&[
         ("r1", &["common-cause:board:a"]),
         ("r2", &["common-cause:board:b"]),
@@ -129,7 +132,7 @@ fn rig_released_only_when_clear_and_fanout_back_under_limit() {
     let mut m = FanoutMonitor::new(2);
     let rig = id("rig");
     for (i, s) in ["s1", "s2", "s3"].iter().enumerate() {
-        m.record_contradiction(&rig, &id(s), t(i as i64), ENTER);
+        m.record_contradiction(&rig, &id(s), g(s), t(i as i64), ENTER);
     }
     assert!(m.is_suspended(&rig));
     // not clear: never
@@ -150,7 +153,7 @@ fn release_blocked_while_fanout_count_still_over_limit() {
     let mut m = FanoutMonitor::new(2);
     let rig = id("rig");
     for (i, s) in ["s1", "s2", "s3"].iter().enumerate() {
-        m.record_contradiction(&rig, &id(s), t(i as i64), ENTER);
+        m.record_contradiction(&rig, &id(s), g(s), t(i as i64), ENTER);
     }
     // a huge recover window would pass, but the count is still 3 inside a wide enter window
     let wide = Duration::from_secs(10_000);
@@ -166,7 +169,13 @@ fn fanout_memory_is_bounded() {
     let mut m = FanoutMonitor::new(1_000_000);
     let rig = id("rig");
     for i in 0..5000 {
-        m.record_contradiction(&rig, &id(&format!("s{i}")), t(0), ENTER);
+        m.record_contradiction(
+            &rig,
+            &id(&format!("s{i}")),
+            g(&format!("s{i}")),
+            t(0),
+            ENTER,
+        );
     }
     assert!(m.fanout_count(&rig, t(0), ENTER) <= weftos_sensor_health::fanout::MAX_SENSORS_PER_RIG);
 }

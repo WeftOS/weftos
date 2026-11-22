@@ -147,3 +147,29 @@ pub fn spread(i: i64, k: i64) -> bool {
 
 pub mod kit;
 pub mod sim;
+
+/// Group ids for the fan-out unit tests: each name in [`FANOUT_NAMES`] sits in its own board
+/// group; any other name is unregistered and falls in the untagged group.
+pub const FANOUT_NAMES: [&str; 14] = [
+    "s", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "x", "co2", "radar", "y",
+];
+
+/// The map behind [`g`].
+pub fn fanout_map() -> IndependenceMap<SensorId> {
+    let items: Vec<(SensorId, ItemTags)> = FANOUT_NAMES
+        .iter()
+        .map(|name| {
+            let tag = format!("common-cause:board:{name}");
+            (
+                SensorId::new(*name).expect("valid id"),
+                ItemTags::parse(&[tag], TagTrust::Enrolled).expect("valid tag"),
+            )
+        })
+        .collect();
+    IndependenceMap::from_items(&items)
+}
+
+/// The group of `name` in [`fanout_map`].
+pub fn g(name: &str) -> weftos_sensor_health::GroupId {
+    fanout_map().group_of(&SensorId::new(name).expect("valid id"))
+}

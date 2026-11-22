@@ -3,6 +3,7 @@
 
 mod common;
 
+use common::g;
 use common::kit::{Kit, THREE, pid, registry, sid, vote};
 use core::time::Duration;
 use serde_json::{Value, json};
@@ -120,7 +121,7 @@ fn fanout_entries_live_for_their_own_sensors_window_in_any_order() {
         for i in order {
             let (sensor, at, window) = events[i];
             suspended |= m
-                .record_contradiction(&rig, &id(sensor), t(at), window)
+                .record_contradiction(&rig, &id(sensor), g(sensor), t(at), window)
                 .is_some();
         }
         assert!(

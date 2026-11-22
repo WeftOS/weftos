@@ -7,7 +7,7 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use common::kit::{registry, sid};
+use common::kit::{registry, registry_untagged_targets, sid};
 use serde_json::Value;
 use weftos_sensor_health::{
     ContradictionHealth, ContradictionTracker, ContradictionVote, Disposition, Effect, RestoreKind,
@@ -135,7 +135,11 @@ impl Replay {
             .zip(&borrowed)
             .map(|((name, _), tags)| (name.as_str(), tags.as_slice()))
             .collect();
-        let reg = registry(&sensors, &pairs);
+        let reg = if header["untagged_targets"].as_bool() == Some(true) {
+            registry_untagged_targets(&sensors, &pairs)
+        } else {
+            registry(&sensors, &pairs)
+        };
         let cfg = TrackerConfig::default();
         Self {
             name: header["vector"].as_str().expect("vector name").to_owned(),
@@ -345,6 +349,7 @@ fn the_required_scenarios_are_present() {
         "failed_probation",
         "silence",
         "fanout",
+        "fanout_untagged_targets",
         "restart",
         "unknown_slug",
         "second_producer",

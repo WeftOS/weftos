@@ -25,7 +25,8 @@ pub const DEFAULT_BUCKETS: u32 = 5;
 pub const DEFAULT_MIN_BUCKETS: u32 = 3;
 /// Default recover window.
 pub const DEFAULT_RECOVER_WINDOW: Duration = Duration::from_secs(600);
-/// Default fan-out limit: a rig contradicting more than this many sensors is suspended.
+/// Default fan-out limit: a rig contradicting more than this many
+/// common-cause groups of sensors is suspended.
 pub const DEFAULT_MAX_FANOUT: u32 = 2;
 /// Default correlation above which a rig pair is demoted to one rig.
 pub const DEFAULT_RHO_MAX: f64 = 0.8;
