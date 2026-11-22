@@ -32,7 +32,7 @@ Any step may carry `expect`. Every key is optional and compared exactly when pre
   health `clear`, `watching`, `probation`, `persistent`.
 - `effects`: ordered list of `recalibration_requested:<s>`, `rig_suspended:<rig>`,
   `rig_released:<rig>`, `warning_raised:<s>`, `warning_cleared:<s>`, `pair_demoted:<a>:<b>`,
-  `pair_restored:<a>:<b>`, `rescore_incomplete:<s>:<rig>`, `fanout_table_full:<rig>`.
+  `pair_restored:<a>:<b>`, `rescore_incomplete:<s>:<rig>`, `fanout_table_full:<rig>`, `untagged_collapsed:<s>`.
 - `restore`: ordered restore report labels, `restored:<s>:<health>`, `no_persisted_state:<s>`,
   `unrecognised_state:<s>:<raw>`, `unrecognised_cause:<s>:<raw>`, `floored_to_watching:<s>`,
   `rig_suspension_restored:<s>` (`restart` and `restore` steps only).
@@ -43,7 +43,7 @@ Any step may carry `expect`. Every key is optional and compared exactly when pre
 
 `enter`, `exit`, `probation`, `failed_probation`, `silence`, `fanout`, `restart`, `unknown_slug`,
 `second_producer`, and the Q1 M-of-N set `q1_one_dissenter`, `q1_two_of_three`,
-`q1_common_cause_counted_once`. A new scenario is a new file; `the_required_scenarios_are_present`
+`q1_common_cause_counted_once`, and the ADR-302 Am.1 s6 set `s6_bus_one_vote`, `s6_untagged_notice`, `s6_same_host_one_vote`. A new scenario is a new file; `the_required_scenarios_are_present`
 lists the required names. Timestamps are milliseconds on an arbitrary epoch. Each producer's votes must not go back in time
 relative to the tracker clock by more than one bucket, because `advance` rolls every lane to the
 clock: stream producers one after another rather than rewinding.

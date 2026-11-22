@@ -93,6 +93,7 @@ impl ContradictionTracker {
             }
         }
         state.rescore_incomplete = rec.flags.rescore_incomplete;
+        state.untagged_notice = rec.flags.untagged_notice_emitted;
         kinds.insert(
             0,
             RestoreKind::Restored {

@@ -37,6 +37,7 @@ fn effect_label(e: &Effect) -> String {
         Effect::WarningCleared { sensor } => format!("warning_cleared:{sensor}"),
         Effect::RescoreIncomplete { sensor, rig } => format!("rescore_incomplete:{sensor}:{rig}"),
         Effect::FanoutTableFull { rig } => format!("fanout_table_full:{rig}"),
+        Effect::UntaggedProducersCollapsed { sensor, .. } => format!("untagged_collapsed:{sensor}"),
         _ => "other".to_owned(),
     }
 }
@@ -350,6 +351,9 @@ fn the_required_scenarios_are_present() {
         "q1_one_dissenter",
         "q1_two_of_three",
         "q1_common_cause_counted_once",
+        "s6_bus_one_vote",
+        "s6_untagged_notice",
+        "s6_same_host_one_vote",
     ] {
         assert!(names.iter().any(|n| n == needed), "missing vector {needed}");
     }

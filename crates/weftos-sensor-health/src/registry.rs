@@ -7,7 +7,9 @@ use core::time::Duration;
 use std::collections::BTreeMap;
 
 use crate::error::{GroupError, RegistryError};
-use crate::group::{IndependenceMap, ItemTags, TagTrust};
+use crate::group::{
+    CommonCauseGroup, CommonCauseKind, GroupName, IndependenceMap, ItemTags, TagTrust,
+};
 use crate::ids::{ProducerId, SensorClass, SensorId};
 
 /// What the tracker needs to know about one sensor.
@@ -103,6 +105,35 @@ impl ProducerSpec {
         trust: TagTrust,
     ) -> Result<Self, GroupError> {
         self.tags = ItemTags::parse(tags, trust)?;
+        Ok(self)
+    }
+
+    /// Declares the host this software producer runs on, as an operator-configured
+    /// `common-cause:host:<name>` tag.
+    ///
+    /// Producers on the same host are one vote (a shared host is a shared cause); producers on
+    /// different hosts are independent votes. Tags already set and trusted are kept and the host
+    /// tag is added; tags that were not trusted (self-advertised) are discarded, because the host
+    /// tag makes the set operator-configured.
+    ///
+    /// # Errors
+    /// Returns [`GroupError`] when `host` is not a valid group name.
+    pub fn with_host(mut self, host: &str) -> Result<Self, GroupError> {
+        let tag = CommonCauseGroup::new(CommonCauseKind::Host, GroupName::new(host)?);
+        let mut groups = if self.tags.trust().counts_for_voting() {
+            self.tags.groups().to_vec()
+        } else {
+            Vec::new()
+        };
+        let trust = if groups.is_empty() {
+            TagTrust::OperatorConfigured
+        } else {
+            self.tags.trust()
+        };
+        if !groups.contains(&tag) {
+            groups.push(tag);
+        }
+        self.tags = ItemTags::new(groups, trust);
         Ok(self)
     }
 

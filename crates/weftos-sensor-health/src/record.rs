@@ -175,6 +175,11 @@ fn is_zero(n: &u32) -> bool {
 }
 
 #[cfg(feature = "serde")]
+fn is_false(flag: &bool) -> bool {
+    !*flag
+}
+
+#[cfg(feature = "serde")]
 fn default_trigger() -> Trigger {
     Trigger::Entered
 }
@@ -215,6 +220,11 @@ pub struct RecordFlags {
     /// A Q5 re-score after a rig suspension could not cover every lane (tick history overflow or
     /// older than the span). Cleared when the sensor reaches Clear.
     pub rescore_incomplete: bool,
+    /// The one-time [`Effect::UntaggedProducersCollapsed`](crate::Effect::UntaggedProducersCollapsed)
+    /// notice has been emitted for this sensor. Restore keeps it, so the notice is not repeated
+    /// after a restart. Omitted from JSON while false, so older record shapes are unchanged.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "is_false"))]
+    pub untagged_notice_emitted: bool,
 }
 
 /// The persisted self-health record of one sensor.

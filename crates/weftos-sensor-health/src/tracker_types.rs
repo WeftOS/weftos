@@ -121,6 +121,17 @@ pub enum Effect {
         /// The rig whose suspension triggered the re-score.
         rig: SensorId,
     },
+    /// Two or more untagged producers have lanes for `sensor`, so they count as ONE group and the
+    /// sensor stays 1ooN. With trusted common-cause tags, N could be higher. Emitted once per
+    /// sensor, the first time it happens (the record flag
+    /// [`RecordFlags::untagged_notice_emitted`](crate::RecordFlags::untagged_notice_emitted)
+    /// keeps it from repeating after a restore). The host should log it; nothing changes.
+    UntaggedProducersCollapsed {
+        /// The sensor.
+        sensor: SensorId,
+        /// The untagged producers with lanes for the sensor, sorted.
+        untagged_producers: Vec<ProducerId>,
+    },
     /// The fan-out table is full of suspended rigs and `rig` could not be tracked. The host
     /// should treat the rig as suspect by hand.
     FanoutTableFull {

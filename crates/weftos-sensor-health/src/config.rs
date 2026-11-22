@@ -54,6 +54,9 @@ pub struct VotingRule {
 }
 
 /// An M-of-N policy: the rule with the largest `min_groups <= N` gives M, clamped to N.
+///
+/// Policy is operator data, never a constant in the voting code: [`TrackerConfig`] holds one global
+/// default and an optional override per [`SensorClass`]. A single global default is enough for v1.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VotingPolicy {
     rules: Vec<VotingRule>,

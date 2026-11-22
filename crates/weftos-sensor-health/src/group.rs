@@ -27,10 +27,14 @@ pub enum CommonCauseKind {
     Tx,
     /// Same thermal environment.
     Thermal,
-    /// Same mount or enclosure.
+    /// Same physical mount. A shared enclosure is a shared mount: there is no `enclosure` kind,
+    /// and a `common-cause:enclosure:<name>` tag is rejected like any unknown kind.
     Mount,
-    /// Same host, gateway or fieldbus poll cycle.
+    /// Same host (a machine running software producers).
     Host,
+    /// Same fieldbus, gateway or PLC poll cycle and clock: every reading it carries is stamped
+    /// by the same poll.
+    Bus,
 }
 
 impl CommonCauseKind {
@@ -45,6 +49,7 @@ impl CommonCauseKind {
             Self::Thermal => "thermal",
             Self::Mount => "mount",
             Self::Host => "host",
+            Self::Bus => "bus",
         }
     }
 }
@@ -60,6 +65,7 @@ impl FromStr for CommonCauseKind {
             "thermal" => Ok(Self::Thermal),
             "mount" => Ok(Self::Mount),
             "host" => Ok(Self::Host),
+            "bus" => Ok(Self::Bus),
             other => Err(GroupError::UnknownKind {
                 kind: other.to_owned(),
             }),

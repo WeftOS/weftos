@@ -65,6 +65,33 @@ M (default: 1 for N up to 2, 2 for N of 3 or more; configurable per `SensorClass
 health is the highest severity that at least M groups reach. A lane above that health produces
 a `LaneWarning` (warning effect and record field). A warning never changes health or disposition.
 
+ADR-302 Amendment 1 section 6 decisions (owner, 2026-11-21):
+
+- **Kinds.** The closed `common-cause:<kind>:<group>` kind list is `board`, `power`, `clock`, `tx`,
+  `thermal`, `mount`, `host` and `bus`. `bus` is a shared fieldbus, gateway or PLC poll cycle and
+  clock. A shared enclosure is `mount`; there is no `enclosure` kind and such a tag is rejected like
+  any unknown kind. The producer and rig parsers share the list.
+- **Untagged producers are ONE group** (fail safe: an untagged deployment stays 1ooN, as before).
+  When tags would have raised N above 1, that is, the first time two or more untagged producers
+  have counting lanes for a sensor, the tracker emits one
+  `Effect::UntaggedProducersCollapsed { sensor, untagged_producers }`. The crate does no I/O, so
+  the host logs it. It is emitted once per sensor: the record flag `untagged_notice_emitted`
+  (omitted from JSON while false) keeps it from repeating after a restore.
+- **Same-host software producers are ONE vote.** `ProducerSpec::with_host(name)` adds an
+  operator-configured `common-cause:host:<name>` tag. A compensator and RuView on one host are one
+  group (N counts it once, and its severity is its worst lane), but if their lanes disagree the lane
+  warning still names them. Producers on independent hosts are independent votes.
+- **Intermediate lane states are warning-grade.** A producer lane in Watching or Probation never
+  trips the vote on its own below M; it surfaces as a `LaneWarning` whenever it is above the derived
+  health. (A lane reports its own state; the voting code needs no special case for it.)
+- **Per-class policy is operator data.** `TrackerConfig` holds one global default `VotingPolicy`
+  (1ooN for N up to 2, 2ooN from 3) and an optional per-`SensorClass` override
+  (`class_policy`); neither is a constant in the code. v1 needs only the global default.
+- **Authentication.** An external producer's result counts only when the transport authenticates
+  its sender (ADR-305). That is the host's gate: results that fail it are not ingested. In this
+  crate, tags that a producer only claims for itself (`TagTrust::SelfAdvertised`) give it no
+  independence and it joins the untagged group.
+
 ## Vote validation
 
 Beyond the downgrade-only rules, the target of a vote never corroborates itself, and a rig that

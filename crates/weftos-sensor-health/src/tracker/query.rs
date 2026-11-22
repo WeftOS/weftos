@@ -102,6 +102,7 @@ impl ContradictionTracker {
                 rig_suspended: self.fanout.is_suspended(sensor),
                 probation_started: state.probation_started,
                 rescore_incomplete: state.rescore_incomplete,
+                untagged_notice_emitted: state.untagged_notice,
             },
             warning: state.warning.clone(),
             lanes: self.lane_records(state),

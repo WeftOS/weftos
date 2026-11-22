@@ -1,7 +1,7 @@
 //! Re-deriving a sensor's health from its lanes and turning changes into transitions and effects.
 
 use super::{ContradictionTracker, SensorState};
-use crate::ids::{SensorId, UnixMillis};
+use crate::ids::{ProducerId, SensorId, UnixMillis};
 use crate::lane::LaneState;
 use crate::lane_types::LaneTransition;
 use crate::record::{
@@ -158,6 +158,13 @@ impl ContradictionTracker {
         let verdict = self.verdict_of(sensor, state);
         let new_health = self.derived_of(sensor, state);
         let summaries = self.summaries(state);
+        let untagged: Vec<ProducerId> = state
+            .lanes
+            .values()
+            .filter(|lane| lane.counts_toward_n())
+            .filter(|lane| self.producer_map.group_of(lane.producer()).is_untagged())
+            .map(|lane| lane.producer().clone())
+            .collect();
         let own: Vec<&LaneTransition> = lane_trs.iter().filter(|t| &t.sensor == sensor).collect();
         for lt in &own {
             out.transitions.push(Transition {
@@ -244,6 +251,14 @@ impl ContradictionTracker {
                 },
             });
             state.warning = verdict.warning;
+            changed = true;
+        }
+        if untagged.len() >= 2 && !state.untagged_notice {
+            out.effects.push(Effect::UntaggedProducersCollapsed {
+                sensor: sensor.clone(),
+                untagged_producers: untagged,
+            });
+            state.untagged_notice = true;
             changed = true;
         }
         if changed {

@@ -26,7 +26,10 @@
 //! first vote is counted or audit-counted, so rejected, late or duplicate votes allocate nothing.
 //!
 //! Sensors that were never registered are accepted with the default class, no native period and
-//! no tags. Producers need no registration (untagged producers share one group).
+//! no tags. Producers need no registration (untagged producers share one group; the first time two
+//! or more of them have lanes for a sensor, [`Effect::UntaggedProducersCollapsed`](crate::Effect::UntaggedProducersCollapsed)
+//! is emitted once so the host can log that tags would have raised N). Software producers declare
+//! their host with [`ProducerSpec::with_host`](crate::ProducerSpec::with_host): one host is one vote.
 //!
 //! The crate is pure: all time comes from votes and explicit arguments, and the host persists
 //! the returned transitions, effects and records.
@@ -96,6 +99,7 @@ pub(crate) struct SensorState {
     pub(crate) restored_flag: bool,
     pub(crate) no_state_flag: bool,
     pub(crate) rescore_incomplete: bool,
+    pub(crate) untagged_notice: bool,
 }
 
 impl SensorState {
@@ -113,6 +117,7 @@ impl SensorState {
             restored_flag: false,
             no_state_flag: false,
             rescore_incomplete: false,
+            untagged_notice: false,
         }
     }
 
