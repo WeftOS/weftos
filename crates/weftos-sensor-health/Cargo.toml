@@ -1,0 +1,22 @@
+[package]
+name = "weftos-sensor-health"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Sensor health from contradiction votes (C5): vote validation, independence grouping, M-of-N policy, evidence records. Pure, std-only, no clock, no I/O."
+
+[dependencies]
+serde = { workspace = true, optional = true }
+thiserror = { workspace = true }
+
+[features]
+# `serde` is on by default so `scripts/build.sh test weftos-sensor-health` exercises the serde tests.
+default = ["serde"]
+serde = ["dep:serde"]
+
+[dev-dependencies]
+serde_json = { workspace = true }
+rand = { workspace = true }

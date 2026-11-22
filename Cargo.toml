@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/weftos-sensor-health",
     "crates/clawft-types",
     "crates/clawft-platform",
     "crates/clawft-core",

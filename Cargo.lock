@@ -12569,6 +12569,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "weftos-sensor-health"
+version = "0.8.5-rc.2"
+dependencies = [
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "weftos-sensor-pipeline"
 version = "0.8.5-rc.2"
 dependencies = [
