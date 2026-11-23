@@ -1,6 +1,7 @@
 //! M7 on E0b: the beam-weight ramp driven by the C5 tracker on the ghost fixture. Link A's weight
 //! falls, holds at 0 while it abstains, ramps back slowly and is audited; honest sources stay near
-//! 1; fusing with the weights beats "beam alone" and is not worse than dropping abstainers.
+//! 1; fusing with the weights beats fusing every source unweighted and beats dropping abstainers
+//! (abstain-only), strictly, on the ghost window.
 
 mod m7_common;
 
@@ -88,7 +89,7 @@ fn weight_is_zero_exactly_when_the_tracker_abstains() {
         for (k, t) in run.ticks.iter().enumerate() {
             for (s, &weight) in w[k].iter().enumerate() {
                 assert_eq!(
-                    weight == 0.0,
+                    weight.abs() < f64::MIN_POSITIVE,
                     t.abstains_before[s],
                     "seed {seed} tick {k} sensor {s}: weight {weight}"
                 );
@@ -98,7 +99,7 @@ fn weight_is_zero_exactly_when_the_tracker_abstains() {
         let id = SensorId::new(&fx.sensors[e0b_sensor::LINK_A].id).expect("id");
         assert_eq!(
             run.tracker.disposition(&id) == Disposition::Abstains,
-            w.last().expect("ticks")[e0b_sensor::LINK_A] == 0.0
+            w.last().expect("ticks")[e0b_sensor::LINK_A].abs() < f64::MIN_POSITIVE
         );
     }
 }
@@ -134,7 +135,10 @@ fn link_a_falls_holds_zero_ramps_back_and_is_audited() {
             .iter()
             .copied()
             .fold(1.0, f64::min);
-        let zero_ticks = col[persistent..left].iter().filter(|&&x| x == 0.0).count();
+        let zero_ticks = col[persistent..left]
+            .iter()
+            .filter(|&&x| x.abs() < f64::MIN_POSITIVE)
+            .count();
         let at_left = col[left];
         // Monotone non-decreasing from leaving Persistent until the weight first reaches 1.
         let reach = (left..col.len()).find(|&k| col[k] >= 1.0 - 1e-12);
@@ -175,14 +179,14 @@ fn link_a_falls_holds_zero_ramps_back_and_is_audited() {
         assert!(
             trail
                 .windows(2)
-                .all(|p| p[0].to == p[1].from && p[0].at <= p[1].at)
+                .all(|p| (p[0].to - p[1].from).abs() < 1e-12 && p[0].at <= p[1].at)
         );
-        assert!(trail.first().expect("audit").from == 1.0);
+        assert!((trail.first().expect("audit").from - 1.0).abs() < 1e-12);
         let abstain = trail
             .iter()
             .position(|c| c.reason == WeightReason::Abstains)
             .expect("abstain entry");
-        assert_eq!(trail[abstain].to, 0.0);
+        assert!(trail[abstain].to.abs() < f64::MIN_POSITIVE);
         assert_eq!(trail[abstain + 1].reason, WeightReason::ResumedAtFloor);
         assert!(
             trail[..abstain]
@@ -217,7 +221,7 @@ fn honest_sources_stay_near_one() {
 }
 
 #[test]
-fn weighted_fusion_beats_beam_alone_and_tracks_abstain_only() {
+fn weighted_fusion_beats_abstain_only_which_beats_unweighted_fusion() {
     for seed in SEEDS {
         let fx = e0b(seed, &E0bConfig::default());
         let ghost = fx
@@ -229,6 +233,8 @@ fn weighted_fusion_beats_beam_alone_and_tracks_abstain_only() {
         let (w, _) = ramp_run(&fx, &run);
         let gw = tick_range(&fx, ghost.start_ms, ghost.end_ms);
         let all = 0..=fx.ticks.len() - 1;
+        // unweighted: every source at weight 1, inverse-variance only. abstain-only: 0 while the
+        // tracker abstains, else 1. ramp: the ramp weight.
         let a: &dyn Fn(usize, usize) -> f64 = &|_, _| 1.0;
         let b: &dyn Fn(usize, usize) -> f64 = &|k, s| {
             if run.ticks[k].abstains_before[s] {
@@ -249,24 +255,16 @@ fn weighted_fusion_beats_beam_alone_and_tracks_abstain_only() {
             rms(&fx, all, c),
         );
         eprintln!(
-            "m7 weights seed {seed}: RMS m ghost window alone {a_g:.4} abstain-only {b_g:.4} ramp \
-             {c_g:.4}; whole run alone {a_r:.4} abstain-only {b_r:.4} ramp {c_r:.4}"
+            "m7 weights seed {seed}: RMS m ghost window unweighted {a_g:.4} abstain-only {b_g:.4} \
+             ramp {c_g:.4}; whole run unweighted {a_r:.4} abstain-only {b_r:.4} ramp {c_r:.4}"
         );
         assert!(
-            c_g <= a_g,
-            "seed {seed}: ramp {c_g} above beam alone {a_g} on the ghost window"
+            c_g < b_g && b_g < a_g,
+            "seed {seed}: ghost window not strictly ramp {c_g} < abstain-only {b_g} < unweighted {a_g}"
         );
         assert!(
-            c_g <= b_g + 0.01,
-            "seed {seed}: ramp {c_g} worse than abstain-only {b_g} on the ghost window"
-        );
-        assert!(
-            c_r <= a_r,
-            "seed {seed}: ramp {c_r} above beam alone {a_r} over the run"
-        );
-        assert!(
-            c_r <= b_r + 0.01,
-            "seed {seed}: ramp {c_r} worse than abstain-only {b_r} over the run"
+            c_r < b_r && b_r < a_r,
+            "seed {seed}: whole run not strictly ramp {c_r} < abstain-only {b_r} < unweighted {a_r}"
         );
     }
 }

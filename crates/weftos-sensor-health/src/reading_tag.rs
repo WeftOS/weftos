@@ -22,8 +22,10 @@ pub enum ReadingTag {
     LaneWarning,
     /// Restart found no stored record, so the sensor started cautious and has not settled.
     NoPersistedState,
-    /// The sensor derives Probation, or a counting lane is in Probation: the sensor was
-    /// recalibrated and its readings still feed fusion, with this caveat.
+    /// The sensor is in Probation after a recalibration. Two cases. A sensor whose derived health
+    /// is Probation abstains from fusion (`Disposition::Abstains`), so it has no readings to
+    /// caveat. A sensor that is Clear but has a counting lane in Probation still feeds fusion,
+    /// and its readings carry this tag as the caveat.
     Probation,
     /// State restored from a record has not been confirmed by fresh votes: a carried
     /// unrecognised cause or state, or an inherited restored floor, is still held.

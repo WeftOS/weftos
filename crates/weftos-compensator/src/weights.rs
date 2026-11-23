@@ -13,6 +13,8 @@
 //!   [`WeightConfig::ramp_up_window_ms`] (by default the tracker's recover window).
 //! - A Watching source, or one carrying a lane warning, is pre-emptively down-weighted by
 //!   `1 - watch_slope * fraction`, never below [`WeightConfig::watch_floor`] and never to 0.
+//! - Up moves credit at most [`WeightConfig::max_credit_ms`] per update, so a long gap between
+//!   updates cannot restore trust in one step.
 //! - Down moves are fast ([`WeightConfig::down_rate_per_s`]); up moves are slow. Every state
 //!   jump, and every drift of more than [`WeightConfig::audit_epsilon`], is recorded as a
 //!   [`WeightChange`].
@@ -41,6 +43,13 @@ pub struct WeightConfig {
     pub down_rate_per_s: f64,
     /// A drift larger than this since the last audited value is recorded, in `(0, 1)`.
     pub audit_epsilon: f64,
+    /// Most elapsed time, in ms, one update may credit toward an up-slew. Positive.
+    ///
+    /// Elapsed time between updates is wall time, not evidence. Capping the credit means a
+    /// stalled producer or a restart gap cannot restore trust in one step: the climb only
+    /// advances by at most this much per update, so it needs a run of regular ticks. Set it to a
+    /// few tick periods. Down moves are not capped (fail toward lower weight).
+    pub max_credit_ms: i64,
 }
 
 impl Default for WeightConfig {
@@ -53,6 +62,7 @@ impl Default for WeightConfig {
             watch_floor: 0.25,
             down_rate_per_s: 0.05,
             audit_epsilon: 0.02,
+            max_credit_ms: 10_000,
         }
     }
 }
@@ -94,6 +104,9 @@ impl WeightConfig {
         {
             return Err(WeightConfigError::AuditEpsilon(self.audit_epsilon));
         }
+        if self.max_credit_ms <= 0 {
+            return Err(WeightConfigError::MaxCredit(self.max_credit_ms));
+        }
         Ok(())
     }
 }
@@ -114,6 +127,8 @@ pub enum WeightConfigError {
     DownRate(f64),
     /// `audit_epsilon` must be in `(0, 1)`.
     AuditEpsilon(f64),
+    /// `max_credit_ms` must be positive.
+    MaxCredit(i64),
 }
 
 impl fmt::Display for WeightConfigError {
@@ -125,6 +140,7 @@ impl fmt::Display for WeightConfigError {
             Self::RampUpWindow(v) => write!(f, "ramp_up_window_ms {v} is not positive"),
             Self::DownRate(v) => write!(f, "down_rate_per_s {v} is not finite and positive"),
             Self::AuditEpsilon(v) => write!(f, "audit_epsilon {v} is not in (0, 1)"),
+            Self::MaxCredit(v) => write!(f, "max_credit_ms {v} is not positive"),
         }
     }
 }
@@ -139,6 +155,11 @@ pub struct WeightInput {
     /// The sensor's derived health.
     pub health: ContradictionHealth,
     /// The sensor's contradicted fraction (`None` with no eligible ticks).
+    ///
+    /// Only read while the source is penalised (Watching or lane warning). `None` and any
+    /// non-finite value both mean "unknown" and are treated as the worst case, fraction 1, so the
+    /// source gets the watch floor: unknown fails toward lower weight, never toward 1. Finite
+    /// values are clamped to `[0, 1]`.
     pub contradicted_fraction: Option<f64>,
     /// The sensor carries the lane-warning reading tag.
     pub lane_warning: bool,
@@ -198,7 +219,12 @@ pub struct WeightRamp {
     last_ms: Option<i64>,
     abstaining: bool,
     audit: Vec<WeightChange>,
+    dropped: u64,
 }
+
+/// Most entries the audit trail holds. When full, the oldest entry is dropped and counted in
+/// [`WeightRamp::audit_dropped`]. Drain each tick to lose nothing.
+pub const MAX_AUDIT_ENTRIES: usize = 1024;
 
 impl WeightRamp {
     /// A ramp at weight 1.
@@ -216,6 +242,7 @@ impl WeightRamp {
             last_ms: None,
             abstaining: false,
             audit: Vec::new(),
+            dropped: 0,
         })
     }
 
@@ -225,13 +252,19 @@ impl WeightRamp {
         self.weight
     }
 
-    /// The audit trail since the last [`WeightRamp::drain_audit`].
+    /// Entries dropped (oldest first) because the trail reached [`MAX_AUDIT_ENTRIES`].
+    #[must_use]
+    pub fn audit_dropped(&self) -> u64 {
+        self.dropped
+    }
+
+    /// The audit trail since the last [`WeightRamp::drain_audit`], at most [`MAX_AUDIT_ENTRIES`].
     #[must_use]
     pub fn audit(&self) -> &[WeightChange] {
         &self.audit
     }
 
-    /// Takes the audit trail, leaving it empty.
+    /// Takes the audit trail, leaving it empty. The dropped counter is not reset.
     pub fn drain_audit(&mut self) -> Vec<WeightChange> {
         std::mem::take(&mut self.audit)
     }
@@ -239,7 +272,9 @@ impl WeightRamp {
     /// Advances one tick and returns the new weight.
     pub fn update(&mut self, input: &WeightInput) -> f64 {
         let now = input.at.get();
-        let elapsed_ms = self.last_ms.map_or(0, |last| (now - last).max(0));
+        let elapsed_ms = self
+            .last_ms
+            .map_or(0, |last| now.saturating_sub(last).max(0));
         self.last_ms = Some(self.last_ms.map_or(now, |last| last.max(now)));
         if matches!(
             input.health,
@@ -259,12 +294,18 @@ impl WeightRamp {
             self.log(input.at, WeightReason::ResumedAtFloor);
             return self.weight;
         }
-        #[allow(clippy::cast_precision_loss)]
-        let secs = elapsed_ms as f64 / 1000.0;
-        #[allow(clippy::cast_precision_loss)]
-        let up_rate = 1000.0 / self.cfg.ramp_up_window_ms as f64;
+        let (secs, up_secs, up_rate);
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "millisecond counts are far below 2^53"
+        )]
+        {
+            secs = elapsed_ms as f64 / 1000.0;
+            up_secs = elapsed_ms.min(self.cfg.max_credit_ms) as f64 / 1000.0;
+            up_rate = 1000.0 / self.cfg.ramp_up_window_ms as f64;
+        }
         let reason = if self.weight < target {
-            self.weight = (self.weight + secs * up_rate).min(target);
+            self.weight = (self.weight + up_secs * up_rate).min(target);
             WeightReason::Recovering
         } else {
             self.weight = (self.weight - secs * self.cfg.down_rate_per_s).max(target);
@@ -283,17 +324,18 @@ impl WeightRamp {
         if !penalised {
             return 1.0;
         }
-        let fraction = input.contradicted_fraction.map_or(0.0, |f| {
-            if f.is_finite() {
-                f.clamp(0.0, 1.0)
-            } else {
-                1.0
-            }
-        });
+        let fraction = input
+            .contradicted_fraction
+            .filter(|f| f.is_finite())
+            .map_or(1.0, |f| f.clamp(0.0, 1.0));
         (1.0 - self.cfg.watch_slope * fraction).clamp(self.cfg.watch_floor, 1.0)
     }
 
     fn log(&mut self, at: UnixMillis, reason: WeightReason) {
+        if self.audit.len() >= MAX_AUDIT_ENTRIES {
+            self.audit.remove(0);
+            self.dropped = self.dropped.saturating_add(1);
+        }
         self.audit.push(WeightChange {
             sensor: self.sensor.clone(),
             at,
@@ -306,87 +348,5 @@ impl WeightRamp {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn ramp() -> WeightRamp {
-        WeightRamp::new(SensorId::new("s").expect("id"), WeightConfig::default()).expect("cfg")
-    }
-
-    fn input(at_s: i64, health: ContradictionHealth, fraction: Option<f64>) -> WeightInput {
-        WeightInput {
-            at: UnixMillis::new(at_s * 1000),
-            health,
-            contradicted_fraction: fraction,
-            lane_warning: false,
-        }
-    }
-
-    #[test]
-    fn persistent_drops_to_zero_at_once_and_resumes_at_the_floor() {
-        let mut r = ramp();
-        assert!((r.update(&input(0, ContradictionHealth::Clear, None)) - 1.0).abs() < 1e-12);
-        assert!(
-            r.update(&input(2, ContradictionHealth::Persistent, Some(0.9)))
-                .abs()
-                < 1e-12
-        );
-        assert!(
-            r.update(&input(4, ContradictionHealth::Probation, None))
-                .abs()
-                < 1e-12
-        );
-        let w = r.update(&input(6, ContradictionHealth::Clear, None));
-        assert!((w - 0.25).abs() < 1e-12, "{w}");
-        let reasons: Vec<_> = r.audit().iter().map(|c| c.reason).collect();
-        assert_eq!(
-            reasons,
-            [WeightReason::Abstains, WeightReason::ResumedAtFloor]
-        );
-    }
-
-    #[test]
-    fn ramp_up_is_slow_and_reaches_one_after_the_window() {
-        let mut r = ramp();
-        r.update(&input(0, ContradictionHealth::Persistent, None));
-        r.update(&input(2, ContradictionHealth::Clear, None));
-        let w = r.update(&input(4, ContradictionHealth::Clear, None));
-        assert!(w > 0.25 && w < 0.26, "{w}");
-        for s in (6..=700).step_by(2) {
-            r.update(&input(s, ContradictionHealth::Clear, None));
-        }
-        assert!((r.weight() - 1.0).abs() < 1e-12);
-        let last = r.audit().last().expect("audit");
-        assert!((last.to - 1.0).abs() < 1e-12, "trail ends at the weight");
-    }
-
-    #[test]
-    fn watching_penalty_is_proportional_floored_and_never_zero() {
-        let mut r = ramp();
-        for s in (0..60).step_by(2) {
-            r.update(&input(s, ContradictionHealth::Watching, Some(0.4)));
-        }
-        assert!((r.weight() - 0.6).abs() < 1e-12);
-        for s in (60..120).step_by(2) {
-            r.update(&input(s, ContradictionHealth::Watching, Some(1.0)));
-        }
-        assert!((r.weight() - 0.25).abs() < 1e-12);
-    }
-
-    #[test]
-    fn invalid_config_is_rejected() {
-        let bad = WeightConfig {
-            recover_floor: 0.0,
-            ..WeightConfig::default()
-        };
-        assert!(matches!(
-            bad.validate(),
-            Err(WeightConfigError::RecoverFloor(_))
-        ));
-        let nan = WeightConfig {
-            watch_slope: f64::NAN,
-            ..WeightConfig::default()
-        };
-        assert!(nan.validate().is_err());
-    }
-}
+#[path = "weights_tests.rs"]
+mod tests;

@@ -225,7 +225,7 @@ stable and live in the `sensor-health:` namespace:
 
 | Slug | Set while |
 |---|---|
-| `sensor-health:probation` | the sensor derives Probation, or any counting lane is in Probation (a recalibrated sensor feeds fusion with this caveat) |
+| `sensor-health:probation` | the sensor derives Probation (it abstains from fusion), or any counting lane is in Probation while the sensor is Clear (it still feeds fusion, with this caveat) |
 | `sensor-health:restored-unverified` | restored state is not settled: a carried unrecognised cause or state, or an inherited restored floor, is still held (a restored record can read `known`; this is the marker) |
 | `sensor-health:no-persisted-state` | restart found no record and the inherited cautious start has not settled |
 | `sensor-health:lane-warning` | a lane is above the derived health (the `LaneWarning`) |
