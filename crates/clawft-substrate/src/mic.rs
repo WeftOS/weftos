@@ -29,12 +29,13 @@
 //!
 //! This adapter declares [`Characterization::Rate`]: it produces a
 //! scalar level per window with no spectral structure. It cannot
-//! distinguish a 440 Hz tone from pink noise at the same RMS. That
-//! distinction is the upgrade path to `Characterization::Spectral`
-//! — add an FFT pass and emit per-bin magnitudes alongside the
-//! scalar. The adapter surface stays the same; consumers that care
-//! about spectral content check `characterization` in the emitted
-//! object.
+//! distinguish a 440 Hz tone from pink noise at the same RMS. Opt in
+//! with [`MicrophoneAdapter::with_spectral`] to upgrade to
+//! `Characterization::Spectral`: the level object then also carries a
+//! `spectrum` of per-band Goertzel bins ([`crate::mic_spectral`]) and
+//! reports `characterization: "spectral"`, while every scalar field
+//! stays. Consumers that care about spectral content check
+//! `characterization` in the emitted object.
 //!
 //! ## File-backed source (today) → host-audio source (next)
 //!
@@ -71,6 +72,7 @@ use crate::delta::StateDelta;
 use crate::healthcheck::{
     SensorHealthReport, SensorStatus, build_report_delta as build_health_delta,
 };
+use crate::mic_spectral::SpectralAnalyzer;
 use crate::physical::{
     Characterization, PhysicalSensorAdapter, SensorCalibration, SensorInterface,
 };
@@ -210,6 +212,8 @@ pub struct MicrophoneAdapter {
     /// When true, also emit the legacy flat `substrate/sensor/mic`
     /// path (WEFT-438 migration window).
     dual_emit_legacy: bool,
+    /// Spectral mode: attach per-band Goertzel bins to the level object.
+    spectral: bool,
 }
 
 impl Default for MicrophoneAdapter {
@@ -239,7 +243,23 @@ impl MicrophoneAdapter {
             sample_rate,
             node_id: HOST_LOCAL_NODE_ID.to_string(),
             dual_emit_legacy: DEFAULT_DUAL_EMIT_LEGACY,
+            spectral: false,
         }
+    }
+
+    /// Turn spectral mode on or off (default off).
+    ///
+    /// On, the level object gains a `spectrum` of per-band bins and the
+    /// adapter declares [`Characterization::Spectral`]. Ignored, and the
+    /// adapter stays `Rate`, if the sample rate is below
+    /// [`crate::mic_spectral::MIN_SAMPLE_RATE_HZ`].
+    pub fn with_spectral(mut self, spectral: bool) -> Self {
+        self.spectral = spectral;
+        self
+    }
+
+    fn spectral_active(&self) -> bool {
+        self.spectral && SpectralAnalyzer::supports(self.sample_rate)
     }
 
     /// Override the publishing node id (default
@@ -299,8 +319,22 @@ impl OntologyAdapter for MicrophoneAdapter {
         let sample_rate = self.sample_rate;
         let node_id = self.node_id.clone();
         let dual_emit_legacy = self.dual_emit_legacy;
+        let spectral = if self.spectral {
+            SpectralAnalyzer::new(sample_rate).ok()
+        } else {
+            None
+        };
         tokio::spawn(async move {
-            poll_level(source_path, sample_rate, node_id, dual_emit_legacy, tx, cancel_rx).await;
+            poll_level(
+                source_path,
+                sample_rate,
+                node_id,
+                dual_emit_legacy,
+                spectral,
+                tx,
+                cancel_rx,
+            )
+            .await;
         });
         Ok(Subscription { id, rx })
     }
@@ -348,10 +382,13 @@ impl PhysicalSensorAdapter for MicrophoneAdapter {
     }
 
     fn characterization(&self) -> Characterization {
-        // Honest: we emit a scalar level, not spectral bins.
-        // Upgrading to Spectral means adding an FFT pass + emitting
-        // per-bin magnitudes on a sibling topic.
-        Characterization::Rate
+        // Honest: scalar level unless spectral mode is on (and usable
+        // at this sample rate), when the level object carries bins too.
+        if self.spectral_active() {
+            Characterization::Spectral
+        } else {
+            Characterization::Rate
+        }
     }
 }
 
@@ -360,6 +397,7 @@ async fn poll_level(
     sample_rate: u32,
     node_id: String,
     dual_emit_legacy: bool,
+    spectral: Option<SpectralAnalyzer>,
     tx: mpsc::Sender<StateDelta>,
     mut cancel_rx: oneshot::Receiver<()>,
 ) {
@@ -400,7 +438,10 @@ async fn poll_level(
             _ = &mut cancel_rx => return,
             _ = ticker.tick() => {
                 tick_count += 1;
-                let measure = read_and_measure(&source_path, sample_rate, &mut cursor);
+                let mut measure = read_and_measure(&source_path, sample_rate, &mut cursor);
+                if let (Some(analyzer), Some(pcm)) = (&spectral, &measure.pcm_bytes) {
+                    analyzer.annotate(&mut measure.level, pcm);
+                }
                 let reason = measure
                     .level
                     .get("reason")

@@ -125,6 +125,10 @@ pub mod sensor_paths;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mic;
 
+/// Goertzel band analyser behind the microphone adapter's spectral mode.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod mic_spectral;
+
 /// Rfkill enumerated-state sensor adapter. Reads `/sys/class/rfkill/*`
 /// and emits one of `unblocked | soft-blocked | hard-blocked | absent`
 /// per radio class (wifi, bluetooth, wwan). Native-only — sysfs is
