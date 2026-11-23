@@ -6,6 +6,7 @@
 
 pub mod archive;
 pub mod checksum;
+pub mod contracts;
 pub mod error;
 pub mod evidence;
 pub mod layout;

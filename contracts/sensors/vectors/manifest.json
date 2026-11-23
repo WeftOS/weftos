@@ -1,5 +1,5 @@
 {
- "vectors_version": 1,
+ "vectors_version": 2,
  "evidence_classes": [
   "version",
   "unknown_type",
@@ -785,6 +785,545 @@
    "expect": "invalid",
    "class": null,
    "rule": "at most 256 records per pack"
+  },
+  {
+   "file": "evidence/valid/pose_extended.jsonl",
+   "kind": "evidence",
+   "expect": "valid",
+   "class": null,
+   "rule": "pose with pitch_deg, roll_deg and pose_sigma"
+  },
+  {
+   "file": "evidence/invalid/pose_pitch_range.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "range",
+   "rule": "pitch_deg within +-90"
+  },
+  {
+   "file": "evidence/invalid/pose_roll_range.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "range",
+   "rule": "roll_deg within +-180"
+  },
+  {
+   "file": "evidence/invalid/pose_sigma_empty.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "pose_sigma holds at least one of yaw_deg, pitch_deg, roll_deg"
+  },
+  {
+   "file": "evidence/invalid/pose_sigma_zero.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "range",
+   "rule": "a pose_sigma component is in (0, 180]"
+  },
+  {
+   "file": "evidence/invalid/pose_sigma_without_component.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "a pose_sigma component needs the matching pose component"
+  },
+  {
+   "file": "evidence/valid/compensated_vector_presence.jsonl",
+   "kind": "evidence",
+   "expect": "valid",
+   "class": null,
+   "rule": "compensated_vector presence payload with a supported verdict"
+  },
+  {
+   "file": "evidence/valid/compensated_vector_position.jsonl",
+   "kind": "evidence",
+   "expect": "valid",
+   "class": null,
+   "rule": "compensated_vector position payload, uncorroborated, coherent, carrying a reading tag"
+  },
+  {
+   "file": "evidence/valid/compensated_vector_direction_power.jsonl",
+   "kind": "evidence",
+   "expect": "valid",
+   "class": null,
+   "rule": "compensated_vector direction_power payload, contradicted, amplitude only"
+  },
+  {
+   "file": "evidence/valid/compensated_vector_covariance_sketch.jsonl",
+   "kind": "evidence",
+   "expect": "valid",
+   "class": null,
+   "rule": "compensated_vector covariance_sketch top_k_eigen, ineligible verdict with a reason slug, free-running clock"
+  },
+  {
+   "file": "evidence/valid/compensated_vector_covariance_quantised.jsonl",
+   "kind": "evidence",
+   "expect": "valid",
+   "class": null,
+   "rule": "covariance_sketch quantised upper triangle, 10 entries at 8 bits"
+  },
+  {
+   "file": "evidence/valid/compensated_vector_covariance_blob.jsonl",
+   "kind": "evidence",
+   "expect": "valid",
+   "class": null,
+   "rule": "covariance_sketch carried as a content-addressed blob receipt to stay under the line cap"
+  },
+  {
+   "file": "evidence/invalid/cv_proof_measured.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "a compensated_vector is derived: proof is CODE"
+  },
+  {
+   "file": "evidence/invalid/cv_basis_unknown.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "uncertainty_basis is position_rms, bearing_at_range or node_pose"
+  },
+  {
+   "file": "evidence/invalid/cv_payload_kind_unknown.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "payload_kind is presence, position, direction_power or covariance_sketch"
+  },
+  {
+   "file": "evidence/invalid/cv_time_source_unknown.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "time_source is gps_pps, ntp, parent_clock_correction or free_running"
+  },
+  {
+   "file": "evidence/invalid/cv_clock_ref_missing.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "parent_clock_correction needs clock_ref"
+  },
+  {
+   "file": "evidence/invalid/cv_free_running_clock_ref.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "free_running forbids clock_ref"
+  },
+  {
+   "file": "evidence/invalid/cv_time_sigma_zero.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "range",
+   "rule": "time_sigma_ns in (0, 1e12]"
+  },
+  {
+   "file": "evidence/invalid/cv_evidence_level_range.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "range",
+   "rule": "evidence_level is 0 to 5"
+  },
+  {
+   "file": "evidence/invalid/cv_pose_ref_missing.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "pose_ref is required"
+  },
+  {
+   "file": "evidence/invalid/cv_inputs_empty.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "a derived vector lists at least one input receipt"
+  },
+  {
+   "file": "evidence/invalid/cv_inputs_bad_id.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "text",
+   "rule": "input receipts follow the id rule"
+  },
+  {
+   "file": "evidence/invalid/cv_inputs_too_many.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "range",
+   "rule": "at most 32 input receipts"
+  },
+  {
+   "file": "evidence/invalid/cv_raw_receipt_missing.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "raw_retained true needs raw_receipt"
+  },
+  {
+   "file": "evidence/invalid/cv_raw_receipt_unretained.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "raw_retained false forbids raw_receipt"
+  },
+  {
+   "file": "evidence/invalid/cv_modality_control_char.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "text",
+   "rule": "modality is a 1 to 64 character label without control characters"
+  },
+  {
+   "file": "evidence/invalid/cv_verdict_status_unknown.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "verdict.status is supported, contradicted, uncorroborated or ineligible"
+  },
+  {
+   "file": "evidence/invalid/cv_verdict_reason_missing.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "an ineligible verdict carries a reason slug"
+  },
+  {
+   "file": "evidence/invalid/cv_verdict_reason_text.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "text",
+   "rule": "the reason is a lowercase slug"
+  },
+  {
+   "file": "evidence/invalid/cv_verdict_reason_on_supported.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "only an ineligible verdict carries a reason"
+  },
+  {
+   "file": "evidence/invalid/cv_verdict_rigs_missing.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "a supported or contradicted verdict names its rigs"
+  },
+  {
+   "file": "evidence/invalid/cv_verdict_chi2_missing.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "a supported or contradicted verdict carries reduced_chi2"
+  },
+  {
+   "file": "evidence/invalid/cv_verdict_chi2_negative.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "range",
+   "rule": "reduced_chi2 is at least 0"
+  },
+  {
+   "file": "evidence/invalid/cv_phase_reference_missing.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "coherent needs phase_reference"
+  },
+  {
+   "file": "evidence/invalid/cv_phase_reason_missing.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "amplitude_only needs non_coherent_reason"
+  },
+  {
+   "file": "evidence/invalid/cv_flag_control_char.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "text",
+   "rule": "contradiction flag names are labels without control characters"
+  },
+  {
+   "file": "evidence/invalid/cv_presence_probability.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "range",
+   "rule": "presence probability within [0, 1]"
+  },
+  {
+   "file": "evidence/invalid/cv_presence_zone_text.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "text",
+   "rule": "presence zone follows the id rule"
+  },
+  {
+   "file": "evidence/invalid/cv_position_cov_not_psd.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "range",
+   "rule": "an off-diagonal covariance entry stays within sqrt of its diagonals"
+  },
+  {
+   "file": "evidence/invalid/cv_position_cov_length.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "position covariance_m2 holds 6 numbers"
+  },
+  {
+   "file": "evidence/invalid/cv_position_coord_far.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "range",
+   "rule": "position within +-1000 m"
+  },
+  {
+   "file": "evidence/invalid/cv_dirpow_length_mismatch.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "power has one entry per bearing"
+  },
+  {
+   "file": "evidence/invalid/cv_dirpow_sigma_zero.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "range",
+   "rule": "bearing_sigma_deg in (0, 180]"
+  },
+  {
+   "file": "evidence/invalid/cv_dirpow_too_many_bearings.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "range",
+   "rule": "at most 360 bearings"
+  },
+  {
+   "file": "evidence/invalid/cv_sketch_eigen_order.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "eigenvalues are non-increasing"
+  },
+  {
+   "file": "evidence/invalid/cv_sketch_dim_one.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "range",
+   "rule": "dim is at least 2"
+  },
+  {
+   "file": "evidence/invalid/cv_sketch_vector_length.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "each eigenvector holds dim numbers"
+  },
+  {
+   "file": "evidence/invalid/cv_sketch_b64_length.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "quantised data decodes to the byte count dim(dim+1)/2 x bits/8"
+  },
+  {
+   "file": "evidence/invalid/cv_sketch_b64_text.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "text",
+   "rule": "quantised data is padded base64"
+  },
+  {
+   "file": "evidence/invalid/cv_sketch_bits.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "bits is 8 or 16"
+  },
+  {
+   "file": "evidence/invalid/cv_blob_sha_text.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "text",
+   "rule": "blob_sha256 is 64 lowercase hex characters"
+  },
+  {
+   "file": "evidence/invalid/cv_blob_bytes_zero.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "range",
+   "rule": "blob_bytes is at least 1"
+  },
+  {
+   "file": "evidence/invalid/cv_line_too_long.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "size",
+   "rule": "a full-precision 360-bearing direction_power map exceeds 16 KiB: use a sketch or a blob receipt"
+  },
+  {
+   "file": "evidence/valid/sensor_health_persistent.jsonl",
+   "kind": "evidence",
+   "expect": "valid",
+   "class": null,
+   "rule": "sensor_health Persistent with evidence, lane vector and common-cause tags"
+  },
+  {
+   "file": "evidence/valid/sensor_health_probation.jsonl",
+   "kind": "evidence",
+   "expect": "valid",
+   "class": null,
+   "rule": "sensor_health Probation with a lane warning and the probation reading tag"
+  },
+  {
+   "file": "evidence/valid/sensor_health_unknown_cause.jsonl",
+   "kind": "evidence",
+   "expect": "valid",
+   "class": null,
+   "rule": "unknown cause slug is kept raw and read as Degraded, never Known, even when state says known"
+  },
+  {
+   "file": "evidence/valid/sensor_health_two_producers.jsonl",
+   "kind": "evidence",
+   "expect": "valid",
+   "class": null,
+   "rule": "sensor_health with votes from two producers in two independence groups, highest-precedence soft cause moderate_drift"
+  },
+  {
+   "file": "evidence/valid/sensor_health_clear.jsonl",
+   "kind": "evidence",
+   "expect": "valid",
+   "class": null,
+   "rule": "sensor_health Clear in the untagged group, no evidence"
+  },
+  {
+   "file": "evidence/invalid/sh_proof_measured.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "a health record is derived: proof is CODE"
+  },
+  {
+   "file": "evidence/invalid/sh_health_unknown.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "health is clear, watching, probation or persistent"
+  },
+  {
+   "file": "evidence/invalid/sh_seq_missing.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "seq is required"
+  },
+  {
+   "file": "evidence/invalid/sh_t_ns_mismatch.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "range",
+   "rule": "t_ns equals at_ms x 1e6"
+  },
+  {
+   "file": "evidence/invalid/sh_sensor_bad_id.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "text",
+   "rule": "sensor follows the id rule"
+  },
+  {
+   "file": "evidence/invalid/sh_state_control_char.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "text",
+   "rule": "state is a label without control characters"
+  },
+  {
+   "file": "evidence/invalid/sh_cause_precedence.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "cause is the highest-precedence soft cause among soft_causes"
+  },
+  {
+   "file": "evidence/invalid/sh_contradicted_over_eligible.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "range",
+   "rule": "contradicted does not exceed eligible"
+  },
+  {
+   "file": "evidence/invalid/sh_window_inverted.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "range",
+   "rule": "the evidence window does not end before it starts"
+  },
+  {
+   "file": "evidence/invalid/sh_producer_group_missing.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "every producer share names its group"
+  },
+  {
+   "file": "evidence/invalid/sh_producer_group_text.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "text",
+   "rule": "a group label is untagged, linked or <kind>:<group>"
+  },
+  {
+   "file": "evidence/invalid/sh_lane_health_unknown.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "a lane health is clear, watching, probation or persistent"
+  },
+  {
+   "file": "evidence/invalid/sh_too_many_lanes.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "range",
+   "rule": "at most 32 lanes"
+  },
+  {
+   "file": "evidence/invalid/sh_tag_kind_unknown.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "common-cause kind is one of board, power, clock, tx, thermal, mount, host, bus"
+  },
+  {
+   "file": "evidence/invalid/sh_tag_group_text.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "text",
+   "rule": "common-cause group is 1 to 96 of [A-Za-z0-9._/@-], no colon"
+  },
+  {
+   "file": "evidence/invalid/sh_tag_prefix.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "text",
+   "rule": "a common-cause tag starts with common-cause:"
+  },
+  {
+   "file": "evidence/invalid/sh_tags_too_many.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "range",
+   "rule": "at most 16 reading tags"
+  },
+  {
+   "file": "evidence/invalid/sh_flags_type.jsonl",
+   "kind": "evidence",
+   "expect": "invalid",
+   "class": "shape",
+   "rule": "flags are booleans"
   }
  ]
 }

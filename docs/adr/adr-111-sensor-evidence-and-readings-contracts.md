@@ -1,6 +1,9 @@
 # ADR-111: Sensor evidence and readings contracts
 
-- **Status**: Accepted (owner decision, 2026-10-07)
+- **Status**: Accepted (owner decision, 2026-10-07). Amendment 1 (C14: pose extension, `compensated_vector`,
+  `sensor_health`) accepted for build by owner decision 2026-11-23 07:31 ET; RuView lane sign-off pending
+- **Updated**: 2026-11-23, Amendment 1 (section 1.6): optional `pitch_deg`, `roll_deg`, `pose_sigma` on `pose`;
+  new record types `compensated_vector` and `sensor_health`. All inside `spatial.evidence.v1`; vectors_version 2
 - **Deciders**: owner
 - **Origin**: the `spatial.evidence.v1` wire format first appeared in the spatial
   workspace's ADR-107 §7 and its 2026-10-03 amendment (§7.1). That workspace is not
@@ -32,7 +35,10 @@ Two things forced a decision now:
    `radio_delay`, `clock_correction`.
 3. The quantity vocabulary for readings is `contracts/sensors/quantities.v1.json`, owned
    by WeftOS and consumed by RuView and the cogs.
-4. **Number collision.** This ADR takes number 111. ADR-107 here keeps its meaning. Citations
+4. Amendment 1 (section 1.6) adds optional pose orientation and two more record types, `compensated_vector`
+   (what a node shares after local compensation) and `sensor_health` (the periodic per-sensor self-health
+   record of the C5 contradiction tracker).
+5. **Number collision.** This ADR takes number 111. ADR-107 here keeps its meaning. Citations
    of "WeftOS ADR-107 §7" for the wire format, in RuView ADR-384, its plan and elsewhere,
    should move to ADR-111. The spatial workspace's ADR-107 §7 now points here.
 
@@ -90,7 +96,7 @@ accepts exactly these rules.
 | Type | Required fields | Optional | Rules |
 |------|-----------------|----------|-------|
 | `shell_measure` | `min`, `max` [x,y,z] m | none | Interior box, `min < max` on every axis |
-| `pose` | `node_id` (id), `position` [3] | `yaw_deg` | A device pose, never a person |
+| `pose` | `node_id` (id), `position` [3] | `yaw_deg`, `pitch_deg`, `roll_deg`, `pose_sigma` | A device pose, never a person. The last three are Amendment 1 (section 1.6.1) |
 | `radar_track_point` | `track` (u32), `position` [3] | `velocity` [3], `sensor` | `track` is an ephemeral per-session integer, never an identity. Velocity components within ±50 m/s |
 | `rf_link_observation` | `tx`, `rx` [3], `freq_hz`, `excess_loss_db` | none | `freq_hz` in [1e8, 3e11]; loss beyond free space in [−60, 200] dB, negative is constructive multipath |
 | `rf_gaussian` | `position` [3], `scale` [3], `orientation` [w,x,y,z], `occupancy`, `confidence`, `motion` | `role` | `scale` each in [1e-6, 1e4] m; orientation non-zero; `occupancy` in [0, 1e6] nepers/m; `confidence` in [0, 1]; `motion` is `static`, `slow` or `fast`; `role` is `absorber` or `reflector` |
@@ -223,6 +229,168 @@ Example lines, one per new type (the evidence vectors under
 `source_id` names devices and operator consoles, never people. `track` is ephemeral. None of
 the three new types identifies a person. They describe devices and clocks.
 
+### 1.6 Amendment 1: compensated vectors and sensor health
+
+Added 2026-11-23 for card C14. Everything here is new optional content or a new record `type`, so per
+section 1.2 it stays in v1: every line that parsed before parses identically, and a reader that does not
+know the new types counts them as unknown and carries on. The wire name of a new type is below; a producer
+that must feed an older reader keeps these types off by default.
+
+#### 1.6.1 `pose` extension
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `pitch_deg`? | deg | Elevation of the node's forward axis above the horizontal, positive up, in [−90, 90]. Same convention as section 1.1 |
+| `roll_deg`? | deg | Rotation about the forward axis, clockwise looking out, in [−180, 180]. Same as `tof_depth` |
+| `pose_sigma`? | object | 1σ of the orientation components, each key optional and in (0, 180] degrees: `yaw_deg`, `pitch_deg`, `roll_deg` |
+
+- Order of rotation: yaw about up, then pitch, then roll (intrinsic Z-Y-X). A pose without `pitch_deg` and
+  `roll_deg` means 0 for both, exactly as before.
+- `pose_sigma` MUST hold at least one key, and a key MUST have its matching component on the same pose
+  (`pose_sigma.pitch_deg` needs `pitch_deg`). The position 1σ is the envelope `uncertainty_m`, which for a
+  pose is the 1σ of `position` (section 1.3).
+- A `compensated_vector` refers to the pose by receipt (`pose_ref`, section 1.6.2) and does not repeat it.
+
+#### 1.6.2 `compensated_vector`
+
+What a node shares after local compensation: a derived output, never raw samples, never an ontology entity.
+Reused names come from RuView (`EvidenceLevel`, `Modality`, `PhaseFusion` / `NonCoherentReason`, the ADR-137
+`ContradictionFlag` names, the ADR-138 `ClockQualityScore` fields) as vocabulary and mapping targets. The
+RuView structs `FusedSensingFrame`, `MultiBandCsiFrame` and `QualityScore` are not wire types.
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `payload_kind` | enum | `presence`, `position`, `direction_power` or `covariance_sketch` |
+| `payload` | object | By `payload_kind`, section 1.6.3 |
+| `uncertainty_basis` | enum | What envelope `uncertainty_m` measures: `position_rms`, `bearing_at_range` or `node_pose` |
+| `modality` | label | RuView `Modality` name (`acoustic`, `csi`, ...). A label, so new modalities need no change here |
+| `evidence_level` | u8 | The producer's evidence ceiling for this vector, 0 to 5 (RuView `EvidenceLevel` L0 to L5) |
+| `pose_ref` | id | Receipt of the node's `pose` record in force. The vector carries no pose of its own |
+| `time_source` | enum | `gps_pps`, `ntp`, `parent_clock_correction` or `free_running` |
+| `time_sigma_ns` | ns | 1σ of the producer's clock against `time_source`, in (0, 1e12] |
+| `clock_ref`? | id | Receipt of the `clock_correction` in force. Required for `parent_clock_correction`, forbidden for `free_running` |
+| `clock_quality`? | object | ADR-138 `ClockQualityScore` field names: `offset_stdev_us` [0, 1e9], `age_us` [0, 1e15], `valid` (bool) |
+| `inputs` | ids | Receipts of the evidence the vector was derived from, 1 to 32 |
+| `raw_retained` | bool | Whether the node still holds the raw samples |
+| `raw_receipt`? | id | Receipt for fetching them. Required when `raw_retained` is true, forbidden when false |
+| `verdict` | object | This vector's own verdict summary, section 1.6.4 |
+| `phase_fusion`? | enum | `coherent`, `single_node` or `amplitude_only` (RuView `PhaseFusion`) |
+| `phase_reference`? | id | The coherent reference. Required with `coherent`, otherwise forbidden |
+| `non_coherent_reason`? | enum | `phase_unavailable`, `independent_clocks` or `mixed_references` (RuView `NonCoherentReason`). Required with `amplitude_only`, otherwise forbidden |
+| `contradiction_flags`? | labels | ADR-137 `ContradictionFlag` names that apply (`TimestampMismatch`, `CalibrationIdMismatch`, `CoherenceDrop`), at most 16 |
+| `tags`? | labels | Reading tags in force when the vector was made (`sensor-health:` slugs, see `docs/architecture/sensor-health-tracker.md`), at most 16, each 1 to 128 characters |
+
+- **Envelope use.** `t_ns` is the producer's raw time, kept as sent. It MUST NOT be corrected before
+  sending; `clock_correction` is a separate fact (section 1.4), and `clock_ref` names the one in force.
+  `frame` is `room_enu` only, so every bearing and position uses it: yaw counter-clockwise from +x (east),
+  pitch positive up. Outdoor and sonobuoy deployments use a region whose ECEF transform the region record
+  carries; there is no per-line geographic frame. `source_id` is the node's ADR-305 `DeviceId`. There is no
+  signature field: integrity comes from the transport (ADR-305, the leaf `SignedPublish`).
+- **Proof is `CODE`.** The vector is derived, even when every input was `MEASURED`. The inputs are the
+  `inputs` receipts, so a consumer can follow the derivation. `raw_retained` and `raw_receipt` make "raw on
+  request" addressable.
+- **Uncertainty.** `uncertainty_m` is a scalar 1σ position in metres, as everywhere in this ADR.
+  `uncertainty_basis` says which: `position_rms` is `sqrt(trace(Σ_pos) / 3)` for a `position` payload,
+  `bearing_at_range` is the position 1σ implied by the bearing σ at the nominal range, and `node_pose` is the
+  referenced pose's own position 1σ (used for `presence` and `covariance_sketch`, which make no position
+  claim). Per-element variance or covariance lives in the payload, each with its unit.
+- **Presence claims** also map to a RuView `PresenceObservation`: `payload.zone` becomes `Container::Zone`,
+  `probability` and `variance` become `Claim::Estimated`, and a `contradicted` verdict becomes
+  `Claim::Unknown` (abstain, provenance kept). An `uncorroborated` verdict stays `Estimated` with evidence
+  capped at L2. Other payload kinds map to a `HalObservation` only. The vector itself never enters the
+  ontology.
+
+#### 1.6.3 Payloads
+
+| `payload_kind` | Fields | Rules |
+|----------------|--------|-------|
+| `presence` | `zone` (id), `probability`, `variance` | `probability` in [0, 1]. `variance` in [0, 0.25] (probability squared) |
+| `position` | `position` [3], `covariance_m2` [6] | Within ±1000 m. Covariance is the upper triangle, row-major: xx, xy, xz, yy, yz, zz, metres squared. Diagonal in [0, 1e6]. Each off-diagonal is within the square root of the product of its two diagonals |
+| `direction_power` | `bearings_deg`, `power`, `power_unit` (label), `bearing_sigma_deg`; optional `elevation_deg`, `power_variance` | 1 to 360 bearings in [−360, 360], `room_enu` yaw. `power` in [−300, 300] in `power_unit`. `power_variance` in [0, 1e6], in `power_unit` squared (dB² for dB units). Arrays have one entry per bearing. `bearing_sigma_deg` in (0, 180] |
+| `covariance_sketch` | `dim`, `unit` (label), `sketch`; optional `complex` (default false), `trace` | `dim` 2 to 4096. `sketch` is one of the three below. `trace` in [0, 1e12], in `unit` |
+
+`covariance_sketch` keeps a line under the 16 KiB cap. A 64×64 complex f32 covariance is 32 KiB and does not
+fit inline, so a producer sends one of:
+
+| `sketch` | Fields | Rules |
+|----------|--------|-------|
+| `top_k_eigen` | `k`, `eigenvalues`, `eigenvectors_re`, `eigenvectors_im`?, `residual_trace`? | `k` 1 to 16 and at most `dim`. `k` non-negative eigenvalues in non-increasing order. `k` unit vectors of `dim` entries, each in [−1, 1]. `eigenvectors_im` goes with `complex` true and has the same shape. `residual_trace` is the trace the sketch drops |
+| `quantised_upper_triangle` | `bits` (8 or 16), `scale`, `data_b64` | Upper triangle row-major, signed integers times `scale` (> 0). Complex data interleaves real and imaginary. `data_b64` is padded standard base64 that decodes to exactly `dim(dim+1)/2 × bits/8` bytes (twice that when complex) |
+| `blob_receipt` | `blob_receipt` (id), `blob_sha256`, `blob_bytes`, `blob_format` (label) | The matrix is stored elsewhere under a content-addressed receipt. `blob_sha256` is 64 lowercase hex characters, `blob_bytes` in [1, 2^40] |
+
+#### 1.6.4 The vector's own verdict
+
+The compensator gate (`weftos-compensator`) and the contradiction vote of C5 give each reading one verdict.
+The vector carries only that summary. The per-sensor history is the `sensor_health` record.
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `status` | enum | `supported`, `contradicted`, `uncorroborated` or `ineligible` |
+| `reason`? | slug | `[a-z0-9_]{1,64}`. Required exactly when `status` is `ineligible` (C5 `IneligibleReason` slugs such as `no_clock_correction`; an unknown slug is kept) |
+| `rigs`? | ids | Rigs behind the verdict, at most 64. At least one for `supported` and `contradicted` |
+| `reduced_chi2`? | f64 | NIS divided by dimension, in [0, 1e9]. Required for `supported` and `contradicted` |
+| `window_reduced_chi2`? | f64 | Windowed mean, in [0, 1e9] |
+| `action`? | enum | The gate's fusion action: `accept`, `predict_only`, `reject`, `abstain` or `recalibrate` |
+| `variance_scale`? | f64 | Variance multiplier for fusion, in [1, 1e6] |
+
+`contradicted` is attribution to this reading. It MUST NOT be sent unless independent rigs make the case;
+two sources that disagree are both `uncorroborated` and the zone decision stays with the consumer.
+
+#### 1.6.5 `sensor_health`
+
+The periodic per-sensor self-health record, produced by the WeftOS C5 `ContradictionTracker`. It is shaped
+like RuView's `DomainState` plus `DomainCause`, and its body is the C5 `SensorHealthRecord` serde shape,
+flat beside the envelope. A consumer restores the tracker by removing the envelope fields and reading the
+rest as a `SensorHealthRecord`; nothing is renamed. `restore` ignores `tags` and trusts nothing else it
+cannot read, as the tracker document says.
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `seq` | u64 | Monotonic per sensor; the highest is the latest |
+| `at_ms` | i64 | Tracker clock, Unix milliseconds. Envelope `t_ns` MUST equal `at_ms × 1 000 000` |
+| `sensor` | id | The subject sensor (ADR-305 `DeviceId`). Envelope `source_id` is the tracker's own device |
+| `state` | string | `known`, `degraded` or `unknown` (RuView `DomainState`). Any other string is kept and read as `degraded` |
+| `cause`? | slug | The highest-precedence soft cause (`moderate_drift` over `persistent_contradiction` over `contradiction` over `low_signal_quality` over `elevated_uncertainty`) |
+| `health` | enum | Card name `contradiction_health`: `clear`, `watching`, `probation` or `persistent` |
+| `evidence`? | object | `PersistentContradictionEvidence`, below |
+| `flags` | object | Booleans `restored`, `no_persisted_state`, `rig_suspended`, `rescore_incomplete`, and, omitted while false, `below_group_floor`, `untagged_notice_emitted`; `probation_started` (ms or null) |
+| `warning`? | object | Lone-dissent warning: `producers` (ids), `worst` (health). Never changes health |
+| `lanes`? | list | At most 32 lane records `{producer, group, health}`: the producer(s) behind the record, with their group |
+| `tags`? | labels | Reading tags in force (`sensor-health:probation`, `sensor-health:restored-unverified`, ...). Strings, so a new slug never breaks a reader |
+| `common_cause_tags`? | tags | The sensor's confirmed common-cause tags, in the exact `common-cause:<kind>:<group>` form. Not part of the C5 record: a host adds it and `restore` ignores it |
+
+`evidence` fields: `sensor`, `window_start_ms`, `window_end_ms`, `eligible`, `contradicted`, `buckets_hit`,
+`rigs` (at most 64), `median_innovation_reduced_chi2`?, `thresholds` (`chi2_gate`, `p_enter`, `p_exit`,
+`min_eligible`, `buckets`, `min_buckets`, `enter_window_ms`, `recover_window_ms`), `trigger`? (`entered`,
+`failed_probation` or `fan_out`), `producers` (each `{producer, group, votes, contradicted}`, the producers
+behind the record), `suspended_rigs`, `demoted_pairs`, the three `*_truncated` counts, and `soft_causes`
+(every soft cause that matched, so "drift and persistent contradiction" is not lost to the single `cause`).
+
+- **Rules.** `contradicted ≤ eligible`, `window_start_ms ≤ window_end_ms`, `buckets_hit ≤ buckets`,
+  `min_buckets ≤ buckets`. A producer's `contradicted ≤ votes`. `cause`, when `soft_causes` holds only known
+  slugs, is the highest-precedence of them. `provenance.proof` is `CODE`. `uncertainty_m` has no meaning
+  for health and SHOULD be 100 (the upper bound, "no position claim").
+- **Groups** are canonical names, never positional ids: `untagged`, `linked`, or `<kind>:<group>`, which is
+  a common-cause tag without its `common-cause:` prefix.
+- **Common-cause tags** are `common-cause:<kind>:<group>` with kind one of `board`, `power`, `clock`, `tx`,
+  `thermal`, `mount`, `host`, `bus` (ADR-302 Amendment 1 section 6, as mirrored in C5) and group
+  `[A-Za-z0-9._/@-]{1,96}` with no colon. An unknown kind is rejected, as C5 rejects it. A tag counts for
+  voting only after ADR-305 enrollment or operator configuration confirms it.
+- **Unknown slugs.** A reader keeps an unknown `cause`, `soft_causes` entry or `state` raw and re-emits it.
+  It reads the record as `degraded` (never `known`) while that slug is present, as C5's `effective_state`
+  does. The reference check here recognises only `persistent_contradiction`, the one cause C5 writes.
+- **Two producers.** The WeftOS compensator and RuView both vote. Each record names every producer behind
+  it in `lanes` and `evidence.producers`. A same-host pair shares one `common-cause:host:<name>` group and
+  counts as one vote.
+
+Example lines (the full set is under `contracts/sensors/vectors/evidence/valid/`):
+
+```jsonl
+{"schema":"spatial.evidence.v1","type":"pose","t_ns":1759500000000000000,"frame":"room_enu","region":"region/urth/meso/test-room","source_id":"tape-1","uncertainty_m":0.02,"provenance":{"receipt":"pose-node1-b","producer":"manual-entry@0.1","proof":"MEASURED"},"node_id":"node-1","position":[6.2,3.5,1.1],"yaw_deg":225.0,"pitch_deg":-12.5,"roll_deg":3.0,"pose_sigma":{"yaw_deg":2.0,"pitch_deg":1.0,"roll_deg":1.0}}
+{"schema":"spatial.evidence.v1","type":"compensated_vector","t_ns":1759500000000000000,"frame":"room_enu","region":"region/urth/meso/test-room","source_id":"node-1","uncertainty_m":0.15,"provenance":{"receipt":"cv-presence-1","producer":"weftos-compensator@0.1.0","proof":"CODE"},"uncertainty_basis":"node_pose","payload_kind":"presence","modality":"acoustic","evidence_level":2,"pose_ref":"pose-node1-b","time_source":"parent_clock_correction","time_sigma_ns":250.0,"clock_ref":"clk-node1:000012","inputs":["mic-1:000301","mic-1:000302"],"raw_retained":true,"raw_receipt":"raw-node1:000301","verdict":{"status":"supported","rigs":["rig-a","rig-b"],"reduced_chi2":0.8,"action":"accept"},"phase_fusion":"single_node","payload":{"zone":"zone/kitchen","probability":0.82,"variance":0.03}}
+{"schema":"spatial.evidence.v1","type":"sensor_health","t_ns":1759500000000000000,"frame":"room_enu","region":"region/urth/meso/test-room","source_id":"weftos-tracker-1","uncertainty_m":100.0,"provenance":{"receipt":"sh-persistent-1","producer":"weftos-sensor-health@0.1.0","proof":"CODE"},"seq":7,"at_ms":1759500000000,"sensor":"co2-1","state":"degraded","cause":"persistent_contradiction","health":"persistent","flags":{"restored":false,"no_persisted_state":false,"rig_suspended":false,"probation_started":null,"rescore_incomplete":false},"lanes":[{"producer":"weftos.compensator","group":"board:b0","health":"persistent"}],"common_cause_tags":["common-cause:board:b0"]}
+```
+
 ## 2. Readings: SenML profile
 
 Readings describe the state of an object or space, not people. They use SenML (IETF
@@ -286,11 +454,18 @@ Consumers record the version they loaded.
 ## 3. Conformance
 
 `contracts/sensors/vectors/` holds valid and invalid test lines for every evidence type (all
-13) and for every profile rule above, with a `manifest.json` stating what each file expects.
+those in sections 1.3, 1.4 and 1.6) and for every profile rule above, with a `manifest.json` stating what each file expects.
 Evidence rejections carry a class: `version`, `unknown_type`, `shape`, `range`, `text` or
 `size`. A consumer conforms when it accepts every valid vector and rejects every invalid one
 for the stated reason class. The spatial reference validator (`weftos-spatial-core`) runs the
 evidence vectors in its tests.
+
+The WeftOS-side validator in `crates/weftos-worldmodel-dataset` (`contracts` module) applies the typed
+rules for `pose` (with the extension), `compensated_vector` and `sensor_health`, plus the envelope for every
+type, and returns the reason class. Its conformance test runs every manifest case for those types and the
+envelope cases, and skips per-type cases of the other types, which `weftos-spatial-core` owns.
+`weftos-sensor-health` has a test that renders real C5 records to `sensor_health` lines and checks them
+against the section 1.6.5 shape.
 
 A producer conforms when its output passes a consumer's check tool. No access to the device
 is needed.
@@ -305,6 +480,16 @@ is needed.
   them to its voxel map: they have no source kind in the engine.
 - The slash in `bn` is a small departure from ADR-384's wording ("`bn` is the source id").
   It is what RFC 8428 name resolution needs, and ADR-384 should state it the same way.
+- Amendment 1 (C14): RuView lane sign-off is pending. The open questions are listed in the C14 report
+  (field names, enums and units of section 1.6). Until that sign-off, the new types and the pose extension
+  are WeftOS-side only, and a RuView ingest adapter (`SensorHal` into ADR-320 `HalObservation`, plus
+  `PresenceObservation` for presence claims) is its lane's work.
+- The reference validator `weftos-spatial-core` is in a separate repository and is NOT updated here. It
+  counts `compensated_vector` and `sensor_health` as unknown types, and ignores the pose extension, until
+  it is. The WeftOS dataset validator is the only validator of the new rules for now, so the two are not
+  yet cross-checked on these vectors.
+- The spatial engine does not write `compensated_vector` or `sensor_health` to its voxel map. They are
+  accepted and validated, like the three types of section 1.4.
 - Format changes ripple both ways. A new evidence type or vocabulary entry is added here
   first, and consumers add it in the same change.
 
@@ -313,3 +498,6 @@ is needed.
 - Spatial workspace ADR-107 §7 and §7.1 (origin of the evidence format).
 - RuView ADR-384 (consumer), IETF RFC 8428 (SenML), RFC 8798 (additional SenML units).
 - ADR-104 (sensor guides), for how sensor cogs describe themselves to users.
+- `docs/architecture/sensor-health-tracker.md` (C5 record shapes, reading tags, common-cause tags).
+- RuView ADR-302 Amendment 1 (`persistent_contradiction`, common-cause tags), ADR-305 (`DeviceId`),
+  ADR-311 and ADR-320 (fusion and `SensorHal`), ADR-137 and ADR-138 (contradiction flags, clock quality).

@@ -13,8 +13,8 @@ use std::path::Path;
 
 pub const MAX_LINE_BYTES: usize = 16 * 1024;
 
-/// Record types defined by ADR-111 sections 1.3 and 1.4.
-pub const KNOWN_TYPES: [&str; 13] = [
+/// Record types defined by ADR-111 sections 1.3, 1.4 and 1.6.
+pub const KNOWN_TYPES: [&str; 15] = [
     "shell_measure",
     "pose",
     "radar_track_point",
@@ -28,6 +28,8 @@ pub const KNOWN_TYPES: [&str; 13] = [
     "acoustic_range",
     "radio_delay",
     "clock_correction",
+    "compensated_vector",
+    "sensor_health",
 ];
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
