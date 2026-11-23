@@ -14,8 +14,8 @@ use weftos_compensator::metrics::{Judgements, Label};
 use weftos_compensator::model::{Fixture, Quantity, SensorDef};
 use weftos_sensor_health::{
     ContradictionHealth, ContradictionTracker, Disposition, Effect, ProducerId, ProducerSpec,
-    RigStatus, SensorClass, SensorId, SensorRegistry, SensorSpec, TagTrust, TrackerConfig,
-    Transition, UnixMillis, Verdict,
+    ReadingTag, RigStatus, SensorClass, SensorId, SensorRegistry, SensorSpec, TagTrust,
+    TrackerConfig, Transition, UnixMillis, Verdict,
 };
 
 /// Producer id the gate stamps on its votes.
@@ -28,6 +28,12 @@ pub struct TickRecord {
     pub at_ms: i64,
     /// Per sensor: the tracker said Abstains at the start of the tick (what fusion would see).
     pub abstains_before: Vec<bool>,
+    /// Per sensor: derived health at the start of the tick (after `advance`, before the votes).
+    pub health_before: Vec<ContradictionHealth>,
+    /// Per sensor: contradicted fraction at the start of the tick.
+    pub fraction_before: Vec<Option<f64>>,
+    /// Per sensor: the lane-warning reading tag at the start of the tick.
+    pub warned_before: Vec<bool>,
     /// Per sensor: derived health after this tick's votes.
     pub health_after: Vec<ContradictionHealth>,
     /// Per sensor: contradicted fraction after this tick's votes.
@@ -92,6 +98,15 @@ pub fn drive(fx: &Fixture) -> Run {
             .iter()
             .map(|id| tracker.disposition(id) == Disposition::Abstains)
             .collect();
+        let health_before: Vec<_> = ids.iter().map(|id| tracker.health(id)).collect();
+        let fraction_before: Vec<_> = ids
+            .iter()
+            .map(|id| tracker.contradicted_fraction(id))
+            .collect();
+        let warned_before: Vec<bool> = ids
+            .iter()
+            .map(|id| tracker.reading_tags(id).contains(&ReadingTag::LaneWarning))
+            .collect();
         let outputs = gate.step(tick, |i| {
             if abstains[i] {
                 RigStatus::Degraded
@@ -113,6 +128,9 @@ pub fn drive(fx: &Fixture) -> Run {
         ticks.push(TickRecord {
             at_ms: tick.at_ms,
             abstains_before: abstains,
+            health_before,
+            fraction_before,
+            warned_before,
             health_after: ids.iter().map(|id| tracker.health(id)).collect(),
             fraction_after: ids
                 .iter()
