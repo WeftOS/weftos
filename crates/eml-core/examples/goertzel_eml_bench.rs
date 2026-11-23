@@ -2,7 +2,7 @@
 //!
 //! Uses an inline copy of the production Goertzel loop (f32 samples, f64
 //! state and coefficient, per-sample `is_finite` branch; same shape as
-//! `clawft_substrate::goertzel::GoertzelBank::push`) and
+//! `weftos_dsp::GoertzelBank::push`) and
 //! `std::time::Instant`. Prints one table per question:
 //!
 //! 1. ns per sample-bin of the Goertzel inner loop.

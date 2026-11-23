@@ -43,6 +43,11 @@
 
 pub mod acl;
 pub mod adapter;
+/// Compatibility re-export: the Goertzel bank moved to the `weftos-dsp`
+/// crate, and this keeps the old `clawft_substrate::goertzel::*` path
+/// working.
+pub use weftos_dsp as goertzel;
+
 /// Active long-running agent session inventory (WEFT-685 / ADR-073 Phase A).
 pub mod agents_inventory;
 pub mod delta;

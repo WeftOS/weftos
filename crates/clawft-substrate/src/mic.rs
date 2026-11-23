@@ -253,6 +253,13 @@ impl MicrophoneAdapter {
     /// adapter declares [`Characterization::Spectral`]. Ignored, and the
     /// adapter stays `Rate`, if the sample rate is below
     /// [`crate::mic_spectral::MIN_SAMPLE_RATE_HZ`].
+    ///
+    /// The declared characterisation is `Spectral`, but a level that is
+    /// unavailable, or whose window is shorter than
+    /// [`crate::mic_spectral::SpectralAnalyzer::min_window_samples`] (for
+    /// example a partial read at end of file), is emitted unchanged with
+    /// `characterization: "rate"` and no `spectrum`. Consumers should key
+    /// on the emitted field.
     pub fn with_spectral(mut self, spectral: bool) -> Self {
         self.spectral = spectral;
         self

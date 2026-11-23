@@ -80,6 +80,10 @@ fn cpow(base: C64, mut exp: usize) -> C64 {
 /// `core` has no `sqrt`; starting from 1, five iterations converge to
 /// `f64` precision for this range.
 fn sqrt_near_one(q: f64) -> f64 {
+    debug_assert!(
+        (q - 1.0).abs() < 2e-3,
+        "sqrt_near_one input {q} is outside 1 +- 0.002"
+    );
     let mut x = 1.0;
     for _ in 0..5 {
         x = 0.5 * (x + q / x);

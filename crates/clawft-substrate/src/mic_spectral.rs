@@ -31,6 +31,17 @@
 //! matches the bin, so a full-scale sine centred on a bin reads
 //! -3.01 dBFS, the same convention as the adapter's `rms_db`.
 //!
+//! # Minimum window
+//!
+//! A Hann window's main lobe is about four bins wide, so a bin needs a
+//! resolution of at most a quarter of the lowest centre
+//! ([`MIN_WINDOW_BINS_PER_LOWEST_BAND`]) for the 125 Hz band to stay
+//! separate from its neighbours. [`SpectralAnalyzer::min_window_samples`]
+//! gives the resulting length: 512 samples (32 ms) at 16 kHz, resolution
+//! 31.25 Hz. [`SpectralAnalyzer::annotate`] leaves a shorter window, such
+//! as a partial read at end of file, as a plain `rate` level, because its
+//! low bins would be wrong while still looking plausible.
+//!
 //! # Precision
 //!
 //! The window length (8000 samples by default) is far inside the
@@ -57,6 +68,10 @@ pub const BAND_LABELS: [&str; BAND_COUNT] =
 
 /// Lowest sample rate that keeps the top centre at or below 0.45 fs.
 pub const MIN_SAMPLE_RATE_HZ: u32 = 8_889;
+
+/// Window length, in multiples of `fs / lowest_centre`, below which the
+/// lowest band is not resolvable (a Hann main lobe is about 4 bins wide).
+pub const MIN_WINDOW_BINS_PER_LOWEST_BAND: usize = 4;
 
 /// Silence floor in dBFS, matching the adapter's level floor.
 pub const FLOOR_DB: f32 = -120.0;
@@ -145,6 +160,15 @@ impl SpectralAnalyzer {
         sample_rate_hz >= MIN_SAMPLE_RATE_HZ
     }
 
+    /// Shortest window, in samples, that [`Self::annotate`] will analyse.
+    ///
+    /// `ceil(4 * fs / 125)`: 512 at 16 kHz, 1536 at 48 kHz.
+    pub fn min_window_samples(&self) -> usize {
+        let lowest = f64::from(BAND_CENTRES_HZ[0]);
+        (MIN_WINDOW_BINS_PER_LOWEST_BAND as f64 * f64::from(self.sample_rate_hz) / lowest).ceil()
+            as usize
+    }
+
     /// Analyse full-scale-normalised samples (nominally within `[-1, 1]`).
     ///
     /// A non-finite sample counts as zero and is reported in
@@ -194,12 +218,17 @@ impl SpectralAnalyzer {
     /// Replace `level`'s characterisation with `spectral` and attach `spectrum`.
     ///
     /// Every existing field stays, so scalar consumers keep working. Does
-    /// nothing unless `level` is an object reporting `available: true`.
+    /// nothing unless `level` is an object reporting `available: true`
+    /// and `pcm_bytes` holds at least [`Self::min_window_samples`] samples;
+    /// in every other case the level keeps its `rate` characterisation and
+    /// gains no `spectrum`.
     pub fn annotate(&self, level: &mut Value, pcm_bytes: &[u8]) {
         let Some(obj) = level.as_object_mut() else {
             return;
         };
-        if obj.get("available") != Some(&Value::Bool(true)) || pcm_bytes.len() < 2 {
+        if obj.get("available") != Some(&Value::Bool(true))
+            || pcm_bytes.len() / 2 < self.min_window_samples()
+        {
             return;
         }
         let s = self.analyze_s16le(pcm_bytes);
@@ -373,6 +402,37 @@ mod tests {
             gone,
             json!({"available": false, "characterization": "rate"})
         );
+    }
+
+    #[test]
+    fn min_window_follows_the_sample_rate() {
+        assert_eq!(SpectralAnalyzer::new(FS).unwrap().min_window_samples(), 512);
+        assert_eq!(
+            SpectralAnalyzer::new(48_000).unwrap().min_window_samples(),
+            1536
+        );
+    }
+
+    #[test]
+    fn short_windows_stay_rate_and_gain_no_spectrum() {
+        let a = SpectralAnalyzer::new(FS).unwrap();
+        let min = a.min_window_samples();
+        let rate = json!({"available": true, "rms_db": -9.0, "characterization": "rate"});
+        for n in [2, 200, min - 1] {
+            let mut level = rate.clone();
+            a.annotate(&mut level, &to_s16le(&tone(250.0, 0.5, n)));
+            assert_eq!(level, rate, "n={n} must be left alone");
+        }
+        let mut level = rate.clone();
+        a.annotate(&mut level, &to_s16le(&tone(250.0, 0.5, min)));
+        assert_eq!(level["characterization"], "spectral", "n={min}");
+        assert_eq!(level["spectrum"]["window_samples"], min);
+        // A trailing odd byte does not count as a sample.
+        let mut level = rate.clone();
+        let mut pcm = to_s16le(&tone(250.0, 0.5, min - 1));
+        pcm.push(0);
+        a.annotate(&mut level, &pcm);
+        assert_eq!(level, rate);
     }
 
     #[test]

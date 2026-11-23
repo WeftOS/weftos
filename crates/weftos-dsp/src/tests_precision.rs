@@ -108,3 +108,14 @@ fn q15_shifted_accuracy_and_rounding_bias() {
     // Floor shifting would give a -0.5 LSB mean and a DC power of 16384 here.
     assert_eq!(dc.power_raw(), 0, "pre-shift DC bias");
 }
+
+#[test]
+fn lowest_spectral_band_long_window_matches_reference() {
+    // The 125 Hz band of the microphone analyser at 16 kHz, with the
+    // 8000-sample window it uses by default.
+    for n in [8000, 65536] {
+        let e = low_freq_rel_err(n, 125.0, 16000.0);
+        eprintln!("125 Hz N={n} fs=16000: rel err {e:.2e}");
+        assert!(e < LOW_FREQ_TOL, "N={n}: rel err {e:.3e}");
+    }
+}
