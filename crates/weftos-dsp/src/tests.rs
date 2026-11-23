@@ -3,6 +3,8 @@
 use core::f64::consts::PI;
 use core::num::NonZeroUsize;
 
+use std::{eprintln, string::ToString, vec, vec::Vec};
+
 use super::*;
 
 /// Deterministic xorshift noise in `[-1, 1)`.

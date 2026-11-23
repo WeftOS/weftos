@@ -16,6 +16,8 @@ serde_json = { workspace = true }
 parking_lot = { workspace = true }
 async-trait = { workspace = true }
 thiserror = { workspace = true }
+# Goertzel band energies for the mic Spectral output (owner 2026-11-23).
+weftos-dsp = { workspace = true, features = ["std"] }
 
 # Canonical `Permission` enum (ADR-015) — re-exported here as `PermissionReq`
 # so ADR-017 adapter code and ADR-015 manifest code speak the same type.

@@ -41,7 +41,9 @@
 //! `f32` in full-scale-squared units by [`GoertzelQ15::power_f32`], which
 //! matches an `f32` Goertzel run on `x / 32768`.
 
-use super::{GoertzelError, omega_for};
+use crate::GoertzelError;
+#[cfg(feature = "std")]
+use crate::omega_for;
 
 /// Fractional bits of the stored coefficient (Q28).
 pub const COEFF_FRAC_BITS: u32 = 28;
@@ -83,9 +85,12 @@ pub const fn max_block_len(shift: u8) -> u32 {
 /// # Examples
 ///
 /// ```
-/// use clawft_substrate::goertzel::GoertzelQ15;
+/// use weftos_dsp::GoertzelQ15;
 ///
-/// # fn main() -> Result<(), clawft_substrate::goertzel::GoertzelError> {
+/// # #[cfg(not(feature = "std"))]
+/// # fn main() {}
+/// # #[cfg(feature = "std")]
+/// # fn main() -> Result<(), weftos_dsp::GoertzelError> {
 /// let mut g = GoertzelQ15::new(1000.0, 8000.0, 0)?;
 /// for n in 0..64 {
 ///     let x = (16384.0 * (2.0 * core::f32::consts::PI * n as f32 / 8.0).sin()) as i16;
@@ -117,7 +122,8 @@ impl GoertzelQ15 {
     /// # Errors
     ///
     /// Returns an error for a bad frequency or sample rate (as
-    /// [`Goertzel::new`](super::Goertzel::new)) or `shift > 15`.
+    /// [`Goertzel::new`](crate::Goertzel::new)) or `shift > 15`.
+    #[cfg(feature = "std")]
     pub fn new(freq_hz: f32, sample_rate_hz: f32, shift: u8) -> Result<Self, GoertzelError> {
         let w = omega_for(freq_hz, sample_rate_hz)?;
         let coeff_q = (2.0 * w.cos() * f64::from(1_u32 << COEFF_FRAC_BITS)).round() as i32;

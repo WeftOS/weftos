@@ -144,8 +144,6 @@ pub mod rfkill;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod presence;
 
-pub mod goertzel;
-
 pub use agents_inventory::{
     AgentSessionRow, SESSIONS_BY_ID, SESSIONS_ROOT, SESSIONS_SHAPE, agent_session_row_id,
     explode_sessions_by_id, inventory_from_agent_list, parse_agent_list_row,

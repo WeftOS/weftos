@@ -29,10 +29,13 @@
 //! `f64` is a cheap choice on FPU cores; cores without one use
 //! [`GoertzelQ15`], whose accuracy envelope is in its own docs.
 //!
-//! The algorithm is written against `core` only. It does not allocate and
-//! uses no `std` types. Only the `new` convenience constructors (which need
-//! `cos`/`sin`) and the `std::error::Error` impl for [`GoertzelError`] use
-//! `std`; the `from_*` constructors take precomputed coefficients.
+//! # `no_std`
+//!
+//! The crate is `#![no_std]`, forbids `unsafe`, has no dependencies and
+//! never allocates. The default `std` feature adds only the `new`
+//! convenience constructors (which need `cos` and `sin`) and the
+//! `std::error::Error` impl for [`GoertzelError`]. Without it, build
+//! detectors from precomputed coefficients with the `from_*` constructors.
 //!
 //! # Goertzel or FFT
 //!
@@ -69,13 +72,21 @@
 //! [`SlidingGoertzel`] with damping below 1 applies an exponential taper
 //! instead of a rectangular window.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+#[cfg(feature = "std")]
+extern crate std;
+
 mod block;
 mod q15;
 mod sliding;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "std"))]
 mod tests;
 #[cfg(test)]
+mod tests_core;
+#[cfg(all(test, feature = "std"))]
 mod tests_precision;
 
 use core::fmt;
@@ -119,11 +130,13 @@ impl fmt::Display for GoertzelError {
     }
 }
 
+#[cfg(feature = "std")]
 impl std::error::Error for GoertzelError {}
 
 /// Check `freq_hz` against `[0, fs/2]` and return `omega = 2 pi f / fs` in radians.
 ///
 /// Uses `f64` internally so the angle keeps its precision for large `fs`.
+#[cfg(feature = "std")]
 pub(crate) fn omega_for(freq_hz: f32, sample_rate_hz: f32) -> Result<f64, GoertzelError> {
     if !freq_hz.is_finite() || !sample_rate_hz.is_finite() {
         return Err(GoertzelError::NonFiniteParameter);

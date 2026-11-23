@@ -2171,6 +2171,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "weftos-dsp",
  "weftos-substrate-envelope",
 ]
 
@@ -12406,6 +12407,10 @@ dependencies = [
  "weftos-leaf-sim",
  "weftos-leaf-types",
 ]
+
+[[package]]
+name = "weftos-dsp"
+version = "0.8.5-rc.2"
 
 [[package]]
 name = "weftos-edge-creds"

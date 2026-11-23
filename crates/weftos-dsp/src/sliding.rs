@@ -11,7 +11,7 @@
 //!
 //! The comb term uses `g^(N+1)`, not `r^N`, so the window is exact for any
 //! frequency, not only integer bins. With `r = 1` the power `|S|^2` equals
-//! the block [`Goertzel`](super::Goertzel) power over the latest `N`
+//! the block [`Goertzel`](crate::Goertzel) power over the latest `N`
 //! samples. The cost is one complex multiply and a few adds per sample
 //! (about 10 flops) plus an `N`-sample ring buffer, against `3 N` flops to
 //! rerun a block per output.
@@ -50,7 +50,9 @@
 
 use core::num::NonZeroUsize;
 
-use super::{GoertzelError, omega_for};
+use crate::GoertzelError;
+#[cfg(feature = "std")]
+use crate::omega_for;
 
 /// Complex `(re, im)` pair in `f64` for the setup and re-sync maths.
 type C64 = (f64, f64);
@@ -73,14 +75,29 @@ fn cpow(base: C64, mut exp: usize) -> C64 {
     acc
 }
 
+/// Square root of `q` for `q` close to 1 (here within 0.001), by Newton's method.
+///
+/// `core` has no `sqrt`; starting from 1, five iterations converge to
+/// `f64` precision for this range.
+fn sqrt_near_one(q: f64) -> f64 {
+    let mut x = 1.0;
+    for _ in 0..5 {
+        x = 0.5 * (x + q / x);
+    }
+    x
+}
+
 /// Sliding Goertzel over a window of `N` samples, one bin.
 ///
 /// # Examples
 ///
 /// ```
-/// use clawft_substrate::goertzel::SlidingGoertzel;
+/// use weftos_dsp::SlidingGoertzel;
 ///
-/// # fn main() -> Result<(), clawft_substrate::goertzel::GoertzelError> {
+/// # #[cfg(not(feature = "std"))]
+/// # fn main() {}
+/// # #[cfg(feature = "std")]
+/// # fn main() -> Result<(), weftos_dsp::GoertzelError> {
 /// let mut s = SlidingGoertzel::<64>::new(1000.0, 8000.0, 1.0, None)?;
 /// for n in 0..200 {
 ///     s.push((2.0 * core::f32::consts::PI * n as f32 / 8.0).sin());
@@ -114,6 +131,7 @@ impl<const N: usize> SlidingGoertzel<N> {
     ///
     /// Returns an error for a bad frequency, sample rate or damping, or
     /// `N == 0`.
+    #[cfg(feature = "std")]
     pub fn new(
         freq_hz: f32,
         sample_rate_hz: f32,
@@ -153,7 +171,7 @@ impl<const N: usize> SlidingGoertzel<N> {
         }
         // Normalise in f64 so |g| is exactly `damping` whatever the f32 rounding of the inputs.
         let (c, s) = (f64::from(cos_w), f64::from(sin_w));
-        let norm = c.hypot(s);
+        let norm = sqrt_near_one(c * c + s * s);
         Self::build((c / norm, s / norm), damping, resync_every)
     }
 
@@ -248,11 +266,11 @@ impl<const N: usize> SlidingGoertzel<N> {
 
     /// Complex window value `S = sum g^(k+1) x[n-k]`.
     ///
-    /// With `r = 1` this equals [`Goertzel::complex`](super::Goertzel::complex)
+    /// With `r = 1` this equals [`Goertzel::complex`](crate::Goertzel::complex)
     /// of the same `N` samples; its magnitude is `|X(w)|`.
     #[must_use]
-    pub fn complex(&self) -> super::Complex {
-        super::Complex {
+    pub fn complex(&self) -> crate::Complex {
+        crate::Complex {
             re: self.s_re as f32,
             im: self.s_im as f32,
         }

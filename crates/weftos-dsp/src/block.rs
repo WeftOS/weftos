@@ -1,6 +1,8 @@
 //! `f32` block Goertzel: one bin, a bank of bins, and a one-shot helper.
 
-use super::{GoertzelError, finish_power, omega_for};
+#[cfg(feature = "std")]
+use crate::omega_for;
+use crate::{GoertzelError, finish_power};
 
 /// A complex value as `(re, im)`.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -12,6 +14,7 @@ pub struct Complex {
 }
 
 /// `2 - 2 cos(w) = 4 sin^2(w / 2)`, accurate where `2 cos(w)` rounds to 2.
+#[cfg(feature = "std")]
 fn two_minus_coeff(w: f64) -> f64 {
     let s = (0.5 * w).sin();
     4.0 * s * s
@@ -39,9 +42,12 @@ fn check_coeff(coeff: f32) -> Result<(), GoertzelError> {
 /// # Examples
 ///
 /// ```
-/// use clawft_substrate::goertzel::Goertzel;
+/// use weftos_dsp::Goertzel;
 ///
-/// # fn main() -> Result<(), clawft_substrate::goertzel::GoertzelError> {
+/// # #[cfg(not(feature = "std"))]
+/// # fn main() {}
+/// # #[cfg(feature = "std")]
+/// # fn main() -> Result<(), weftos_dsp::GoertzelError> {
 /// let mut g = Goertzel::new(1000.0, 8000.0)?;
 /// for n in 0..64 {
 ///     let x = (2.0 * core::f32::consts::PI * 1000.0 / 8000.0 * n as f32).sin();
@@ -73,6 +79,7 @@ impl Goertzel {
     ///
     /// Returns an error if the sample rate is not positive and finite, or
     /// the frequency is not finite and within `[0, fs / 2]`.
+    #[cfg(feature = "std")]
     pub fn new(freq_hz: f32, sample_rate_hz: f32) -> Result<Self, GoertzelError> {
         let w = omega_for(freq_hz, sample_rate_hz)?;
         Ok(Self {
@@ -196,9 +203,12 @@ impl Goertzel {
 /// # Examples
 ///
 /// ```
-/// use clawft_substrate::goertzel::GoertzelBank;
+/// use weftos_dsp::GoertzelBank;
 ///
-/// # fn main() -> Result<(), clawft_substrate::goertzel::GoertzelError> {
+/// # #[cfg(not(feature = "std"))]
+/// # fn main() {}
+/// # #[cfg(feature = "std")]
+/// # fn main() -> Result<(), weftos_dsp::GoertzelError> {
 /// let mut bank = GoertzelBank::new([500.0, 1000.0, 2000.0], 8000.0)?;
 /// bank.push_block(&[0.0; 128]);
 /// assert_eq!(bank.powers(), [0.0; 3]);
@@ -221,6 +231,7 @@ impl<const K: usize> GoertzelBank<K> {
     /// # Errors
     ///
     /// Same conditions as [`Goertzel::new`], for any of the frequencies.
+    #[cfg(feature = "std")]
     pub fn new(freqs_hz: [f32; K], sample_rate_hz: f32) -> Result<Self, GoertzelError> {
         let mut coeffs = [0.0_f64; K];
         let mut two_minus = [0.0_f64; K];

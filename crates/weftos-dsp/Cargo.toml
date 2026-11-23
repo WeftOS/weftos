@@ -1,0 +1,18 @@
+[package]
+name = "weftos-dsp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = true
+description = "no_std DSP kernels for WeftOS nodes: Goertzel bins (f32/f64, Q15, sliding) with no dependencies and no allocation."
+readme = "README.md"
+keywords = ["dsp", "goertzel", "no_std", "spectrum", "embedded"]
+categories = ["no-std", "algorithms", "science"]
+
+[features]
+default = ["std"]
+# Adds the `new(freq, fs)` constructors (need cos/sin) and `std::error::Error`.
+std = []

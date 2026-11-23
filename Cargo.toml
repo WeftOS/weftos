@@ -90,6 +90,8 @@ members = [
     "crates/weft-licence",
     # 8G (vsrgrp) dashboard reporter: curated Prometheus block to vsgrp-cp /api/nodes/* (own binary, user unit).
     "crates/weftos-dash-reporter",
+    # no_std DSP kernels (Goertzel); owner decision 2026-11-23 09:05.
+    "crates/weftos-dsp",
     "crates/clawft-substrate",
     "crates/clawft-surface",
     "crates/clawft-canon",
@@ -466,6 +468,7 @@ exo-core = { package = "weftos-exo-core", version = "0.8.5-rc.2", path = "crates
 exo-dag = { package = "weftos-exo-dag", version = "0.8.5-rc.2", path = "crates/exo-dag" }
 weftos = { version = "0.8.5-rc.2", path = "crates/weftos", default-features = false }
 clawft-substrate = { version = "0.8.5-rc.2", path = "crates/clawft-substrate" }
+weftos-dsp = { version = "0.8.5-rc.2", path = "crates/weftos-dsp", default-features = false }
 # ADR-056 / WEFT-718: BVH broad-phase (kernel SpatialBackend behind `ecc`).
 clawft-bvh = { version = "0.8.5-rc.2", path = "crates/clawft-bvh" }
 clawft-sonobuoy-ranging = { version = "0.8.5-rc.2", path = "crates/clawft-sonobuoy-ranging" }

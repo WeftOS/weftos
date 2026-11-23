@@ -1,6 +1,8 @@
 //! Precision regression tests: low frequency, long blocks, shifted Q15.
 
 use super::tests::{block, omega, q15_samples, ref_dft, tone};
+use std::{eprintln, vec, vec::Vec};
+
 use super::*;
 
 /// Input with a large DC part and a weak tone, so low-frequency bins are hard.
