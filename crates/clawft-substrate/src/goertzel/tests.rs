@@ -6,10 +6,10 @@ use core::num::NonZeroUsize;
 use super::*;
 
 /// Deterministic xorshift noise in `[-1, 1)`.
-struct Rng(u64);
+pub(super) struct Rng(u64);
 
 impl Rng {
-    fn next(&mut self) -> f32 {
+    pub(super) fn next(&mut self) -> f32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -18,7 +18,7 @@ impl Rng {
 }
 
 /// Reference: `y = sum x[m] e^{jw(N-m)}` and `|X|^2` for `X = sum x[m] e^{-jwm}`.
-fn ref_dft(x: &[f32], omega: f64) -> (f64, f64, f64) {
+pub(super) fn ref_dft(x: &[f32], omega: f64) -> (f64, f64, f64) {
     let n = x.len() as f64;
     let (mut xr, mut xi) = (0.0, 0.0);
     for (m, &v) in x.iter().enumerate() {
@@ -32,22 +32,22 @@ fn ref_dft(x: &[f32], omega: f64) -> (f64, f64, f64) {
     (xr * c - xi * s, xr * s + xi * c, p)
 }
 
-fn omega(f: f32, fs: f32) -> f64 {
+pub(super) fn omega(f: f32, fs: f32) -> f64 {
     2.0 * PI * f64::from(f) / f64::from(fs)
 }
 
-fn tone(n: usize, f: f32, fs: f32, amp: f32) -> Vec<f32> {
+pub(super) fn tone(n: usize, f: f32, fs: f32, amp: f32) -> Vec<f32> {
     (0..n)
         .map(|i| amp * (omega(f, fs) * i as f64).sin() as f32)
         .collect()
 }
 
 /// `N * sum x^2`: the scale that bounds any bin power.
-fn energy_scale(x: &[f32]) -> f64 {
+pub(super) fn energy_scale(x: &[f32]) -> f64 {
     x.len() as f64 * x.iter().map(|&v| f64::from(v) * f64::from(v)).sum::<f64>()
 }
 
-fn block(f: f32, fs: f32, x: &[f32]) -> f32 {
+pub(super) fn block(f: f32, fs: f32, x: &[f32]) -> f32 {
     let mut g = Goertzel::new(f, fs).unwrap();
     g.push_block(x);
     g.power()
@@ -233,7 +233,7 @@ fn non_finite_samples_do_not_poison_state() {
     assert_eq!(big.power(), f32::INFINITY);
 }
 
-fn q15_samples(x: &[f32]) -> Vec<i16> {
+pub(super) fn q15_samples(x: &[f32]) -> Vec<i16> {
     x.iter().map(|&v| (v * 32767.0).round() as i16).collect()
 }
 
@@ -381,6 +381,10 @@ fn sliding_damped_matches_weighted_reference() {
     assert!((got - want).abs() / want < 1e-3, "{got} vs {want}");
 }
 
+/// Measured 0 (below f32 resolution) at 400k samples with the f64 state; the
+/// old f32 state gave 1e-4 at 1M. 1e-5 leaves headroom and still fails a regression to f32.
+const DRIFT_BOUND: f64 = 1e-5;
+
 #[test]
 fn sliding_drift_without_and_with_guards() {
     let (fs, f) = (8000.0, 523.3);
@@ -403,7 +407,7 @@ fn sliding_drift_without_and_with_guards() {
         rel[0], rel[1], rel[2]
     );
     assert!(rel[2] < 1e-3, "resync drift {}", rel[2]);
-    assert!(rel[0] < 0.05, "undamped drift {}", rel[0]);
+    assert!(rel[0] < DRIFT_BOUND, "undamped drift {}", rel[0]);
 }
 
 #[test]

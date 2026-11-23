@@ -11,6 +11,12 @@ pub struct Complex {
     pub im: f32,
 }
 
+/// `2 - 2 cos(w) = 4 sin^2(w / 2)`, accurate where `2 cos(w)` rounds to 2.
+fn two_minus_coeff(w: f64) -> f64 {
+    let s = (0.5 * w).sin();
+    4.0 * s * s
+}
+
 /// Validate a resonator coefficient `2 cos(w)`.
 fn check_coeff(coeff: f32) -> Result<(), GoertzelError> {
     if !coeff.is_finite() || coeff.abs() > 2.0 {
@@ -19,7 +25,10 @@ fn check_coeff(coeff: f32) -> Result<(), GoertzelError> {
     Ok(())
 }
 
-/// Single-bin `f32` Goertzel over a block of samples.
+/// Single-bin Goertzel over a block of `f32` samples, with `f64` state.
+///
+/// The state and coefficient are `f64` so low frequencies and long blocks
+/// stay accurate; see the [module precision notes](super#precision).
 ///
 /// Feed samples with [`push`](Self::push), read the result with
 /// [`power`](Self::power) or [`complex`](Self::complex), then
@@ -45,10 +54,11 @@ fn check_coeff(coeff: f32) -> Result<(), GoertzelError> {
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct Goertzel {
-    coeff: f32,
-    sin_w: Option<f32>,
-    s1: f32,
-    s2: f32,
+    coeff: f64,
+    two_minus_coeff: f64,
+    sin_w: Option<f64>,
+    s1: f64,
+    s2: f64,
     len: usize,
     rejected: usize,
 }
@@ -66,8 +76,9 @@ impl Goertzel {
     pub fn new(freq_hz: f32, sample_rate_hz: f32) -> Result<Self, GoertzelError> {
         let w = omega_for(freq_hz, sample_rate_hz)?;
         Ok(Self {
-            coeff: (2.0 * w.cos()) as f32,
-            sin_w: Some(w.sin() as f32),
+            coeff: 2.0 * w.cos(),
+            two_minus_coeff: two_minus_coeff(w),
+            sin_w: Some(w.sin()),
             s1: 0.0,
             s2: 0.0,
             len: 0,
@@ -88,7 +99,8 @@ impl Goertzel {
     pub fn from_coeff(coeff: f32) -> Result<Self, GoertzelError> {
         check_coeff(coeff)?;
         Ok(Self {
-            coeff,
+            coeff: f64::from(coeff),
+            two_minus_coeff: 2.0 - f64::from(coeff),
             sin_w: None,
             s1: 0.0,
             s2: 0.0,
@@ -97,17 +109,17 @@ impl Goertzel {
         })
     }
 
-    /// The resonator coefficient `2 cos(w)`.
+    /// The resonator coefficient `2 cos(w)`, rounded to `f32`.
     #[must_use]
     pub fn coeff(&self) -> f32 {
-        self.coeff
+        self.coeff as f32
     }
 
     /// Process one sample. A non-finite sample counts as zero.
     #[inline]
     pub fn push(&mut self, x: f32) {
         let x = if x.is_finite() {
-            x
+            f64::from(x)
         } else {
             self.rejected += 1;
             0.0
@@ -132,7 +144,7 @@ impl Goertzel {
     /// of `N` samples the value is `(N / 2)^2`.
     #[must_use]
     pub fn power(&self) -> f32 {
-        finish_power(self.coeff, self.s1, self.s2)
+        finish_power(self.two_minus_coeff, self.s1, self.s2)
     }
 
     /// Complex result `y[N] = e^{jwN} * X(w)` with `X(w) = sum x[n] e^{-jwn}`.
@@ -145,8 +157,8 @@ impl Goertzel {
     pub fn complex(&self) -> Option<Complex> {
         let sin_w = self.sin_w?;
         Some(Complex {
-            re: 0.5 * self.coeff * self.s1 - self.s2,
-            im: sin_w * self.s1,
+            re: (0.5 * self.coeff * self.s1 - self.s2) as f32,
+            im: (sin_w * self.s1) as f32,
         })
     }
 
@@ -195,9 +207,10 @@ impl Goertzel {
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct GoertzelBank<const K: usize> {
-    coeffs: [f32; K],
-    s1: [f32; K],
-    s2: [f32; K],
+    coeffs: [f64; K],
+    two_minus: [f64; K],
+    s1: [f64; K],
+    s2: [f64; K],
     len: usize,
     rejected: usize,
 }
@@ -209,11 +222,29 @@ impl<const K: usize> GoertzelBank<K> {
     ///
     /// Same conditions as [`Goertzel::new`], for any of the frequencies.
     pub fn new(freqs_hz: [f32; K], sample_rate_hz: f32) -> Result<Self, GoertzelError> {
-        let mut coeffs = [0.0_f32; K];
-        for (c, &f) in coeffs.iter_mut().zip(freqs_hz.iter()) {
-            *c = (2.0 * omega_for(f, sample_rate_hz)?.cos()) as f32;
+        let mut coeffs = [0.0_f64; K];
+        let mut two_minus = [0.0_f64; K];
+        for ((c, d), &f) in coeffs
+            .iter_mut()
+            .zip(two_minus.iter_mut())
+            .zip(freqs_hz.iter())
+        {
+            let w = omega_for(f, sample_rate_hz)?;
+            *c = 2.0 * w.cos();
+            *d = two_minus_coeff(w);
         }
-        Self::from_coeffs(coeffs)
+        Ok(Self::with_state(coeffs, two_minus))
+    }
+
+    fn with_state(coeffs: [f64; K], two_minus: [f64; K]) -> Self {
+        Self {
+            coeffs,
+            two_minus,
+            s1: [0.0; K],
+            s2: [0.0; K],
+            len: 0,
+            rejected: 0,
+        }
     }
 
     /// Create a bank from precomputed coefficients `2 cos(w)`.
@@ -226,20 +257,17 @@ impl<const K: usize> GoertzelBank<K> {
         for &c in &coeffs {
             check_coeff(c)?;
         }
-        Ok(Self {
-            coeffs,
-            s1: [0.0; K],
-            s2: [0.0; K],
-            len: 0,
-            rejected: 0,
-        })
+        Ok(Self::with_state(
+            coeffs.map(f64::from),
+            coeffs.map(|c| 2.0 - f64::from(c)),
+        ))
     }
 
     /// Process one sample for every bin. A non-finite sample counts as zero.
     #[inline]
     pub fn push(&mut self, x: f32) {
         let x = if x.is_finite() {
-            x
+            f64::from(x)
         } else {
             self.rejected += 1;
             0.0
@@ -264,7 +292,7 @@ impl<const K: usize> GoertzelBank<K> {
     pub fn powers(&self) -> [f32; K] {
         let mut out = [0.0_f32; K];
         for (i, p) in out.iter_mut().enumerate() {
-            *p = finish_power(self.coeffs[i], self.s1[i], self.s2[i]);
+            *p = finish_power(self.two_minus[i], self.s1[i], self.s2[i]);
         }
         out
     }

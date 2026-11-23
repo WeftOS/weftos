@@ -8,10 +8,26 @@
 //!
 //! | Type | Arithmetic | Use |
 //! |---|---|---|
-//! | [`Goertzel`] | `f32` block | one bin, power or complex value |
-//! | [`GoertzelBank`] | `f32` block | `K` bins, one pass over the samples |
+//! | [`Goertzel`] | `f32` in, `f64` state | one bin, power or complex value |
+//! | [`GoertzelBank`] | `f32` in, `f64` state | `K` bins, one pass over the samples |
 //! | [`GoertzelQ15`] | `i16` input, `i32` state | cores without an FPU |
-//! | [`SlidingGoertzel`] | `f32` sliding window | fresh power every sample |
+//! | [`SlidingGoertzel`] | `f32` in, `f64` state | fresh power every sample |
+//!
+//! # Precision
+//!
+//! The resonator state grows like `1 / sin(w)` (up to `N^2 / 2` at DC)
+//! while the answer is only about `N`, and the coefficient `2 cos(w)` sits
+//! within `w^2` of 2 at low frequency. In `f32` both lose all their bits
+//! (measured: 26 percent power error at 1 Hz / 8 kHz with `N = 4096`, and
+//! a result of exactly 0 for DC at `N = 16384`). The `f32` types therefore
+//! keep the coefficient and the state in `f64` and only the input samples
+//! and the returned power are `f32`. With the well-conditioned finish
+//! below, the measured relative power error against an `f64` DFT is under
+//! `5e-8` for `N` up to 65536 at 0 to 1 Hz (DC included) with a `1e-6`
+//! test bound; the state rounding grows with `N`, so check a
+//! block length well beyond `1e5` before trusting more than six digits.
+//! `f64` is a cheap choice on FPU cores; cores without one use
+//! [`GoertzelQ15`], whose accuracy envelope is in its own docs.
 //!
 //! The algorithm is written against `core` only. It does not allocate and
 //! uses no `std` types. Only the `new` convenience constructors (which need
@@ -59,6 +75,8 @@ mod sliding;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_precision;
 
 use core::fmt;
 
@@ -121,13 +139,18 @@ pub(crate) fn omega_for(freq_hz: f32, sample_rate_hz: f32) -> Result<f64, Goertz
 
 /// Resonator power `s1^2 + s2^2 - coeff*s1*s2`, mapped to a safe `f32`.
 ///
-/// Rounding can push a true zero slightly negative; that clamps to zero. A
-/// state that overflowed to infinity or NaN reports `f32::INFINITY`.
-pub(crate) fn finish_power(coeff: f32, s1: f32, s2: f32) -> f32 {
-    let p = s1 * s1 + s2 * s2 - coeff * s1 * s2;
+/// Evaluated as `(s1 - s2)^2 + (2 - coeff) * s1 * s2`, which is the same
+/// quantity but has no cancellation when `coeff` is near 2 (low frequency).
+/// `two_minus_coeff` is passed in so the caller can supply `4 sin^2(w/2)`
+/// at full precision. A true zero rounded slightly negative clamps to zero;
+/// a state that overflowed `f32` on the way out, or is NaN, reports
+/// `f32::INFINITY`.
+pub(crate) fn finish_power(two_minus_coeff: f64, s1: f64, s2: f64) -> f32 {
+    let d = s1 - s2;
+    let p = d * d + two_minus_coeff * s1 * s2;
     if p.is_nan() {
         f32::INFINITY
     } else {
-        p.max(0.0)
+        p.max(0.0) as f32
     }
 }

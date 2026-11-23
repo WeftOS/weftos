@@ -18,10 +18,21 @@
 //!
 //! # Stability and drift
 //!
-//! With `r = 1` the pole sits on the unit circle: rounding error injected
-//! each sample is never damped and grows like a random walk
-//! (about `sqrt(M) * eps * |S|` after `M` samples). Two guards are
-//! offered and meant to be combined:
+//! The state, phasor and comb constants are `f64`; only the input samples
+//! and the ring buffer are `f32`. The phasor is built (and, for
+//! [`from_phasor`](SlidingGoertzel::from_phasor), normalised) in `f64`, so
+//! `|g|` equals the damping to about `1e-16`. An earlier `f32` state with
+//! `f32` casts of `g` and `g^(N+1)` drifted systematically (`|g|` off by
+//! about `1e-7`, imperfect comb cancellation): about `4.8e-4` relative power
+//! error after 32 million samples at `N = 256`, `r = 1`, no re-sync. With
+//! `f64` state the same configuration shows no difference from the block
+//! value at `f32` resolution (relative error 0 after 400 000 samples,
+//! asserted below `1e-5` in `sliding_drift_without_and_with_guards`).
+//!
+//! With `r = 1` the pole sits on the unit circle, so rounding error
+//! injected each sample is never damped and in principle random-walks
+//! (about `sqrt(M) * eps * |S|` after `M` samples, `eps` now `f64`).
+//! Two guards are offered; combine them for very long runs:
 //!
 //! * **Damping `r < 1`** pulls the pole inside the unit circle so error
 //!   decays with time constant `1 / (1 - r)` samples. The price is an
@@ -31,7 +42,8 @@
 //! * **Periodic re-sync** recomputes `S` from the ring buffer in `f64`
 //!   every `resync_every` samples, costing `O(N)` per re-sync. Choose it
 //!   so the amortised cost `N / resync_every` stays small, for example
-//!   `N` to `16 N`. A non-finite state also triggers an immediate re-sync.
+//!   `N` to `16 N`. A re-sync also clears any state left by an earlier
+//!   very large finite sample once it has left the window.
 //!
 //! Before `N` samples have arrived the window is zero-padded; use
 //! [`SlidingGoertzel::is_full`] to know when the power is a full-window value.
@@ -82,8 +94,8 @@ fn cpow(base: C64, mut exp: usize) -> C64 {
 pub struct SlidingGoertzel<const N: usize> {
     g: C64,
     g_n1: C64,
-    s_re: f32,
-    s_im: f32,
+    s_re: f64,
+    s_im: f64,
     buf: [f32; N],
     head: usize,
     filled: usize,
@@ -109,7 +121,7 @@ impl<const N: usize> SlidingGoertzel<N> {
         resync_every: Option<NonZeroUsize>,
     ) -> Result<Self, GoertzelError> {
         let w = omega_for(freq_hz, sample_rate_hz)?;
-        Self::from_phasor(w.cos() as f32, w.sin() as f32, damping, resync_every)
+        Self::build((w.cos(), w.sin()), damping, resync_every)
     }
 
     /// Create a detector from `cos(w)` and `sin(w)` of the target frequency.
@@ -139,8 +151,28 @@ impl<const N: usize> SlidingGoertzel<N> {
         if damping <= 0.0 || damping > 1.0 {
             return Err(GoertzelError::InvalidDamping);
         }
+        // Normalise in f64 so |g| is exactly `damping` whatever the f32 rounding of the inputs.
+        let (c, s) = (f64::from(cos_w), f64::from(sin_w));
+        let norm = c.hypot(s);
+        Self::build((c / norm, s / norm), damping, resync_every)
+    }
+
+    fn build(
+        unit: C64,
+        damping: f32,
+        resync_every: Option<NonZeroUsize>,
+    ) -> Result<Self, GoertzelError> {
+        if N == 0 {
+            return Err(GoertzelError::EmptyWindow);
+        }
+        if !damping.is_finite() {
+            return Err(GoertzelError::NonFiniteParameter);
+        }
+        if damping <= 0.0 || damping > 1.0 {
+            return Err(GoertzelError::InvalidDamping);
+        }
         let r = f64::from(damping);
-        let g = (r * f64::from(cos_w), r * f64::from(sin_w));
+        let g = (r * unit.0, r * unit.1);
         Ok(Self {
             g,
             g_n1: cpow(g, N + 1),
@@ -158,13 +190,14 @@ impl<const N: usize> SlidingGoertzel<N> {
     #[inline]
     pub fn push(&mut self, x: f32) {
         let x = if x.is_finite() { x } else { 0.0 };
-        let old = self.buf[self.head];
-        let (gr, gi) = (self.g.0 as f32, self.g.1 as f32);
-        let (cr, ci) = (self.g_n1.0 as f32, self.g_n1.1 as f32);
+        let old = f64::from(self.buf[self.head]);
+        let (gr, gi) = self.g;
+        let (cr, ci) = self.g_n1;
+        let x = f64::from(x);
         let (a_re, a_im) = (self.s_re + x, self.s_im);
         self.s_re = gr * a_re - gi * a_im - cr * old;
         self.s_im = gr * a_im + gi * a_re - ci * old;
-        self.buf[self.head] = x;
+        self.buf[self.head] = x as f32;
         self.head += 1;
         if self.head == N {
             self.head = 0;
@@ -174,7 +207,7 @@ impl<const N: usize> SlidingGoertzel<N> {
         let due = self
             .resync_every
             .is_some_and(|p| self.since_sync >= p.get());
-        if due || !(self.s_re.is_finite() && self.s_im.is_finite()) {
+        if due {
             self.resync();
         }
     }
@@ -201,8 +234,8 @@ impl<const N: usize> SlidingGoertzel<N> {
             im += p.1 * x;
             p = cmul(p, self.g);
         }
-        self.s_re = re as f32;
-        self.s_im = im as f32;
+        self.s_re = re;
+        self.s_im = im;
         self.since_sync = 0;
     }
 
@@ -210,7 +243,7 @@ impl<const N: usize> SlidingGoertzel<N> {
     #[must_use]
     pub fn power(&self) -> f32 {
         let p = self.s_re * self.s_re + self.s_im * self.s_im;
-        if p.is_nan() { f32::INFINITY } else { p }
+        if p.is_nan() { f32::INFINITY } else { p as f32 }
     }
 
     /// Complex window value `S = sum g^(k+1) x[n-k]`.
@@ -220,8 +253,8 @@ impl<const N: usize> SlidingGoertzel<N> {
     #[must_use]
     pub fn complex(&self) -> super::Complex {
         super::Complex {
-            re: self.s_re,
-            im: self.s_im,
+            re: self.s_re as f32,
+            im: self.s_im as f32,
         }
     }
 

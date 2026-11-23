@@ -19,9 +19,18 @@
 //! `N` the block length. The worst case is DC or Nyquist (a double
 //! integrator). With `A = 32768` that stays inside `i32` only for
 //! `N <= 361`. An input pre-shift of `shift` bits (an arithmetic shift
-//! right applied to every sample) divides `A` by `2^shift` and raises the
-//! limit; [`max_block_len`] gives the exact figure. The cost of the shift
-//! is `shift` bits of input resolution.
+//! right applied to every sample, rounding to nearest with ties up, so
+//! zero-mean input stays zero-mean) divides `A` by `2^shift` and raises
+//! the limit; [`max_block_len`] gives the exact figure (rounding keeps
+//! `|x >> shift| <= 32768 >> shift`). The cost of the shift is `shift`
+//! bits of input resolution: the pre-shift quantisation noise is about
+//! `2^(2 shift) / 12` LSB^2 per sample.
+//!
+//! The coefficient step `2^-28` limits very low frequencies: at
+//! `w = 2 pi f / fs` the effective frequency error is about
+//! `2^-29 / w`, so keep `w` above about `1e-3` (8 Hz at 8 kHz) when
+//! the bin must be tight. For lower targets use the `f32` types, whose
+//! state is `f64`.
 //!
 //! Within the limit nothing can overflow. Beyond it, the state saturates
 //! at the `i32` range instead of wrapping and [`GoertzelQ15::saturated`]
@@ -141,7 +150,13 @@ impl GoertzelQ15 {
     /// Process one sample.
     #[inline]
     pub fn push(&mut self, x: i16) {
-        let x = i64::from(i32::from(x) >> self.shift);
+        let x = i32::from(x);
+        let x = if self.shift == 0 {
+            x
+        } else {
+            (x + (1 << (self.shift - 1))) >> self.shift
+        };
+        let x = i64::from(x);
         let half = 1_i64 << (COEFF_FRAC_BITS - 1);
         let prod = (i64::from(self.coeff_q) * i64::from(self.s1) + half) >> COEFF_FRAC_BITS;
         let s0 = x + prod - i64::from(self.s2);
