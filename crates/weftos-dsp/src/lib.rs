@@ -31,9 +31,9 @@
 //!
 //! # `no_std`
 //!
-//! The crate is `#![no_std]`, forbids `unsafe`, has no dependencies and
-//! never allocates. The default `std` feature adds only the `new`
-//! convenience constructors (which need `cos` and `sin`) and the
+//! The crate is `#![no_std]` with `forbid(unsafe_code)`, has no
+//! dependencies and never allocates. The default `std` feature adds only
+//! the `new` convenience constructors (which need `cos` and `sin`) and the
 //! `std::error::Error` impl for [`GoertzelError`]. Without it, build
 //! detectors from precomputed coefficients with the `from_*` constructors.
 //!
