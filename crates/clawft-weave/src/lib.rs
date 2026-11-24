@@ -234,6 +234,8 @@ pub mod expose_rt;
 /// ADR-126 S1: the object store wired to exposure, activity log and chain.
 pub mod store_rt;
 pub mod store_ingest;
+/// ADR-126 §4a: queues follower wake hints from bucket notifications (`store_ingest`'s `WakeSink`).
+pub mod store_wake;
 pub mod store_watch;
 /// Needs the cogbus broker (`cogbus_serve`), which is Unix-only with `placement`.
 #[cfg(all(feature = "placement", unix))]

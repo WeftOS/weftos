@@ -100,3 +100,52 @@ fn case_collision_and_long_paths_report() {
     let long_full = dest.path().join(&long_total);
     eprintln!("CASELONG long_total full_len={} written={} on_disk={}", long_full.as_os_str().len(), r.written.contains(&long_total), long_full.is_file());
 }
+
+/// CRLF and lone-CR bytes, a BOM and a NUL must reach disk exactly as the manifest's checksum says:
+/// fetch is a byte copy, with no newline translation on any platform (the Windows node of gate item 2
+/// must not turn `\r\n` into `\r\r\n`, nor strip it). Checked here on the platform we have; the
+/// Windows run is still owed.
+#[test]
+fn crlf_bom_and_nul_bytes_fetch_byte_for_byte() {
+    let b = MemBackend::new();
+    let blobs: Vec<(&str, Vec<u8>)> = vec![
+        ("docs/crlf.md", b"# t\r\n\r\nline\r\nlast without newline".to_vec()),
+        ("docs/lone-cr.txt", b"a\rb\rc\r".to_vec()),
+        ("docs/bom.md", b"\xEF\xBB\xBF# bom\r\n".to_vec()),
+        ("bin/zero.dat", vec![0, 13, 10, 0, 255, 13]),
+        ("empty.txt", vec![]),
+    ];
+    let files = blobs
+        .iter()
+        .map(|(n, d)| FileEntry { path: (*n).into(), size: d.len() as u64, sha256: sha256_hex(d), generation: None })
+        .collect();
+    let m = TreeManifest {
+        schema: 1,
+        generation: 0,
+        branch: "f".into(),
+        base_commit: "a".into(),
+        head_commit: "b".into(),
+        files,
+        uncommitted: vec![],
+        changes: vec![],
+        docs: vec![],
+        has_bundle: false,
+        bundle_sha256: None,
+        changes_recorded: false,
+        bundle_gen: None,
+        retiring: vec![],
+        v1_retired_ms: None,
+        writer: Actor { agent: "w".into(), host: "h".into() },
+        published_ms: 1,
+    };
+    b.put(WT, MANIFEST_KEY, &serde_json::to_vec(&m).unwrap()).unwrap();
+    for (n, d) in &blobs {
+        b.put(WT, &format!("{TREE_PREFIX}{n}"), d).unwrap();
+    }
+    let dest = tempfile::tempdir().unwrap();
+    let r = fetch_tree(&b, WT, dest.path(), Select::All, true).unwrap();
+    assert!(r.refused.is_empty(), "nothing here is a hostile name: {:?}", r.refused);
+    for (n, d) in &blobs {
+        assert_eq!(&std::fs::read(dest.path().join(n)).unwrap(), d, "{n} differs on disk");
+    }
+}

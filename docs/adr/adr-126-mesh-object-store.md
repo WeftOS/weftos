@@ -496,6 +496,7 @@ L1 as the tier for "unmerged layers that other nodes should see before integrati
   source of truth. Polling costs one list plus one get per worktree. Registry entries are not
   signed in S2, so a follower trusts its own read grants and the bucket cross-check below; signed
   worktree heads are an open question if followers ever read from an untrusted relay.
+- **Wake-up queue (2026-11-23, local branch `w2/adr126-l1-follower-view`, not pushed):** `store_ingest`'s `WakeSink` has a concrete implementation, `clawft-weave::store_wake::RegistryWakeSink`, which queues registry slug hints on a bounded `weftos_store::wake` channel (full queue: dropped and counted, never blocks RustFS's webhook). `WakeRx::next_poll` gives the follower loop `Hinted(slugs)` after the settle delay or `Fallback` at the poll interval. The mesh-relay hop to other devices and the daemon wiring are not built; the 30-60 s poll stays the source of truth.
 - **Spike evidence and signing wiring (2026-11-08):** `docs/research/adr126-s2-l1-follower-view.md`.
   Against a throwaway loopback RustFS with scoped keys, a read-only follower sees, searches, mirrors
   and overlaps unmerged worktrees, and is refused every write. `promote` now removes the registry
@@ -585,7 +586,7 @@ owed and is **not** produced by the in-memory tests.
 2. A Windows node loads a worktree bucket natively (never tested; in scope now on aepod-xpc as the
    bucket-load proof, with the ProjFS drive after macOS D1 and Linux D2). Fetch already refuses
    reserved names (`CON`, `NUL`, `COM1`), trailing dots/spaces, `<>:"|?*`, `git~1` aliases and
-   case-insensitive collisions on every platform; long paths and CRLF are still to try.
+   case-insensitive collisions on every platform; CRLF, lone-CR, BOM and NUL bytes fetch byte for byte (`s2_windows_fetch.rs`, checked on Linux 2026-11-23); path-length behaviour past 259 characters is reported by `case_collision_and_long_paths_report` and still has to be run on Windows.
    - Evidence so far: none. Not touched by the drills. Owed in full.
 3. Metadata caching is only partial: measure `list` and `head` latency for a worktree of a client-scale project's
    size (file count, largest file) before assuming one-poll-per-worktree is affordable.

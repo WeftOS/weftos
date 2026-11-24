@@ -53,7 +53,8 @@ Limits: the CLI-only follower path (`worktree-store.sh` calling the daemon) trus
 - **Strict mode** is `WEFTOS_WT_REGISTRY_REQUIRE_SIGNED=1` (needs the trusted-key file; refuses to start without it). Off by default.
 - **Relay notification path.** `weftos_store::wake`: `registry_hints(body, registry_bucket)` turns an S3 event notification into the registry slugs it touches (entry or signature object, created or removed; other buckets, other keys, reads and path-like slugs are ignored), and `Waker` decides when to poll (settle after the last hint, so an entry and its signature object are read together; fallback poll if nothing arrives). A wake-up is only a hint; the registry stays the source of truth. Unit tests plus the live test `live_a_bucket_notification_wakes_the_follower_before_its_fallback_poll`: real RustFS posts a bucket notification to `scripts/store/notify-sink.py` (the site subscriber stand-in), the hint wakes a follower whose fallback poll is a minute away, and it sees New, HeadMoved and Gone, with no phantom wake-up afterwards.
   - **Measured on loopback RustFS 1.0.4:** the follower saw a registry change 0.3 s after the write on the best run and 5-8 s on others. The delay is RustFS's notification delivery, not the store round trips (a direct poll took ~0.1 s). The 30-60 s poll bound in the ADR holds with room to spare; do not promise sub-second wake-ups.
-  - **What is not built:** the hop from the daemon's receiver to other devices (mesh relay) and calling `registry_hints` from `clawft-weave::store_ingest`. That file is S1's; the one-line hook is: after `ingest_notification`, call `registry_hints(body, <registry bucket>)` and, if non-empty, publish a wake message on the mesh relay topic for the project. S2 has no daemon receiver of its own on purpose.
+  - **Daemon side (2026-11-23, `w2/adr126-l1-follower-view`):** `store_ingest` already had the `WakeSink` hook (S1). `clawft-weave::store_wake::RegistryWakeSink` is the sink: it turns a notification on a store's bucket into slug hints (`registry_hints`) and queues them on a bounded `weftos_store::wake::wake_channel`; a full queue drops and counts (`WakeTx::dropped`), never blocks the receiver. The follower loop calls `WakeRx::next_poll(&mut waker, &clock)`, which returns `Hinted(slugs)` once hints have settled or `Fallback` after the poll interval, then polls and calls `waker.polled`. Tests: `wake::tests` (early wake well before a 400 ms fallback, silent fallback, full queue) and `store_wake::tests`.
+  - **What is not built:** the hop from the queue to other devices (mesh relay publisher), and passing the sink to `store_ingest::start_from_env_with` in `daemon.rs` (nothing consumes the queue yet; wiring it with no consumer would only fill and drop it). A relay publisher reads the same `WakeRx`.
 
 ### Starting the notify-enabled throwaway RustFS (podman, loopback only)
 
@@ -91,7 +92,7 @@ WEFTOS_STORE_TEST_RUSTFS_ENV=<env file> WEFTOS_STORE_TEST_NOTIFY_FILE=<events fi
 
 ## Decision note: signature inside the entry (versioned registry format), for the owner
 
-Status: proposal, no code written. Closes review finding #6 (two writes, so a strict follower can see one `unreadable` poll) and removes the orphan-sidecar class of bug. It is a format change on a shared object, so it needs a decision and a rollout order.
+Status: **decided, not built on this branch** (owner 2026-11-08: stay on format 1, see "Owner decision" below; option C exists unmerged on `feat/adr126-s2-format2`). Closes review finding #6 (two writes, so a strict follower can see one `unreadable` poll) and removes the orphan-sidecar class of bug. It is a format change on a shared object, so it needs a decision and a rollout order.
 
 ### Today (format 1)
 

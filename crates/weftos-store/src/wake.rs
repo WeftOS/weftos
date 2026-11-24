@@ -105,6 +105,99 @@ impl Waker {
     }
 }
 
+/// What one notification said, for one store: the registry slugs it touched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WakeEvent {
+    /// The `weftos://` store name the daemon received the notification for.
+    pub store: String,
+    pub hints: Vec<Hint>,
+}
+
+/// Why [`WakeRx::next_poll`] returned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PollReason {
+    /// Notifications settled; these are the slugs they named (a hint only, the registry is read in full).
+    Hinted(Vec<Hint>),
+    /// No notification (or none that settled) inside the fallback interval, or the sending side is gone.
+    Fallback,
+}
+
+/// The sending half. `send` never blocks and never fails the caller: a full queue drops the event and
+/// counts it, because a wake-up is only a hint and the fallback poll covers a lost one.
+#[derive(Debug, Clone)]
+pub struct WakeTx {
+    tx: std::sync::mpsc::SyncSender<WakeEvent>,
+    dropped: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl WakeTx {
+    /// Queue `hints` for `store`. Empty hints are not queued. True if queued.
+    pub fn send(&self, store: &str, hints: Vec<Hint>) -> bool {
+        if hints.is_empty() {
+            return false;
+        }
+        match self.tx.try_send(WakeEvent { store: store.to_owned(), hints }) {
+            Ok(()) => true,
+            Err(_) => {
+                self.dropped.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                false
+            }
+        }
+    }
+
+    /// Events dropped because the queue was full or the receiver was gone.
+    pub fn dropped(&self) -> u64 {
+        self.dropped.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// The receiving half, owned by the follower loop.
+#[derive(Debug)]
+pub struct WakeRx {
+    rx: std::sync::mpsc::Receiver<WakeEvent>,
+}
+
+/// A bounded wake queue (`cap` events; a burst past it is dropped, not queued without limit).
+pub fn wake_channel(cap: usize) -> (WakeTx, WakeRx) {
+    let (tx, rx) = std::sync::mpsc::sync_channel(cap.max(1));
+    (WakeTx { tx, dropped: Default::default() }, WakeRx { rx })
+}
+
+impl WakeRx {
+    /// Block until the follower should poll: a settled hint, or the fallback interval. `now_ms` is a
+    /// monotonic clock in milliseconds (tests pass a fake one); the caller calls `waker.polled(now)`
+    /// after it polls. Hints seen while waiting are returned deduplicated and sorted.
+    pub fn next_poll(&self, waker: &mut Waker, now_ms: &dyn Fn() -> u64) -> PollReason {
+        let mut seen: Vec<Hint> = Vec::new();
+        loop {
+            let now = now_ms();
+            if waker.due(now) {
+                if seen.is_empty() {
+                    return PollReason::Fallback;
+                }
+                seen.sort();
+                seen.dedup();
+                return PollReason::Hinted(seen);
+            }
+            // At least 1 ms so a clock that has not moved cannot spin.
+            let wait = waker.wait_ms(now).max(1);
+            match self.rx.recv_timeout(std::time::Duration::from_millis(wait)) {
+                Ok(ev) => {
+                    waker.hint(now_ms());
+                    seen.extend(ev.hints);
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    // The sender is gone: fall back to the interval alone.
+                    let rest = waker.wait_ms(now_ms());
+                    std::thread::sleep(std::time::Duration::from_millis(rest));
+                    return if seen.is_empty() { PollReason::Fallback } else { PollReason::Hinted(seen) };
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,5 +244,47 @@ mod tests {
         assert!(!w.due(1_900) && !w.due(31_000), "poll done, hints cleared");
         assert!(w.due(31_800), "no hint ever arrived: the fallback poll still runs");
         assert_eq!(w.wait_ms(2_000), 29_800);
+    }
+
+    #[test]
+    fn a_wake_queue_wakes_the_follower_early_and_a_silent_one_falls_back() {
+        use std::time::Instant;
+        let t0 = Instant::now();
+        let clock = move || t0.elapsed().as_millis() as u64;
+        let (tx, rx) = wake_channel(4);
+        let mut w = Waker::new(30, 400, clock());
+        let h = std::thread::spawn({
+            let tx = tx.clone();
+            move || {
+                std::thread::sleep(std::time::Duration::from_millis(40));
+                assert!(tx.send("weftos://p", vec![Hint { slug: "b".into(), removed: false }]));
+                assert!(tx.send("weftos://p", vec![Hint { slug: "a".into(), removed: true }, Hint { slug: "b".into(), removed: false }]));
+                assert!(!tx.send("weftos://p", vec![]), "an empty hint is not queued");
+            }
+        });
+        let r = rx.next_poll(&mut w, &clock);
+        h.join().unwrap();
+        assert_eq!(
+            r,
+            PollReason::Hinted(vec![Hint { slug: "a".into(), removed: true }, Hint { slug: "b".into(), removed: false }]),
+            "both events seen, deduplicated and sorted"
+        );
+        assert!(clock() < 380, "woken by the hint, well before the 400 ms fallback (took {} ms)", clock());
+        w.polled(clock());
+        let before = clock();
+        assert_eq!(rx.next_poll(&mut w, &clock), PollReason::Fallback);
+        assert!(clock() - before >= 350, "no hint: the fallback interval still runs");
+    }
+
+    #[test]
+    fn a_full_wake_queue_drops_and_counts_and_never_blocks_the_sender() {
+        let (tx, rx) = wake_channel(2);
+        let hint = || vec![Hint { slug: "a".into(), removed: false }];
+        assert!(tx.send("s", hint()) && tx.send("s", hint()));
+        assert!(!tx.send("s", hint()), "queue full");
+        assert_eq!(tx.dropped(), 1);
+        drop(rx);
+        assert!(!tx.send("s", hint()), "receiver gone");
+        assert_eq!(tx.dropped(), 2);
     }
 }
