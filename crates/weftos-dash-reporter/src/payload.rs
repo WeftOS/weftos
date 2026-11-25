@@ -1,5 +1,7 @@
-//! One collection tick as `vsrgrp.metrics.v1`, and the split that keeps each
-//! message under the cogbus reading cap.
+//! One collection tick as `vsrgrp.metrics.v1` (vsgrp-cp `docs/OBSERVABILITY.md`
+//! section 3, discovery report section 8): the block the reporter puts on the
+//! heartbeat as `report.metrics`. [`split`] is for the optional cogbus path only;
+//! the heartbeat never splits.
 //!
 //! Graph-side principle: this publisher is a source of raw-ish readings only.
 //! Retention, normalisation, rollups and downsampling, the cadence of views and
@@ -21,8 +23,11 @@ use crate::cards::Ours;
 use crate::prom::Source;
 use crate::registry::{self, Entry};
 
-/// Cogbus reading body cap (`weftos_cogbus::proto::MAX_BODY`).
-pub const READING_CAP: usize = weftos_cogbus::proto::MAX_BODY;
+/// Cogbus reading body cap (equal to `weftos_cogbus::proto::MAX_BODY`; the
+/// `cogbus` feature asserts it).
+pub const READING_CAP: usize = 64 * 1024;
+/// Exclusive upper bound of a sample time the control plane accepts (year 10000).
+pub const MAX_SAMPLE_T: f64 = 253_402_300_800.0;
 /// Default per-message budget: under the cap with room for the frame header.
 pub const DEFAULT_BUDGET: usize = 60 * 1024;
 /// Smallest budget accepted: a first part must hold up to 64 errors of 256 chars.
@@ -47,10 +52,28 @@ fn short(msg: &str) -> String {
     msg.chars().take(MAX_ERROR).collect()
 }
 
-/// Runs the registry once. A failed query goes to `errors` and is absent from
-/// `readings`; non-finite samples are left out (JSON cannot carry them, and a
-/// substitute would be an invented value).
+/// [`collect_with_notes`] without the notes.
 pub async fn collect<S: Source>(src: &S, input: &TickInput<'_>) -> MetricsV1 {
+    collect_with_notes(src, input).await.0
+}
+
+/// True for the `card.*` names, whose samples must carry a PCI `bus_id`.
+fn is_card(name: &str) -> bool {
+    name.starts_with("card.")
+}
+
+/// Runs the registry once. A failed query goes to `errors` and is absent from
+/// `readings`. Samples the control plane would refuse are left out rather than
+/// coerced: non-finite values (JSON cannot carry them; a substitute would be an
+/// invented value), times outside `0 < t < 253402300800`, and `card.*` samples
+/// without a valid `bus_id`. A name whose samples were all left out is an error;
+/// a partial drop keeps the good samples and is returned as a note for the log
+/// (only registry names may appear in `errors`).
+pub async fn collect_with_notes<S: Source>(
+    src: &S,
+    input: &TickInput<'_>,
+) -> (MetricsV1, Vec<String>) {
+    let mut notes = Vec::new();
     let started = Instant::now();
     let mut readings = BTreeMap::new();
     let mut errors = Vec::new();
@@ -74,6 +97,13 @@ pub async fn collect<S: Source>(src: &S, input: &TickInput<'_>) -> MetricsV1 {
                 let total = found.len();
                 let samples: Vec<MetricSample> = found
                     .into_iter()
+                    .filter(|s| s.t > 0.0 && s.t < MAX_SAMPLE_T)
+                    .filter(|s| {
+                        !is_card(&entry.name)
+                            || s.labels
+                                .get("bus_id")
+                                .is_some_and(|b| crate::cards::is_bus(b))
+                    })
                     .filter_map(|s| {
                         let t = serde_json::Number::from_f64(s.t)?;
                         let v = serde_json::Number::from_f64(s.v)?;
@@ -98,26 +128,18 @@ pub async fn collect<S: Source>(src: &S, input: &TickInput<'_>) -> MetricsV1 {
                 } else if series.samples.is_empty() && total > 0 {
                     errors.push(MetricError {
                         name: entry.name.clone(),
-                        message: format!("all {total} samples were non-finite"),
+                        message: format!("all {total} samples were non-finite, out of time range or without bus_id"),
                     });
                 } else {
-                    let note = format!("{}.dropped", entry.name);
-                    if dropped > 0 && note.len() <= 64 {
-                        // Partly non-finite: the finite samples go out, and the drop is
-                        // recorded under `<name>.dropped` so absence is never silent.
-                        errors.push(MetricError {
-                            name: note,
-                            message: format!(
-                                "{dropped} of {total} samples were non-finite and left out"
-                            ),
-                        });
+                    if dropped > 0 {
+                        notes.push(format!("{}: {dropped} of {total} samples left out (non-finite, bad time or no bus_id)", entry.name));
                     }
                     readings.insert(entry.name.clone(), series);
                 }
             }
         }
     }
-    MetricsV1 {
+    let m = MetricsV1 {
         schema: METRICS_SCHEMA.into(),
         collected_at: rfc3339(input.now),
         cadence_s: u32::try_from(input.cadence.as_secs())
@@ -132,7 +154,8 @@ pub async fn collect<S: Source>(src: &S, input: &TickInput<'_>) -> MetricsV1 {
         readings,
         errors,
         part: None,
-    }
+    };
+    (m, notes)
 }
 
 /// Serialized length.

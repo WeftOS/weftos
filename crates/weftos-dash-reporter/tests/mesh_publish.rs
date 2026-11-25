@@ -1,9 +1,6 @@
 //! Offline end-to-end: a fake 8G (sysfs + Prometheus table) through the real
 //! cogbus broker and Unix-socket client, read back by a second cog.
 
-use std::collections::BTreeMap;
-use std::fs;
-use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -12,152 +9,13 @@ use clawft_types::cog_topics::{InputPolicy, METRICS_SCHEMA, MetricsV1, TopicClas
 use weftos_cogbus::{Broker, BrokerConfig, Client, InputSpec, InstanceSpec, OutputSpec};
 use weftos_dash_reporter::cards;
 use weftos_dash_reporter::payload::{self, TickInput};
-use weftos_dash_reporter::prom::{Sample, Source};
 use weftos_dash_reporter::publish;
 use weftos_dash_reporter::registry;
 
+mod support;
+use support::{Fake8g, T, fake_sysfs};
+
 const NODE: &str = "0123456789abcdef0123456789abcdef";
-const T: f64 = 1_795_644_530.123;
-
-/// 8G at 5:08 PM ET 25 Nov: (AIP index, bus, NUMA, module_id, serial).
-const CARDS: [(u32, &str, u32, u32, &str); 8] = [
-    (0, "0000:19:00.0", 0, 2, "AN51002261"),
-    (1, "0000:b3:00.0", 1, 6, "AN51002353"),
-    (2, "0000:1a:00.0", 0, 3, "AN51002351"),
-    (3, "0000:43:00.0", 0, 0, "AO02011132"),
-    (4, "0000:cc:00.0", 1, 4, "AN51002220"),
-    (5, "0000:44:00.0", 0, 1, "AN51002278"),
-    (6, "0000:cd:00.0", 1, 5, "AO02011218"),
-    (7, "0000:b4:00.0", 1, 7, "AO05030907"),
-];
-
-fn fake_sysfs(root: &Path) {
-    for (idx, bdf, numa, module, _) in CARDS {
-        let dev = root.join("devices").join(bdf);
-        fs::create_dir_all(&dev).expect("mkdir dev");
-        fs::write(dev.join("numa_node"), format!("{numa}\n")).expect("numa");
-        fs::write(dev.join("module_id"), format!("{module}\n")).expect("module");
-        let a = root.join("class").join(format!("accel{idx}"));
-        fs::create_dir_all(&a).expect("mkdir accel");
-        symlink(&dev, a.join("device")).expect("link");
-    }
-}
-
-fn labels(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-    pairs
-        .iter()
-        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-        .collect()
-}
-
-/// Answers like 8G's Prometheus, honouring the `bus_id=~` / `!~` filters the registry renders.
-struct Fake8g {
-    /// Queries containing this substring fail.
-    fail: &'static str,
-    /// Extra idle-CPU series (to make a tick big).
-    cpus: usize,
-}
-
-fn card_series(metric: &str, q: &str, v: f64) -> Vec<Sample> {
-    let ours = ["0000:cd:00\\\\.0", "0000:b4:00\\\\.0"];
-    let negate = q.contains("!~");
-    CARDS
-        .iter()
-        .filter(|c| q == metric || ours.iter().any(|o| *o == c.1.replace('.', "\\\\.")) != negate)
-        .map(|(idx, bdf, numa, module, serial)| Sample {
-            labels: labels(&[
-                ("__name__", metric),
-                ("bus_id", bdf),
-                ("index", &idx.to_string()),
-                ("module_id", &module.to_string()),
-                ("numa", &numa.to_string()),
-                ("socket", &numa.to_string()),
-                ("serial", serial),
-                ("name", "HL-225"),
-                ("host", "vsrgrp"),
-                ("site", "8g"),
-                ("instance", "127.0.0.1:9100"),
-                ("job", "node"),
-            ]),
-            t: T,
-            v,
-        })
-        .collect()
-}
-
-impl Source for Fake8g {
-    async fn query(&self, q: &str) -> Result<Vec<Sample>, String> {
-        if !self.fail.is_empty() && q.contains(self.fail) {
-            return Err("prometheus unreachable: timed out".into());
-        }
-        let metric = q.split(['{', '(']).next().unwrap_or_default();
-        Ok(match metric {
-            "hl_utilization_percent"
-            | "hl_memory_used_bytes"
-            | "hl_power_watts"
-            | "hl_temperature_celsius"
-            | "hl_memory_total_bytes"
-            | "hl_memory_utilization_percent"
-            | "hl_card_info"
-            | "hl_smi_up" => card_series(metric, q, 13.0),
-            "node_cpu_seconds_total" => (0..self.cpus)
-                .map(|c| Sample {
-                    labels: labels(&[
-                        ("cpu", &c.to_string()),
-                        ("mode", "idle"),
-                        ("host", "vsrgrp"),
-                    ]),
-                    t: T,
-                    v: 1.0e6,
-                })
-                .collect(),
-            "count" => vec![Sample {
-                labels: BTreeMap::new(),
-                t: T,
-                v: self.cpus as f64,
-            }],
-            "node_memory_SwapFree_bytes" => vec![Sample {
-                labels: labels(&[("host", "vsrgrp")]),
-                t: T,
-                v: 73_927_294_976.0,
-            }],
-            "DRAM_Reads" => ["0", "1"]
-                .iter()
-                .map(|s| Sample {
-                    labels: labels(&[("socket", s), ("source", "uncore"), ("job", "pcm")]),
-                    t: T,
-                    v: 3.4e14,
-                })
-                .collect(),
-            "bench_run_info" => vec![Sample {
-                labels: labels(&[
-                    ("owner", "matt"),
-                    ("run_id", "run8-nextfp8-tp2-filebkt-20261125T220339Z"),
-                    ("served_name", "qwen3-coder-next-fp8"),
-                    ("tp", "2"),
-                    ("cards", "6,7"),
-                    ("warmup", "false"),
-                    ("state", "running"),
-                    ("host", "vsrgrp"),
-                    ("le", "should-not-pass"),
-                ]),
-                t: T,
-                v: 1.0,
-            }],
-            "up" => vec![Sample {
-                labels: labels(&[
-                    ("job", "vllm"),
-                    ("instance", "127.0.0.1:8201"),
-                    ("owner", "josh"),
-                ]),
-                t: T,
-                v: f64::NAN,
-            }],
-            _ => Vec::new(),
-        })
-    }
-}
-
 fn token(n: u8) -> String {
     format!("{n:02x}").repeat(32)
 }

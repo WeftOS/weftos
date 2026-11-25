@@ -1,4 +1,5 @@
-//! Publishes ticks as cogbus `reading` messages (ADR-122) on `<kind>/<source_id>`.
+//! Optional (feature `cogbus`), not the attach to vsgrp-cp: publishes ticks as
+//! cogbus `reading` messages (ADR-122) on `<kind>/<source_id>`.
 //!
 //! The node daemon's broker stamps `node_id`, a per-topic `seq` and its receive
 //! time beside our `t_ns`; its mesh topic hub serves the topic to admitted
@@ -7,6 +8,8 @@
 //! `seq`, and none is added here.
 
 use std::future::Future;
+
+const _: () = assert!(crate::payload::READING_CAP == weftos_cogbus::proto::MAX_BODY);
 
 use clawft_types::cog_topics::{METRICS_SCHEMA, MetricsV1};
 use serde_json::Value;

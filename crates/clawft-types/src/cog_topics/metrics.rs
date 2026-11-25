@@ -24,6 +24,9 @@ pub const METRICS_SCHEMA: &str = "vsrgrp.metrics.v1";
 pub const MAX_METRIC_NAMES: usize = 64;
 /// Most samples per registry name.
 pub const MAX_METRIC_SAMPLES: usize = 256;
+/// Exclusive upper bound of a sample time `t`, Unix seconds (year 10000), so it
+/// is representable as an ISO date.
+pub const MAX_METRIC_T: f64 = 253_402_300_800.0;
 /// Most labels on one sample.
 pub const MAX_METRIC_LABELS: usize = 24;
 
@@ -148,7 +151,8 @@ pub const MAX_METRIC_PARTS: u32 = 64;
 
 impl MetricsV1 {
     /// Check the schema tag, the time format, sizes, names and label keys.
-    /// (`t` and `v` are JSON numbers, which cannot be NaN or infinite.)
+    /// `t` must satisfy `0 < t < 253402300800`. (`t` and `v` are JSON numbers,
+    /// which cannot be NaN or infinite.)
     pub fn validate(&self) -> Check {
         if self.schema != METRICS_SCHEMA {
             return fail(format!("schema must be {METRICS_SCHEMA}"));
@@ -189,6 +193,9 @@ impl MetricsV1 {
                 ));
             }
             for x in &s.samples {
+                if !x.t.as_f64().is_some_and(|t| t > 0.0 && t < MAX_METRIC_T) {
+                    return fail(format!("{name}: t must satisfy 0 < t < {MAX_METRIC_T}"));
+                }
                 if x.labels.len() > MAX_METRIC_LABELS
                     || x.labels
                         .iter()

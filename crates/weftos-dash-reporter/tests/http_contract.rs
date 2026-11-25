@@ -2,67 +2,15 @@
 //! plane: heartbeat, 409 on a re-sent final, 403 terminal, rotate 413 vs 400.
 //! Not the publish path; kept so the contract stays tested.
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+mod support;
+use support::{Mock, mock};
 use weftos_dash_reporter::http::actions::ActionBook;
 use weftos_dash_reporter::http::client::{ControlPlane, Heartbeat, ResultAck, RotateError};
 use weftos_dash_reporter::http::token::Token;
-
-type Route = dyn Fn(&str, &str) -> (u16, String) + Send + Sync;
-
-/// A one-request-per-connection HTTP/1.1 mock; records `(path, body)`.
-struct Mock {
-    url: String,
-    seen: Arc<Mutex<Vec<(String, String)>>>,
-}
-
-fn mock(route: Box<Route>) -> Mock {
-    let l = TcpListener::bind("127.0.0.1:0").expect("bind");
-    let url = format!("http://{}", l.local_addr().expect("addr"));
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let rec = seen.clone();
-    thread::spawn(move || {
-        for conn in l.incoming() {
-            let Ok(mut s) = conn else { continue };
-            let mut r = BufReader::new(s.try_clone().expect("clone"));
-            let mut line = String::new();
-            if r.read_line(&mut line).is_err() {
-                continue;
-            }
-            let path = line
-                .split_whitespace()
-                .nth(1)
-                .unwrap_or_default()
-                .to_owned();
-            let mut len = 0usize;
-            loop {
-                let mut h = String::new();
-                if r.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
-                    break;
-                }
-                if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
-                    len = v.trim().parse().unwrap_or(0);
-                }
-            }
-            let mut body = vec![0u8; len];
-            let _ = r.read_exact(&mut body);
-            let body = String::from_utf8_lossy(&body).into_owned();
-            let (status, answer) = route(&path, &body);
-            rec.lock().expect("lock").push((path, body));
-            let _ = write!(
-                s,
-                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
-                answer.len()
-            );
-        }
-    });
-    Mock { url, seen }
-}
 
 fn token() -> Token {
     Token::parse(&format!("wft_{}", "ab".repeat(32))).expect("token")

@@ -40,9 +40,8 @@ pub use mcu::{MAX_METHOD, MAX_PARAMS, McuCall};
 pub use infer::{DEFAULT_PRIORITY, InferRequest, MAX_IMAGE_B64, MAX_IMAGE_BLOB, MAX_PRIORITY, MAX_TEXT, MIN_PRIORITY};
 pub use media::{Detection, Detections, FrameRef, IqCs16, PcmS16le, SpectrumPsd, is_gap_record};
 pub use metrics::{
-    METRICS_SCHEMA, MAX_METRIC_LABELS, MAX_METRIC_NAMES, MAX_METRIC_PARTS, MAX_METRIC_SAMPLES, MetricError,
-    MetricSample, MetricSeries,
-    MetricsOurs, MetricsPart, MetricsV1,
+    METRICS_SCHEMA, MAX_METRIC_LABELS, MAX_METRIC_NAMES, MAX_METRIC_PARTS, MAX_METRIC_SAMPLES, MAX_METRIC_T,
+    MetricError, MetricSample, MetricSeries, MetricsOurs, MetricsPart, MetricsV1,
 };
 pub use store_call::StoreCall;
 pub use sdr::{AutoGain, Gain, SdrBand, SdrReply, SdrRequest};

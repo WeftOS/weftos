@@ -1,10 +1,12 @@
-# weft-dash-reporter as a native cog of the 8G user-space node daemon (ADR-100, ADR-122).
+# OPTIONAL path only (feature `cogbus`), NOT the attach to vsgrp-cp: weft-dash-reporter as a
+# native cog of a WeftOS node daemon (ADR-100, ADR-122). The primary path is the heartbeat;
+# see run-8g-reporter.sh.
 # Pack (MaxBook or CI, not on 8G):
 #   weaver workload pack --cog-dir crates/weftos-dash-reporter/deploy \
-#     --bin x86_64=target/x86_64-unknown-linux-gnu/release/weft-dash-reporter \
+#     --bin x86_64=<weft-dash-reporter built with --features cogbus> \
 #     --out <pkgdir> --key <operator workload key>
 # Place on 8G (only after Mathew's go; see the runbook in the closeout report):
-#   weaver workload place <pkgdir> --mode listener --arg=--source-id=8g --arg=--ours=6,7
+#   weaver workload place <pkgdir> --mode listener --arg=cogbus --arg=--source-id=8g --arg=--ours=6,7
 
 [cog]
 id = "weft-dash-reporter"

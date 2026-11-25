@@ -1,9 +1,10 @@
 //! Configuration from flags and `WEFT_DASH_*` environment variables.
 //!
 //! A flag `--cadence-secs 15` (or `--cadence-secs=15`) wins over
-//! `WEFT_DASH_CADENCE_SECS`, which wins over the default. The cogbus socket and
-//! token come from `WEFTOS_COGBUS` / `WEFTOS_COGBUS_TOKEN`, which the node
-//! daemon injects when it places this cog; no secret is ever a flag.
+//! `WEFT_DASH_CADENCE_SECS`, which wins over the default. No secret is ever a
+//! flag or a variable: the heartbeat's `wft_` token is only read from the file
+//! named by `token-file` (its path is TBD from Mathew). The optional cogbus path
+//! takes `WEFTOS_COGBUS` / `WEFTOS_COGBUS_TOKEN` from the placing node daemon.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -11,11 +12,35 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 
-use crate::payload::{DEFAULT_BUDGET, MAX_BUDGET, MIN_BUDGET};
+use crate::heartbeat::{NodeConfig, REPORT_BUDGET_BYTES};
+use crate::payload::MIN_BUDGET;
 use crate::registry::{self, Entry};
 
 /// Every key, its default and what it is.
-pub const KEYS: [(&str, &str, &str); 10] = [
+pub const KEYS: [(&str, &str, &str); 17] = [
+    (
+        "cp-url",
+        "https://vsgrp-cp.vercel.app",
+        "control plane base URL (POST /api/nodes/heartbeat)",
+    ),
+    (
+        "token-file",
+        "",
+        "file holding the node wft_ token, mode 0600 (required to send; path TBD from Mathew)",
+    ),
+    ("node-id", "", "node-API UUID (required to send)"),
+    (
+        "installation-id",
+        "",
+        "installation id and report.host (default: hostname)",
+    ),
+    ("kind", "weft-dash-reporter", "report.kind"),
+    ("http-timeout-secs", "20", "heartbeat request timeout"),
+    (
+        "views",
+        "on",
+        "emit report.views (vsrgrp.views.v1 rollups): on or off",
+    ),
     ("prom-url", "http://127.0.0.1:9090", "local Prometheus"),
     ("prom-timeout-secs", "5", "per-query timeout"),
     (
@@ -56,7 +81,7 @@ pub const KEYS: [(&str, &str, &str); 10] = [
     (
         "budget-bytes",
         "61440",
-        "largest message body; a bigger tick is split into parts",
+        "report budget (60 KiB client trim; the dashboard cap is 64 KiB)",
     ),
 ];
 
@@ -73,6 +98,13 @@ pub struct Config {
     pub source_id: String,
     pub topic_kind: String,
     pub budget_bytes: usize,
+    pub cp_url: String,
+    pub token_file: PathBuf,
+    pub node_id: String,
+    pub installation_id: String,
+    pub kind: String,
+    pub http_timeout: Duration,
+    pub views: bool,
 }
 
 /// Splits `args` into `--key value` pairs and leftover words.
@@ -172,11 +204,29 @@ impl Config {
         }
         let budget_bytes =
             usize::try_from(num("budget-bytes")?).context("--budget-bytes too large")?;
-        if !(MIN_BUDGET..=MAX_BUDGET).contains(&budget_bytes) {
-            bail!(
-                "--budget-bytes must be within {MIN_BUDGET}..={MAX_BUDGET} (default {DEFAULT_BUDGET})"
-            );
+        if !(MIN_BUDGET..=REPORT_BUDGET_BYTES).contains(&budget_bytes) {
+            bail!("--budget-bytes must be within {MIN_BUDGET}..={REPORT_BUDGET_BYTES}");
         }
+        let node_id = get("node-id").trim().to_ascii_lowercase();
+        if !node_id.is_empty()
+            && (node_id.len() != 36 || !node_id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-'))
+        {
+            bail!("--node-id must match /^[0-9a-f-]{{36}}$/");
+        }
+        let mut installation_id = get("installation-id");
+        if installation_id.is_empty() {
+            installation_id = std::fs::read_to_string("/etc/hostname")
+                .map(|h| h.trim().to_owned())
+                .unwrap_or_default();
+        }
+        if installation_id.len() > 160 {
+            bail!("--installation-id must be at most 160 characters");
+        }
+        let views = match get("views").as_str() {
+            "on" => true,
+            "off" => false,
+            other => bail!("--views must be on or off, not {other:?}"),
+        };
         let prom_url = get("prom-url");
         let authority = prom_url
             .split("://")
@@ -199,6 +249,41 @@ impl Config {
             source_id,
             topic_kind,
             budget_bytes,
+            cp_url: get("cp-url"),
+            token_file: PathBuf::from(get("token-file")),
+            node_id,
+            installation_id,
+            kind: get("kind"),
+            http_timeout: Duration::from_secs(num("http-timeout-secs")?.clamp(1, 120)),
+            views,
+        })
+    }
+
+    /// The heartbeat settings, once the send-side keys are present.
+    ///
+    /// # Errors
+    ///
+    /// Fails closed when `token-file`, `node-id` or `installation-id` is missing,
+    /// naming the key; the token itself is never read here.
+    pub fn node(&self) -> anyhow::Result<NodeConfig> {
+        if self.token_file.as_os_str().is_empty() {
+            bail!("no --token-file (WEFT_DASH_TOKEN_FILE): not sending without a node token");
+        }
+        if self.node_id.is_empty() {
+            bail!("no --node-id (WEFT_DASH_NODE_ID): not sending without the node-API UUID");
+        }
+        if self.installation_id.is_empty() {
+            bail!("no --installation-id and no /etc/hostname");
+        }
+        Ok(NodeConfig {
+            cp_url: self.cp_url.clone(),
+            token_file: self.token_file.clone(),
+            node_id: self.node_id.clone(),
+            installation_id: self.installation_id.clone(),
+            kind: self.kind.clone(),
+            budget_bytes: self.budget_bytes,
+            views: self.views,
+            timeout: self.http_timeout,
         })
     }
 
@@ -234,6 +319,34 @@ mod tests {
             c.ours_file(),
             PathBuf::from("/home/matt/.local/state/weft-dash-reporter/ours.json")
         );
+    }
+
+    #[test]
+    fn sending_needs_token_file_and_node_id() {
+        let env = |k: &str| (k == "HOME").then(|| "/home/matt".to_owned());
+        let (kv, _) = parse_args(&["--installation-id=vsrgrp".to_owned()]).expect("args");
+        let c = Config::resolve(&kv, &env).expect("config");
+        assert!(
+            c.node()
+                .expect_err("no token file")
+                .to_string()
+                .contains("token-file")
+        );
+        let (kv, _) = parse_args(&[
+            "--installation-id=vsrgrp".to_owned(),
+            "--token-file=/run/x".to_owned(),
+            "--node-id=0B7C3A9E-1111-4222-8333-444455556666".to_owned(),
+        ])
+        .expect("args");
+        let n = Config::resolve(&kv, &env)
+            .expect("config")
+            .node()
+            .expect("node");
+        assert_eq!(n.node_id, "0b7c3a9e-1111-4222-8333-444455556666");
+        assert_eq!(n.cp_url, "https://vsgrp-cp.vercel.app");
+        assert!(n.views);
+        let (kv, _) = parse_args(&["--node-id=nope".to_owned()]).expect("args");
+        assert!(Config::resolve(&kv, &env).is_err());
     }
 
     #[test]

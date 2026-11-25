@@ -106,7 +106,8 @@ pub struct Ours {
 }
 
 /// True for a PCI address `dddd:bb:dd.f` in lowercase hex.
-fn is_bus(s: &str) -> bool {
+#[must_use]
+pub fn is_bus(s: &str) -> bool {
     let b = s.as_bytes();
     let hex = |c: &u8| c.is_ascii_digit() || (b'a'..=b'f').contains(c);
     b.len() == 12

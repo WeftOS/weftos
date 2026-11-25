@@ -266,7 +266,10 @@ tick (vsrgrp 8G stats discovery, sections 7 and 8). The publisher runs a named r
 of PromQL queries as written and sends each instant vector unchanged: no `rate()`, no
 unit conversion, no aggregation, no downsampling. The graph derives every view. Like
 `infer.v1` it carries no common fields in the body: the cogbus delivery holds
-`source_id`, `node_id`, `t_ns` and `seq`. Producer: `crates/weftos-dash-reporter`.
+`source_id`, `node_id`, `t_ns` and `seq`. Producer: `crates/weftos-dash-reporter`. Its primary
+transport is not cogbus: the same block rides the node heartbeat as `report.metrics`
+(vsgrp-cp `docs/OBSERVABILITY.md` section 3); the cogbus reading is optional. Sample times
+satisfy `0 < t < 253402300800`.
 
 | Field | Type | Rule |
 |-------|------|------|
