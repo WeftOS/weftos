@@ -420,6 +420,48 @@ fn an_empty_work_tree_is_an_overlay_upper_whose_files_are_the_change_set() {
     assert!(matches!(v.resolve("a.txt", Keep::Remote), Err(ViewError::Unsupported(_))));
 }
 
+/// Editor and agent config trees (Tapestry's workspace floor, owner 2026-11-25) are never placed
+/// in a view, in either work start, and an edit to one is reported as skipped, never published.
+#[test]
+fn editor_and_agent_config_trees_stay_out_of_the_view_and_out_of_publish() {
+    for start in [WorkStart::Clone, WorkStart::Empty] {
+        let s = probe();
+        for dir in crate::share::EDITOR_AGENT_DIRS {
+            s.seed(&format!("proj/{dir}/settings.json"), "{}");
+            s.seed(&format!("docs/{dir}/settings.json"), "{}");
+        }
+        let (_d, t) = tmp();
+        let root = t.join("v");
+        let (mut v, rep) = ScopedView::open(&s, &rw(start), &root).unwrap();
+        for tree in ["base", "work", "lower"].into_iter().filter(|t| root.join(t).exists()) {
+            let placed = files(&root.join(tree));
+            assert!(
+                !placed.iter().any(|p| crate::share::EDITOR_AGENT_DIRS.iter().any(|d| p.contains(d))),
+                "{start:?} {tree}: {placed:?}"
+            );
+        }
+        // Skips are named relative to their include, so the work and the base copy share a path.
+        for dir in crate::share::EDITOR_AGENT_DIRS {
+            let path = format!("{dir}/settings.json");
+            let n = rep.skipped.iter().filter(|(_, s)| s.path == path && s.why == SkipWhy::Dangerous).count();
+            assert_eq!(n, 2, "{start:?} {path}: {:?}", rep.skipped);
+        }
+        // An agent in the view writes the trees (the sandbox floor refuses this; the store is the
+        // second line): nothing reaches the store and each write is reported.
+        for dir in crate::share::EDITOR_AGENT_DIRS {
+            wr(&root.join(format!("work/{dir}/hooks.json")), "{\"run\":\"x\"}");
+        }
+        wr(&root.join("work/a.txt"), "alpha edited");
+        s.clear();
+        let p = v.publish(&s).unwrap();
+        assert_eq!(s.data_puts(), ["proj/a.txt"], "{start:?}: {p:?}");
+        for dir in crate::share::EDITOR_AGENT_DIRS {
+            let path = format!("{dir}/hooks.json");
+            assert!(p.skipped.iter().any(|k| k.path == path && k.why == SkipWhy::Dangerous), "{start:?} {path}: {:?}", p.skipped);
+        }
+    }
+}
+
 #[test]
 fn deny_patterns_keep_paths_out_of_the_view_and_out_of_publish() {
     let s = probe();
