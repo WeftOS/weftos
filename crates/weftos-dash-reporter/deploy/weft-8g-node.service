@@ -1,0 +1,19 @@
+# OPTIONAL, LATER: systemd --user unit for the 8G node daemon.
+# NEEDS LINGERING (`loginctl enable-linger matt`), which needs Mathew's go; matt has
+# Linger=no today, so a user unit dies at logout. Not installed, not enabled.
+[Unit]
+Description=WeftOS user node daemon (8G; places weft-dash-reporter)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/numactl --physcpubind=32-59,96-123 --membind=1 %h/.local/bin/weaver kernel start --profile user --foreground
+Restart=on-failure
+RestartSec=30
+# Keep the node small and off josh's cores.
+CPUAffinity=32-59 96-123
+NUMAPolicy=bind
+NUMAMask=1
+
+[Install]
+WantedBy=default.target

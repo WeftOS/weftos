@@ -1,0 +1,4 @@
+{"schema": "vsrgrp.metrics.v1", "collected_at": "2026-11-25T22:08:50Z", "cadence_s": 15, "prometheus": "http://127.0.0.1:9090",
+ "ours": {"config": "0000:cd:00.0", "resolved_as": "bus_id", "bus_ids": ["0000:cd:00.0"]},
+ "readings": {"node.swap.free": {"unit": "bytes", "samples": [{"labels": {}, "t": 1795644530, "v": 73927294976}]}},
+ "errors": [], "part": {"index": 2, "count": 2}}
