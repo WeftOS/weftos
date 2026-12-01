@@ -81,6 +81,26 @@ fn drop(l: &[&str]) -> Labels {
 pub fn default_registry() -> Vec<Entry> {
     let card = || drop(&["instance", "job"]);
     let run = || Labels::Keep(RUN_LABELS.iter().map(|s| (*s).to_owned()).collect());
+    let vllm = |success: bool| {
+        let mut labels: Vec<String> = RUN_LABELS
+            .iter()
+            .copied()
+            .chain(["model_name", "job"])
+            .map(str::to_owned)
+            .collect();
+        if success {
+            labels.push("finished_reason".into());
+        }
+        Labels::Keep(labels)
+    };
+    let filesystem = || {
+        Labels::Keep(
+            ["mountpoint", "device", "fstype"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+        )
+    };
     let ours = r#"{bus_id=~"{ours}"}"#;
     let other = r#"{bus_id!~"{ours}"}"#;
     vec![
@@ -200,6 +220,19 @@ pub fn default_registry() -> Vec<Entry> {
             "bytes",
             drop(&["instance", "job"]),
         ),
+        e("node.load1", "node_load1", "1", drop(&["instance", "job"])),
+        e(
+            "node.fs.size",
+            r#"node_filesystem_size_bytes{fstype="ext4",mountpoint=~"^(/|/data1|/data2|/mnt/home-nvme)$"}"#,
+            "bytes",
+            filesystem(),
+        ),
+        e(
+            "node.fs.avail",
+            r#"node_filesystem_avail_bytes{fstype="ext4",mountpoint=~"^(/|/data1|/data2|/mnt/home-nvme)$"}"#,
+            "bytes",
+            filesystem(),
+        ),
         e(
             "pcm.dram.reads",
             r#"DRAM_Reads{source="uncore",socket=~"0|1"}"#,
@@ -220,7 +253,43 @@ pub fn default_registry() -> Vec<Entry> {
             "seconds",
             run(),
         ),
-        e("vllm.up", r#"up{job="vllm"}"#, "1", run()),
+        e("vllm.up", r#"up{job="vllm"}"#, "1", vllm(false)),
+        e(
+            "vllm.requests.running",
+            "vllm:num_requests_running",
+            "1",
+            vllm(false),
+        ),
+        e(
+            "vllm.requests.waiting",
+            "vllm:num_requests_waiting",
+            "1",
+            vllm(false),
+        ),
+        e(
+            "vllm.requests.success",
+            "vllm:request_success_total",
+            "1",
+            vllm(true),
+        ),
+        e(
+            "vllm.tokens.prompt",
+            "vllm:prompt_tokens_total",
+            "1",
+            vllm(false),
+        ),
+        e(
+            "vllm.tokens.generation",
+            "vllm:generation_tokens_total",
+            "1",
+            vllm(false),
+        ),
+        e(
+            "vllm.kv.cache",
+            "vllm:kv_cache_usage_perc",
+            "1",
+            vllm(false),
+        ),
     ]
 }
 
@@ -266,8 +335,8 @@ struct File {
     entry: Vec<FileEntry>,
 }
 
-/// Most entries in a registry: with each able to add an error and a `.dropped`
-/// note, the first part's errors stay within the schema's 64.
+/// Most entries in a file-supplied registry (the built-in list is tested
+/// separately against the payload schema's limits).
 pub const MAX_ENTRIES: usize = 32;
 
 /// Loads a registry TOML that replaces the built-in list.
@@ -366,7 +435,9 @@ mod tests {
     #[test]
     fn default_registry_has_no_derived_series_and_no_power_limit() {
         let r = default_registry();
-        assert!(r.len() <= MAX_ENTRIES);
+        // Collection and trimming yield at most one error per registry entry;
+        // partial sample drops are log notes, not additional payload errors.
+        assert!(r.len() <= clawft_types::cog_topics::MAX_METRIC_NAMES);
         assert!(
             r.iter()
                 .all(|e| !e.promql.contains("rate(") && !e.promql.contains("hl_power_limit"))
@@ -377,6 +448,91 @@ mod tests {
         );
         let names: std::collections::BTreeSet<&str> = r.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names.len(), r.len(), "names are unique");
+        assert!(r.iter().all(|e| !e.promql.contains("_bucket")));
+    }
+
+    #[test]
+    fn default_registry_host_usage_queries_and_labels() {
+        let r = default_registry();
+        for (name, query, unit, labels) in [
+            ("node.load1", "node_load1", "1", drop(&["instance", "job"])),
+            (
+                "node.fs.size",
+                r#"node_filesystem_size_bytes{fstype="ext4",mountpoint=~"^(/|/data1|/data2|/mnt/home-nvme)$"}"#,
+                "bytes",
+                Labels::Keep(vec!["mountpoint".into(), "device".into(), "fstype".into()]),
+            ),
+            (
+                "node.fs.avail",
+                r#"node_filesystem_avail_bytes{fstype="ext4",mountpoint=~"^(/|/data1|/data2|/mnt/home-nvme)$"}"#,
+                "bytes",
+                Labels::Keep(vec!["mountpoint".into(), "device".into(), "fstype".into()]),
+            ),
+        ] {
+            let entry = r.iter().find(|e| e.name == name).expect(name);
+            assert_eq!(entry.promql, query, "{name}");
+            assert_eq!(entry.unit, unit, "{name}");
+            assert_eq!(entry.labels, labels, "{name}");
+            for label in ["__name__", "host", "site", "instance", "job"] {
+                assert!(!entry.labels.sends(label), "{name}: drop {label}");
+            }
+            assert!(!claims_ours(&entry.promql), "{name}");
+        }
+    }
+
+    #[test]
+    fn default_registry_vllm_usage_is_raw_and_keeps_run_identity() {
+        let r = default_registry();
+        for (name, query) in [
+            ("vllm.up", r#"up{job="vllm"}"#),
+            ("vllm.requests.running", "vllm:num_requests_running"),
+            ("vllm.requests.waiting", "vllm:num_requests_waiting"),
+            ("vllm.requests.success", "vllm:request_success_total"),
+            ("vllm.tokens.prompt", "vllm:prompt_tokens_total"),
+            ("vllm.tokens.generation", "vllm:generation_tokens_total"),
+            ("vllm.kv.cache", "vllm:kv_cache_usage_perc"),
+        ] {
+            let entry = r.iter().find(|e| e.name == name).expect(name);
+            assert_eq!(entry.promql, query, "{name}");
+            assert_eq!(entry.unit, "1", "{name}: KV cache is a fraction");
+            let mut expected: Vec<String> = [
+                "owner",
+                "container",
+                "run_id",
+                "model",
+                "served_name",
+                "tp",
+                "cards",
+                "warmup",
+                "state",
+                "instance",
+                "model_name",
+                "job",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+            if name == "vllm.requests.success" {
+                expected.push("finished_reason".into());
+            }
+            assert_eq!(entry.labels, Labels::Keep(expected.clone()), "{name}");
+            for label in expected {
+                assert!(entry.labels.sends(&label), "{name}: keep {label}");
+            }
+            for label in ["__name__", "host", "site", "le", "unexpected"] {
+                assert!(!entry.labels.sends(label), "{name}: drop {label}");
+            }
+            assert_eq!(
+                entry.labels.sends("finished_reason"),
+                name == "vllm.requests.success"
+            );
+            assert!(!claims_ours(&entry.promql), "{name}");
+        }
+        for entry in r.iter().filter(|e| e.name.starts_with("bench.")) {
+            assert!(!entry.labels.sends("model_name"));
+            assert!(!entry.labels.sends("job"));
+            assert!(!entry.labels.sends("finished_reason"));
+        }
     }
 
     #[test]
