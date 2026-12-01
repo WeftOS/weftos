@@ -107,3 +107,94 @@ fn internal_publishers_keep_the_topic_rules() {
     let e = b.publish(&w, KIND, "s", SCHEMA, 1, reading("s").body).unwrap_err();
     assert_eq!(e.code, ErrorCode::WriterConflict);
 }
+
+// Sinks keyed on (kind, schema) (ADR-122 section 5 amendment, draft
+// 2026-12-01): two schemas on one kind, each with its own sink.
+
+const HM: &str = "host.metrics";
+const VSR: &str = "vsrgrp.metrics.v1";
+const TEL: &str = "telemetry.v1";
+
+fn writer_of(b: &Broker, n: u8, schema: &str) -> Session {
+    let out = OutputSpec { topic: HM.into(), schema: schema.into(), class: TopicClass::Reading };
+    let spec = InstanceSpec {
+        instance_id: format!("w{n}"),
+        cog_id: "c".into(),
+        project_id: None,
+        uid: None,
+        outputs: vec![out],
+        inputs: vec![],
+    };
+    let token = format!("{n:02x}").repeat(32);
+    b.register(spec, &token).unwrap();
+    b.authenticate(&token, None).unwrap()
+}
+
+#[test]
+fn two_sinks_on_one_kind_with_different_schemas_each_get_only_their_own() {
+    let b = broker();
+    let mut vsr = b.add_sink(HM, VSR, 4).unwrap();
+    let mut tel = b.add_sink(HM, TEL, 4).unwrap();
+    // The same (kind, schema) twice is still refused.
+    let e = b.add_sink(HM, VSR, 4).unwrap_err();
+    assert_eq!(e.code, ErrorCode::BadRequest);
+    assert!(e.message.contains("already has a sink"), "{}", e.message);
+    let reporter = writer_of(&b, 1, VSR);
+    let host_stats = writer_of(&b, 2, TEL);
+    b.publish(&reporter, HM, "8g", VSR, 1, json!({"schema": VSR, "collected_at": "t"})).unwrap();
+    b.publish(&host_stats, HM, "8g-host", TEL, 2, json!({"items": []})).unwrap();
+    b.publish(&reporter, HM, "8g", VSR, 3, json!({"schema": VSR, "collected_at": "u"})).unwrap();
+    let got: Vec<_> = std::iter::from_fn(|| vsr.try_recv().ok()).collect();
+    assert_eq!(got.len(), 2);
+    assert!(got.iter().all(|r| r.delivery.schema == VSR && r.delivery.topic == "host.metrics/8g"));
+    assert_eq!((got[0].delivery.seq, got[1].delivery.seq), (1, 2));
+    let got: Vec<_> = std::iter::from_fn(|| tel.try_recv().ok()).collect();
+    assert_eq!(got.len(), 1);
+    assert_eq!((got[0].delivery.schema.as_str(), got[0].delivery.topic.as_str()), (TEL, "host.metrics/8g-host"));
+    assert_eq!(got[0].instance_id, "w2");
+    // Each topic counts exactly one sink as a subscriber.
+    assert!(b.snapshot().iter().all(|r| r.subscribers == 1));
+}
+
+#[test]
+fn a_sink_for_one_schema_never_sees_the_other_and_topics_stay_one_schema() {
+    let b = broker();
+    let mut vsr = b.add_sink(HM, VSR, 4).unwrap();
+    let host_stats = writer_of(&b, 2, TEL);
+    b.publish(&host_stats, HM, "8g-host", TEL, 1, json!({"items": []})).unwrap();
+    assert!(vsr.try_recv().is_err(), "a vsrgrp.metrics.v1 sink must not see telemetry.v1");
+    // No sink for telemetry.v1 on host.metrics: its topic shows no sink.
+    assert_eq!(b.snapshot()[0].subscribers, 0);
+    // The topic key is unchanged: one (kind, source) carries one schema.
+    let reporter = writer_of(&b, 1, VSR);
+    let e = b.publish(&reporter, HM, "8g-host", VSR, 2, json!({})).unwrap_err();
+    assert_eq!(e.code, ErrorCode::WriterConflict);
+}
+
+#[test]
+fn two_full_sinks_on_one_kind_drop_without_blocking_and_count_on_the_topic() {
+    let b = broker();
+    let _vsr = b.add_sink(HM, VSR, 1).unwrap();
+    let _tel = b.add_sink(HM, TEL, 1).unwrap();
+    let reporter = writer_of(&b, 1, VSR);
+    let host_stats = writer_of(&b, 2, TEL);
+    for i in 0..5 {
+        b.publish(&reporter, HM, "8g", VSR, i, json!({})).unwrap();
+        b.publish(&host_stats, HM, "8g-host", TEL, i, json!({})).unwrap();
+    }
+    for r in b.snapshot() {
+        assert_eq!((r.messages, r.drops), (5, 4), "{}", r.topic);
+    }
+}
+
+#[test]
+fn existing_kind_only_sinks_are_unaffected_by_a_second_kind() {
+    let b = broker();
+    let mut store = b.add_sink(KIND, SCHEMA, 4).unwrap();
+    let _tel = b.add_sink("telemetry", TEL, 4).unwrap();
+    // telemetry.v1 on host.metrics is a different key from telemetry/telemetry.v1.
+    let _hm = b.add_sink(HM, TEL, 4).unwrap();
+    let w = join(&b, 1, P1, true);
+    b.publish(&w, KIND, "radar-a", SCHEMA, 1, reading("x").body).unwrap();
+    assert_eq!(store.try_recv().unwrap().delivery.topic, "store.vector/radar-a");
+}

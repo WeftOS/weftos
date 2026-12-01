@@ -27,7 +27,7 @@ impl Broker {
                 writer: t.writer.clone(),
                 project_id: t.project_id.clone(),
                 subscribers: g.subs.values().filter(|s| s.matches(kind, src, t)).count()
-                    + usize::from(g.sinks.get(kind).is_some_and(|s| s.schema == t.schema)),
+                    + usize::from(g.sinks.contains_key(&(kind.clone(), t.schema.clone()))),
                 messages: t.messages,
                 drops: t.drops,
             })

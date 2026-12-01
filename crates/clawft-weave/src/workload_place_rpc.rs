@@ -468,6 +468,9 @@ async fn build(
         Arc::new(move || p) as clawft_kernel::licence::PostureFn
     };
     let kgate = k.governance_gate().cloned();
+    // ADR-122 section 5 amendment (draft): hash receipts of chosen cogbus
+    // readings go on this chain; the RVF checkpoint beside the kernel's.
+    let receipt_ckpt = k.kernel_config().chain.clone().unwrap_or_default().effective_checkpoint_path();
     // ADR-122 B3: the broker decides with the same rules (no chain event).
     let bus_rules = effective.clone().or_else(|| {
         kgate.as_ref().and_then(|g| g.governance_snapshot()).map(|s| (s.rules, s.risk_threshold, s.human_approval_required))
@@ -602,8 +605,13 @@ async fn build(
     // ADR-122 section 14: exposed topics to peers and `weftos://` subscribes,
     // over the kernel's own mesh (none in service mode).
     let mesh_broker = broker.clone();
+    let receipt_broker = broker.clone();
     if let Some(bus) = crate::cogbus_serve::install_with(broker, dir, store_sink, bus_container).await {
         local.set_cogbus(bus);
+        // Off unless `[cogbus_receipts] enabled = true` in weave.toml.
+        let receipts = Arc::new(crate::cogbus_receipts::KernelChain::new(chain.clone(), receipt_ckpt));
+        let home = clawft_types::runtime_paths::home_dir();
+        crate::cogbus_receipts::install(&receipt_broker, home.as_deref(), receipts).await;
     }
     if let Some(rt) = bus_mesh {
         // Stream taps and proxies connect to the broker socket, when it is bound.
