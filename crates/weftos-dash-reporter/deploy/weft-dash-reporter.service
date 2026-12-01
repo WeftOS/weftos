@@ -12,15 +12,13 @@ Type=simple
 Environment=WEFT_DASH_TOKEN_FILE=%h/.config/weft-dash-reporter/node.token
 Environment=WEFT_DASH_NODE_ID=00000000-0000-0000-0000-000000000000
 Environment=WEFT_DASH_INSTALLATION_ID=vsrgrp
-Environment=WEFT_DASH_OURS=6,7
-ExecStart=/usr/bin/numactl --physcpubind=32-59,96-123 --membind=1 %h/.local/bin/weft-dash-reporter run
+Environment=WEFT_DASH_OURS=none
+# No-claim (WEFT_DASH_OURS=none): no ours.json, every card reported as other. No NUMA pin.
+ExecStart=%h/.local/bin/weft-dash-reporter run
 Restart=on-failure
 RestartSec=30
 # Exit 2 = config / no token: do not loop on it.
 RestartPreventExitStatus=2
-CPUAffinity=32-59 96-123
-NUMAPolicy=bind
-NUMAMask=1
 
 [Install]
 WantedBy=default.target

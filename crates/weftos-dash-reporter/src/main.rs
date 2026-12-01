@@ -80,6 +80,12 @@ fn ours(cfg: &Config) -> Result<Ours, String> {
     if let Some(w) = warn {
         log(&w);
     }
+    if ours.is_unclaimed() {
+        log(
+            "no-claim mode: no cards are ours; ours series not queried, ours.json not written, every card reported as other",
+        );
+        return Ok(ours);
+    }
     log(&format!(
         "ours ({}) = {}",
         ours.resolved_as,

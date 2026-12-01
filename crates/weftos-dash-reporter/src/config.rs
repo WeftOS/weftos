@@ -50,8 +50,9 @@ pub const KEYS: [(&str, &str, &str); 17] = [
     ),
     (
         "ours",
-        "6,7",
-        "our cards: AIP indices (resolved once via sysfs, then persisted) or bus addresses",
+        "none",
+        "our cards: AIP indices (resolved once via sysfs, then persisted) or bus addresses; \
+         empty or none = no-claim (no ours.json, no ours series, payload ours.bus_ids [])",
     ),
     (
         "sysfs-accel",
@@ -319,6 +320,25 @@ mod tests {
             c.ours_file(),
             PathBuf::from("/home/matt/.local/state/weft-dash-reporter/ours.json")
         );
+    }
+
+    #[test]
+    fn ours_defaults_to_no_claim() {
+        let env = |k: &str| (k == "HOME").then(|| "/home/matt".to_owned());
+        let c = Config::resolve(&BTreeMap::new(), &env).expect("config");
+        assert_eq!(c.ours, "none");
+        assert!(crate::cards::is_no_claim(&c.ours));
+        let (kv, _) = parse_args(&["--ours=".to_owned()]).expect("args");
+        let c = Config::resolve(&kv, &env).expect("config");
+        assert_eq!(c.ours, "");
+        assert!(crate::cards::is_no_claim(&c.ours));
+        let env_empty = |k: &str| match k {
+            "HOME" => Some("/home/matt".to_owned()),
+            "WEFT_DASH_OURS" => Some(String::new()),
+            _ => None,
+        };
+        let c = Config::resolve(&BTreeMap::new(), &env_empty).expect("config");
+        assert!(crate::cards::is_no_claim(&c.ours));
     }
 
     #[test]

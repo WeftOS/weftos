@@ -224,6 +224,14 @@ pub fn default_registry() -> Vec<Entry> {
     ]
 }
 
+/// True when `promql` selects our cards: it has `{ours}` other than as a
+/// `!~"{ours}"` (other cards) matcher. In no-claim mode such an entry is not
+/// queried at all, so nothing is published as ours.
+#[must_use]
+pub fn claims_ours(promql: &str) -> bool {
+    promql.replace(r#"!~"{ours}""#, "").contains("{ours}")
+}
+
 /// `{ours}` replaced by an anchored-by-PromQL regex alternation of the bus addresses
 /// (dots escaped). With no buses it becomes a pattern that matches nothing.
 #[must_use]
@@ -318,6 +326,29 @@ pub fn load(path: &Path) -> anyhow::Result<Vec<Entry>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claims_ours_marks_only_the_ours_matchers() {
+        let r = default_registry();
+        let claiming: Vec<&str> = r
+            .iter()
+            .filter(|e| claims_ours(&e.promql))
+            .map(|e| e.name.as_str())
+            .collect();
+        assert_eq!(
+            claiming,
+            [
+                "card.util",
+                "card.hbm_used",
+                "card.hbm_total",
+                "card.hbm_util",
+                "card.power",
+                "card.temp"
+            ]
+        );
+        assert!(!claims_ours(r#"hl_power_watts{bus_id!~"{ours}"}"#));
+        assert!(!claims_ours("hl_card_info"));
+    }
 
     #[test]
     fn ours_is_substituted_from_persisted_buses() {

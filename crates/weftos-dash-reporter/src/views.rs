@@ -208,9 +208,14 @@ impl History {
             );
         }
         let mut errors = Vec::new();
+        // No-claim mode: the ours series are not queried, so their absence is not an error.
+        let unclaimed = tick.ours.bus_ids.is_empty();
         for (_, ours_raw, other_raw) in SERIES {
             for raw in [ours_raw, other_raw] {
-                if raw.is_empty() || (raw == other_raw && !include_other) {
+                if raw.is_empty()
+                    || (raw == other_raw && !include_other)
+                    || (raw == ours_raw && unclaimed)
+                {
                     continue;
                 }
                 if tick.readings.get(raw).is_none_or(|s| s.samples.is_empty()) {
@@ -304,7 +309,8 @@ mod tests {
             ours: MetricsOurs {
                 config: "6,7".into(),
                 resolved_as: "aip_index".into(),
-                bus_ids: vec![],
+                // Claimed: an empty list would be no-claim mode.
+                bus_ids: vec!["0000:cd:00.0".into(), "0000:b4:00.0".into()],
             },
             readings,
             errors: vec![],

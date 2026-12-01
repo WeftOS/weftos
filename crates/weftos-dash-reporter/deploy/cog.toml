@@ -6,7 +6,7 @@
 #     --bin x86_64=<weft-dash-reporter built with --features cogbus> \
 #     --out <pkgdir> --key <operator workload key>
 # Place on 8G (only after Mathew's go; see the runbook in the closeout report):
-#   weaver workload place <pkgdir> --mode listener --arg=cogbus --arg=--source-id=8g --arg=--ours=6,7
+#   weaver workload place <pkgdir> --mode listener --arg=cogbus --arg=--source-id=8g --arg=--ours=none
 
 [cog]
 id = "weft-dash-reporter"

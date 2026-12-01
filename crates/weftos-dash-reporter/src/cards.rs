@@ -105,6 +105,37 @@ pub struct Ours {
     pub bus_ids: Vec<String>,
 }
 
+/// The `config` value that means "no cards are ours" (no-claim mode).
+pub const NO_CLAIM: &str = "none";
+
+impl Ours {
+    /// No cards claimed: `config` [`NO_CLAIM`], `resolved_as` `bus_id`, no buses.
+    ///
+    /// On the wire this is `{"config":"none","resolved_as":"bus_id","bus_ids":[]}`:
+    /// an empty bus list, never a default pair or a guessed one.
+    #[must_use]
+    pub fn unclaimed() -> Self {
+        Self {
+            config: NO_CLAIM.into(),
+            resolved_as: "bus_id".into(),
+            bus_ids: Vec::new(),
+        }
+    }
+
+    /// True when no card is claimed.
+    #[must_use]
+    pub fn is_unclaimed(&self) -> bool {
+        self.bus_ids.is_empty()
+    }
+}
+
+/// True when `config` asks for no-claim mode: empty, blank, or `none`.
+#[must_use]
+pub fn is_no_claim(config: &str) -> bool {
+    let items = normalise(config);
+    items.is_empty() || items == [NO_CLAIM]
+}
+
 /// True for a PCI address `dddd:bb:dd.f` in lowercase hex.
 #[must_use]
 pub fn is_bus(s: &str) -> bool {
@@ -174,15 +205,26 @@ fn resolve_fresh(items: &[String], config: &str, all: &[Card]) -> Result<Ours, S
 /// A malformed `config`; a state file that exists but is unreadable, corrupt or
 /// holds an invalid bus (it is never silently replaced: delete it to
 /// re-resolve); an index or bus sysfs does not have.
+///
+/// No-claim mode: an empty `config` or `none` ([`is_no_claim`]) returns
+/// [`Ours::unclaimed`] without reading sysfs and without reading or writing
+/// `state_file`, so nothing is persisted that could later lock a bus list. An
+/// existing `state_file` is left as it is and named in the warning.
 pub fn resolve_persisted(
     config: &str,
     sysfs: &Path,
     state_file: &Path,
 ) -> Result<(Ours, Option<String>), String> {
-    let items = normalise(config);
-    if items.is_empty() {
-        return Err("ours is empty".into());
+    if is_no_claim(config) {
+        let warn = state_file.exists().then(|| {
+            format!(
+                "no-claim mode: {} exists and is ignored (not read, not changed)",
+                state_file.display()
+            )
+        });
+        return Ok((Ours::unclaimed(), warn));
     }
+    let items = normalise(config);
     let saved = match fs::read(state_file) {
         Ok(bytes) => {
             let o: Ours = serde_json::from_slice(&bytes).map_err(|e| {
@@ -333,6 +375,44 @@ mod tests {
         )
         .expect("bus");
         assert_eq!(o3.resolved_as, "bus_id");
+    }
+
+    #[test]
+    fn no_claim_resolves_to_nothing_and_writes_no_state() {
+        let d = tempfile::tempdir().expect("tempdir");
+        let state = d.path().join("state/ours.json");
+        let sys = d.path().join("a");
+        fake_sysfs(
+            &sys,
+            &[(6, "0000:cd:00.0", 1, 5), (7, "0000:b4:00.0", 1, 7)],
+        );
+        for config in ["", " ", ",", "none", " NONE "] {
+            let (o, w) = resolve_persisted(config, &sys.join("class"), &state).expect("no-claim");
+            assert_eq!(o, Ours::unclaimed(), "{config:?}");
+            assert!(o.is_unclaimed() && o.bus_ids.is_empty());
+            assert!(w.is_none());
+            assert!(!state.exists(), "no ours.json for {config:?}");
+            assert!(
+                !state.parent().expect("dir").exists(),
+                "no state dir for {config:?}"
+            );
+        }
+        // No sysfs needed at all.
+        let (o, _) = resolve_persisted("none", &d.path().join("gone"), &state).expect("no sysfs");
+        assert!(o.is_unclaimed());
+        // A stale claim on disk is neither used nor changed, and is named.
+        std::fs::create_dir_all(state.parent().expect("dir")).expect("mkdir");
+        let stale = br#"{"config":"6,7","resolved_as":"aip_index","bus_ids":["0000:cd:00.0","0000:b4:00.0"]}"#;
+        std::fs::write(&state, stale).expect("stale");
+        let (o, w) = resolve_persisted("", &sys.join("class"), &state).expect("stale ignored");
+        assert!(o.is_unclaimed());
+        assert!(w.expect("warning").contains("ignored"));
+        assert_eq!(std::fs::read(&state).expect("read"), stale);
+        // Wire shape.
+        assert_eq!(
+            serde_json::to_value(Ours::unclaimed()).expect("json"),
+            serde_json::json!({"config": "none", "resolved_as": "bus_id", "bus_ids": []})
+        );
     }
 
     #[test]

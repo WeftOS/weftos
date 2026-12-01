@@ -77,7 +77,13 @@ pub async fn collect_with_notes<S: Source>(
     let started = Instant::now();
     let mut readings = BTreeMap::new();
     let mut errors = Vec::new();
+    let unclaimed = input.ours.is_unclaimed();
     for entry in input.registry {
+        // No-claim mode: an `{ours}` query is not run, and the name is neither a
+        // reading nor an error. `!~"{ours}"` queries then match every card.
+        if unclaimed && registry::claims_ours(&entry.promql) {
+            continue;
+        }
         if started.elapsed() >= input.cadence {
             errors.push(MetricError {
                 name: entry.name.clone(),

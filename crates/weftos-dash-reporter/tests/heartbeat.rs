@@ -37,11 +37,16 @@ fn node(m: &Mock, token_file: &Path, budget: usize) -> NodeConfig {
 
 /// One 8G-shaped tick at sample time `T + dt`.
 fn tick(dir: &Path, fail: &'static str, cpus: usize, dt: u64) -> MetricsV1 {
+    tick_with(dir, "6,7", fail, cpus, dt)
+}
+
+/// [`tick`] with `ours` set to `config`.
+fn tick_with(dir: &Path, config: &str, fail: &'static str, cpus: usize, dt: u64) -> MetricsV1 {
     if !dir.join("sys").exists() {
         fake_sysfs(&dir.join("sys"));
     }
     let (ours, _) =
-        cards::resolve_persisted("6,7", &dir.join("sys/class"), &dir.join("state/ours.json"))
+        cards::resolve_persisted(config, &dir.join("sys/class"), &dir.join("state/ours.json"))
             .expect("ours");
     let reg = registry::default_registry();
     let input = TickInput {
@@ -155,6 +160,86 @@ fn the_heartbeat_carries_raw_metrics_beside_the_stock_report() {
     // Derived views ride beside, never inside, metrics.
     assert_eq!(report["views"]["schema"], VIEWS_SCHEMA);
     assert!(metrics.get("views").is_none());
+}
+
+#[test]
+fn no_claim_ships_every_card_as_other_and_claims_nothing() {
+    for config in ["", "none"] {
+        let d = tempfile::tempdir().expect("tempdir");
+        let m = ok_cp();
+        let mut rep = Reporter::new(node(&m, &token_file(d.path(), "ab"), REPORT_BUDGET_BYTES))
+            .expect("reporter");
+        assert!(matches!(
+            rep.beat(tick_with(d.path(), config, "", 128, 0)),
+            Beat::Ok(_)
+        ));
+        assert!(
+            !d.path().join("state").exists(),
+            "{config:?}: no ours.json, no state dir"
+        );
+        let seen = m.seen.lock().expect("lock");
+        let body: Value = serde_json::from_str(&seen[0].1).expect("json");
+        let metrics = &body["report"]["metrics"];
+        check_message(METRICS_SCHEMA, metrics).expect("valid block");
+        assert_eq!(
+            metrics["ours"],
+            json!({"config": "none", "resolved_as": "bus_id", "bus_ids": []}),
+            "{config:?}"
+        );
+        let readings = metrics["readings"].as_object().expect("readings");
+        for name in [
+            "card.util",
+            "card.hbm_used",
+            "card.hbm_total",
+            "card.hbm_util",
+            "card.power",
+            "card.temp",
+        ] {
+            assert!(readings.get(name).is_none(), "{name} not sent");
+            assert!(
+                !metrics["errors"]
+                    .as_array()
+                    .expect("errors")
+                    .iter()
+                    .any(|e| e["name"] == name),
+                "{name} is not an error either"
+            );
+        }
+        let all: Vec<&str> = support::CARDS.iter().map(|c| c.1).collect();
+        for name in [
+            "card.util.other",
+            "card.hbm_used.other",
+            "card.hbm_total.other",
+            "card.power.other",
+            "card.temp.other",
+            "card.info",
+        ] {
+            let buses: Vec<&str> = readings[name]["samples"]
+                .as_array()
+                .expect("samples")
+                .iter()
+                .map(|s| s["labels"]["bus_id"].as_str().expect("bus"))
+                .collect();
+            assert_eq!(buses, all, "{name}: all 8 cards");
+        }
+        for k in ["node.cpu.seconds", "node.mem.total", "pcm.dram.reads"] {
+            assert!(readings.contains_key(k), "{k} still shipped");
+        }
+        // Views: every card is "other"; the unqueried ours series are not errors.
+        let views = &body["report"]["views"];
+        let cards = views["cards"].as_object().expect("cards");
+        assert_eq!(cards.len(), 8);
+        assert!(cards.values().all(|c| c["set"] == "other"));
+        assert!(
+            !views["errors"]
+                .as_array()
+                .expect("errors")
+                .iter()
+                .any(|e| !e["name"].as_str().expect("name").ends_with(".other")),
+            "{}",
+            views["errors"]
+        );
+    }
 }
 
 #[test]

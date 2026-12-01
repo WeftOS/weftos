@@ -53,12 +53,27 @@ pub struct Fake8g {
     pub cpus: usize,
 }
 
+/// Honours the rendered `bus_id=~"a|b"` / `bus_id!~"a|b"` alternation as written
+/// (`^$`, the no-buses pattern, matches no card).
 fn card_series(metric: &str, q: &str, v: f64) -> Vec<Sample> {
-    let ours = ["0000:cd:00\\\\.0", "0000:b4:00\\\\.0"];
-    let negate = q.contains("!~");
+    let filter = [("bus_id!~\"", true), ("bus_id=~\"", false)]
+        .iter()
+        .find_map(|(p, negate)| {
+            q.split_once(p).map(|(_, rest)| {
+                (
+                    *negate,
+                    rest.split('"').next().unwrap_or_default().to_owned(),
+                )
+            })
+        });
     CARDS
         .iter()
-        .filter(|c| q == metric || ours.iter().any(|o| *o == c.1.replace('.', "\\\\.")) != negate)
+        .filter(|c| match &filter {
+            None => true,
+            Some((negate, alt)) => {
+                alt.split('|').any(|o| o == c.1.replace('.', "\\\\.")) != *negate
+            }
+        })
         .map(|(idx, bdf, numa, module, serial)| Sample {
             labels: labels(&[
                 ("__name__", metric),
