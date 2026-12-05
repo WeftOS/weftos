@@ -12,7 +12,7 @@ use weftos_substrate_envelope::{
     IdentityClass, KeyRegistry, PQ_CONTEXT, Stamp, VerifyError,
 };
 
-const SUITE: EnvelopeSuite = EnvelopeSuite::Ed25519MlDsa65V2;
+const SUITE: EnvelopeSuite = EnvelopeSuite::Ed25519MlDsa65V3;
 const AUTHOR: &str = "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0";
 const PATH: &str = "substrate/d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0/agents/roster";
 const VALUE: &[u8] = br#"["a-1","a-2"]"#;

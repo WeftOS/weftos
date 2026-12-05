@@ -29,9 +29,9 @@ const MAX_DECIMAL_DIGITS: usize = 20;
 pub enum EnvelopeSuite {
     /// Ed25519 only: the constrained edge form ([`crate::EdgeEnvelope`]).
     Ed25519,
-    /// Ed25519 + ML-DSA-65: the dual form. The suite line keeps its v2
-    /// name; the signature itself uses the bound v3 dual suite.
-    Ed25519MlDsa65V2,
+    /// Ed25519 + ML-DSA-65: the dual form, signed with the context-bound
+    /// v3 dual suite (`weftos_pq_sign::SigSuite::Ed25519MlDsa65V3Bound`).
+    Ed25519MlDsa65V3,
 }
 
 impl EnvelopeSuite {
@@ -39,14 +39,14 @@ impl EnvelopeSuite {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Ed25519 => "ed25519",
-            Self::Ed25519MlDsa65V2 => "ed25519+ml-dsa-65.v2",
+            Self::Ed25519MlDsa65V3 => "ed25519+ml-dsa-65.v3",
         }
     }
 
     fn from_line(line: &[u8]) -> Option<Self> {
         match line {
             b"ed25519" => Some(Self::Ed25519),
-            b"ed25519+ml-dsa-65.v2" => Some(Self::Ed25519MlDsa65V2),
+            b"ed25519+ml-dsa-65.v3" => Some(Self::Ed25519MlDsa65V3),
             _ => None,
         }
     }

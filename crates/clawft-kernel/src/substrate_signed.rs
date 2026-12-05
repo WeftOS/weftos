@@ -246,7 +246,7 @@ impl EnvelopeWire {
         Self {
             signing_bytes: BASE64.encode(
                 env.fields()
-                    .to_signing_bytes(EnvelopeSuite::Ed25519MlDsa65V2),
+                    .to_signing_bytes(EnvelopeSuite::Ed25519MlDsa65V3),
             ),
             id: env.id().to_string(),
             signature: WireSignature::Dual(env.signature().clone()),
@@ -276,7 +276,7 @@ impl EnvelopeWire {
             (EnvelopeSuite::Ed25519, WireSignature::Ed25519(sig)) => {
                 SignedEnvelope::Edge(EdgeEnvelope::from_parts(fields, id, decode_ed25519(sig)?))
             }
-            (EnvelopeSuite::Ed25519MlDsa65V2, WireSignature::Dual(sig)) => {
+            (EnvelopeSuite::Ed25519MlDsa65V3, WireSignature::Dual(sig)) => {
                 SignedEnvelope::Dual(DualEnvelope::from_parts(fields, id, sig.clone()))
             }
             _ => return Err(EnvelopeWireError::SuiteMismatch),

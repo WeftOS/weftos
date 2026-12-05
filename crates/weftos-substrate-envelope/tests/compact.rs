@@ -280,7 +280,7 @@ fn wrong_version_is_rejected() {
 fn dual_suite_signing_bytes_are_rejected() {
     let mut bytes = MAGIC.to_vec();
     bytes.push(VERSION);
-    bytes.extend_from_slice(&vector_fields().to_signing_bytes(EnvelopeSuite::Ed25519MlDsa65V2));
+    bytes.extend_from_slice(&vector_fields().to_signing_bytes(EnvelopeSuite::Ed25519MlDsa65V3));
     bytes.extend_from_slice(&[0u8; SIGNATURE_LEN]);
     assert_eq!(
         EdgeEnvelope::decode_compact(&bytes),
