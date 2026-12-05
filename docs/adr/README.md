@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-This directory contains Architecture Decision Records (ADRs) for the WeftOS + clawft project, following the MADR 3.0 format. ADR-001 to ADR-023 came out of the Sprint 11 Symposium (2026-03-27) and its supporting analysis; later records were written as decisions were taken. The index below lists every `adr-*.md` file in this directory (131 files, ADR-001 to ADR-132).
+This directory contains Architecture Decision Records (ADRs) for the WeftOS + clawft project, following the MADR 3.0 format. ADR-001 to ADR-023 came out of the Sprint 11 Symposium (2026-03-27) and its supporting analysis; later records were written as decisions were taken. The index below lists every `adr-*.md` file in this directory (132 files, ADR-001 to ADR-133).
 
 ADR-123 has no file. The number is reserved by a card on the dashboard board; do not reuse it. Each Status column cell is copied from the ADR's own header, so the ADR is authoritative if the two ever differ.
 
@@ -139,6 +139,7 @@ ADR-123 has no file. The number is reserved by a card on the dashboard board; do
 | [ADR-130](adr-130-gcs-seed-store.md) | GCS seed store: integrated master layers published one way to a bucket under content-hash names; one elected writer on a Compute Engine VM holds a generation-checked lease; PG kept as seed, standby writer and replica; readers verify the dual-signed head so GCS is untrusted storage; Pub/Sub head notifications; no long-lived node keys | Accepted (2026-11-01) | Storage / CI | ADR-126, ADR-128, ADR-129 |
 | [ADR-131](adr-131-seed-drive.md) | The seed drive: a project as a materialised native tree (APFS clones, overlayfs or reflinks, ProjFS) kept in step with the seed store by a drive daemon (watcher, ring, sealed device-signed layers, signed-head refresh, conflicts as visible records); no FUSE on client working trees; per-project chains, a seed and inbox bucket per client, client-side encryption with KMS-wrapped project keys; the SC becomes the primary file holder and PG standby, replica and backup, cut over per project | Proposed | Storage / Security | ADR-126, ADR-128, ADR-129, ADR-130 |
 | [ADR-132](adr-132-pure-rust-release-embedder.md) | A pure-Rust engine (tract) runs the release embedder on the cargo-dist archives and the Docker image | Proposed — implemented | Release | 2026-11-13 |
+| [ADR-133](adr-133-post-quantum-node-identity.md) | Post-quantum node identity: an ML-DSA-65 key per node beside `node.key`, bound to the Ed25519 key by a binding both keys sign, carried in `AdmitHello`, pinned at first admission (persisted), changed only by a rotation record the old keys sign; Ed25519-only peers tolerated as classical until 0.9.0; hybrid id options, recommend a 64-hex hybrid id after a mesh-wide switch (not built) | Proposed | Security / Mesh | ADR-025, ADR-028, ADR-063, ADR-129 |
 
 
 ## Categories
@@ -148,7 +149,7 @@ ADR-123 has no file. The number is reserved by a card on the dashboard board; do
 | **Release** | 001, 002, 012, 029, 037, 044, 132 | Versioning, distribution, and build decisions |
 | **GUI** | 003, 004, 005, 006, 007, 013, 016, 038, 055, 067, 073 | UI/UX technology and architecture decisions |
 | **Architecture** | 010, 017, 019, 020, 021, 022, 023, 026, 027, 030, 031, 033, 034, 035, 036, 039, 040, 041, 042, 045, 046, 047, 048, 049, 051, 052, 053, 056, 061, 062, 063, 064, 068, 069, 070, 074, 078, 079, 080, 082, 084, 085, 086, 087, 088, 089, 090, 091, 093, 095, 099, 101, 102, 103, 106, 120, 121, 122, 124, 125 | Core system design decisions |
-| **Security** | 024, 025, 028, 043, 050, 057, 065, 066, 071, 072, 092, 097 | Cryptography, identity, and chain-integrity decisions |
+| **Security** | 024, 025, 028, 043, 050, 057, 065, 066, 071, 072, 092, 097, 133 | Cryptography, identity, and chain-integrity decisions |
 | **Performance** | 009, 011, 032, 095 | Algorithmic and optimization decisions |
 | **Integration** | 008, 018, 054, 075, 076, 077, 081, 096, 097, 098 | External system integration decisions |
 | **Documentation** | 014, 015 | Documentation and web presence decisions |
