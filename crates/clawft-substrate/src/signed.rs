@@ -4,7 +4,8 @@
 //!
 //! 1. The envelope verifies through `weftos-substrate-envelope` against the
 //!    caller's trusted [`KeyRegistry`]. The dual form is accepted only when
-//!    [`DualEnvelope::verify`] says the ML-DSA-65 half verified. The edge
+//!    [`DualEnvelope::verify`] accepts the bound v3 dual signature with both
+//!    halves verified (post-quantum required). The edge
 //!    form is Ed25519-only (classical) and is accepted only from a
 //!    registered constrained edge identity (ADR-063 amendment 5).
 //! 2. The path is canonical and the author may write it ([`WritePolicy`]):

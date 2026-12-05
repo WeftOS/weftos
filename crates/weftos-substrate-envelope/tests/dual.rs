@@ -86,7 +86,7 @@ fn signed(keys: &Keys) -> DualEnvelope<'static> {
 fn dual_round_trip_verifies_post_quantum() {
     let keys = Keys::new(1);
     let env = signed(&keys);
-    assert_eq!(env.signature().suite, SigSuite::Ed25519MlDsa65V2);
+    assert_eq!(env.signature().suite, SigSuite::Ed25519MlDsa65V3Bound);
     assert!(env.signature().ml_dsa65.is_some());
     assert_eq!(env.id(), fields(stamp()).id(SUITE));
     assert_eq!(env.verify(&Registry::daemon(&keys)), Ok(()));
@@ -124,12 +124,54 @@ fn relabelling_a_real_signature_as_legacy_is_refused() {
 }
 
 #[test]
-fn missing_post_quantum_half_is_refused() {
+fn relabelling_a_bound_signature_as_v2_is_refused() {
+    let keys = Keys::new(1);
+    let env = signed(&keys);
+    let mut relabelled = env.signature().clone();
+    relabelled.suite = SigSuite::Ed25519MlDsa65V2;
+    let forged = DualEnvelope::from_parts(*env.fields(), env.id(), relabelled);
+    assert_eq!(
+        forged.verify(&Registry::daemon(&keys)),
+        Err(VerifyError::PqDowngrade)
+    );
+}
+
+#[test]
+fn unbound_v2_signature_over_the_same_bytes_is_refused() {
+    // A real v2 dual signature (both halves valid over the signing bytes,
+    // same context) is not accepted: only the bound v3 suite is.
+    let keys = Keys::new(1);
+    let f = fields(stamp());
+    let v2 = DualSignature::sign(&f.to_signing_bytes(SUITE), PQ_CONTEXT, &keys.ed, Some(&keys.ml))
+        .expect("v2 dual signature");
+    assert_eq!(v2.suite, SigSuite::Ed25519MlDsa65V2);
+    let env = DualEnvelope::from_parts(f, f.id(SUITE), v2);
+    assert_eq!(
+        env.verify(&Registry::daemon(&keys)),
+        Err(VerifyError::PqDowngrade)
+    );
+}
+
+#[test]
+fn ed25519_only_v2_signature_is_refused() {
     let keys = Keys::new(1);
     let f = fields(stamp());
     let classical = DualSignature::sign(&f.to_signing_bytes(SUITE), PQ_CONTEXT, &keys.ed, None)
         .expect("ed25519-only dual signature");
     let env = DualEnvelope::from_parts(f, f.id(SUITE), classical);
+    assert_eq!(
+        env.verify(&Registry::daemon(&keys)),
+        Err(VerifyError::PqDowngrade)
+    );
+}
+
+#[test]
+fn missing_post_quantum_half_is_refused() {
+    let keys = Keys::new(1);
+    let env = signed(&keys);
+    let mut stripped = env.signature().clone();
+    stripped.ml_dsa65 = None;
+    let env = DualEnvelope::from_parts(*env.fields(), env.id(), stripped);
     assert_eq!(
         env.verify(&Registry::daemon(&keys)),
         Err(VerifyError::PqHalfMissing)
@@ -161,12 +203,22 @@ fn tampered_or_foreign_post_quantum_half_is_rejected() {
     let bad = DualEnvelope::from_parts(*env.fields(), env.id(), flipped);
     assert_eq!(bad.verify(&reg), Err(VerifyError::BadPostQuantumSignature));
 
-    // Signed under a different ML-DSA context: domain separation holds.
+    // Signed under a different application context: the bound suite puts
+    // the context in what both halves sign, so the Ed25519 half fails first.
     let f = fields(stamp());
     let bytes = f.to_signing_bytes(SUITE);
-    let other_ctx =
-        DualSignature::sign(&bytes, b"weftos/other", &keys.ed, Some(&keys.ml)).expect("signs");
+    let other_ctx = DualSignature::sign_bound(&bytes, b"weftos/other", &keys.ed, &keys.ml)
+        .expect("signs");
     let bad = DualEnvelope::from_parts(f, f.id(SUITE), other_ctx);
+    assert_eq!(bad.verify(&reg), Err(VerifyError::BadSignature));
+
+    // Only the ML-DSA-65 half under the other context: domain separation
+    // of the post-quantum half holds on its own.
+    let mut mixed = env.signature().clone();
+    mixed.ml_dsa65 = DualSignature::sign_bound(&bytes, b"weftos/other", &keys.ed, &keys.ml)
+        .expect("signs")
+        .ml_dsa65;
+    let bad = DualEnvelope::from_parts(f, f.id(SUITE), mixed);
     assert_eq!(bad.verify(&reg), Err(VerifyError::BadPostQuantumSignature));
 }
 

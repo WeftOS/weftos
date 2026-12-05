@@ -155,7 +155,7 @@ pub struct EnvelopeWire {
 pub enum WireSignature {
     /// Edge form: an Ed25519 signature, 128 hex characters.
     Ed25519(String),
-    /// Dual form: Ed25519 + ML-DSA-65 (ADR-129 v2).
+    /// Dual form: Ed25519 + ML-DSA-65 under the bound v3 dual suite.
     Dual(DualSignature),
 }
 

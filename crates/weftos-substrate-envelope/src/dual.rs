@@ -2,15 +2,18 @@
 
 use core::fmt;
 
-use weftos_pq_sign::{DualSignature, MlDsa65SigningKey, PqStatus, RejectReason, SigSuite, Verdict};
+use weftos_pq_sign::{DualSignature, MlDsa65SigningKey, RejectReason};
 
 use crate::fields::{EnvelopeFields, EnvelopeSuite};
 use crate::id::EnvelopeId;
 use crate::{KeyRegistry, VerifyError};
 
-/// The FIPS 204 context string for the ML-DSA-65 half of envelope
-/// signatures. Separates envelope signatures from every other dual-signed
-/// object in WeftOS.
+/// The application context of envelope dual signatures. Both halves sign
+/// `weftos_pq_sign::dual::bound_signing_bytes(PQ_CONTEXT, signing_bytes)`,
+/// which separates envelope signatures from every other dual-signed object
+/// in WeftOS. (Under the bound suite the ML-DSA-65 FIPS 204 context is
+/// `weftos_pq_sign::dual::BOUND_DOMAIN`; this string is bound into the
+/// message instead.)
 pub const PQ_CONTEXT: &[u8] = b"weftos/substrate-envelope/v1";
 
 /// The suite every dual envelope is signed under. It is bound into the
@@ -19,7 +22,8 @@ pub const PQ_CONTEXT: &[u8] = b"weftos/substrate-envelope/v1";
 const SUITE: EnvelopeSuite = EnvelopeSuite::Ed25519MlDsa65V2;
 
 /// An envelope signed with Ed25519 and ML-DSA-65, under
-/// [`EnvelopeSuite::Ed25519MlDsa65V2`].
+/// [`EnvelopeSuite::Ed25519MlDsa65V2`], with a bound v3 dual signature
+/// (`weftos_pq_sign::SigSuite::Ed25519MlDsa65V3Bound`).
 ///
 /// Every envelope a daemon authors uses this form (ADR-063 amendment 5).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,7 +34,8 @@ pub struct DualEnvelope<'a> {
 }
 
 impl<'a> DualEnvelope<'a> {
-    /// Dual-sign `fields` with `ed` and `ml`.
+    /// Dual-sign `fields` with `ed` and `ml` under the bound v3 suite
+    /// (`DualSignature::sign_bound` with [`PQ_CONTEXT`]).
     ///
     /// # Errors
     ///
@@ -42,8 +47,8 @@ impl<'a> DualEnvelope<'a> {
         ml: &MlDsa65SigningKey,
     ) -> Result<Self, DualSignError> {
         let signing_bytes = fields.to_signing_bytes(SUITE);
-        let signature =
-            DualSignature::sign(&signing_bytes, PQ_CONTEXT, ed, Some(ml)).map_err(DualSignError)?;
+        let signature = DualSignature::sign_bound(&signing_bytes, PQ_CONTEXT, ed, ml)
+            .map_err(DualSignError)?;
         Ok(Self {
             fields,
             id: EnvelopeId::from_bytes(*blake3::hash(&signing_bytes).as_bytes()),
@@ -84,10 +89,11 @@ impl<'a> DualEnvelope<'a> {
     ///
     /// In order: recompute the id and compare (before any lookup or
     /// signature work); resolve the author through `registry`; require a
-    /// registered ML-DSA-65 key; refuse the legacy placeholder suite and a
-    /// missing post-quantum half; verify both halves, always passing the
-    /// ML-DSA-65 key, and accept only `Verdict::Valid(PqStatus::Verified)`.
-    /// There is no weaker verify path for this form.
+    /// registered ML-DSA-65 key; then `DualSignature::verify_pq_required`,
+    /// which accepts only the bound v3 suite with both halves verifying.
+    /// There is no weaker verify path for this form: the legacy placeholder
+    /// suite, the unbound v2 suite and a missing ML-DSA-65 half are all
+    /// refused.
     ///
     /// Path ownership is not checked here: a dual-signing identity may hold
     /// grants beyond its own prefix (mesh bootstrap, capability tokens), so
@@ -95,11 +101,14 @@ impl<'a> DualEnvelope<'a> {
     ///
     /// # Errors
     ///
-    /// [`VerifyError::IdMismatch`], [`VerifyError::UnknownAuthor`],
-    /// [`VerifyError::PqKeyMissing`], [`VerifyError::PqLegacySuite`],
-    /// [`VerifyError::PqHalfMissing`], [`VerifyError::BadSignature`],
-    /// [`VerifyError::BadPostQuantumSignature`], [`VerifyError::PqNotChecked`]
-    /// or [`VerifyError::PqDowngrade`].
+    /// - [`VerifyError::IdMismatch`], [`VerifyError::UnknownAuthor`] or
+    ///   [`VerifyError::PqKeyMissing`] before any signature work.
+    /// - [`VerifyError::PqLegacySuite`] for the legacy placeholder suite.
+    /// - [`VerifyError::PqDowngrade`] for the unbound v2 suite.
+    /// - [`VerifyError::PqHalfMissing`] when the ML-DSA-65 half is absent.
+    /// - [`VerifyError::BadSignature`] when the Ed25519 half fails.
+    /// - [`VerifyError::BadPostQuantumSignature`] when the ML-DSA-65 half
+    ///   fails, and for any other refusal.
     pub fn verify<R: KeyRegistry + ?Sized>(&self, registry: &R) -> Result<(), VerifyError> {
         let signing_bytes = self.fields.to_signing_bytes(SUITE);
         if EnvelopeId::from_bytes(*blake3::hash(&signing_bytes).as_bytes()) != self.id {
@@ -111,29 +120,24 @@ impl<'a> DualEnvelope<'a> {
         let Some(ml_key) = keys.ml_dsa65 else {
             return Err(VerifyError::PqKeyMissing);
         };
-        match self.signature.suite {
-            SigSuite::Ed25519MlDsa65V2 | SigSuite::Ed25519MlDsa65V3Bound => {}
-            SigSuite::LegacyPlaceholderV1 => return Err(VerifyError::PqLegacySuite),
-        }
-        if self.signature.ml_dsa65.is_none() {
-            return Err(VerifyError::PqHalfMissing);
-        }
-        let verdict =
-            self.signature
-                .verify(&signing_bytes, PQ_CONTEXT, &keys.ed25519, Some(&ml_key));
-        match verdict {
-            Verdict::Valid(PqStatus::Verified) => Ok(()),
-            Verdict::Valid(PqStatus::Absent) => Err(VerifyError::PqHalfMissing),
-            Verdict::Valid(PqStatus::LegacyPlaceholder) => Err(VerifyError::PqLegacySuite),
-            Verdict::Valid(PqStatus::NotChecked) => Err(VerifyError::PqNotChecked),
-            Verdict::Rejected(RejectReason::Ed25519) => Err(VerifyError::BadSignature),
-            Verdict::Rejected(RejectReason::MlDsa65) => Err(VerifyError::BadPostQuantumSignature),
-            Verdict::Rejected(RejectReason::Downgrade) => Err(VerifyError::PqDowngrade),
-            Verdict::Rejected(RejectReason::PqAbsent) => Err(VerifyError::PqHalfMissing),
-            Verdict::Rejected(RejectReason::LegacySuite) => Err(VerifyError::PqLegacySuite),
-            // UnboundSuite, UnsupportedSuite, Context and any later reason.
-            Verdict::Rejected(_) => Err(VerifyError::BadPostQuantumSignature),
-        }
+        self.signature
+            .verify_pq_required(&signing_bytes, PQ_CONTEXT, &keys.ed25519, &ml_key)
+            .map_err(verify_error)
+    }
+}
+
+/// The [`VerifyError`] for a refused post-quantum check.
+fn verify_error(reason: RejectReason) -> VerifyError {
+    match reason {
+        RejectReason::Ed25519 => VerifyError::BadSignature,
+        RejectReason::MlDsa65 => VerifyError::BadPostQuantumSignature,
+        RejectReason::PqAbsent => VerifyError::PqHalfMissing,
+        RejectReason::LegacySuite => VerifyError::PqLegacySuite,
+        // v2 does not bind its suite tag: weaker than the required v3.
+        RejectReason::Downgrade | RejectReason::UnboundSuite => VerifyError::PqDowngrade,
+        // Context (PQ_CONTEXT is well under 255 bytes), UnsupportedSuite
+        // (not returned by verify_pq_required) and any later reason.
+        _ => VerifyError::BadPostQuantumSignature,
     }
 }
 

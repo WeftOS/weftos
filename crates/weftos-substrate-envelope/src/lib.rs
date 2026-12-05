@@ -104,7 +104,8 @@ pub enum VerifyError {
     PqHalfMissing,
     /// The ML-DSA-65 half was not checked.
     PqNotChecked,
-    /// The signature was refused as a downgrade (ADR-129).
+    /// The signature was refused as a downgrade (ADR-129), including an
+    /// unbound v2 dual signature where the bound v3 suite is required.
     PqDowngrade,
     /// The ML-DSA-65 half is malformed or did not verify.
     BadPostQuantumSignature,

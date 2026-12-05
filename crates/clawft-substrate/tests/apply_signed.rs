@@ -340,17 +340,29 @@ fn dual_without_a_post_quantum_half_is_refused() {
     let path = own(DAEMON, "x");
     let fields = EnvelopeFields::new(DAEMON, stamp(1), DeltaRef::replace(&path, b"{}"))
         .expect("valid fields");
+    let signed = DualEnvelope::sign(fields, &fx.daemon.ed, &fx.daemon.ml).expect("dual sign");
+    let mut stripped = signed.signature().clone();
+    stripped.ml_dsa65 = None;
+    let env: SignedEnvelope<'_> = DualEnvelope::from_parts(fields, signed.id(), stripped).into();
+    fx.assert_denied(&env, DenialReason::Verify(VerifyError::PqHalfMissing));
+}
+
+#[test]
+fn unbound_v2_dual_signature_is_refused() {
+    let fx = Fixture::new();
+    let path = own(DAEMON, "x");
+    let fields = EnvelopeFields::new(DAEMON, stamp(1), DeltaRef::replace(&path, b"{}"))
+        .expect("valid fields");
     let suite = EnvelopeSuite::Ed25519MlDsa65V2;
-    let classical = DualSignature::sign(
+    let v2 = DualSignature::sign(
         &fields.to_signing_bytes(suite),
         PQ_CONTEXT,
         &fx.daemon.ed,
-        None,
+        Some(&fx.daemon.ml),
     )
-    .expect("ed25519-only dual signature");
-    let env: SignedEnvelope<'_> =
-        DualEnvelope::from_parts(fields, fields.id(suite), classical).into();
-    fx.assert_denied(&env, DenialReason::Verify(VerifyError::PqHalfMissing));
+    .expect("v2 dual signature");
+    let env: SignedEnvelope<'_> = DualEnvelope::from_parts(fields, fields.id(suite), v2).into();
+    fx.assert_denied(&env, DenialReason::Verify(VerifyError::PqDowngrade));
 }
 
 #[test]
