@@ -2321,4 +2321,152 @@ pattern     = '(^|[^-[:alnum:]])weftos-substrate-envelope([[:space:]]*=|\])'
 reason      = "ADR-063 E2: apply_signed (native-only target dependency)"
 approved_by = "owner"
 
+[[approval]]
+rule        = "new-dep"
+path        = "crates/clawft-kernel/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]])weftos-substrate-envelope([[:space:]]*=|\])'
+reason      = "ADR-063 E4: kernel leaf ingest decodes/verifies compact substrate envelopes"
+approved_by = "owner"
 
+[[approval]]
+rule        = "new-dep"
+path        = "crates/clawft-edge-pad-idf/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]])weftos-substrate-envelope([[:space:]]*=|\])'
+reason      = "ADR-063 E4: ESP32 leaf signs compact substrate envelopes (no_std, default-features = false)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/boot.rs"
+pattern     = "*"
+blob        = "cb5147cd014a6acd21473abf9e800ed027a5fc54"
+reason      = "ADR-063 E3/int: boot hands the substrate store and bootstrap node to the signed-write gate"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/chain_coverage.rs"
+pattern     = "*"
+blob        = "2883713421ed5e025c4a2ff76c11a9dd92e23a4d"
+reason      = "pq-dualsig 07ae1fdc: v3 bound suite fails closed in chain checkpoint verification"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/chain_pq.rs"
+pattern     = "*"
+blob        = "d0cdce08cbd3a5254c12e03583e273084a6b8bfe"
+reason      = "pq-dualsig 07ae1fdc: v3 bound suite fails closed in chain checkpoint verification"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/lib.rs"
+pattern     = "*"
+blob        = "27b593077c04d8c8e1c901c8f5461c006b4e58f1"
+reason      = "ADR-063 E3: module wiring for signed substrate writes"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_leaf.rs"
+pattern     = "*"
+blob        = "35cc7ea0cde9fe5b1d4b19b4c0f050f05c734fda"
+reason      = "ADR-063 E4: mesh_leaf envelope module"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_leaf/envelope.rs"
+pattern     = "*"
+blob        = "ee6c4c2892b7efbdd66d2eddafbde786119c314a"
+reason      = "ADR-063 E4/int: decode compact leaf envelopes, keys from leaf enrollment only"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_runtime.rs"
+pattern     = "*"
+blob        = "eff259c8a11c12491e486e739f4f1dacfa850851"
+reason      = "ADR-063 int: mesh runtime carries substrate store and chain denial sink for leaf writes"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_serve.rs"
+pattern     = "*"
+blob        = "513eaed568ff0a04db16e12af81c816ce1d38e3e"
+reason      = "ADR-063 int: WLF1 substrate frames go through apply_signed; ACK only on Applied/AlreadyApplied"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/node_registry.rs"
+pattern     = "*"
+blob        = "cc9b607038a032b6dcb20f4a3b1a06534a3aae89"
+reason      = "ADR-063 E3/fix: KeyRegistry over node registry; RPC registration is Daemon class only"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/refusal_budget.rs"
+pattern     = "*"
+blob        = "eb73736deb60b3f7a47f3f97b310214dc2002fbf"
+reason      = "ADR-063 fix: refusal budget message made generic (shared with substrate denials)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/substrate_service.rs"
+pattern     = "*"
+blob        = "63edb1a30ab9142d951616826c5d3afb6a33e689"
+reason      = "ADR-063 E3: substrate.publish accepts signed envelopes"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/substrate_service/signed.rs"
+pattern     = "*"
+blob        = "5892020cd9a50e76cb3a5e570ebeab56211b56c9"
+reason      = "ADR-063 E3: SignedWriteGate for substrate.publish"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/substrate_signed.rs"
+pattern     = "*"
+blob        = "259674025632b82c968cd515d393d946ab670243"
+reason      = "ADR-063 E3/fix: chain denial sink, budgeted and escaped denial logging"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/daemon.rs"
+pattern     = "*"
+blob        = "ee4dbe4b795e761268354f9f11ecf3655138cca4"
+reason      = "ADR-063 E3/fix: substrate.publish envelope RPC; node.register as Daemon class"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/protocol.rs"
+pattern     = "*"
+blob        = "ca321902262496e354a82cc594479299e50cb3db"
+reason      = "ADR-063 E3: optional envelope field on substrate.publish"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-pq-sign/src/dual.rs"
+pattern     = "*"
+blob        = "707a518214a10179926fb59854fb29d5cdbcc524"
+reason      = "pq-dualsig 07ae1fdc: v3 context-bound dual signature, verify_pq_required (no silent PQ downgrade)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-pq-sign/src/lib.rs"
+pattern     = "*"
+blob        = "d315d3882376c9c7a0052b8ee79e7f183bf2d201"
+reason      = "pq-dualsig 07ae1fdc: export v3 API"
+approved_by = "owner"
