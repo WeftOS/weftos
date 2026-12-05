@@ -13,8 +13,10 @@
 //!   through [`DualSignature::verify_pq_required_allow_v2`].
 //! - [`SigSuite::Ed25519MlDsa65V3Bound`]: both halves are mandatory and
 //!   both sign [`bound_signing_bytes`], which binds the domain, the suite
-//!   tag and the context before the message. Produced by
-//!   [`DualSignature::sign_bound`].
+//!   tag and the context before the message. The ML-DSA-65 half uses
+//!   [`BOUND_DOMAIN`] as its FIPS 204 context, which v2 signing refuses, so
+//!   a v2 signature cannot pass as v3 even over a message that starts with
+//!   the bound prefix. Produced by [`DualSignature::sign_bound`].
 //!
 //! Post-quantum decisions go through [`DualSignature::verify_pq_required`],
 //! which takes a non-optional ML-DSA-65 key and returns `Ok` only when both
@@ -37,7 +39,8 @@ use crate::{Error, Result};
 /// The ML-DSA-65 context for general-purpose dual signatures.
 pub const CONTEXT_DUAL_V2: &[u8] = b"weftos/dual-sig/ed25519+ml-dsa-65/v2";
 
-/// Domain separator that starts every [`bound_signing_bytes`] string.
+/// Domain separator that starts every [`bound_signing_bytes`] string, and
+/// the FIPS 204 context of every v3 ML-DSA-65 half.
 pub const BOUND_DOMAIN: &[u8] = b"weftos/dual-sig/bound/v3";
 
 /// Length of the legacy placeholder's second half.
@@ -199,7 +202,7 @@ pub struct DualSignature {
 }
 
 /// Whether a post-quantum check accepts the unbound v2 suite.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 enum V2Policy {
     Reject,
     Accept,
@@ -233,13 +236,18 @@ impl DualSignature {
     ///
     /// # Errors
     ///
-    /// An ML-DSA-65 signing failure (context over 255 bytes, RNG failure).
+    /// [`Error::Malformed`] when `ctx` is [`BOUND_DOMAIN`], which is reserved
+    /// for v3; otherwise an ML-DSA-65 signing failure (context over 255
+    /// bytes, RNG failure).
     pub fn sign(
         msg: &[u8],
         ctx: &[u8],
         ed: &ed25519_dalek::SigningKey,
         ml: Option<&mldsa65::SigningKey>,
     ) -> Result<Self> {
+        if ctx == BOUND_DOMAIN {
+            return Err(Error::Malformed("v2 dual signature context (reserved for v3)"));
+        }
         let ml_dsa65 = match ml {
             Some(k) => Some(k.sign(msg, ctx)?.as_bytes().to_vec()),
             None => None,
@@ -251,9 +259,9 @@ impl DualSignature {
         })
     }
 
-    /// Sign `msg` under the bound v3 suite: Ed25519 and ML-DSA-65 (under
-    /// `ctx`) both sign [`bound_signing_bytes`]`(ctx, msg)`. Both keys are
-    /// required.
+    /// Sign `msg` under the bound v3 suite: Ed25519 and ML-DSA-65 both sign
+    /// [`bound_signing_bytes`]`(ctx, msg)`; the ML-DSA-65 FIPS 204 context is
+    /// [`BOUND_DOMAIN`]. Both keys are required.
     ///
     /// # Errors
     ///
@@ -268,21 +276,24 @@ impl DualSignature {
         let bound = bound_signing_bytes(ctx, msg)?;
         Ok(Self {
             ed25519: ed.sign(&bound).to_bytes().to_vec(),
-            ml_dsa65: Some(ml.sign(&bound, ctx)?.as_bytes().to_vec()),
+            ml_dsa65: Some(ml.sign(&bound, BOUND_DOMAIN)?.as_bytes().to_vec()),
             suite: SigSuite::Ed25519MlDsa65V3Bound,
         })
     }
 
-    /// The bytes this signature's suite signs for `msg` under `ctx`.
+    /// The bytes this signature's suite signs for `msg` under `ctx`, and the
+    /// FIPS 204 context its ML-DSA-65 half uses.
     fn signed_bytes<'m>(
         &self,
         msg: &'m [u8],
-        ctx: &[u8],
-    ) -> std::result::Result<Cow<'m, [u8]>, RejectReason> {
+        ctx: &'m [u8],
+    ) -> std::result::Result<(Cow<'m, [u8]>, &'m [u8]), RejectReason> {
         match self.suite {
-            SigSuite::LegacyPlaceholderV1 | SigSuite::Ed25519MlDsa65V2 => Ok(Cow::Borrowed(msg)),
+            SigSuite::LegacyPlaceholderV1 | SigSuite::Ed25519MlDsa65V2 => {
+                Ok((Cow::Borrowed(msg), ctx))
+            }
             SigSuite::Ed25519MlDsa65V3Bound => bound_signing_bytes(ctx, msg)
-                .map(Cow::Owned)
+                .map(|b| (Cow::Owned(b), BOUND_DOMAIN))
                 .map_err(|_| RejectReason::Context),
         }
     }
@@ -307,8 +318,8 @@ impl DualSignature {
         ed: &ed25519_dalek::VerifyingKey,
         ml: Option<&mldsa65::VerifyingKey>,
     ) -> Verdict {
-        let signed = match self.signed_bytes(msg, ctx) {
-            Ok(b) => b,
+        let (signed, ml_ctx) = match self.signed_bytes(msg, ctx) {
+            Ok(parts) => parts,
             Err(reason) => return Verdict::Rejected(reason),
         };
         if !self.ed25519_ok(&signed, ed) {
@@ -330,7 +341,7 @@ impl DualSignature {
                 };
                 match ml {
                     None => Verdict::Valid(PqStatus::NotChecked),
-                    Some(vk) if vk.verify(&signed, ctx, &sig).is_ok() => {
+                    Some(vk) if vk.verify(&signed, ml_ctx, &sig).is_ok() => {
                         Verdict::Valid(PqStatus::Verified)
                     }
                     Some(_) => Verdict::Rejected(RejectReason::MlDsa65),
@@ -430,12 +441,12 @@ impl DualSignature {
             | (SigSuite::Ed25519MlDsa65V3Bound, _) => {}
         }
         let pq = self.ml_dsa65.as_deref().ok_or(RejectReason::PqAbsent)?;
-        let signed = self.signed_bytes(msg, ctx)?;
+        let (signed, ml_ctx) = self.signed_bytes(msg, ctx)?;
         if !self.ed25519_ok(&signed, ed) {
             return Err(RejectReason::Ed25519);
         }
         let sig = mldsa65::Signature::from_bytes(pq).map_err(|_| RejectReason::MlDsa65)?;
-        ml.verify(&signed, ctx, &sig).map_err(|_| RejectReason::MlDsa65)
+        ml.verify(&signed, ml_ctx, &sig).map_err(|_| RejectReason::MlDsa65)
     }
 
     /// Binary form: `"WDS" | suite tag | ed25519[64] | pq_len u16 LE | pq`.

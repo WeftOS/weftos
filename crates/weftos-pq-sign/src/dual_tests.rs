@@ -170,6 +170,22 @@ fn suite_relabel_is_rejected_both_ways() {
     assert_eq!(as_v3.verify_pq_required(b"m", CTX_V3, &edv, mlv), Err(RejectReason::Ed25519));
 }
 
+/// A v2 signature over bytes that happen to look like a v3 bound string
+/// cannot pass as v3: the v3 ML-DSA-65 half uses a context v2 refuses.
+#[test]
+fn v2_signature_over_bound_bytes_is_not_v3() {
+    let (ed, ml) = keys();
+    let (edv, mlv) = (ed.verifying_key(), ml.verifying_key());
+    let bound = bound_signing_bytes(CTX_V3, b"m").expect("ctx fits");
+    let mut forged = DualSignature::sign(&bound, CTX_V3, &ed, Some(&ml)).expect("v2 signs");
+    forged.suite = SigSuite::Ed25519MlDsa65V3Bound;
+    assert_eq!(forged.verify_pq_required(b"m", CTX_V3, &edv, mlv), Err(RejectReason::MlDsa65));
+    assert!(matches!(
+        DualSignature::sign(&bound, BOUND_DOMAIN, &ed, Some(&ml)),
+        Err(Error::Malformed(_))
+    ));
+}
+
 #[test]
 fn stripped_pq_half_is_rejected() {
     let (sig, ed, ml) = sign_v3(b"m");
