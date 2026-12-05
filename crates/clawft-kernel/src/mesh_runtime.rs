@@ -226,6 +226,11 @@ impl Drop for LeafPendingGuard {
 pub struct MeshRuntime {
     /// Installed ADR-103 leaf certificate and replay gate.
     leaf_ingress: std::sync::OnceLock<Arc<crate::mesh_leaf::LeafIngress>>,
+    /// The store certified-leaf substrate writes land in (ADR-063 E4).
+    /// Unset: such frames are refused without an ACK.
+    leaf_substrate: std::sync::OnceLock<crate::substrate_service::SubstrateService>,
+    /// Bound on chained leaf-write denials whose identity is unproven.
+    leaf_write_denials: crate::refusal_budget::RefusalBudget,
     /// Leaf-listener connections that have not yet sent the first frame that
     /// names them (card e821c460): their identity is unknown until then, so a
     /// floor reset refuses while any exist.
@@ -294,6 +299,33 @@ impl MeshRuntime {
 
     pub fn leaf_ingress(&self) -> Option<&Arc<crate::mesh_leaf::LeafIngress>> {
         self.leaf_ingress.get()
+    }
+
+    /// Install the substrate store that certified-leaf substrate writes
+    /// land in. Returns the store back if one is already installed.
+    pub fn set_leaf_substrate(
+        &self,
+        substrate: crate::substrate_service::SubstrateService,
+    ) -> Result<(), crate::substrate_service::SubstrateService> {
+        self.leaf_substrate.set(substrate)
+    }
+
+    /// The installed leaf substrate store, if any.
+    pub fn leaf_substrate(&self) -> Option<&crate::substrate_service::SubstrateService> {
+        self.leaf_substrate.get()
+    }
+
+    /// The `substrate.write.denied` sink for leaf writes: chained when a
+    /// chain manager is installed, logged otherwise.
+    pub(crate) fn leaf_denial_sink(&self) -> crate::substrate_signed::ChainDenialSink<'_> {
+        #[cfg(feature = "exochain")]
+        if let Some(cm) = self.chain_manager.get() {
+            return crate::substrate_signed::ChainDenialSink::with_chain(
+                cm,
+                &self.leaf_write_denials,
+            );
+        }
+        crate::substrate_signed::ChainDenialSink::new(&self.leaf_write_denials)
     }
 
     /// Count a leaf-listener connection whose first frame has not arrived.
@@ -402,6 +434,8 @@ impl MeshRuntime {
     pub fn new(node_id: String) -> Self {
         Self {
             leaf_ingress: std::sync::OnceLock::new(),
+            leaf_substrate: std::sync::OnceLock::new(),
+            leaf_write_denials: crate::refusal_budget::RefusalBudget::default(),
             leaf_pending: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             leaf_bind_specs: std::sync::OnceLock::new(),
             leaf_bound: std::sync::Mutex::new(Vec::new()),
@@ -434,6 +468,8 @@ impl MeshRuntime {
     pub fn with_discovery(node_id: String, kademlia_id: [u8; 32]) -> Self {
         Self {
             leaf_ingress: std::sync::OnceLock::new(),
+            leaf_substrate: std::sync::OnceLock::new(),
+            leaf_write_denials: crate::refusal_budget::RefusalBudget::default(),
             leaf_pending: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             leaf_bind_specs: std::sync::OnceLock::new(),
             leaf_bound: std::sync::Mutex::new(Vec::new()),

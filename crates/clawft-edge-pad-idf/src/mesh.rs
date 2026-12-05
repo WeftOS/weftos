@@ -188,10 +188,16 @@ impl LeafLink {
     /// reboots, with no extra flash write and no window where one is saved
     /// without the other.
     ///
-    /// Not called yet. Until the daemon routes substrate-targeted leaf
-    /// publishes (card E3) the parent drops the connection on one without
-    /// an ACK, and every later journal entry would wait behind it.
-    #[expect(dead_code, reason = "card E3 wires the daemon side; emitting before then wedges the journal")]
+    /// Not called yet; device-side wiring waits for a hardware build. The
+    /// daemon now routes substrate-targeted leaf publishes (WLF1 branch of
+    /// `mesh_serve`): it applies the envelope through the signed-write gate
+    /// and ACKs on applied or already applied. A refused envelope gets no
+    /// ACK and the connection closes, so a permanently refused frame (for
+    /// example one stamped before SNTP sync or older than the daemon's
+    /// clock-skew bound) stays at the head of the journal and every later
+    /// entry waits behind it. Stamp only after SNTP sync, and only for
+    /// writes that replay within the skew bound.
+    #[expect(dead_code, reason = "device-side wiring waits for a hardware build; the daemon ACKs substrate frames")]
     fn enqueue_substrate(&mut self, suffix: &str, op: DeltaOp, value: &[u8]) -> anyhow::Result<bool> {
         let author = weftos_leaf_types::link::node_id(&self.key.verifying_key().to_bytes());
         anyhow::ensure!(author == self.cert.leaf_id(), "leaf key does not match its certificate");

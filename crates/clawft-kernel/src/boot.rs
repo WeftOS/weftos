@@ -2508,6 +2508,16 @@ impl<P: Platform> Kernel<P> {
         let event_log = Arc::new(KernelEventLog::new());
         event_log.ingest_boot_log(&boot_log);
 
+        // 11. ADR-063 E4: certified-leaf substrate writes land in the
+        //     kernel's substrate store through the signed-write gate.
+        #[cfg(feature = "native")]
+        let substrate_service = crate::substrate_service::SubstrateService::new();
+        #[cfg(all(feature = "native", feature = "mesh"))]
+        if let Some(mr) = mesh_runtime.as_ref() {
+            // A fresh runtime has no store installed yet.
+            let _ = mr.set_leaf_substrate(substrate_service.clone());
+        }
+
         Ok(Self {
             state: KernelState::Running,
             config: kernel_config,
@@ -2535,7 +2545,7 @@ impl<P: Platform> Kernel<P> {
             #[cfg(feature = "native")]
             node_registry: crate::node_registry::NodeRegistry::new(),
             #[cfg(feature = "native")]
-            substrate_service: crate::substrate_service::SubstrateService::new(),
+            substrate_service,
             #[cfg(feature = "exochain")]
             chain: ChainSubsystem {
                 chain_manager,

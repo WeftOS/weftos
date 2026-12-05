@@ -5,9 +5,12 @@
 //! compact edge envelope (`weftos_substrate_envelope::compact`). The leaf
 //! journal's durability, replay floor and ACK rules apply to it unchanged.
 //!
-//! [`LeafIngress::open_substrate_envelope`] decodes and verifies one. It
-//! applies nothing: handing the verified envelope to
-//! `Substrate::apply_signed` is the publish wiring's job (card E3).
+//! [`LeafIngress::open_substrate_envelope`] decodes and verifies one and
+//! applies nothing. The daemon's WLF1 branch instead calls
+//! [`LeafIngress::decode_substrate_envelope`] and hands the envelope to the
+//! shared signed-write gate with [`LeafIngress::enrolled_keys`] as its
+//! registry, so the gate verifies it once and chains every refusal as
+//! `substrate.write.denied`.
 
 use weftos_leaf_types::link::SignedPublish;
 use weftos_substrate_envelope::compact::CompactError;
@@ -43,7 +46,10 @@ pub enum EnvelopeIngestError {
 /// Keys come from the enrollment registry, never from the frame being
 /// verified (ADR-063 amendment 2). Every enrolled ADR-103 leaf is a
 /// constrained edge identity (amendment 5).
-struct EnrolledLeafKeys<'i> {
+///
+/// Built by [`LeafIngress::enrolled_keys`]; an author resolves only while
+/// its enrollment is current at the given time.
+pub struct EnrolledLeafKeys<'i> {
     ingress: &'i LeafIngress,
     now: u64,
 }
@@ -70,28 +76,34 @@ impl KeyRegistry for EnrolledLeafKeys<'_> {
 }
 
 impl LeafIngress {
-    /// Decode and verify the compact edge envelope a leaf sent as a
-    /// substrate publish. The returned envelope borrows from `frame`.
+    /// The enrolled leaves as a trusted [`KeyRegistry`] at `now` (Unix
+    /// seconds): the key of a leaf whose enrollment is current, classed as
+    /// a constrained edge identity.
+    pub fn enrolled_keys(&self, now: u64) -> EnrolledLeafKeys<'_> {
+        EnrolledLeafKeys { ingress: self, now }
+    }
+
+    /// Decode the compact edge envelope a leaf sent as a substrate publish
+    /// and bind it to the signed frame, without verifying the envelope.
+    /// The returned envelope borrows from `frame`.
     ///
     /// Call it after [`LeafIngress::prepare`] accepted `frame` (enrolled
     /// certificate, frame signature, replay floor), holding
-    /// [`LeafIngress::lock`]. It applies nothing.
+    /// [`LeafIngress::lock`]. Verify the result against
+    /// [`LeafIngress::enrolled_keys`], either directly or through the
+    /// signed-write gate.
     ///
     /// Checks, in order: the publish target is a `substrate/` path; the
     /// payload decodes as a compact envelope; its author is the frame's
-    /// leaf id and its path is the frame's target; then the envelope
-    /// verifies (recomputed id, constrained edge class, Ed25519, own prefix)
-    /// against the key in the leaf's current enrollment at `now`.
+    /// leaf id and its path is the frame's target.
     ///
     /// # Errors
     ///
-    /// The first [`EnvelopeIngestError`] in the order above. An unenrolled,
-    /// revoked or expired leaf fails with
-    /// `Verify(VerifyError::UnknownAuthor)`.
-    pub fn open_substrate_envelope<'f>(
+    /// The first [`EnvelopeIngestError`] in the order above; never
+    /// [`EnvelopeIngestError::Verify`].
+    pub fn decode_substrate_envelope<'f>(
         &self,
         frame: &'f SignedPublish,
-        now: u64,
     ) -> Result<EdgeEnvelope<'f>, EnvelopeIngestError> {
         if !frame.target.starts_with(SUBSTRATE_ROOT) {
             return Err(EnvelopeIngestError::NotSubstrateTarget);
@@ -104,7 +116,29 @@ impl LeafIngress {
         if fields.delta().path() != frame.target {
             return Err(EnvelopeIngestError::PathMismatch);
         }
-        envelope.verify(&EnrolledLeafKeys { ingress: self, now })?;
+        Ok(envelope)
+    }
+
+    /// Decode and verify the compact edge envelope a leaf sent as a
+    /// substrate publish. The returned envelope borrows from `frame`.
+    ///
+    /// [`LeafIngress::decode_substrate_envelope`], then the envelope
+    /// verifies (recomputed id, constrained edge class, Ed25519, own prefix)
+    /// against the key in the leaf's current enrollment at `now`. It
+    /// applies nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`LeafIngress::decode_substrate_envelope`], then
+    /// [`EnvelopeIngestError::Verify`]. An unenrolled, revoked or expired
+    /// leaf fails with `Verify(VerifyError::UnknownAuthor)`.
+    pub fn open_substrate_envelope<'f>(
+        &self,
+        frame: &'f SignedPublish,
+        now: u64,
+    ) -> Result<EdgeEnvelope<'f>, EnvelopeIngestError> {
+        let envelope = self.decode_substrate_envelope(frame)?;
+        envelope.verify(&self.enrolled_keys(now))?;
         Ok(envelope)
     }
 }
@@ -285,6 +319,19 @@ mod tests {
         assert_eq!(
             f.ingress.open_substrate_envelope(&frame, NOW).map(|_| ()),
             Err(EnvelopeIngestError::Verify(VerifyError::BadSignature))
+        );
+    }
+
+    #[test]
+    fn decode_binds_to_the_frame_but_leaves_verification_to_the_caller() {
+        let f = fixture();
+        let path = format!("substrate/{}/v", f.id);
+        let forged = compact_bytes(&f.id, &SigningKey::from_bytes(&[17; 32]), &path);
+        let frame = publish(&f, path, forged);
+        let decoded = f.ingress.decode_substrate_envelope(&frame).expect("decodes");
+        assert_eq!(
+            decoded.verify(&f.ingress.enrolled_keys(NOW)),
+            Err(VerifyError::BadSignature)
         );
     }
 

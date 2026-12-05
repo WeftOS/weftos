@@ -21,7 +21,12 @@ use crate::mesh_noise::{
     noise_static_public, EncryptedChannel, NoiseChannel, NoiseConfig, PassthroughChannel,
 };
 use crate::mesh_runtime::{MeshRuntime, RouteTally};
-use crate::mesh_leaf::{Prepare, MAX_LEAF_FRAME};
+use crate::mesh_leaf::{LeafIngress, Prepare, MAX_LEAF_FRAME};
+use crate::substrate_service::SignedPublishError;
+use crate::substrate_signed::{Admitted, SignedApplyContext};
+use clawft_substrate::InvalidWritePolicy;
+use clawft_substrate::signed::weftos_substrate_envelope::EdgeEnvelope;
+use clawft_substrate::signed::weftos_substrate_envelope::ownership::SUBSTRATE_ROOT;
 use weftos_leaf_types::link::{parse_parent_scope, SignedPublish, FRAME_MAGIC, ACK_MAGIC};
 
 /// Build the transport for a `kernel.mesh.transport` name.
@@ -454,38 +459,74 @@ fn leaf_routed_envelope(frame: &SignedPublish) -> Option<Vec<u8>> {
     }
 }
 
-/// ADR-063 E4 seam: apply one leaf substrate write that arrived in the
-/// compact edge form.
+/// What a certified leaf frame carries once its payload matched its
+/// signed target.
+enum LeafRoute<'f> {
+    /// A mesh IPC envelope for the local router (input, announce,
+    /// subscribe).
+    Ipc(Vec<u8>),
+    /// An ADR-063 compact edge envelope for the leaf's substrate prefix,
+    /// not yet verified.
+    Substrate(EdgeEnvelope<'f>),
+}
+
+/// Why a certified leaf's substrate write was not applied. Every variant
+/// leaves the replay floor uncommitted and sends no ACK.
+#[derive(Debug, thiserror::Error)]
+enum LeafSubstrateRefused {
+    /// No substrate store is installed on the mesh runtime.
+    #[error("no leaf substrate store is installed")]
+    NoStore,
+    /// The substrate's write policy is not set (mesh id or bootstrap).
+    #[error("substrate write policy: {0}")]
+    Policy(#[from] InvalidWritePolicy),
+    /// The signed-write gate refused the envelope; a `Denied` refusal has
+    /// already been chained as `substrate.write.denied`.
+    #[error(transparent)]
+    Write(#[from] SignedPublishError),
+}
+
+/// Apply one leaf substrate write that arrived in the compact edge form.
 ///
-/// The WLF1 branch of [`serve_connection`] calls this once E4 lands, after
-/// `LeafIngress::prepare` and while it still holds `LeafIngress::lock`:
-///
-/// 1. `LeafIngress::open_substrate_envelope(&frame, now)` decodes the
-///    compact frame into an `EdgeEnvelope` with the key taken from the
-///    leaf's enrollment. The decode lives there, not here.
-/// 2. This function hands that envelope to the shared signed-write gate.
-///    `ctx.registry` is the leaf enrollment registry; `ctx.denials` chains
-///    any refusal.
-/// 3. The caller commits the replay floor and ACKs only on
-///    `Admitted::Applied` or `Admitted::AlreadyApplied`. On `Err` it
-///    neither commits nor ACKs, so the leaf retries or gives up.
+/// The WLF1 branch of [`pump`] calls this after `LeafIngress::prepare`
+/// returned `Prepare::New` and `LeafIngress::decode_substrate_envelope`
+/// bound the envelope to the frame, while it still holds
+/// `LeafIngress::lock`. The signed-write gate verifies the envelope against
+/// the leaf enrollment registry at `now` (Unix seconds); the caller commits
+/// the replay floor and ACKs only on `Admitted::Applied` or
+/// `Admitted::AlreadyApplied`.
 ///
 /// The edge form is Ed25519-only: the accepted post-quantum gap for
 /// constrained edge identities (ADR-063 amendment 5).
 ///
 /// # Errors
 ///
-/// As [`SubstrateService::publish_edge`].
-///
-/// [`SubstrateService::publish_edge`]: crate::substrate_service::SubstrateService::publish_edge
-#[cfg(feature = "native")]
-#[expect(dead_code, reason = "ADR-063 E4 seam; wired when w2/adr063-e4 merges")]
-pub(crate) fn apply_leaf_substrate_envelope(
-    substrate: &crate::substrate_service::SubstrateService,
-    envelope: clawft_substrate::signed::weftos_substrate_envelope::EdgeEnvelope<'_>,
-    ctx: &crate::substrate_signed::SignedApplyContext<'_>,
-) -> Result<crate::substrate_signed::Admitted<u64>, crate::substrate_service::SignedPublishError> {
-    substrate.publish_edge(envelope, ctx)
+/// [`LeafSubstrateRefused`]; `Write(Denied(_))` after the denial reached
+/// the runtime's `substrate.write.denied` sink.
+fn apply_leaf_substrate_envelope(
+    rt: &MeshRuntime,
+    ingress: &LeafIngress,
+    envelope: EdgeEnvelope<'_>,
+    now: u64,
+) -> Result<Admitted<u64>, LeafSubstrateRefused> {
+    let substrate = rt.leaf_substrate().ok_or(LeafSubstrateRefused::NoStore)?;
+    let policy = substrate.write_policy()?;
+    let keys = ingress.enrolled_keys(now);
+    let denials = rt.leaf_denial_sink();
+    let ctx = SignedApplyContext {
+        registry: &keys,
+        policy: &policy,
+        now_ms: unix_now_ms(),
+        denials: &denials,
+    };
+    Ok(substrate.publish_edge(envelope, &ctx)?)
+}
+
+/// Milliseconds since the Unix epoch (0 if the clock is before it).
+fn unix_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// One accepted connection: optional Noise responder handshake, admission
@@ -650,13 +691,27 @@ async fn pump(
                         if active.as_ref().is_some_and(|a| !a.signed_leaf || a.bound.as_deref() != Some(&id)
                             || a.leaf_cert.as_ref() != Some(&frame.cert)) { break; }
                         let _guard = ingress.lock.lock().await;
-                        let prepared = match ingress.prepare(&frame, unix_now()) {
+                        let now = unix_now();
+                        let prepared = match ingress.prepare(&frame, now) {
                             Ok(p) => p,
                             Err(e) => { tracing::warn!(peer = %peer_addr, node = %id, error = %e, "leaf frame refused"); break; }
                         };
-                        let Some(routed_frame) = leaf_routed_envelope(&frame) else {
-                            tracing::warn!(peer = %peer_addr, node = %id, "leaf payload does not match signed target");
-                            break;
+                        // ADR-063 E4: a `substrate/` target carries a compact
+                        // edge envelope bound to that target.
+                        let route = if frame.target.starts_with(SUBSTRATE_ROOT) {
+                            match ingress.decode_substrate_envelope(&frame) {
+                                Ok(envelope) => LeafRoute::Substrate(envelope),
+                                Err(e) => {
+                                    tracing::warn!(peer = %peer_addr, node = %id, error = %e, "leaf substrate payload refused");
+                                    break;
+                                }
+                            }
+                        } else {
+                            let Some(routed_frame) = leaf_routed_envelope(&frame) else {
+                                tracing::warn!(peer = %peer_addr, node = %id, "leaf payload does not match signed target");
+                                break;
+                            };
+                            LeafRoute::Ipc(routed_frame)
                         };
                         if active.is_none() {
                             if !rt.register_authenticated_as(id.clone(), out_tx.clone(), true, PeerClass::Leaf, &tally) {
@@ -671,20 +726,40 @@ async fn pump(
                             routed = true;
                             drop(pending_leaf.take());
                         }
-                        // A duplicate subscribe after reconnect is a safe
-                        // control-plane refresh: route subscriptions are
-                        // connection-local, unlike the durable publish floor.
-                        if prepared == Prepare::New || frame.target == "mesh.subscribe" {
-                            let ctx = active.as_ref().expect("set above").peer_ctx();
-                            if let Err(e) = rt.handle_incoming_tallied(&routed_frame, out_tx.clone(), Some(&ctx), Some(&tally)).await {
-                                tracing::warn!(peer = %peer_addr, node = %id, error = %e, "leaf delivery failed");
-                                break;
+                        match route {
+                            // A duplicate (already committed) gets its ACK
+                            // again and is not applied twice.
+                            LeafRoute::Substrate(envelope) if prepared == Prepare::New => {
+                                // A refusal closes the connection without a
+                                // commit or ACK, like every other refused
+                                // leaf frame; the leaf replays the frame on
+                                // its next connection.
+                                if let Err(e) = apply_leaf_substrate_envelope(rt, ingress, envelope, now) {
+                                    tracing::warn!(peer = %peer_addr, node = %id, error = %e, "leaf substrate write refused; no ACK");
+                                    break;
+                                }
+                                if let Err(e) = ingress.commit(&frame) {
+                                    tracing::error!(node = %id, error = %e, "leaf replay floor commit failed; no ACK");
+                                    break;
+                                }
                             }
-                            if prepared == Prepare::New
-                                && let Err(e) = ingress.commit(&frame) {
-                                tracing::error!(node = %id, error = %e, "leaf replay floor commit failed; no ACK");
-                                break;
+                            LeafRoute::Substrate(_) => {}
+                            // A duplicate subscribe after reconnect is a safe
+                            // control-plane refresh: route subscriptions are
+                            // connection-local, unlike the durable publish floor.
+                            LeafRoute::Ipc(routed_frame) if prepared == Prepare::New || frame.target == "mesh.subscribe" => {
+                                let ctx = active.as_ref().expect("set above").peer_ctx();
+                                if let Err(e) = rt.handle_incoming_tallied(&routed_frame, out_tx.clone(), Some(&ctx), Some(&tally)).await {
+                                    tracing::warn!(peer = %peer_addr, node = %id, error = %e, "leaf delivery failed");
+                                    break;
+                                }
+                                if prepared == Prepare::New
+                                    && let Err(e) = ingress.commit(&frame) {
+                                    tracing::error!(node = %id, error = %e, "leaf replay floor commit failed; no ACK");
+                                    break;
+                                }
                             }
+                            LeafRoute::Ipc(_) => {}
                         }
                         let ack = ingress.ack(&frame);
                         let Ok(mut ack_bytes) = weftos_leaf_types::encode(&ack) else { break };
@@ -1215,3 +1290,7 @@ mod nested_dial_tests;
 #[cfg(test)]
 #[path = "mesh_serve_stall_tests.rs"]
 mod stall_tests;
+
+#[cfg(all(test, feature = "exochain"))]
+#[path = "mesh_leaf_substrate_tests.rs"]
+mod leaf_substrate_tests;
