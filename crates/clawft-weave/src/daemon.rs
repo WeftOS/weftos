@@ -1435,7 +1435,7 @@ pub async fn run(
         // In service mode `pubkey` is the machine's: this process cannot sign
         // for it, so the entry says it is attested by the service.
         let label = if daemon_identity.is_service() { "daemon (service-attested)" } else { "daemon" };
-        k.node_registry().register_daemon(pubkey, Some(label.to_string()));
+        k.node_registry().register(pubkey, Some(label.to_string()));
         // ADR-063 write policy: this daemon is the mesh bootstrap identity,
         // the only author of `substrate/<mesh-id>/{acl,cluster}`.
         k.substrate_service().set_mesh_bootstrap(daemon_identity.node_id.clone());

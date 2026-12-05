@@ -1,6 +1,7 @@
 //! ADR-063 E3: signed `substrate.publish` through the kernel store.
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 
 use clawft_substrate::signed::weftos_substrate_envelope::weftos_pq_sign::{
     MlDsa65SigningKey, MlDsa65VerifyingKey,
@@ -23,17 +24,10 @@ struct Node {
 }
 
 impl Node {
-    fn edge(reg: &NodeRegistry, seed: u8) -> Self {
-        let sk = SigningKey::from_bytes(&[seed; 32]);
-        let id = reg.register(sk.verifying_key().to_bytes(), None).node_id;
-        Self { sk, id }
-    }
-
+    /// What `node.register` does: a daemon-class identity.
     fn daemon(reg: &NodeRegistry, seed: u8) -> Self {
         let sk = SigningKey::from_bytes(&[seed; 32]);
-        let id = reg
-            .register_daemon(sk.verifying_key().to_bytes(), None)
-            .node_id;
+        let id = reg.register(sk.verifying_key().to_bytes(), None).node_id;
         Self { sk, id }
     }
 
@@ -83,9 +77,24 @@ impl KeyRegistry for WithPqKey<'_> {
 
 struct Fixture {
     nodes: NodeRegistry,
+    /// Node ids enrolled as constrained edge identities. Stands in for
+    /// leaf enrollment: the node registry never grants the edge class.
+    edges: Mutex<HashSet<String>>,
     svc: SubstrateService,
     chain: Arc<ChainManager>,
     budget: RefusalBudget,
+}
+
+/// The node registry with the fixture's enrolled edges upgraded to
+/// [`IdentityClass::ConstrainedEdge`].
+impl KeyRegistry for Fixture {
+    fn author_keys(&self, author: &str) -> Option<AuthorKeys> {
+        let mut keys = self.nodes.author_keys(author)?;
+        if self.edges.lock().expect("edges lock").contains(author) {
+            keys.class = IdentityClass::ConstrainedEdge;
+        }
+        Some(keys)
+    }
 }
 
 impl Fixture {
@@ -100,7 +109,18 @@ impl Fixture {
             chain,
             budget: RefusalBudget::default(),
             nodes,
+            edges: Mutex::default(),
         }
+    }
+
+    /// A registered node enrolled as a constrained edge identity.
+    fn edge(&self, seed: u8) -> Node {
+        let node = Node::daemon(&self.nodes, seed);
+        self.edges
+            .lock()
+            .expect("edges lock")
+            .insert(node.id.clone());
+        node
     }
 
     fn publish_with(
@@ -120,8 +140,9 @@ impl Fixture {
             .expect("wire decodes")
     }
 
+    /// Publish against the node registry plus the enrolled edges.
     fn publish(&self, wire: &EnvelopeWire) -> Result<Admitted<u64>, SignedPublishError> {
-        self.publish_with(&self.nodes, wire)
+        self.publish_with(self, wire)
     }
 
     fn denial_events(&self) -> Vec<serde_json::Value> {
@@ -149,7 +170,7 @@ fn denied_reason(result: Result<Admitted<u64>, SignedPublishError>) -> DenialRea
 #[test]
 fn signed_edge_publish_lands() {
     let fx = Fixture::new();
-    let node = Node::edge(&fx.nodes, 1);
+    let node = fx.edge(1);
     let path = node.path("sensor/mic/summary");
     let got = fx.publish(&node.edge_wire(&path, br#"{"rms":0.5}"#, 1));
     assert!(matches!(got, Ok(Admitted::Applied(_))), "{got:?}");
@@ -160,8 +181,8 @@ fn signed_edge_publish_lands() {
 #[test]
 fn foreign_prefix_is_denied_with_exactly_one_chain_event() {
     let fx = Fixture::new();
-    let me = Node::edge(&fx.nodes, 1);
-    let other = Node::edge(&fx.nodes, 2);
+    let me = fx.edge(1);
+    let other = fx.edge(2);
     let path = other.path("sensor/mic/summary");
     let reason = denied_reason(fx.publish(&me.edge_wire(&path, b"1", 1)));
     assert_eq!(reason, DenialReason::Verify(VerifyError::PathNotOwned));
@@ -183,7 +204,7 @@ fn foreign_prefix_is_denied_with_exactly_one_chain_event() {
 fn dual_foreign_prefix_is_denied_by_policy_with_one_chain_event() {
     let fx = Fixture::new();
     let me = Node::daemon(&fx.nodes, 3);
-    let other = Node::edge(&fx.nodes, 4);
+    let other = fx.edge(4);
     let ml = MlDsa65SigningKey::from_seed(&[3; 32]);
     let reg = WithPqKey {
         nodes: &fx.nodes,
@@ -218,7 +239,7 @@ fn traversal_path_is_denied() {
     let reason = denied_reason(fx.publish_with(&reg, &me.dual_wire(&ml, &sneaky, b"1", 1)));
     assert_eq!(reason, DenialReason::NonCanonicalPath);
 
-    let edge = Node::edge(&fx.nodes, 5);
+    let edge = fx.edge(5);
     let sneaky = edge.path("../other/x");
     let reason = denied_reason(fx.publish(&edge.edge_wire(&sneaky, b"1", 1)));
     assert_eq!(reason, DenialReason::Verify(VerifyError::PathNotOwned));
@@ -238,7 +259,7 @@ fn traversal_path_is_denied() {
 #[test]
 fn replayed_envelope_is_a_noop() {
     let fx = Fixture::new();
-    let node = Node::edge(&fx.nodes, 1);
+    let node = fx.edge(1);
     let path = node.path("sensor/mic/summary");
     let wire = node.edge_wire(&path, b"7", 1);
     let Ok(Admitted::Applied(tick)) = fx.publish(&wire) else {
@@ -255,6 +276,26 @@ fn replayed_envelope_is_a_noop() {
     assert!(
         matches!(reason, DenialReason::StaleSeq { .. }),
         "{reason:?}"
+    );
+}
+
+#[test]
+fn rpc_registered_node_is_not_an_edge_identity() {
+    // `node.register` proves key possession only. An edge envelope from
+    // such a node is refused even to its own prefix, and the dual form
+    // fails closed until the registry binds an ML-DSA-65 key (97fedea2).
+    let fx = Fixture::new();
+    let node = Node::daemon(&fx.nodes, 7);
+    let path = node.path("sensor/mic/summary");
+    let reason = denied_reason(fx.publish_with(&fx.nodes, &node.edge_wire(&path, b"1", 1)));
+    assert_eq!(reason, DenialReason::Verify(VerifyError::NotEdgeIdentity));
+    let ml = MlDsa65SigningKey::from_seed(&[7; 32]);
+    let reason = denied_reason(fx.publish_with(&fx.nodes, &node.dual_wire(&ml, &path, b"1", 2)));
+    assert_eq!(reason, DenialReason::Verify(VerifyError::PqKeyMissing));
+    assert_eq!(fx.read(&node, &path), None);
+    assert_eq!(
+        fx.nodes.author_keys(&node.id).map(|k| k.class),
+        Some(IdentityClass::Daemon)
     );
 }
 
@@ -285,7 +326,7 @@ fn legacy_payload_is_still_accepted() {
     use envelope::ed25519_dalek::{Signer, Verifier};
 
     let fx = Fixture::new();
-    let node = Node::edge(&fx.nodes, 1);
+    let node = fx.edge(1);
     let path = node.path("sensor/mic/summary");
     let value = json!({"rms": 0.25});
     let value_str = serde_json::to_string(&value).expect("json");
@@ -305,7 +346,7 @@ fn legacy_payload_is_still_accepted() {
 #[test]
 fn append_is_refused_before_any_check() {
     let fx = Fixture::new();
-    let node = Node::edge(&fx.nodes, 1);
+    let node = fx.edge(1);
     let path = node.path("x");
     let stamp = Stamp { seq: 1, ts_ms: NOW };
     let fields =
@@ -349,7 +390,7 @@ fn unproven_denials_are_budgeted() {
 #[test]
 fn wire_signature_must_match_suite() {
     let fx = Fixture::new();
-    let node = Node::edge(&fx.nodes, 1);
+    let node = fx.edge(1);
     let mut wire = node.edge_wire(&node.path("x"), b"1", 1);
     let ml = MlDsa65SigningKey::from_seed(&[1; 32]);
     let WireSignature::Dual(dual) = node.dual_wire(&ml, &node.path("x"), b"1", 1).signature else {

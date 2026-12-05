@@ -23,8 +23,9 @@
 //! substrate/<node-id>/...
 //! ```
 //!
-//! This module provides the registry (node-id → pubkey and
-//! [`IdentityClass`]). The path rule is the envelope crate's
+//! This module provides the registry (node-id → pubkey). Every
+//! registered node is an [`IdentityClass::Daemon`] identity: registration
+//! never makes a node a constrained edge publisher. The path rule is the envelope crate's
 //! [`path_belongs_to`] (ADR-063 amendment 6), re-exported here; it also
 //! refuses non-canonical paths (`..`, `.`, empty segments). Signed
 //! envelopes are verified against this registry through its
@@ -92,8 +93,8 @@ pub struct DerivedWriteGrant {
     pub scope: GrantScope,
 }
 
-/// A registered node: node-id, public key, identity class, optional
-/// friendly label, and when it was added to the registry.
+/// A registered node: node-id, public key, optional friendly label,
+/// and when it was added to the registry.
 #[derive(Debug, Clone)]
 pub struct RegisteredNode {
     /// Stable identifier derived from the pubkey. Hex-encoded prefix
@@ -109,11 +110,6 @@ pub struct RegisteredNode {
     pub label: Option<String>,
     /// When the node was registered with the kernel.
     pub registered_at: DateTime<Utc>,
-    /// What the node is registered as (ADR-063 amendment 5).
-    /// [`IdentityClass::ConstrainedEdge`] may publish Ed25519-only edge
-    /// envelopes to its own prefix; [`IdentityClass::Daemon`] must
-    /// dual-sign.
-    pub class: IdentityClass,
 }
 
 /// In-memory node-id → public-key map.
@@ -166,48 +162,25 @@ impl NodeRegistry {
         Self::default()
     }
 
-    /// Register a constrained edge node: what `node.register` does for a
-    /// node that proved possession of its Ed25519 key. The node-id is
-    /// derived deterministically from the pubkey — re-registering the same
-    /// key updates the label but keeps the id stable. Returns the
-    /// (possibly-updated) entry.
+    /// Register a node. The node-id is derived deterministically from
+    /// the pubkey — re-registering the same key updates the label but
+    /// keeps the id stable. Returns the (possibly-updated) entry.
     ///
-    /// A key already registered as [`IdentityClass::Daemon`] stays a
-    /// daemon: re-registering never relaxes the class.
+    /// Registration proves possession of the key and nothing more, so a
+    /// registered node is never a constrained edge identity: its signed
+    /// envelopes must be dual-signed (ADR-063 amendment 5). Edge identities
+    /// are enrolled leaves, checked on the leaf path (`EnrolledLeafKeys`
+    /// in `mesh_leaf::envelope`).
     pub fn register(&self, pubkey: [u8; 32], label: Option<String>) -> RegisteredNode {
-        self.register_as(pubkey, label, IdentityClass::ConstrainedEdge)
-    }
-
-    /// Register this daemon's own node identity. Daemon identities must
-    /// dual-sign their envelopes (ADR-063 amendment 5).
-    pub fn register_daemon(&self, pubkey: [u8; 32], label: Option<String>) -> RegisteredNode {
-        self.register_as(pubkey, label, IdentityClass::Daemon)
-    }
-
-    fn register_as(
-        &self,
-        pubkey: [u8; 32],
-        label: Option<String>,
-        class: IdentityClass,
-    ) -> RegisteredNode {
         let node_id = node_id_from_pubkey(&pubkey);
-        let mut slot = self
-            .inner
-            .entry(node_id.clone())
-            .or_insert_with(|| RegisteredNode {
-                node_id,
-                pubkey,
-                label: None,
-                registered_at: Utc::now(),
-                class,
-            });
-        let entry = slot.value_mut();
-        entry.label = label;
-        entry.registered_at = Utc::now();
-        if class == IdentityClass::Daemon {
-            entry.class = IdentityClass::Daemon;
-        }
-        entry.clone()
+        let entry = RegisteredNode {
+            node_id: node_id.clone(),
+            pubkey,
+            label,
+            registered_at: Utc::now(),
+        };
+        self.inner.insert(node_id, entry.clone());
+        entry
     }
 
     /// Look up a node by its id.
@@ -432,22 +405,6 @@ mod tests {
         assert_eq!(a.node_id, b.node_id);
         assert_eq!(reg.len(), 1);
         assert_eq!(reg.get(&a.node_id).unwrap().label.as_deref(), Some("new"));
-    }
-
-    #[test]
-    fn edge_registration_never_relaxes_a_daemon() {
-        let reg = NodeRegistry::new();
-        let edge = reg.register([4u8; 32], None);
-        assert_eq!(edge.class, IdentityClass::ConstrainedEdge);
-        let daemon = reg.register_daemon([5u8; 32], Some("daemon".into()));
-        assert_eq!(daemon.class, IdentityClass::Daemon);
-        let again = reg.register([5u8; 32], Some("relabel".into()));
-        assert_eq!(again.class, IdentityClass::Daemon);
-        assert_eq!(again.label.as_deref(), Some("relabel"));
-        assert_eq!(
-            reg.register_daemon([4u8; 32], None).class,
-            IdentityClass::Daemon
-        );
     }
 
     #[test]

@@ -16,7 +16,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use clawft_substrate::signed::weftos_substrate_envelope::{
     self as envelope, AuthorKeys, DualEnvelope, EdgeEnvelope, EnvelopeFields, EnvelopeId,
-    EnvelopeSuite, FieldError, KeyRegistry,
+    EnvelopeSuite, FieldError, IdentityClass, KeyRegistry,
 };
 use clawft_substrate::{DenialSink, SignedEnvelope, WRITE_DENIED_EVENT, WriteDenied};
 use serde::{Deserialize, Serialize};
@@ -41,20 +41,26 @@ pub use clawft_substrate::{Admitted, SignedApplyContext, WritePolicy};
 pub const WRITE_DENIED_SOURCE: &str = "substrate";
 
 impl KeyRegistry for NodeRegistry {
-    /// The registered Ed25519 key and class of `author`.
+    /// The registered Ed25519 key of `author`, as an
+    /// [`IdentityClass::Daemon`] identity.
+    ///
+    /// Every node here registered through `node.register` (or is this
+    /// daemon), which proves key possession only, so none is a constrained
+    /// edge identity: an Ed25519-only edge envelope from any of them is
+    /// refused with `NotEdgeIdentity` (ADR-063 amendment 5). Edge
+    /// identities are enrolled leaves, checked on the leaf path.
     ///
     /// `ml_dsa65` is always `None`: the node registry binds no ML-DSA-65
     /// key to a node identity yet (card 97fedea2, pq-identity-binding).
     /// A dual envelope from any author is therefore refused with
-    /// `PqKeyMissing`, and a daemon-class author cannot fall back to the
-    /// Ed25519-only edge form (`NotEdgeIdentity`).
+    /// `PqKeyMissing`.
     fn author_keys(&self, author: &str) -> Option<AuthorKeys> {
         let node = self.get(author)?;
         let ed25519 = VerifyingKey::from_bytes(&node.pubkey).ok()?;
         Some(AuthorKeys {
             ed25519,
             ml_dsa65: None,
-            class: node.class,
+            class: IdentityClass::Daemon,
         })
     }
 }

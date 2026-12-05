@@ -152,7 +152,7 @@ async fn spawn_test_daemon() -> (tempfile::TempDir, std::path::PathBuf, watch::S
     let daemon_pk = SigningKey::from_bytes(&[0xd0; 32])
         .verifying_key()
         .to_bytes();
-    let daemon = kernel.node_registry().register_daemon(daemon_pk, None);
+    let daemon = kernel.node_registry().register(daemon_pk, None);
     kernel
         .substrate_service()
         .set_mesh_bootstrap(daemon.node_id);
@@ -778,13 +778,16 @@ async fn substrate_publish_unknown_node_rejected() {
     let _ = shutdown_tx.send(true);
 }
 
-/// ADR-063 E3: an edge envelope from a registered node lands; the same
-/// envelope sent again is a no-op.
+/// ADR-063 amendment 5: `node.register` proves key possession only, so a
+/// registered node is not a constrained edge identity. Its Ed25519-only
+/// edge envelope is refused even to its own prefix, and its dual envelope
+/// fails closed until the registry binds an ML-DSA-65 key (card 97fedea2).
 #[tokio::test]
-async fn substrate_publish_envelope_lands_and_replay_is_noop() {
+async fn substrate_publish_envelope_from_registered_node_is_refused() {
     use clawft_kernel::substrate_signed::EnvelopeWire;
+    use clawft_kernel::substrate_signed::weftos_substrate_envelope::weftos_pq_sign::MlDsa65SigningKey;
     use clawft_kernel::substrate_signed::weftos_substrate_envelope::{
-        DeltaRef, EdgeEnvelope, EnvelopeFields, Stamp,
+        DeltaRef, DualEnvelope, EdgeEnvelope, EnvelopeFields, Stamp,
     };
 
     let (_tmp, socket, shutdown_tx) = spawn_test_daemon().await;
@@ -797,56 +800,42 @@ async fn substrate_publish_envelope_lands_and_replay_is_noop() {
             .as_millis(),
     )
     .unwrap();
-    let fields = EnvelopeFields::new(
-        node.node_id(),
-        Stamp { seq: 1, ts_ms },
-        DeltaRef::replace(&path, br#"{"x":41}"#),
-    )
-    .unwrap();
-    let wire = EnvelopeWire::from_edge(&EdgeEnvelope::sign(fields, &node.sk));
-    let params = serde_json::json!({ "envelope": wire });
+    let fields = |seq| {
+        EnvelopeFields::new(
+            node.node_id(),
+            Stamp { seq, ts_ms },
+            DeltaRef::replace(&path, br#"{"x":41}"#),
+        )
+        .unwrap()
+    };
+    let edge = EnvelopeWire::from_edge(&EdgeEnvelope::sign(fields(1), &node.sk));
+    let ml = MlDsa65SigningKey::from_seed(&[41; 32]);
+    let dual = EnvelopeWire::from_dual(&DualEnvelope::sign(fields(2), &node.sk, &ml).unwrap());
 
-    let r = one_shot(&socket, "substrate.publish", params.clone()).await;
-    assert_eq!(r["ok"], serde_json::Value::Bool(true), "publish: {r}");
-    let tick = r["result"]["tick"].as_u64().unwrap();
+    for (wire, reason) in [
+        (edge, "not a registered constrained edge identity"),
+        (dual, "no registered ml-dsa-65 key"),
+    ] {
+        let r = one_shot(
+            &socket,
+            "substrate.publish",
+            serde_json::json!({ "envelope": wire }),
+        )
+        .await;
+        assert_eq!(r["ok"], serde_json::Value::Bool(false), "{r}");
+        let error = r["error"].as_str().unwrap_or("");
+        assert!(
+            error.contains("gate denied") && error.contains(reason),
+            "{r}"
+        );
+    }
     let read = one_shot(
         &socket,
         "substrate.read",
         serde_json::json!({ "path": path }),
     )
     .await;
-    assert_eq!(read["result"]["value"]["x"], 41);
-    assert_eq!(read["result"]["tick"], tick);
-
-    let again = one_shot(&socket, "substrate.publish", params).await;
-    assert_eq!(
-        again["ok"],
-        serde_json::Value::Bool(true),
-        "replay: {again}"
-    );
-    assert_eq!(again["result"]["already_applied"], true);
-
-    // A foreign-prefix envelope is denied at the gate.
-    let other = TestNode::register(&socket, 42).await;
-    let foreign = other.path("test/envelope");
-    let fields = EnvelopeFields::new(
-        node.node_id(),
-        Stamp { seq: 2, ts_ms },
-        DeltaRef::replace(&foreign, b"1"),
-    )
-    .unwrap();
-    let wire = EnvelopeWire::from_edge(&EdgeEnvelope::sign(fields, &node.sk));
-    let r = one_shot(
-        &socket,
-        "substrate.publish",
-        serde_json::json!({ "envelope": wire }),
-    )
-    .await;
-    assert_eq!(r["ok"], serde_json::Value::Bool(false));
-    assert!(
-        r["error"].as_str().unwrap_or("").contains("gate denied"),
-        "{r}"
-    );
+    assert!(read["result"]["value"].is_null(), "nothing landed: {read}");
 
     let _ = shutdown_tx.send(true);
 }
