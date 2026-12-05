@@ -2292,3 +2292,33 @@ pattern     = "*"
 blob        = "508d585d8a1975b6e32a5aa1712833f517f5a6dd"
 reason      = "card fd0bd06d: local store keys.json written 0600 (create_new temp + rename; an existing wide file is tightened on the next save)"
 approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/weftos-substrate-envelope/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]])blake3([[:space:]]*=|\])'
+reason      = "ADR-063 E1: envelope id hashing, no_std (default-features = false)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/weftos-substrate-envelope/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]])ed25519-dalek([[:space:]]*=|\])'
+reason      = "ADR-063 E1: edge envelope Ed25519 signatures, no_std (default-features = false)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "Cargo.toml"
+pattern     = '(^|[^-[:alnum:]])weftos-substrate-envelope([[:space:]]*=|\])'
+reason      = "ADR-063 E2: workspace entry for the signed-envelope crate"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/clawft-substrate/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]])weftos-substrate-envelope([[:space:]]*=|\])'
+reason      = "ADR-063 E2: apply_signed (native-only target dependency)"
+approved_by = "owner"
+
+
