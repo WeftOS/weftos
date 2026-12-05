@@ -108,7 +108,7 @@ impl DenialBudgets {
     }
 }
 
-/// A [`DenialSink`] that logs every refused signed write and appends a
+/// A [`DenialSink`] that logs a refused signed write and appends a
 /// [`WRITE_DENIED_EVENT`] chain event for it.
 ///
 /// The payload is [`WriteDenied::chain_payload`]: envelope id, author,
@@ -116,12 +116,13 @@ impl DenialBudgets {
 /// `claimed` (when the signature was never checked or failed). It never
 /// holds key material, signatures or value bytes.
 ///
-/// Denials of unproven identity and verified replay denials are chained
-/// at most at their [`DenialBudgets`] allowance per window; the rest are
-/// counted, and the count rides on the next one chained under the same
-/// budget (`suppressed`). Other denials of verified envelopes are always
-/// chained. The sink borrows the budgets so a caller can build one per
-/// request while the budgets live as long as the daemon.
+/// Denials of unproven identity and verified replay denials are logged
+/// and chained at most at their [`DenialBudgets`] allowance per window;
+/// the rest are counted, and the count rides on the next one chained
+/// under the same budget (`suppressed`). Other denials of verified
+/// envelopes are always logged and chained. The sink borrows the budgets
+/// so a caller can build one per request while the budgets live as long
+/// as the daemon.
 ///
 /// `ChainManager::append` is synchronous and in-memory under the chain's
 /// own mutex. The substrate calls the sink after releasing its replay
@@ -155,20 +156,31 @@ impl<'a> ChainDenialSink<'a> {
 }
 
 impl DenialSink for ChainDenialSink<'_> {
+    /// Log and chain `denial`, both under its budget: a denial the budget
+    /// suppresses is neither logged nor chained, only counted.
     fn denied(&self, denial: &WriteDenied) {
+        let suppressed = match self.budgets.for_denial(denial) {
+            Some(budget) => match budget.take() {
+                Some(suppressed) => Some(suppressed),
+                None => return,
+            },
+            None => None,
+        };
+        // The path is whatever the sender put in the envelope: Debug
+        // escapes control characters, and the cut bounds the line.
+        let path = denial.path();
         warn!(
             envelope_id = %denial.envelope_id(),
             author = %denial.author(),
-            path = %denial.path(),
+            path = ?log_path(path),
+            path_len = path.len(),
             reason = %denial.reason(),
             identity_proven = denial.identity_proven(),
+            suppressed = suppressed.unwrap_or(0),
             "substrate write denied"
         );
         let mut payload = denial.chain_payload();
-        if let Some(budget) = self.budgets.for_denial(denial) {
-            let Some(suppressed) = budget.take() else {
-                return;
-            };
+        if let Some(suppressed) = suppressed {
             payload["suppressed"] = suppressed.into();
         }
         #[cfg(feature = "exochain")]
@@ -178,6 +190,21 @@ impl DenialSink for ChainDenialSink<'_> {
         #[cfg(not(feature = "exochain"))]
         let _ = payload;
     }
+}
+
+/// Most bytes of a denied write's path that a log line carries.
+const LOG_PATH_MAX: usize = 256;
+
+/// `path` cut to at most [`LOG_PATH_MAX`] bytes, on a char boundary.
+fn log_path(path: &str) -> &str {
+    if path.len() <= LOG_PATH_MAX {
+        return path;
+    }
+    let mut end = LOG_PATH_MAX;
+    while !path.is_char_boundary(end) {
+        end -= 1;
+    }
+    &path[..end]
 }
 
 /// The JSON form of a signed envelope, as `substrate.publish` carries it
