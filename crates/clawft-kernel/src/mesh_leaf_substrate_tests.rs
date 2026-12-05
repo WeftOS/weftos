@@ -11,7 +11,10 @@ use std::time::Duration;
 use clawft_substrate::WRITE_DENIED_EVENT;
 use clawft_substrate::signed::weftos_substrate_envelope::{DeltaRef, EnvelopeFields, Stamp, compact};
 use ed25519_dalek::SigningKey;
-use weftos_leaf_types::link::{ACK_MAGIC, FRAME_MAGIC, LeafCertificate, PublishAck, SignedPublish, node_id};
+use weftos_leaf_types::link::{
+    ACK_MAGIC, FRAME_MAGIC, LeafCertificate, PublishAck, PublishRefusal, REFUSAL_MAGIC, RefusalReason,
+    SignedPublish, node_id,
+};
 
 use super::serve_tests::memory_leaf_connection;
 use super::*;
@@ -25,12 +28,13 @@ const VECTOR_SUFFIX: &str = "sensor/mic/summary";
 const VECTOR_VALUE: &[u8] = b"{\"rms\":0.25,\"peak\":0.5}\n";
 
 struct Leaf {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     rt: Arc<MeshRuntime>,
     ingress: Arc<LeafIngress>,
     svc: SubstrateService,
     chain: Arc<ChainManager>,
     machine: SigningKey,
+    parent: SigningKey,
     cert: LeafCertificate,
     key: SigningKey,
 }
@@ -45,27 +49,12 @@ impl Leaf {
                 .expect("chmod");
         }
         let parent = SigningKey::from_bytes(&[51; 32]);
-        let user_id = clawft_types::project::cert::key_id(&parent.verifying_key().to_bytes());
         let machine = SigningKey::from_bytes(&[52; 32]);
         let key = SigningKey::from_bytes(VECTOR_SEED);
-        let cert = LeafCertificate::issue(
-            &parent,
-            format!("user:{user_id}"),
-            machine.verifying_key().to_bytes(),
-            key.verifying_key().to_bytes(),
-            1,
-            1,
-            u64::MAX,
-            vec!["substrate.publish".into()],
-        )
-        .expect("issue");
+        let cert = issue(&parent, &machine, &key, 1);
         assert_eq!(cert.leaf_id(), VECTOR_AUTHOR, "leaf id is the vector author");
         let ingress = Arc::new(LeafIngress::open(dir.path(), machine.clone()).expect("open"));
-        std::fs::write(
-            dir.path().join("registry").join(format!("{VECTOR_AUTHOR}.json")),
-            serde_json::json!({"node_id": VECTOR_AUTHOR, "cert": cert}).to_string(),
-        )
-        .expect("enrol");
+        enrol(&dir, &cert);
         let rt = Arc::new(MeshRuntime::new("srv".into()));
         rt.set_leaf_ingress(Arc::clone(&ingress)).ok().expect("ingress");
         let chain = Arc::new(ChainManager::new(0, 1000));
@@ -74,15 +63,23 @@ impl Leaf {
         svc.set_mesh_bootstrap(node_id(&machine.verifying_key().to_bytes()));
         rt.set_leaf_substrate(svc.clone()).ok().expect("substrate");
         Self {
-            _dir: dir,
+            dir,
             rt,
             ingress,
             svc,
             chain,
             machine,
+            parent,
             cert,
             key,
         }
+    }
+
+    /// Re-enrol the same leaf key under a certificate with a new serial,
+    /// as an operator does for a reflashed pad.
+    fn reissue(&mut self, serial: u64) {
+        self.cert = issue(&self.parent, &self.machine, &self.key, serial);
+        enrol(&self.dir, &self.cert);
     }
 
     /// A WLF1 frame to the leaf's own vector path whose envelope publishes
@@ -90,10 +87,12 @@ impl Leaf {
     /// the own-prefix check, so a foreign `path` reaches the daemon (the
     /// frame target itself must stay under the leaf's prefix).
     fn frame(&self, path: &str, seq: u64) -> SignedPublish {
-        let stamp = Stamp {
-            seq,
-            ts_ms: unix_now_ms(),
-        };
+        self.frame_at(path, seq, unix_now_ms())
+    }
+
+    /// [`Leaf::frame`] with the envelope stamped `ts_ms`.
+    fn frame_at(&self, path: &str, seq: u64, ts_ms: u64) -> SignedPublish {
+        let stamp = Stamp { seq, ts_ms };
         let fields = EnvelopeFields::new(VECTOR_AUTHOR, stamp, DeltaRef::replace(path, VECTOR_VALUE))
             .expect("fields");
         let mut out = vec![0u8; 512];
@@ -120,6 +119,29 @@ impl Leaf {
             .expect("owner may read its own path")
             .value
     }
+}
+
+fn issue(parent: &SigningKey, machine: &SigningKey, key: &SigningKey, serial: u64) -> LeafCertificate {
+    let user_id = clawft_types::project::cert::key_id(&parent.verifying_key().to_bytes());
+    LeafCertificate::issue(
+        parent,
+        format!("user:{user_id}"),
+        machine.verifying_key().to_bytes(),
+        key.verifying_key().to_bytes(),
+        serial,
+        1,
+        u64::MAX,
+        vec!["substrate.publish".into()],
+    )
+    .expect("issue")
+}
+
+fn enrol(dir: &tempfile::TempDir, cert: &LeafCertificate) {
+    std::fs::write(
+        dir.path().join("registry").join(format!("{VECTOR_AUTHOR}.json")),
+        serde_json::json!({"node_id": VECTOR_AUTHOR, "cert": cert}).to_string(),
+    )
+    .expect("enrol");
 }
 
 fn own_path() -> String {
@@ -175,8 +197,26 @@ async fn own_path_envelope_lands_and_is_acked() {
     task.abort();
 }
 
+async fn reply(replies: &mut tokio::sync::mpsc::Receiver<Vec<u8>>) -> Vec<u8> {
+    tokio::time::timeout(Duration::from_secs(5), replies.recv())
+        .await
+        .expect("reply in time")
+        .expect("reply")
+}
+
+/// The reply must be a machine-signed refusal of `frame` for `reason`.
+fn assert_refused(leaf: &Leaf, reply: &[u8], frame: &SignedPublish, reason: RefusalReason) {
+    assert!(reply.starts_with(REFUSAL_MAGIC), "a WLR1 refusal, not an ACK");
+    let refusal: PublishRefusal =
+        weftos_leaf_types::decode(&reply[REFUSAL_MAGIC.len()..]).expect("refusal decodes");
+    refusal
+        .verify(&leaf.machine.verifying_key().to_bytes(), frame)
+        .expect("refusal signed by the machine key and bound to the frame");
+    assert_eq!(refusal.reason, reason);
+}
+
 #[tokio::test]
-async fn foreign_path_is_denied_once_without_ack() {
+async fn foreign_path_is_refused_for_good_and_unblocks_the_journal() {
     let leaf = Leaf::enrolled();
     let other = node_id(&SigningKey::from_bytes(&[54; 32]).verifying_key().to_bytes());
     let path = format!("substrate/{other}/{VECTOR_SUFFIX}");
@@ -184,18 +224,99 @@ async fn foreign_path_is_denied_once_without_ack() {
     let (client, mut replies, task) = memory_leaf_connection(Arc::clone(&leaf.rt));
     client.send(wire(&frame)).await.expect("send");
 
-    tokio::time::timeout(Duration::from_secs(5), task)
-        .await
-        .expect("the connection closes")
-        .expect("pump task");
-    assert!(replies.try_recv().is_err(), "a denied write gets no ACK");
+    assert_refused(&leaf, &reply(&mut replies).await, &frame, RefusalReason::NOT_OWNED);
     let denials = leaf.denials();
     assert_eq!(denials.len(), 1, "one substrate.write.denied event: {denials:?}");
     assert_eq!(denials[0]["code"], "verify_failed");
     assert_eq!(denials[0]["author"], VECTOR_AUTHOR);
     assert_eq!(denials[0]["path"], path.as_str());
     assert_eq!(denials[0]["identity"], "verified");
-    assert_eq!(leaf.ingress.floor_of(VECTOR_AUTHOR), None, "no floor commit");
+    assert_eq!(
+        leaf.ingress.floor_of(VECTOR_AUTHOR),
+        Some((1, frame.digest())),
+        "the refused frame is consumed"
+    );
     assert_eq!(leaf.read(&other, &path), None, "nothing written");
+
+    // The entry behind it lands on the same connection.
+    let next = leaf.frame(&own_path(), 2);
+    client.send(wire(&next)).await.expect("send");
+    assert!(reply(&mut replies).await.starts_with(ACK_MAGIC), "the next entry is ACKed");
+    task.abort();
+}
+
+/// A leaf that predates WLR1 ignores the refusal and resends the frame on
+/// every reconnect: it gets the same refusal, and nothing is applied or
+/// chained again.
+#[tokio::test]
+async fn a_resent_refused_frame_gets_its_refusal_again() {
+    let leaf = Leaf::enrolled();
+    let frame = leaf.frame_at(&own_path(), 1, 0);
+    for _ in 0..3 {
+        let (client, mut replies, task) = memory_leaf_connection(Arc::clone(&leaf.rt));
+        client.send(wire(&frame)).await.expect("send");
+        // Stamped near the epoch (pre-SNTP): older than any backlog bound.
+        assert_refused(&leaf, &reply(&mut replies).await, &frame, RefusalReason::TOO_OLD);
+        task.abort();
+    }
+    assert_eq!(leaf.denials().len(), 1, "applied once, chained once: {:?}", leaf.denials());
+    assert_eq!(leaf.read(VECTOR_AUTHOR, &own_path()), None);
+}
+
+#[tokio::test]
+async fn a_future_stamp_is_retried_and_its_denial_chained_once() {
+    let leaf = Leaf::enrolled();
+    let frame = leaf.frame_at(&own_path(), 1, unix_now_ms() + 3_600_000);
+    for _ in 0..3 {
+        let (client, mut replies, task) = memory_leaf_connection(Arc::clone(&leaf.rt));
+        client.send(wire(&frame)).await.expect("send");
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("the connection closes")
+            .expect("pump task");
+        assert!(replies.try_recv().is_err(), "no ACK and no refusal: it may pass later");
+        drop(client);
+    }
+    assert_eq!(leaf.ingress.floor_of(VECTOR_AUTHOR), None, "no floor commit");
+    let denials = leaf.denials();
+    assert_eq!(denials.len(), 1, "deduplicated per (author, envelope id): {denials:?}");
+    assert_eq!(denials[0]["code"], "clock_skew");
+}
+
+#[tokio::test]
+async fn an_offline_backlog_entry_lands() {
+    let leaf = Leaf::enrolled();
+    let frame = leaf.frame_at(&own_path(), 1, unix_now_ms() - 6 * 3_600_000);
+    let (client, mut replies, task) = memory_leaf_connection(Arc::clone(&leaf.rt));
+    client.send(wire(&frame)).await.expect("send");
+    assert!(reply(&mut replies).await.starts_with(ACK_MAGIC), "six hours of backlog is accepted");
+    assert!(leaf.read(VECTOR_AUTHOR, &own_path()).is_some());
+    assert!(leaf.denials().is_empty());
+    task.abort();
+}
+
+#[tokio::test]
+async fn reflash_reset_restarts_both_the_floor_and_the_envelope_seq() {
+    let mut leaf = Leaf::enrolled();
+    let (client, mut replies, task) = memory_leaf_connection(Arc::clone(&leaf.rt));
+    for seq in 1..=2 {
+        client.send(wire(&leaf.frame(&own_path(), seq))).await.expect("send");
+        assert!(reply(&mut replies).await.starts_with(ACK_MAGIC));
+    }
+    task.abort();
     drop(client);
+
+    // Reflashed: NVS is wiped, the pad is re-enrolled and its floor reset.
+    leaf.reissue(2);
+    {
+        let _guard = leaf.ingress.lock.lock().await;
+        assert_eq!(leaf.rt.reset_leaf_floor(VECTOR_AUTHOR).expect("reset"), Some(2));
+    }
+    let restarted = leaf.frame(&own_path(), 1);
+    let (client, mut replies, task) = memory_leaf_connection(Arc::clone(&leaf.rt));
+    client.send(wire(&restarted)).await.expect("send");
+    let got = reply(&mut replies).await;
+    assert!(got.starts_with(ACK_MAGIC), "seq 1 lands after the reset, not StaleSeq");
+    assert!(leaf.denials().is_empty(), "{:?}", leaf.denials());
+    task.abort();
 }

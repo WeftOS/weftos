@@ -316,6 +316,37 @@ impl MeshRuntime {
         self.leaf_substrate.get()
     }
 
+    /// Reset a reflashed leaf's replay state (cards e821c460, 24e03d8e):
+    /// its durable replay floor ([`LeafIngress::reset_floor`], with the
+    /// same refusals), then its signed-write seq high-water mark and
+    /// remembered envelope ids in the leaf substrate store, so both the
+    /// frame seq and the envelope seq may restart at 1.
+    ///
+    /// Returns the forgotten envelope high-water mark, `None` when the
+    /// leaf had none (or no leaf substrate is installed). The floor reset
+    /// requires a re-issued certificate, so every frame, and every
+    /// envelope it carried, from before the reset still fails.
+    ///
+    /// The caller holds [`LeafIngress::lock`] and has refused a connected
+    /// leaf, as for [`LeafIngress::reset_floor`].
+    ///
+    /// # Errors
+    ///
+    /// As [`LeafIngress::reset_floor`]; [`LeafError::Artifact`] when no
+    /// leaf ingress is installed. The high-water mark is reset only after
+    /// the floor was removed.
+    ///
+    /// [`LeafIngress::lock`]: crate::mesh_leaf::LeafIngress::lock
+    /// [`LeafIngress::reset_floor`]: crate::mesh_leaf::LeafIngress::reset_floor
+    /// [`LeafError::Artifact`]: crate::mesh_leaf::LeafError::Artifact
+    pub fn reset_leaf_floor(&self, id: &str) -> Result<Option<u64>, crate::mesh_leaf::LeafError> {
+        let ingress = self.leaf_ingress().ok_or_else(|| {
+            crate::mesh_leaf::LeafError::Artifact("this runtime has no leaf ingress".into())
+        })?;
+        ingress.reset_floor(id)?;
+        Ok(self.leaf_substrate().and_then(|substrate| substrate.reset_signed_author(id)))
+    }
+
     /// The `substrate.write.denied` sink for leaf writes: chained when a
     /// chain manager is installed, logged otherwise.
     pub(crate) fn leaf_denial_sink(&self) -> crate::substrate_signed::ChainDenialSink<'_> {

@@ -13,9 +13,14 @@
 //! frame signed under the old certificate then fails
 //! `enrolled.cert == frame.cert`.
 //!
+//! The same reset forgets the leaf's signed-write seq high-water mark in the
+//! leaf substrate store (card 24e03d8e), so the substrate envelopes it
+//! journals after the reflash, which restart at seq 1 too, are not refused
+//! as stale. `old_envelope_seq` reports the forgotten mark.
+//!
 //! | method | capability | params -> result |
 //! |---|---|---|
-//! | `leaf.reset_floor` | Admin | `{leaf_id, confirm: true}` -> `{leaf_id, old_seq, reset}` |
+//! | `leaf.reset_floor` | Admin | `{leaf_id, confirm: true}` -> `{leaf_id, old_seq, old_envelope_seq, reset}` |
 //!
 //! Outside a project this is a user-level Admin act (`scope_gate`). Refusals
 //! carry an `error_kind`: `leaf_bad_id`, `leaf_not_confirmed` (the caller must
@@ -153,14 +158,19 @@ async fn reset(call: &ExtCall) -> Response {
                 format!("the reset could not be made durable on the chain, so the floor was not removed: {e}"),
             );
         }
-        if let Err(e) = ingress.reset_floor(&id) {
-            let mut failed = payload;
-            failed["error"] = json!(e.to_string());
-            chain.append(SOURCE, KIND_FAILED, Some(failed));
-            let _ = call.ctx.kernel.read().await.persist_chain_durable();
-            return Response::error_with_kind("leaf_reset_failed", format!("could not remove the floor: {e}"));
-        }
-        Response::success(json!({ "leaf_id": id, "old_seq": old.0, "reset": true }))
+        let old_envelope_seq = match rt.reset_leaf_floor(&id) {
+            Ok(mark) => mark,
+            Err(e) => {
+                let mut failed = payload;
+                failed["error"] = json!(e.to_string());
+                chain.append(SOURCE, KIND_FAILED, Some(failed));
+                let _ = call.ctx.kernel.read().await.persist_chain_durable();
+                return Response::error_with_kind("leaf_reset_failed", format!("could not remove the floor: {e}"));
+            }
+        };
+        Response::success(json!({
+            "leaf_id": id, "old_seq": old.0, "old_envelope_seq": old_envelope_seq, "reset": true,
+        }))
     }
 }
 

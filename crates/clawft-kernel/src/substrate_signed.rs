@@ -4,7 +4,8 @@
 //!   come from registration, never from the envelope (amendment 2).
 //! - [`ChainDenialSink`] turns every refused signed write into a
 //!   [`WRITE_DENIED_EVENT`] ExoChain event (ADR-022), within the
-//!   [`DenialBudgets`] for writes anyone can send.
+//!   [`DenialBudgets`] for writes anyone can send, and at most once per
+//!   window for each (author, envelope id) of a verified denial.
 //! - [`EnvelopeWire`] is the JSON form `substrate.publish` carries in its
 //!   `envelope` field.
 //!
@@ -28,6 +29,9 @@ use envelope::weftos_pq_sign::DualSignature;
 
 use crate::node_registry::NodeRegistry;
 use crate::refusal_budget::RefusalBudget;
+
+mod dedup;
+pub use dedup::DenialDedup;
 
 /// The envelope crate whose types [`EnvelopeWire`] converts from.
 pub use clawft_substrate::signed::weftos_substrate_envelope;
@@ -74,8 +78,11 @@ impl KeyRegistry for NodeRegistry {
 ///   can send it again, so a verified identity says nothing about the
 ///   sender here either.
 ///
-/// Every other denial of a verified envelope is always chained. Keep one
-/// `DenialBudgets` for the life of the daemon and lend it to each sink.
+/// Every denial of a verified envelope is first deduplicated per
+/// (author, envelope id) by a [`DenialDedup`]; a repeat within its window
+/// is only counted (card e965610d). The first one is chained, under the
+/// `replay` budget when it is a replay denial and always otherwise. Keep
+/// one `DenialBudgets` for the life of the daemon and lend it to each sink.
 ///
 /// [`StaleSeq`]: clawft_substrate::DenialReason::StaleSeq
 /// [`ClockSkew`]: clawft_substrate::DenialReason::ClockSkew
@@ -83,13 +90,23 @@ impl KeyRegistry for NodeRegistry {
 pub struct DenialBudgets {
     unproven: RefusalBudget,
     replay: RefusalBudget,
+    repeats: DenialDedup,
 }
 
 impl DenialBudgets {
     /// Budgets for unproven-identity denials and for verified replay
-    /// denials.
+    /// denials, with the default [`DenialDedup`].
     pub fn new(unproven: RefusalBudget, replay: RefusalBudget) -> Self {
-        Self { unproven, replay }
+        Self::with_dedup(unproven, replay, DenialDedup::default())
+    }
+
+    /// [`DenialBudgets::new`] with a caller-chosen [`DenialDedup`].
+    pub fn with_dedup(unproven: RefusalBudget, replay: RefusalBudget, repeats: DenialDedup) -> Self {
+        Self {
+            unproven,
+            replay,
+            repeats,
+        }
     }
 
     /// The budget `denial` is chained under, if any.
@@ -112,13 +129,16 @@ impl DenialBudgets {
 /// `claimed` (when the signature was never checked or failed). It never
 /// holds key material, signatures or value bytes.
 ///
-/// Denials of unproven identity and verified replay denials are logged
-/// and chained at most at their [`DenialBudgets`] allowance per window;
-/// the rest are counted, and the count rides on the next one chained
-/// under the same budget (`suppressed`). Other denials of verified
-/// envelopes are always logged and chained. The sink borrows the budgets
-/// so a caller can build one per request while the budgets live as long
-/// as the daemon.
+/// A verified denial already chained for the same (author, envelope id)
+/// within the [`DenialDedup`] window is neither logged nor chained, only
+/// counted; the count rides on the next one chained for that pair
+/// (`repeats`). Denials of unproven identity and verified replay denials
+/// are logged and chained at most at their [`DenialBudgets`] allowance per
+/// window; the rest are counted, and the count rides on the next one
+/// chained under the same budget (`suppressed`). Other denials of verified
+/// envelopes are logged and chained. The sink borrows the budgets so a
+/// caller can build one per request while the budgets live as long as the
+/// daemon.
 ///
 /// `ChainManager::append` is synchronous and in-memory under the chain's
 /// own mutex. The substrate calls the sink after releasing its replay
@@ -152,9 +172,22 @@ impl<'a> ChainDenialSink<'a> {
 }
 
 impl DenialSink for ChainDenialSink<'_> {
-    /// Log and chain `denial`, both under its budget: a denial the budget
-    /// suppresses is neither logged nor chained, only counted.
+    /// Log and chain `denial`, both under its dedup window and budget: a
+    /// denial either suppresses is neither logged nor chained, only
+    /// counted.
     fn denied(&self, denial: &WriteDenied) {
+        let repeats = if denial.identity_proven() {
+            match self
+                .budgets
+                .repeats
+                .observe(denial.author(), denial.envelope_id())
+            {
+                Some(repeats) => repeats,
+                None => return,
+            }
+        } else {
+            0
+        };
         let suppressed = match self.budgets.for_denial(denial) {
             Some(budget) => match budget.take() {
                 Some(suppressed) => Some(suppressed),
@@ -173,11 +206,15 @@ impl DenialSink for ChainDenialSink<'_> {
             reason = %denial.reason(),
             identity_proven = denial.identity_proven(),
             suppressed = suppressed.unwrap_or(0),
+            repeats,
             "substrate write denied"
         );
         let mut payload = denial.chain_payload();
         if let Some(suppressed) = suppressed {
             payload["suppressed"] = suppressed.into();
+        }
+        if repeats > 0 {
+            payload["repeats"] = repeats.into();
         }
         #[cfg(feature = "exochain")]
         if let Some(chain) = &self.chain {

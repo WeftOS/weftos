@@ -6,7 +6,9 @@
 //! - Subscribe: a signed `MeshIpcEnvelope` with `target = Topic("mesh.subscribe")`
 //!   and `payload = Json({"topic": "<our push topic>"})`.
 //! - Discovery: a nonce-bound machine-signed UDP advertisement selects the
-//!   parent endpoint. The publish remains in NVS until its WLA1 ACK verifies.
+//!   parent endpoint. The publish remains in NVS until its WLA1 ACK verifies,
+//!   or until a WLR1 refusal of it verifies (the parent will never accept
+//!   it; card e965610d), which drops that one entry.
 //! - Inbound leaf-push: a `MeshIpcEnvelope` carrying `{"type":"leaf_push",
 //!   "cbor_b64":"<base64 CBOR>",...}`. We extract the base64, decode to
 //!   CBOR, decode to `LeafPush`.
@@ -31,7 +33,10 @@ use esp_idf_svc::nvs::EspDefaultNvs;
 use weftos_leaf_types::push_topic;
 use weftos_leaf_scene::session::{b64, envelope as wire, SessionFrame};
 use weftos_leaf_scene::{InputEnvelope, InputEvent};
-use weftos_leaf_types::link::{LeafCertificate, OfflineJournal, ParentAdvertisement, PublishAck, FRAME_MAGIC, ACK_MAGIC};
+use weftos_leaf_types::link::{
+    LeafCertificate, OfflineJournal, ParentAdvertisement, PublishAck, PublishRefusal, ACK_MAGIC, FRAME_MAGIC,
+    REFUSAL_MAGIC,
+};
 use weftos_substrate_envelope::compact;
 use weftos_substrate_envelope::{DeltaOp, DeltaRef, EnvelopeFields, Stamp};
 
@@ -79,6 +84,12 @@ fn write_frame(sock: &mut TcpStream, payload: &[u8]) -> std::io::Result<()> {
 /// Read exactly `buf.len()` bytes or fail.
 fn read_exact(sock: &mut TcpStream, buf: &mut [u8]) -> std::io::Result<()> {
     sock.read_exact(buf)
+}
+
+/// The parent's verdict on the oldest journal entry.
+enum Verdict {
+    Ack(PublishAck),
+    Refused(PublishRefusal),
 }
 
 /// Events parked because the journal was full.
@@ -198,15 +209,17 @@ impl LeafLink {
     /// reboots, with no extra flash write and no window where one is saved
     /// without the other.
     ///
-    /// Not called yet; device-side wiring waits for a hardware build. The
-    /// daemon now routes substrate-targeted leaf publishes (WLF1 branch of
-    /// `mesh_serve`): it applies the envelope through the signed-write gate
-    /// and ACKs on applied or already applied. A refused envelope gets no
-    /// ACK and the connection closes, so a permanently refused frame (for
-    /// example one stamped before SNTP sync or older than the daemon's
-    /// clock-skew bound) stays at the head of the journal and every later
-    /// entry waits behind it. Stamp only after SNTP sync, and only for
-    /// writes that replay within the skew bound.
+    /// Not called yet; device-side wiring waits for a hardware build, and
+    /// this firmware does not start SNTP yet. The daemon applies the
+    /// envelope through the signed-write gate and ACKs on applied or
+    /// already applied. It refuses a frame it will never accept with a
+    /// signed WLR1 (dropped in [`Self::replay`]); other refusals get no
+    /// reply and the frame is retried. It accepts a journaled envelope up
+    /// to its backlog bound (24 h by default) old.
+    ///
+    /// Refuses (`Err`, nothing stored) while the wall clock reads earlier
+    /// than the certificate's issue time: an unsynced clock starts at the
+    /// epoch, and the daemon would refuse such a stamp (card 24e03d8e).
     #[expect(dead_code, reason = "device-side wiring waits for a hardware build; the daemon ACKs substrate frames")]
     fn enqueue_substrate(&mut self, suffix: &str, op: DeltaOp, value: &[u8]) -> anyhow::Result<bool> {
         let author = weftos_leaf_types::link::node_id(&self.key.verifying_key().to_bytes());
@@ -221,10 +234,10 @@ impl LeafLink {
             }
             other => anyhow::bail!("unsupported substrate op {other}"),
         };
-        // Before SNTP sync this is near 0; the daemon's skew bound refuses
-        // such an envelope rather than misordering it.
-        let ts_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        let wall_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
             .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)).unwrap_or(0);
+        let ts_ms = self.cert.synced_wall_ms(wall_ms)
+            .map_err(|_| anyhow::anyhow!("wall clock not synced; substrate envelope not signed"))?;
         let stamp = Stamp { seq: self.queue.next_seq, ts_ms };
         let fields = EnvelopeFields::new(&author, stamp, delta)
             .map_err(|e| anyhow::anyhow!("substrate envelope fields: {e}"))?;
@@ -362,7 +375,7 @@ impl LeafLink {
                 .map_err(|e| anyhow::anyhow!("encode signed leaf frame: {e:?}"))?);
             anyhow::ensure!(wire.len() <= 32 * 1024, "signed leaf frame exceeds mesh bound");
             write_frame(sock, &wire)?;
-            let ack = loop {
+            let verdict = loop {
                 let mut len_bytes = [0u8; 4];
                 read_exact(sock, &mut len_bytes)?;
                 let len = u32::from_be_bytes(len_bytes) as usize;
@@ -372,12 +385,28 @@ impl LeafLink {
                 if reply.starts_with(ACK_MAGIC) {
                     let ack: PublishAck = weftos_leaf_types::decode(&reply[ACK_MAGIC.len()..])
                         .map_err(|e| anyhow::anyhow!("decode signed ACK: {e:?}"))?;
-                    break ack;
+                    break Verdict::Ack(ack);
+                }
+                if reply.starts_with(REFUSAL_MAGIC) {
+                    let refusal: PublishRefusal = weftos_leaf_types::decode(&reply[REFUSAL_MAGIC.len()..])
+                        .map_err(|e| anyhow::anyhow!("decode signed refusal: {e:?}"))?;
+                    break Verdict::Refused(refusal);
                 }
                 on_push(&reply);
             };
             let mut next = self.queue.clone();
-            next.acknowledge(&ack).map_err(|e| anyhow::anyhow!("signed ACK rejected: {e:?}"))?;
+            match verdict {
+                Verdict::Ack(ack) => {
+                    next.acknowledge(&ack).map_err(|e| anyhow::anyhow!("signed ACK rejected: {e:?}"))?;
+                }
+                // Verified against the pinned mesh key and this exact frame,
+                // like an ACK; a forged or mismatched one reconnects.
+                Verdict::Refused(refusal) => {
+                    next.refuse(&refusal).map_err(|e| anyhow::anyhow!("signed refusal rejected: {e:?}"))?;
+                    warn!("[mesh] parent refused journal entry seq {} ({}) for good; dropped ({} so far)",
+                        refusal.seq, refusal.reason, next.refused);
+                }
+            }
             self.save_queue(next)?;
         }
         Ok(())

@@ -3,6 +3,7 @@
 **Date**: 2026-07-03
 **Status**: Accepted (owner 2026-12-05, with the amendments below)
 **Updated**: 2026-12-05. Accepted with the 2026-12-05 amendments; build cards E1–E5 on the dashboard board.
+**Updated**: 2026-12-05. Leaf robustness (cards e965610d, 24e03d8e): terminal `WLR1` refusal, denial dedup, edge backlog clock rule, seq reset on re-enrollment. See "Leaf robustness" under Implementation status.
 **Deciders**: Substrate/mesh security review 2026-07-03 (AgentBBS pattern study)
 **Depends-On**: ADR-025 (Ed25519 node identity), ADR-028 (ML-DSA dual signing),
 ADR-057 (substrate per-path read ACLs), ADR-022 (ExoChain mandatory audit)
@@ -282,11 +283,51 @@ Open, each on a board card:
 - No ML-DSA-65 key is bound to node identities, so every dual envelope is
   refused (`PqKeyMissing`) and the daemon has no envelope signer (97fedea2).
   This blocks E5.
-- A refused leaf frame blocks the leaf's journal and is retried (e965610d);
-  reflash seq reset and pre-SNTP timestamps are refused (24e03d8e).
 - Post-quantum gaps: Ed25519-only edge hop (b8cd8712), WLF1 link (f56a385b),
   `node.register` proof (d0513d8d), the legacy payload form (05c938c4), the
-  leaf `PublishAck` (4d347001).
+  leaf `PublishAck` and the leaf `PublishRefusal` (4d347001).
+
+### Leaf robustness (cards e965610d, 24e03d8e)
+
+- **Terminal refusal (`WLR1`).** When a frame that passed the leaf replay
+  floor is refused for a reason that cannot change on a retry, the daemon
+  commits the floor at that frame with the refusal recorded and answers with
+  a `PublishRefusal` (`weftos-leaf-types`, `link::refusal`): leaf id, frame
+  seq, frame digest and a one-byte reason, Ed25519-signed by the machine key
+  under its own domain. The leaf verifies it with the pinned mesh key, like
+  `PublishAck`, and drops that one entry (`OfflineJournal::refuse`, counted in
+  `refused`). A resend of the frame gets the same refusal, never a second
+  apply. Terminal: envelope id or signature does not verify, a path the leaf
+  does not own, a stale envelope seq, a malformed payload, a stamp older than
+  the backlog bound. Not terminal (no commit, no reply, connection closes, as
+  before): no store or write policy installed, unknown author, a future stamp.
+  Compatibility: an older leaf ignores `WLR1` and keeps retrying, but each
+  retry is a floor duplicate, so nothing is applied or chained again; an older
+  daemon never sends `WLR1`. The refusal is classical only (card 4d347001).
+- **Denial dedup.** `DenialBudgets` holds a `DenialDedup`: a verified denial
+  is chained at most once per (author, envelope id) per hour (1024 pairs,
+  oldest forgotten first); repeats are counted and the count rides on the next
+  event for that pair (`repeats`). Unproven denials are not keyed (a claimed id
+  could silence a real one) and keep their budget.
+- **Clock: edge backlog rule (decision).** A fresh edge envelope (seq above
+  its author's high-water mark, from a constrained edge identity) may carry a
+  `ts_ms` up to `ReplayConfig::max_edge_backlog` (default 24 h) in the past; a
+  future stamp keeps the symmetric 5-minute skew bound, and dual envelopes
+  keep the symmetric bound both ways. Replay of an old envelope is still
+  refused by the seq high-water mark and, across daemon restarts (the mark is
+  in memory), by the leaf's durable replay floor, the only way an edge
+  envelope enters. Past 24 h the write is refused for good (`too_old`). The
+  leaf does not sign a substrate envelope while its wall clock reads earlier
+  than its certificate's `issued_at` (`LeafCertificate::synced_wall_ms`), so
+  a pre-SNTP stamp near the epoch is never journaled; the daemon refuses one
+  from older firmware for good rather than wedging.
+- **Seq reset on re-enrollment.** `leaf.reset_floor` now calls
+  `MeshRuntime::reset_leaf_floor`, which removes the replay floor (same
+  re-issued-certificate rule) and then calls
+  `SignedWriteGate::reset_author`, forgetting that author's high-water mark
+  and remembered ids. A reflashed leaf's envelopes, which restart at seq 1
+  with the journal, are then accepted. Frames from before the reset still
+  fail on the old certificate.
 
 ## Alternatives considered
 

@@ -455,6 +455,35 @@ fn verified_replay_denials_are_budgeted() {
 }
 
 #[test]
+fn a_repeated_verified_denial_is_chained_once_per_window() {
+    let fx = Fixture::new();
+    let window = std::time::Duration::from_millis(200);
+    let dedup = DenialDedup::new(std::num::NonZeroUsize::new(16).expect("16 > 0"), window);
+    let budgets = DenialBudgets::with_dedup(RefusalBudget::default(), RefusalBudget::default(), dedup);
+    let me = fx.edge(1);
+    let foreign = fx.edge(2).path("x");
+    // A leaf retrying the head of its journal sends the same envelope.
+    let wire = me.edge_wire(&foreign, b"1", 1);
+    for _ in 0..5 {
+        let reason = denied_reason(fx.publish_under(&fx, &budgets, &wire));
+        assert_eq!(reason, DenialReason::Verify(VerifyError::PathNotOwned));
+    }
+    let events = fx.denial_events();
+    assert_eq!(events.len(), 1, "one per (author, envelope id): {events:?}");
+    assert!(events[0].get("repeats").is_none());
+
+    // Another envelope is its own pair.
+    denied_reason(fx.publish_under(&fx, &budgets, &me.edge_wire(&foreign, b"2", 2)));
+    assert_eq!(fx.denial_events().len(), 2);
+
+    std::thread::sleep(window + std::time::Duration::from_millis(50));
+    denied_reason(fx.publish_under(&fx, &budgets, &wire));
+    let events = fx.denial_events();
+    assert_eq!(events.len(), 3, "{events:?}");
+    assert_eq!(events[2]["repeats"], 4, "the suppressed repeats ride on the next one");
+}
+
+#[test]
 fn wire_signature_must_match_suite() {
     let fx = Fixture::new();
     let node = fx.edge(1);

@@ -27,7 +27,7 @@ use crate::substrate_signed::{Admitted, SignedApplyContext};
 use clawft_substrate::InvalidWritePolicy;
 use clawft_substrate::signed::weftos_substrate_envelope::EdgeEnvelope;
 use clawft_substrate::signed::weftos_substrate_envelope::ownership::SUBSTRATE_ROOT;
-use weftos_leaf_types::link::{parse_parent_scope, SignedPublish, FRAME_MAGIC, ACK_MAGIC};
+use weftos_leaf_types::link::{parse_parent_scope, RefusalReason, SignedPublish, ACK_MAGIC, FRAME_MAGIC, REFUSAL_MAGIC};
 
 /// Build the transport for a `kernel.mesh.transport` name.
 ///
@@ -470,8 +470,9 @@ enum LeafRoute<'f> {
     Substrate(EdgeEnvelope<'f>),
 }
 
-/// Why a certified leaf's substrate write was not applied. Every variant
-/// leaves the replay floor uncommitted and sends no ACK.
+/// Why a certified leaf's substrate write was not applied. None sends an
+/// ACK; [`LeafSubstrateRefused::terminal`] says whether the frame is
+/// refused for good (`WLR1`) or left uncommitted for a retry.
 #[derive(Debug, thiserror::Error)]
 enum LeafSubstrateRefused {
     /// No substrate store is installed on the mesh runtime.
@@ -486,6 +487,17 @@ enum LeafSubstrateRefused {
     Write(#[from] SignedPublishError),
 }
 
+impl LeafSubstrateRefused {
+    /// The terminal refusal for this frame (card e965610d), or `None` when
+    /// a retry may pass: the store or policy may be installed later.
+    fn terminal(&self) -> Option<RefusalReason> {
+        match self {
+            Self::NoStore | Self::Policy(_) => None,
+            Self::Write(e) => crate::mesh_leaf::refusal::write_refusal(e),
+        }
+    }
+}
+
 /// Apply one leaf substrate write that arrived in the compact edge form.
 ///
 /// The WLF1 branch of [`pump`] calls this after `LeafIngress::prepare`
@@ -494,7 +506,8 @@ enum LeafSubstrateRefused {
 /// `LeafIngress::lock`. The signed-write gate verifies the envelope against
 /// the leaf enrollment registry at `now` (Unix seconds); the caller commits
 /// the replay floor and ACKs only on `Admitted::Applied` or
-/// `Admitted::AlreadyApplied`.
+/// `Admitted::AlreadyApplied`, and refuses the frame for good on a
+/// [`LeafSubstrateRefused::terminal`] refusal.
 ///
 /// The edge form is Ed25519-only: the accepted post-quantum gap for
 /// constrained edge identities (ADR-063 amendment 5).
@@ -696,22 +709,35 @@ async fn pump(
                             Ok(p) => p,
                             Err(e) => { tracing::warn!(peer = %peer_addr, node = %id, error = %e, "leaf frame refused"); break; }
                         };
+                        // Card e965610d: a frame refused for good gets the
+                        // same signed refusal on every resend, never an ACK.
+                        if let Prepare::Refused(reason) = prepared {
+                            let refusal = ingress.refusal(&frame, reason);
+                            if !send_leaf_reply(&mut *channel, REFUSAL_MAGIC, &refusal, limits.write_stall, peer_addr).await { break; }
+                            continue;
+                        }
                         // ADR-063 E4: a `substrate/` target carries a compact
                         // edge envelope bound to that target.
                         let route = if frame.target.starts_with(SUBSTRATE_ROOT) {
-                            match ingress.decode_substrate_envelope(&frame) {
-                                Ok(envelope) => LeafRoute::Substrate(envelope),
-                                Err(e) => {
-                                    tracing::warn!(peer = %peer_addr, node = %id, error = %e, "leaf substrate payload refused");
-                                    break;
-                                }
-                            }
+                            ingress.decode_substrate_envelope(&frame).map(LeafRoute::Substrate).map_err(|e| {
+                                tracing::warn!(peer = %peer_addr, node = %id, error = %e, "leaf substrate payload refused");
+                                crate::mesh_leaf::refusal::ingest_refusal(&e)
+                            })
                         } else {
-                            let Some(routed_frame) = leaf_routed_envelope(&frame) else {
+                            leaf_routed_envelope(&frame).map(LeafRoute::Ipc).ok_or_else(|| {
                                 tracing::warn!(peer = %peer_addr, node = %id, "leaf payload does not match signed target");
-                                break;
-                            };
-                            LeafRoute::Ipc(routed_frame)
+                                RefusalReason::MALFORMED
+                            })
+                        };
+                        let route = match route {
+                            Ok(route) => route,
+                            // The leaf signed this payload; a retry cannot
+                            // repair it.
+                            Err(reason) if prepared == Prepare::New => {
+                                if !refuse_leaf_frame(&mut *channel, ingress, &frame, reason, limits.write_stall, peer_addr).await { break; }
+                                continue;
+                            }
+                            Err(_) => break,
                         };
                         if active.is_none() {
                             if !rt.register_authenticated_as(id.clone(), out_tx.clone(), true, PeerClass::Leaf, &tally) {
@@ -730,13 +756,18 @@ async fn pump(
                             // A duplicate (already committed) gets its ACK
                             // again and is not applied twice.
                             LeafRoute::Substrate(envelope) if prepared == Prepare::New => {
-                                // A refusal closes the connection without a
-                                // commit or ACK, like every other refused
-                                // leaf frame; the leaf replays the frame on
-                                // its next connection.
+                                // A terminal refusal commits the floor and
+                                // tells the leaf to drop the entry. Any other
+                                // closes the connection without a commit or
+                                // reply; the leaf replays the frame on its
+                                // next connection.
                                 if let Err(e) = apply_leaf_substrate_envelope(rt, ingress, envelope, now) {
-                                    tracing::warn!(peer = %peer_addr, node = %id, error = %e, "leaf substrate write refused; no ACK");
-                                    break;
+                                    let terminal = e.terminal();
+                                    tracing::warn!(peer = %peer_addr, node = %id, error = %e,
+                                        terminal = terminal.map(RefusalReason::name), "leaf substrate write refused; no ACK");
+                                    let Some(reason) = terminal else { break };
+                                    if !refuse_leaf_frame(&mut *channel, ingress, &frame, reason, limits.write_stall, peer_addr).await { break; }
+                                    continue;
                                 }
                                 if let Err(e) = ingress.commit(&frame) {
                                     tracing::error!(node = %id, error = %e, "leaf replay floor commit failed; no ACK");
@@ -762,11 +793,7 @@ async fn pump(
                             LeafRoute::Ipc(_) => {}
                         }
                         let ack = ingress.ack(&frame);
-                        let Ok(mut ack_bytes) = weftos_leaf_types::encode(&ack) else { break };
-                        let mut wire = Vec::with_capacity(ACK_MAGIC.len() + ack_bytes.len());
-                        wire.extend_from_slice(ACK_MAGIC);
-                        wire.append(&mut ack_bytes);
-                        if !write_frame(&mut *channel, &wire, limits.write_stall, peer_addr).await { break; }
+                        if !send_leaf_reply(&mut *channel, ACK_MAGIC, &ack, limits.write_stall, peer_addr).await { break; }
                         continue;
                     }
                     if active.as_ref().is_some_and(|a| a.signed_leaf) {
@@ -900,6 +927,47 @@ async fn write_frame(channel: &mut dyn EncryptedChannel, data: &[u8], limit: std
         Ok(Err(_)) => false,
         Err(_) => {
             tracing::warn!(peer, timeout_s = limit.as_secs(), "mesh peer stopped reading; closing stalled connection");
+            false
+        }
+    }
+}
+
+/// Send `magic || CBOR(message)` to a certified leaf. False: close the
+/// connection.
+async fn send_leaf_reply<T: serde::Serialize>(
+    channel: &mut dyn EncryptedChannel,
+    magic: &[u8; 4],
+    message: &T,
+    limit: std::time::Duration,
+    peer: &str,
+) -> bool {
+    let Ok(body) = weftos_leaf_types::encode(message) else { return false };
+    let mut wire = Vec::with_capacity(magic.len() + body.len());
+    wire.extend_from_slice(magic);
+    wire.extend_from_slice(&body);
+    write_frame(channel, &wire, limit, peer).await
+}
+
+/// Card e965610d: commit the replay floor at `frame` as refused for
+/// `reason` and send the signed `WLR1` refusal, so the leaf drops that one
+/// journal entry. False: close the connection. When the floor does not
+/// commit nothing is sent, and the leaf keeps the entry for a retry.
+async fn refuse_leaf_frame(
+    channel: &mut dyn EncryptedChannel,
+    ingress: &LeafIngress,
+    frame: &SignedPublish,
+    reason: RefusalReason,
+    limit: std::time::Duration,
+    peer: &str,
+) -> bool {
+    match ingress.refuse(frame, reason) {
+        Ok(refusal) => {
+            tracing::warn!(peer, node = %refusal.leaf_id, seq = refusal.seq, reason = %reason,
+                "leaf frame refused for good; sent WLR1");
+            send_leaf_reply(channel, REFUSAL_MAGIC, &refusal, limit, peer).await
+        }
+        Err(e) => {
+            tracing::error!(peer, seq = frame.seq, error = %e, "leaf replay floor commit failed; no refusal");
             false
         }
     }
