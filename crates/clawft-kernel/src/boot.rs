@@ -408,9 +408,9 @@ impl<P: Platform> Kernel<P> {
                     clawft_substrate::signed::weftos_substrate_envelope::ed25519_dalek::SigningKey::from_bytes(&seed),
                     Arc::clone(ml),
                 );
-                node_registry
-                    .pq_pins()
-                    .pin_local(&signer.local_binding(), crate::node_pq::unix_now_ms());
+                // Registered with its own keys so its envelopes resolve
+                // before the daemon re-registers it under its label.
+                node_registry.register_local(&signer.local_binding(), None);
                 boot_log.push(BootEvent::info(
                     BootPhase::Init,
                     format!(
