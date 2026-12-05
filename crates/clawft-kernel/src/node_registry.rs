@@ -23,12 +23,14 @@
 //! substrate/<node-id>/...
 //! ```
 //!
-//! This module provides the registry (node-id → pubkey) and the
-//! canonical signing payload
-//! ([`node_publish_payload`]). Enforcement of the prefix rule lives
-//! on [`SubstrateService`][crate::substrate_service::SubstrateService];
-//! signature verification lives at the RPC boundary in
-//! `clawft-weave`. Both consult this registry.
+//! This module provides the registry (node-id → pubkey and
+//! [`IdentityClass`]). The path rule is the envelope crate's
+//! [`path_belongs_to`] (ADR-063 amendment 6), re-exported here; it also
+//! refuses non-canonical paths (`..`, `.`, empty segments). Signed
+//! envelopes are verified against this registry through its
+//! `KeyRegistry` impl in [`crate::substrate_signed`];
+//! [`SubstrateService`][crate::substrate_service::SubstrateService]
+//! enforces the write policy.
 //!
 //! The registry is in-memory. Node keys are provisioned on the node
 //! side (firmware-burned for the ESP32, persisted on disk for the
@@ -40,6 +42,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Utc};
 use dashmap::DashMap;
+
+pub use clawft_substrate::signed::weftos_substrate_envelope::IdentityClass;
 
 /// Scope of a [`DerivedWriteGrant`]. Decides whether the registered
 /// `topic` matches one literal subtree or all subtrees beneath it.
@@ -88,8 +92,8 @@ pub struct DerivedWriteGrant {
     pub scope: GrantScope,
 }
 
-/// A registered node: node-id, public key, optional friendly label,
-/// and when it was added to the registry.
+/// A registered node: node-id, public key, identity class, optional
+/// friendly label, and when it was added to the registry.
 #[derive(Debug, Clone)]
 pub struct RegisteredNode {
     /// Stable identifier derived from the pubkey. Hex-encoded prefix
@@ -105,6 +109,11 @@ pub struct RegisteredNode {
     pub label: Option<String>,
     /// When the node was registered with the kernel.
     pub registered_at: DateTime<Utc>,
+    /// What the node is registered as (ADR-063 amendment 5).
+    /// [`IdentityClass::ConstrainedEdge`] may publish Ed25519-only edge
+    /// envelopes to its own prefix; [`IdentityClass::Daemon`] must
+    /// dual-sign.
+    pub class: IdentityClass,
 }
 
 /// In-memory node-id → public-key map.
@@ -157,19 +166,48 @@ impl NodeRegistry {
         Self::default()
     }
 
-    /// Register a node. The node-id is derived deterministically from
-    /// the pubkey — re-registering the same key updates the label but
-    /// keeps the id stable. Returns the (possibly-updated) entry.
+    /// Register a constrained edge node: what `node.register` does for a
+    /// node that proved possession of its Ed25519 key. The node-id is
+    /// derived deterministically from the pubkey — re-registering the same
+    /// key updates the label but keeps the id stable. Returns the
+    /// (possibly-updated) entry.
+    ///
+    /// A key already registered as [`IdentityClass::Daemon`] stays a
+    /// daemon: re-registering never relaxes the class.
     pub fn register(&self, pubkey: [u8; 32], label: Option<String>) -> RegisteredNode {
+        self.register_as(pubkey, label, IdentityClass::ConstrainedEdge)
+    }
+
+    /// Register this daemon's own node identity. Daemon identities must
+    /// dual-sign their envelopes (ADR-063 amendment 5).
+    pub fn register_daemon(&self, pubkey: [u8; 32], label: Option<String>) -> RegisteredNode {
+        self.register_as(pubkey, label, IdentityClass::Daemon)
+    }
+
+    fn register_as(
+        &self,
+        pubkey: [u8; 32],
+        label: Option<String>,
+        class: IdentityClass,
+    ) -> RegisteredNode {
         let node_id = node_id_from_pubkey(&pubkey);
-        let entry = RegisteredNode {
-            node_id: node_id.clone(),
-            pubkey,
-            label,
-            registered_at: Utc::now(),
-        };
-        self.inner.insert(node_id, entry.clone());
-        entry
+        let mut slot = self
+            .inner
+            .entry(node_id.clone())
+            .or_insert_with(|| RegisteredNode {
+                node_id,
+                pubkey,
+                label: None,
+                registered_at: Utc::now(),
+                class,
+            });
+        let entry = slot.value_mut();
+        entry.label = label;
+        entry.registered_at = Utc::now();
+        if class == IdentityClass::Daemon {
+            entry.class = IdentityClass::Daemon;
+        }
+        entry.clone()
     }
 
     /// Look up a node by its id.
@@ -323,6 +361,17 @@ pub fn node_register_payload(pubkey: &[u8; 32], ts: u64, label: &str) -> Vec<u8>
 /// actor signature over an ipc.publish payload cannot be replayed as
 /// a node signature over a substrate.publish — the domain-separation
 /// prefix differs.
+///
+/// **Deprecated (ADR-063 E3).** New publishers send a signed envelope
+/// (`substrate.publish` field `envelope`), which carries a per-author
+/// `seq` for replay protection; this payload has none. The daemon still
+/// verifies it for one deprecation window so rc.1 nodes on the mesh keep
+/// publishing.
+#[deprecated(
+    since = "0.8.5",
+    note = "send an ADR-063 signed envelope (`substrate.publish` field `envelope`); \
+            the NUL-delimited payload is accepted for one deprecation window only"
+)]
 pub fn node_publish_payload(path: &str, message: &str, ts: u64, node_id: &str) -> Vec<u8> {
     let mut buf =
         Vec::with_capacity(22 + path.len() + 1 + message.len() + 1 + 8 + 1 + node_id.len());
@@ -337,20 +386,12 @@ pub fn node_publish_payload(path: &str, message: &str, ts: u64, node_id: &str) -
     buf
 }
 
-/// Required path prefix for any substrate write originated by `node_id`.
-///
-/// Returns `substrate/<node-id>/` (with the trailing slash so a
-/// `starts_with` check correctly rejects e.g.
-/// `substrate/<node-id-prefix-collision>/…`).
-pub fn required_path_prefix(node_id: &str) -> String {
-    format!("substrate/{node_id}/")
-}
-
-/// Whether `path` is a legal write target for `node_id`. Convenience
-/// wrapper over [`required_path_prefix`].
-pub fn path_belongs_to(path: &str, node_id: &str) -> bool {
-    path.starts_with(&required_path_prefix(node_id))
-}
+/// The path-ownership rule shared with `apply_signed` (ADR-063
+/// amendment 6): [`path_belongs_to`] requires a canonical path
+/// ([`is_canonical_path`]) under `substrate/<node-id>/`.
+pub use clawft_substrate::signed::weftos_substrate_envelope::ownership::{
+    is_canonical_path, is_mesh_owned, path_belongs_to, required_path_prefix,
+};
 
 #[cfg(test)]
 mod tests {
@@ -394,6 +435,29 @@ mod tests {
     }
 
     #[test]
+    fn edge_registration_never_relaxes_a_daemon() {
+        let reg = NodeRegistry::new();
+        let edge = reg.register([4u8; 32], None);
+        assert_eq!(edge.class, IdentityClass::ConstrainedEdge);
+        let daemon = reg.register_daemon([5u8; 32], Some("daemon".into()));
+        assert_eq!(daemon.class, IdentityClass::Daemon);
+        let again = reg.register([5u8; 32], Some("relabel".into()));
+        assert_eq!(again.class, IdentityClass::Daemon);
+        assert_eq!(again.label.as_deref(), Some("relabel"));
+        assert_eq!(
+            reg.register_daemon([4u8; 32], None).class,
+            IdentityClass::Daemon
+        );
+    }
+
+    #[test]
+    fn path_belongs_to_rejects_traversal() {
+        assert!(!path_belongs_to("substrate/n1/../n2/x", "n1"));
+        assert!(!path_belongs_to("substrate/n1//x", "n1"));
+        assert!(!path_belongs_to("substrate/n1/x/", "n1"));
+    }
+
+    #[test]
     fn contains_reports_membership() {
         let reg = NodeRegistry::new();
         let e = reg.register([3u8; 32], None);
@@ -412,6 +476,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(deprecated, reason = "the legacy payload is still verified")]
     fn publish_payload_is_deterministic_per_inputs() {
         let p1 = node_publish_payload("substrate/n1/sensor/mic", "{}", 42, "n1");
         let p2 = node_publish_payload("substrate/n1/sensor/mic", "{}", 42, "n1");
@@ -419,6 +484,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(deprecated, reason = "the legacy payload is still verified")]
     fn publish_payload_changes_with_ts() {
         let p1 = node_publish_payload("substrate/n1/x", "v", 1, "n1");
         let p2 = node_publish_payload("substrate/n1/x", "v", 2, "n1");
@@ -426,6 +492,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(deprecated, reason = "the legacy payload is still verified")]
     fn publish_payload_domain_separated_from_actor() {
         // The actor-level `publish_payload` uses `b"ipc.publish\0"`
         // as its prefix. Ours uses `b"substrate.publish.node\0"`.

@@ -190,6 +190,8 @@ impl LocalNode {
         let ts: u64 = unix_ms();
         let value_bytes = serde_json::to_vec(&value)?;
         let value_str = String::from_utf8_lossy(&value_bytes);
+        // TODO(ADR-063): send an `envelope` instead; rc.1 daemons need this form.
+        #[allow(deprecated, reason = "legacy form kept for rc.1 daemons")]
         let payload = clawft_kernel::node_publish_payload(path, &value_str, ts, &self.node_id);
         let sig = self.sk.sign(&payload);
 
@@ -226,6 +228,7 @@ impl LocalNode {
         let probe_value = serde_json::json!({"probe": "self-check"});
         let ts: u64 = 1; // any opaque nonce; we never publish this
         let value_bytes = serde_json::to_vec(&probe_value)?;
+        #[allow(deprecated, reason = "self-check of the legacy payload")]
         let local_payload = clawft_kernel::node_publish_payload(
             &probe_path,
             &String::from_utf8_lossy(&value_bytes),

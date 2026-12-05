@@ -628,9 +628,14 @@ pub struct SubstrateReadResult {
 
 /// Parameters for `substrate.publish`.
 ///
+/// Preferred form (ADR-063): `envelope`, a signed, content-addressed
+/// envelope verified against the node registry, with per-author replay
+/// protection. The legacy form below is deprecated and accepted for one
+/// deprecation window.
+///
 /// Under the node-identity write gate, every publish must be
 /// attributed to a **node** — the physical thing that produced the
-/// data. The caller provides:
+/// data. The legacy caller provides:
 ///
 /// - `node_id` — registered via `node.register`; deterministically
 ///   derived from the signing pubkey.
@@ -651,10 +656,18 @@ pub struct SubstrateReadResult {
 /// are accepted but ignored by the current gate.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubstratePublishParams {
-    /// Substrate path to publish under.
+    /// Substrate path to publish under (legacy form; omit with `envelope`).
+    #[serde(default)]
     pub path: String,
-    /// Value to Replace into the path.
+    /// Value to Replace into the path (legacy form; omit with `envelope`).
+    #[serde(default)]
     pub value: serde_json::Value,
+    /// ADR-063 signed envelope. When set, the signed bytes carry the
+    /// author, path and value, and `path` / `value` / `node_*` must be
+    /// omitted. New publishers use this form; the `node_*` form is
+    /// deprecated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub envelope: Option<clawft_kernel::substrate_signed::EnvelopeWire>,
     /// Node-id of the publisher (registered via `node.register`).
     /// Required under the new gate.
     #[serde(default, skip_serializing_if = "Option::is_none")]

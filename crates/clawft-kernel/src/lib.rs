@@ -318,6 +318,10 @@ pub mod service;
 pub mod stream_anchor;
 #[cfg(feature = "native")]
 pub mod substrate_service;
+/// ADR-063 signed substrate writes: node-registry key lookup, the
+/// `substrate.write.denied` chain sink and the envelope wire form.
+#[cfg(feature = "native")]
+pub mod substrate_signed;
 pub mod supervisor;
 pub mod topic;
 #[cfg(feature = "exochain")]
@@ -769,9 +773,12 @@ pub use mesh_quic::QuicTransport;
 pub use monitor::{ExitReason, MonitorRegistry, ProcessDown, ProcessLink, ProcessMonitor};
 #[cfg(feature = "native")]
 pub use node_registry::{
-    DerivedGrantError, DerivedWriteGrant, GrantScope, MESH_CANONICAL_PREFIX, NodeRegistry,
-    RegisteredNode, node_publish_payload, path_belongs_to, required_path_prefix,
+    DerivedGrantError, DerivedWriteGrant, GrantScope, IdentityClass, MESH_CANONICAL_PREFIX,
+    NodeRegistry, RegisteredNode, is_canonical_path, path_belongs_to, required_path_prefix,
 };
+#[cfg(feature = "native")]
+#[allow(deprecated, reason = "re-exported for the ADR-063 deprecation window")]
+pub use node_registry::node_publish_payload;
 pub use node_id::{is_node_id, node_id_from_pubkey};
 #[cfg(any(feature = "mesh", feature = "exochain"))]
 pub use node_key::{NODE_KEY_FILE, NodeKeyError, load_or_generate_key_file, load_or_generate_node_key};

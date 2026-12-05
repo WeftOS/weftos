@@ -385,8 +385,11 @@ pub(crate) fn screen_frame(data: Vec<u8>, act: &Active) -> Option<Vec<u8>> {
                 // for the newer certified input/announce path and has its
                 // own per-publish replay check in the pump.
                 let id = act.bound.as_deref().unwrap_or_default();
+                // ADR-063 amendment 6: the one ownership rule, which also
+                // refuses `..` / `.` / empty segments.
+                use clawft_substrate::signed::weftos_substrate_envelope::ownership::path_belongs_to;
                 let allowed = matches!(&env.message.target, MessageTarget::Topic(t)
-                    if t == "mesh.subscribe" || t.starts_with(&format!("substrate/{id}/")));
+                    if t == "mesh.subscribe" || path_belongs_to(t, id));
                 if !allowed {
                     tracing::warn!(node = id, "dropping leaf envelope outside substrate/<id>/");
                     return None;
@@ -449,6 +452,40 @@ fn leaf_routed_envelope(frame: &SignedPublish) -> Option<Vec<u8>> {
         }
         _ => None,
     }
+}
+
+/// ADR-063 E4 seam: apply one leaf substrate write that arrived in the
+/// compact edge form.
+///
+/// The WLF1 branch of [`serve_connection`] calls this once E4 lands, after
+/// `LeafIngress::prepare` and while it still holds `LeafIngress::lock`:
+///
+/// 1. `LeafIngress::open_substrate_envelope(&frame, now)` decodes the
+///    compact frame into an `EdgeEnvelope` with the key taken from the
+///    leaf's enrollment. The decode lives there, not here.
+/// 2. This function hands that envelope to the shared signed-write gate.
+///    `ctx.registry` is the leaf enrollment registry; `ctx.denials` chains
+///    any refusal.
+/// 3. The caller commits the replay floor and ACKs only on
+///    `Admitted::Applied` or `Admitted::AlreadyApplied`. On `Err` it
+///    neither commits nor ACKs, so the leaf retries or gives up.
+///
+/// The edge form is Ed25519-only: the accepted post-quantum gap for
+/// constrained edge identities (ADR-063 amendment 5).
+///
+/// # Errors
+///
+/// As [`SubstrateService::publish_edge`].
+///
+/// [`SubstrateService::publish_edge`]: crate::substrate_service::SubstrateService::publish_edge
+#[cfg(feature = "native")]
+#[expect(dead_code, reason = "ADR-063 E4 seam; wired when w2/adr063-e4 merges")]
+pub(crate) fn apply_leaf_substrate_envelope(
+    substrate: &crate::substrate_service::SubstrateService,
+    envelope: clawft_substrate::signed::weftos_substrate_envelope::EdgeEnvelope<'_>,
+    ctx: &crate::substrate_signed::SignedApplyContext<'_>,
+) -> Result<crate::substrate_signed::Admitted<u64>, crate::substrate_service::SignedPublishError> {
+    substrate.publish_edge(envelope, ctx)
 }
 
 /// One accepted connection: optional Noise responder handshake, admission

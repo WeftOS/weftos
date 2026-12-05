@@ -70,6 +70,7 @@ impl TestNode {
         let ts: u64 = 1_700_000_100;
         let value_bytes = serde_json::to_vec(&value).unwrap();
         let value_str = String::from_utf8_lossy(&value_bytes);
+        #[allow(deprecated, reason = "exercises the ADR-063 legacy form")]
         let payload = clawft_kernel::node_publish_payload(path, &value_str, ts, &self.node_id);
         let sig = self.sk.sign(&payload);
         one_shot(
@@ -146,6 +147,15 @@ async fn spawn_test_daemon() -> (tempfile::TempDir, std::path::PathBuf, watch::S
     let kernel = Kernel::boot(base_config(), minimal_kernel_config(), Arc::new(platform))
         .await
         .expect("kernel boot");
+    // What daemon boot does: register its own identity as the mesh
+    // bootstrap (ADR-063 write policy).
+    let daemon_pk = SigningKey::from_bytes(&[0xd0; 32])
+        .verifying_key()
+        .to_bytes();
+    let daemon = kernel.node_registry().register_daemon(daemon_pk, None);
+    kernel
+        .substrate_service()
+        .set_mesh_bootstrap(daemon.node_id);
     let kernel = Arc::new(tokio::sync::RwLock::new(kernel));
 
     let listener = UnixListener::bind(&socket_path).unwrap();
@@ -617,6 +627,7 @@ async fn substrate_publish_rejects_top_level_write() {
     let value = serde_json::json!(0);
     let value_bytes = serde_json::to_vec(&value).unwrap();
     let value_str = String::from_utf8_lossy(&value_bytes);
+    #[allow(deprecated, reason = "exercises the ADR-063 legacy form")]
     let payload = clawft_kernel::node_publish_payload(path, &value_str, ts, &node.node_id);
     let sig = node.sk.sign(&payload);
     // sanity: avoid unused warning on pk
@@ -728,6 +739,7 @@ async fn substrate_canonical_publish_payload_matches_real_publish_payload() {
     // mirroring what the daemon does on a real publish.
     let value_bytes = serde_json::to_vec(&value).unwrap();
     let value_str = String::from_utf8_lossy(&value_bytes);
+    #[allow(deprecated, reason = "exercises the ADR-063 legacy form")]
     let local_payload = clawft_kernel::node_publish_payload(&path, &value_str, ts, &node.node_id);
     let local_hex = hex_str(&local_payload);
 
@@ -761,6 +773,79 @@ async fn substrate_publish_unknown_node_rejected() {
     assert!(
         err.contains("unknown node_id") || err.contains("unauthorized"),
         "expected unknown-node error, got: {err}"
+    );
+
+    let _ = shutdown_tx.send(true);
+}
+
+/// ADR-063 E3: an edge envelope from a registered node lands; the same
+/// envelope sent again is a no-op.
+#[tokio::test]
+async fn substrate_publish_envelope_lands_and_replay_is_noop() {
+    use clawft_kernel::substrate_signed::EnvelopeWire;
+    use clawft_kernel::substrate_signed::weftos_substrate_envelope::{
+        DeltaRef, EdgeEnvelope, EnvelopeFields, Stamp,
+    };
+
+    let (_tmp, socket, shutdown_tx) = spawn_test_daemon().await;
+    let node = TestNode::register(&socket, 41).await;
+    let path = node.path("test/envelope");
+    let ts_ms = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let fields = EnvelopeFields::new(
+        node.node_id(),
+        Stamp { seq: 1, ts_ms },
+        DeltaRef::replace(&path, br#"{"x":41}"#),
+    )
+    .unwrap();
+    let wire = EnvelopeWire::from_edge(&EdgeEnvelope::sign(fields, &node.sk));
+    let params = serde_json::json!({ "envelope": wire });
+
+    let r = one_shot(&socket, "substrate.publish", params.clone()).await;
+    assert_eq!(r["ok"], serde_json::Value::Bool(true), "publish: {r}");
+    let tick = r["result"]["tick"].as_u64().unwrap();
+    let read = one_shot(
+        &socket,
+        "substrate.read",
+        serde_json::json!({ "path": path }),
+    )
+    .await;
+    assert_eq!(read["result"]["value"]["x"], 41);
+    assert_eq!(read["result"]["tick"], tick);
+
+    let again = one_shot(&socket, "substrate.publish", params).await;
+    assert_eq!(
+        again["ok"],
+        serde_json::Value::Bool(true),
+        "replay: {again}"
+    );
+    assert_eq!(again["result"]["already_applied"], true);
+
+    // A foreign-prefix envelope is denied at the gate.
+    let other = TestNode::register(&socket, 42).await;
+    let foreign = other.path("test/envelope");
+    let fields = EnvelopeFields::new(
+        node.node_id(),
+        Stamp { seq: 2, ts_ms },
+        DeltaRef::replace(&foreign, b"1"),
+    )
+    .unwrap();
+    let wire = EnvelopeWire::from_edge(&EdgeEnvelope::sign(fields, &node.sk));
+    let r = one_shot(
+        &socket,
+        "substrate.publish",
+        serde_json::json!({ "envelope": wire }),
+    )
+    .await;
+    assert_eq!(r["ok"], serde_json::Value::Bool(false));
+    assert!(
+        r["error"].as_str().unwrap_or("").contains("gate denied"),
+        "{r}"
     );
 
     let _ = shutdown_tx.send(true);
