@@ -27,6 +27,10 @@
 //! The path-ownership helpers in [`ownership`] are the single
 //! implementation the RPC gate and `apply_signed` share (amendment 6).
 //!
+//! [`compact`] is the wire form an edge publisher sends: magic, version,
+//! the signing bytes verbatim and the signature, with no public key
+//! (amendment 2). It encodes and decodes with no allocator.
+//!
 //! # Features
 //!
 //! - `std` (default): enables `alloc`, the dual-signed form, the key
@@ -34,7 +38,8 @@
 //! - `alloc`: owned signing bytes, allocating edge signing and
 //!   [`ownership::required_path_prefix`].
 //! - neither: signing-bytes encoding and parsing, [`EnvelopeId`], edge
-//!   signing into a caller buffer and the allocation-free ownership checks.
+//!   signing into a caller buffer, the compact form and the
+//!   allocation-free ownership checks.
 
 #![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
@@ -42,6 +47,7 @@
 #[cfg(feature = "alloc")]
 extern crate alloc;
 
+pub mod compact;
 mod edge;
 mod fields;
 mod id;

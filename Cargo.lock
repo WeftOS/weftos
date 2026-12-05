@@ -1652,6 +1652,7 @@ dependencies = [
  "weftos-fsutil",
  "weftos-leaf-types",
  "weftos-pq-sign",
+ "weftos-substrate-envelope",
  "wiremock",
  "zeroize",
 ]

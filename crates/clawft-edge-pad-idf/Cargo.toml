@@ -63,6 +63,12 @@ weftos-leaf-scene = { path = "../weftos-leaf-scene" }
 ed25519-dalek = { version = "2", default-features = false, features = ["rand_core"] }
 blake3 = { version = "1", default-features = false }
 
+# ── ADR-063 signed substrate envelope (card E4) ──────────────────────
+# no_std core only (no std feature, no ML-DSA): compact Ed25519 edge
+# envelopes signed with the leaf key. `scripts/build.sh edgepad-fw` copies
+# the crate into the build container next to the leaf crates.
+weftos-substrate-envelope = { path = "../weftos-substrate-envelope", default-features = false }
+
 # ── Embedded HAL traits (for I²C driver portability) ─────────────────
 # esp-idf-hal::i2c::I2cDriver implements embedded_hal::i2c::I2c (the
 # blocking trait). Our PCA9557 + GT911 drivers are written against

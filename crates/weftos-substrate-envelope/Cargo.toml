@@ -1,12 +1,18 @@
 [package]
 name = "weftos-substrate-envelope"
-version.workspace = true
+# No workspace inheritance in this manifest: the ESP32 firmware
+# (crates/clawft-edge-pad-idf, its own [workspace]) path-depends on this
+# crate, and its container build copies the crate without the workspace
+# root. Keep `version` equal to [workspace.package] version.
+version = "0.8.5-rc.2"
 # rationale: ADR-063 wire contract; consumed in-tree (daemon, ESP32 publisher) before any publish decision.
 publish = false
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
-repository.workspace = true
+edition = "2024"
+# The esp toolchain in the firmware image is 1.93; the workspace floor
+# (1.95) would make the firmware build refuse this crate.
+rust-version = "1.93"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/WeftOS/weftos"
 description = "ADR-063: signed, content-addressed substrate envelope. no_std signing core for edge publishers; Ed25519 + ML-DSA-65 dual form for daemons."
 
 [features]
@@ -21,4 +27,5 @@ std = ["alloc", "blake3/std", "ed25519-dalek/std", "dep:weftos-pq-sign"]
 # (same pattern as crates/clawft-edge-pad and crates/weftos-leaf-types).
 blake3 = { version = "1.5", default-features = false }
 ed25519-dalek = { version = "2", default-features = false }
-weftos-pq-sign = { workspace = true, optional = true }
+# Optional and std-only; never loaded by the no_std firmware build.
+weftos-pq-sign = { version = "0.8.5-rc.2", path = "../weftos-pq-sign", default-features = false, optional = true }
