@@ -92,9 +92,14 @@ impl Leaf {
 
     /// [`Leaf::frame`] with the envelope stamped `ts_ms`.
     fn frame_at(&self, path: &str, seq: u64, ts_ms: u64) -> SignedPublish {
+        self.frame_of(DeltaRef::replace(path, VECTOR_VALUE), seq, ts_ms)
+    }
+
+    /// A WLF1 frame to the leaf's own vector path carrying `delta` as
+    /// `seq`, stamped `ts_ms`.
+    fn frame_of(&self, delta: DeltaRef<'_>, seq: u64, ts_ms: u64) -> SignedPublish {
         let stamp = Stamp { seq, ts_ms };
-        let fields = EnvelopeFields::new(VECTOR_AUTHOR, stamp, DeltaRef::replace(path, VECTOR_VALUE))
-            .expect("fields");
+        let fields = EnvelopeFields::new(VECTOR_AUTHOR, stamp, delta).expect("fields");
         let mut out = vec![0u8; 512];
         let (_, len) = EdgeEnvelope::sign_compact(fields, &self.key, &mut out).expect("fits");
         out.truncate(len);
@@ -319,4 +324,29 @@ async fn reflash_reset_restarts_both_the_floor_and_the_envelope_seq() {
     assert!(got.starts_with(ACK_MAGIC), "seq 1 lands after the reset, not StaleSeq");
     assert!(leaf.denials().is_empty(), "{:?}", leaf.denials());
     task.abort();
+}
+
+/// Send `frame` on a fresh connection and expect the connection to close
+/// with no reply at all: no ACK and no refusal, so the leaf keeps the
+/// entry and retries it.
+async fn assert_kept(leaf: &Leaf, frame: &SignedPublish) {
+    let (client, mut replies, task) = memory_leaf_connection(Arc::clone(&leaf.rt));
+    client.send(wire(frame)).await.expect("send");
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("the connection closes")
+        .expect("pump task");
+    assert!(replies.try_recv().is_err(), "no ACK and no refusal: the leaf keeps the entry");
+    drop(client);
+}
+
+/// The kernel store takes replace deltas only. An append from a leaf is
+/// not refused for good: a later daemon may apply it, so the entry stays.
+#[tokio::test]
+async fn an_unsupported_op_keeps_the_entry() {
+    let leaf = Leaf::enrolled();
+    let frame = leaf.frame_of(DeltaRef::append(&own_path(), VECTOR_VALUE), 1, unix_now_ms());
+    assert_kept(&leaf, &frame).await;
+    assert_eq!(leaf.ingress.floor_of(VECTOR_AUTHOR), None, "no floor commit");
+    assert_eq!(leaf.read(VECTOR_AUTHOR, &own_path()), None, "nothing written");
 }

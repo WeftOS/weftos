@@ -220,20 +220,18 @@ impl LeafLink {
     /// Refuses (`Err`, nothing stored) while the wall clock reads earlier
     /// than the certificate's issue time: an unsynced clock starts at the
     /// epoch, and the daemon would refuse such a stamp (card 24e03d8e).
+    ///
+    /// Refuses (`Err`, nothing stored) any op but `Replace`: the daemon's
+    /// substrate store applies replace deltas only, so an append or remove
+    /// would sit at the head of the journal, never ACKed.
     #[expect(dead_code, reason = "device-side wiring waits for a hardware build; the daemon ACKs substrate frames")]
     fn enqueue_substrate(&mut self, suffix: &str, op: DeltaOp, value: &[u8]) -> anyhow::Result<bool> {
         let author = weftos_leaf_types::link::node_id(&self.key.verifying_key().to_bytes());
         anyhow::ensure!(author == self.cert.leaf_id(), "leaf key does not match its certificate");
+        anyhow::ensure!(matches!(op, DeltaOp::Replace),
+            "substrate op {op} is not applied by the parent store; only replace is journaled");
         let path = format!("substrate/{author}/{suffix}");
-        let delta = match op {
-            DeltaOp::Append => DeltaRef::append(&path, value),
-            DeltaOp::Replace => DeltaRef::replace(&path, value),
-            DeltaOp::Remove => {
-                anyhow::ensure!(value.is_empty(), "a substrate remove carries no value");
-                DeltaRef::remove(&path)
-            }
-            other => anyhow::bail!("unsupported substrate op {other}"),
-        };
+        let delta = DeltaRef::replace(&path, value);
         let wall_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
             .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)).unwrap_or(0);
         let ts_ms = self.cert.synced_wall_ms(wall_ms)

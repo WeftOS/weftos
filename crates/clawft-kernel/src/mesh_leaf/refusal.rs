@@ -62,9 +62,12 @@ pub fn ingest_refusal(err: &EnvelopeIngestError) -> RefusalReason {
 
 /// The terminal refusal for a refused signed write, or `None` when the
 /// refusal may pass on a retry.
+///
+/// An operation the kernel store does not take yet (append, remove) is not
+/// terminal: a later daemon may apply it, so the leaf keeps the entry.
 pub fn write_refusal(err: &SignedPublishError) -> Option<RefusalReason> {
     let denial = match err {
-        SignedPublishError::UnsupportedOp(_) => return Some(RefusalReason::MALFORMED),
+        SignedPublishError::UnsupportedOp(_) => return None,
         SignedPublishError::Denied(denial) => denial,
     };
     match denial.reason() {
