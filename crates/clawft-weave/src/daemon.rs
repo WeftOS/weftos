@@ -9792,6 +9792,8 @@ mod tests {
         let ml = identity.ml_dsa65_key().expect("node.mldsa65 generated");
         let own = kernel.node_registry().get(&identity.node_id).expect("own node registered");
         assert_eq!(own.ml_dsa65.as_ref(), Some(ml.verifying_key()));
+        // As `run` does after boot: this daemon is the mesh bootstrap.
+        kernel.substrate_service().set_mesh_bootstrap(identity.node_id.clone());
 
         let kernel = Arc::new(tokio::sync::RwLock::new(kernel));
         let path = format!("substrate/{}/pq-demo", identity.node_id);
