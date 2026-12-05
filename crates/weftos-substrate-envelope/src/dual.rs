@@ -19,10 +19,10 @@ pub const PQ_CONTEXT: &[u8] = b"weftos/substrate-envelope/v1";
 /// The suite every dual envelope is signed under. It is bound into the
 /// signing bytes, so the Ed25519 half cannot be lifted into an edge
 /// envelope.
-const SUITE: EnvelopeSuite = EnvelopeSuite::Ed25519MlDsa65V2;
+const SUITE: EnvelopeSuite = EnvelopeSuite::Ed25519MlDsa65V3;
 
 /// An envelope signed with Ed25519 and ML-DSA-65, under
-/// [`EnvelopeSuite::Ed25519MlDsa65V2`], with a bound v3 dual signature
+/// [`EnvelopeSuite::Ed25519MlDsa65V3`], with a bound v3 dual signature
 /// (`weftos_pq_sign::SigSuite::Ed25519MlDsa65V3Bound`).
 ///
 /// Every envelope a daemon authors uses this form (ADR-063 amendment 5).

@@ -368,7 +368,7 @@ fn unbound_v2_dual_signature_is_refused() {
     let path = own(DAEMON, "x");
     let fields = EnvelopeFields::new(DAEMON, stamp(1), DeltaRef::replace(&path, b"{}"))
         .expect("valid fields");
-    let suite = EnvelopeSuite::Ed25519MlDsa65V2;
+    let suite = EnvelopeSuite::Ed25519MlDsa65V3;
     let v2 = DualSignature::sign(
         &fields.to_signing_bytes(suite),
         PQ_CONTEXT,

@@ -266,9 +266,9 @@ fn rewriting_the_suite_line_changes_the_id() {
     let f = fields(PATH, VALUE, stamp());
     let env = EdgeEnvelope::sign(f, &key(1));
     let text = String::from_utf8(f.to_signing_bytes(SUITE)).expect("UTF-8");
-    let relabelled = text.replacen("\ned25519\n", "\ned25519+ml-dsa-65.v2\n", 1);
+    let relabelled = text.replacen("\ned25519\n", "\ned25519+ml-dsa-65.v3\n", 1);
     let (suite, parsed) = EnvelopeFields::parse(relabelled.as_bytes()).expect("still well formed");
-    assert_eq!(suite, EnvelopeSuite::Ed25519MlDsa65V2);
+    assert_eq!(suite, EnvelopeSuite::Ed25519MlDsa65V3);
     assert_eq!(parsed, f, "only the suite line differs");
     assert_ne!(parsed.id(suite), env.id(), "the suite is covered by the id");
 }
