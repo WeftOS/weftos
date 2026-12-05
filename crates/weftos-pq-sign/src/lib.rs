@@ -13,10 +13,12 @@
 //!   cannot be loaded as a signing key.
 //! - [`dual`]: an Ed25519 + ML-DSA-65 dual signature carrying a
 //!   [`dual::SigSuite`] tag, so signatures written with the legacy
-//!   placeholder stay distinguishable from real ones. Verification returns
-//!   a [`dual::Verdict`] that says whether the post-quantum half was
-//!   actually verified; a legacy signature is never reported as
-//!   post-quantum.
+//!   placeholder stay distinguishable from real ones. Classical
+//!   verification returns a [`dual::Verdict`] that says whether the
+//!   post-quantum half was actually verified; a legacy signature is never
+//!   reported as post-quantum. Post-quantum decisions use
+//!   [`DualSignature::verify_pq_required`], which requires the bound v3
+//!   suite ([`DualSignature::sign_bound`]) and an ML-DSA-65 key.
 //! - [`keyfile`]: a versioned on-disk key format written owner-only
 //!   (0600, `create_new`, no symlinks). Keys are never logged or printed.
 //!

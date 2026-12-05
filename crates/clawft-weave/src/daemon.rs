@@ -1436,6 +1436,9 @@ pub async fn run(
         // for it, so the entry says it is attested by the service.
         let label = if daemon_identity.is_service() { "daemon (service-attested)" } else { "daemon" };
         k.node_registry().register(pubkey, Some(label.to_string()));
+        // ADR-063 write policy: this daemon is the mesh bootstrap identity,
+        // the only author of `substrate/<mesh-id>/{acl,cluster}`.
+        k.substrate_service().set_mesh_bootstrap(daemon_identity.node_id.clone());
         info!(node_id = %daemon_identity.node_id, "daemon node registered");
         k.event_log().info(
             "node",
@@ -5312,14 +5315,20 @@ fn flush_acl_denials_to_chain(k: &Kernel<NativePlatform>) {
     let _ = events;
 }
 
-/// Handle `substrate.publish`: verify node signature, enforce the
-/// `substrate/<node-id>/...` write prefix, Replace the path's value
-/// and fan out.
+/// Handle `substrate.publish`.
 ///
-/// Every publish must be node-attributed and signed. Unsigned
-/// publishes are rejected — there is no anonymous-publish bypass.
-/// The actor-side fields (`actor_id` / `signature` / `ts`) are
-/// reserved for the Actions pipeline and ignored here.
+/// Two request forms, both node-attributed and signed; there is no
+/// anonymous-publish bypass:
+///
+/// - **Envelope** (`envelope` set, ADR-063): verified, policy-checked and
+///   replay-guarded by `SubstrateService::publish_signed`. Refusals are
+///   chained as `substrate.write.denied`.
+/// - **Legacy** (`node_id` / `node_signature` / `node_ts`): the
+///   NUL-delimited `node_publish_payload`, accepted for one deprecation
+///   window so rc.1 nodes keep publishing. No seq, so no replay guard.
+///
+/// The actor-side fields (`actor_id` / `signature` / `ts`) are reserved
+/// for the Actions pipeline and ignored here.
 async fn handle_substrate_publish(
     params: serde_json::Value,
     kernel: Arc<tokio::sync::RwLock<Kernel<NativePlatform>>>,
@@ -5328,8 +5337,26 @@ async fn handle_substrate_publish(
         Ok(p) => p,
         Err(e) => return Response::error(format!("invalid params: {e}")),
     };
+    if let Some(wire) = &p.envelope {
+        if !p.path.is_empty()
+            || !p.value.is_null()
+            || p.node_id.is_some()
+            || p.node_signature.is_some()
+            || p.node_ts.is_some()
+        {
+            return Response::error(
+                "substrate.publish: with `envelope`, omit path/value/node_* (the signed bytes carry them)"
+                    .to_string(),
+            );
+        }
+        return publish_envelope(wire, &kernel).await;
+    }
 
     // Hard requirement: every write is node-attributed.
+    // TODO(97fedea2): an unsigned local publish should be dual-signed by the
+    // daemon as itself (ADR-063 amendment 5). The daemon's ML-DSA-65 key is
+    // the chain checkpoint key, not bound to its node identity, so there is
+    // no daemon signer for the substrate path yet; unsigned stays refused.
     let node_id = match p.node_id.as_ref() {
         Some(n) => n.clone(),
         None => {
@@ -5351,20 +5378,19 @@ async fn handle_substrate_publish(
 
     let k = kernel.read().await;
 
-    // Verify the node signature over the canonical payload.
+    // Verify the node signature over the legacy canonical payload.
     let value_bytes = serde_json::to_vec(&p.value).unwrap_or_default();
     let value_str = String::from_utf8_lossy(&value_bytes);
+    #[allow(deprecated, reason = "ADR-063 deprecation window for rc.1 publishers")]
     let payload = clawft_kernel::node_publish_payload(&p.path, &value_str, node_ts, &node_id);
     if let Err(e) = verify_node_signature(&k, &node_id, &signature, &payload) {
         return Response::error(format!("unauthorized: {e}"));
     }
+    debug!(node = %node_id, "substrate.publish: legacy payload (deprecated, ADR-063)");
 
-    // Run the publish through the node-identity gate. Rejects writes
-    // outside `substrate/<node-id>/...` (node-private tier rule).
-    // Mesh-canonical writes (`substrate/_derived/...`) require a
-    // separate capability path that isn't wired yet — they will fall
-    // through this branch and get rejected, which is correct for
-    // this phase.
+    // Node-identity gate: canonical path under `substrate/<node-id>/...`.
+    // Mesh-canonical writes (`substrate/_derived/...`) need a grant and are
+    // refused here.
     let tick = match k
         .substrate_service()
         .publish_gated(Some(&node_id), &p.path, p.value)
@@ -5372,21 +5398,87 @@ async fn handle_substrate_publish(
         Ok(t) => t,
         Err(e) => return Response::error(format!("gate denied: {e}")),
     };
+    publish_ok(&k, &p.path, &node_id, tick)
+}
+
+/// Bounds on chained `substrate.write.denied` events for envelopes whose
+/// signature never verified and for verified replays (per daemon process).
+static WRITE_DENIAL_BUDGET: OnceLock<clawft_kernel::substrate_signed::DenialBudgets> =
+    OnceLock::new();
+
+/// The ADR-063 envelope form of `substrate.publish`.
+async fn publish_envelope(
+    wire: &clawft_kernel::substrate_signed::EnvelopeWire,
+    kernel: &Arc<tokio::sync::RwLock<Kernel<NativePlatform>>>,
+) -> Response {
+    use clawft_kernel::substrate_signed::{Admitted, ChainDenialSink, SignedApplyContext};
+
+    let k = kernel.read().await;
+    let svc = k.substrate_service();
+    // Mesh id: the one the ADR-057 ACL defaults were seeded for. Bootstrap:
+    // set at boot to this daemon's node id.
+    let policy = match svc.write_policy() {
+        Ok(p) => p,
+        Err(e) => return Response::error(format!("substrate.publish: write policy: {e}")),
+    };
+    let budget = WRITE_DENIAL_BUDGET.get_or_init(Default::default);
+    #[cfg(feature = "exochain")]
+    let sink = match k.chain_manager() {
+        Some(cm) => ChainDenialSink::with_chain(cm, budget),
+        None => ChainDenialSink::new(budget),
+    };
+    #[cfg(not(feature = "exochain"))]
+    let sink = ChainDenialSink::new(budget);
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let ctx = SignedApplyContext {
+        registry: k.node_registry(),
+        policy: &policy,
+        now_ms,
+        denials: &sink,
+    };
+    let opened = wire.open(|env| {
+        let fields = env.fields();
+        let path = fields.delta().path().to_string();
+        let author = fields.author().to_string();
+        (svc.publish_signed(env, &ctx), path, author, env.id())
+    });
+    let (result, path, author, id) = match opened {
+        Ok(r) => r,
+        Err(e) => return Response::error(format!("substrate.publish: {e}")),
+    };
+    match result {
+        Ok(Admitted::Applied(tick)) => publish_ok(&k, &path, &author, tick),
+        Ok(Admitted::AlreadyApplied) => {
+            debug!(path = %path, envelope = %id, "substrate.publish: duplicate envelope (no-op)");
+            Response::success(serde_json::json!({
+                "path": path,
+                "envelope_id": id.to_string(),
+                "already_applied": true,
+            }))
+        }
+        Err(e) => Response::error(format!("gate denied: {e}")),
+    }
+}
+
+/// Log a landed publish and build its success response.
+fn publish_ok(k: &Kernel<NativePlatform>, path: &str, node_id: &str, tick: u64) -> Response {
     k.event_log().info(
         "substrate",
-        format!("publish {} tick={} node={}", p.path, tick, node_id),
+        format!("publish {path} tick={tick} node={node_id}"),
     );
     if tick == 1 {
         info!(
-            path = %p.path,
+            path = %path,
             node = %node_id,
             "substrate.publish: stream started (first window on path)"
         );
     } else {
-        debug!(path = %p.path, node = %node_id, tick, "substrate.publish");
+        debug!(path = %path, node = %node_id, tick, "substrate.publish");
     }
     Response::success(serde_json::json!({
-        "path": p.path,
+        "path": path,
         "tick": tick,
     }))
 }
@@ -6248,6 +6340,7 @@ async fn handle_substrate_canonical_publish_payload(
     };
     let canonical_value_json = String::from_utf8_lossy(&value_bytes).into_owned();
 
+    #[allow(deprecated, reason = "diagnostic for the ADR-063 legacy payload")]
     let payload =
         clawft_kernel::node_publish_payload(&p.path, &canonical_value_json, p.node_ts, &p.node_id);
 

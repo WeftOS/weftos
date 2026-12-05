@@ -2385,7 +2385,7 @@ cmd_edgepad_fw() {
             cd /home/esp/build/crates
             keep_wifi=""
             [ -f clawft-edge-pad-idf/src/wifi_secrets.rs ] && { cp clawft-edge-pad-idf/src/wifi_secrets.rs /tmp/wifi_secrets.rs; keep_wifi=1; }
-            for c in clawft-edge-pad-idf weftos-leaf-types weftos-leaf-renderer weftos-leaf-scene; do
+            for c in clawft-edge-pad-idf weftos-leaf-types weftos-leaf-renderer weftos-leaf-scene weftos-substrate-envelope; do
                 mkdir -p "$c"; rm -rf "$c/src"
                 tar -C "/source/$c" --exclude=./target --exclude=./.embuild --exclude=./build -cf - . | tar -C "$c" -xf -
             done

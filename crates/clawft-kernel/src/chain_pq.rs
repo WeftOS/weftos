@@ -263,6 +263,8 @@ pub fn verify_checkpoint(
                 Verdict::Rejected(RejectReason::MlDsa65)
             })
         }
+        // Checkpoints are never written with the bound dual-signature suite.
+        SigSuite::Ed25519MlDsa65V3Bound => Ok(Verdict::Rejected(RejectReason::UnsupportedSuite)),
     }
 }
 

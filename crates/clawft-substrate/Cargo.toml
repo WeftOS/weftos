@@ -30,6 +30,10 @@ clawft-rpc = { workspace = true }
 # Mic adapter (WEFT-418) base64-encodes s16le PCM windows for the
 # windowed-Append `pcm_chunk` topic consumed by whisper / classify.
 base64 = "0.22"
+# ADR-063 signed, content-addressed envelopes for `Substrate::apply_signed`.
+# Native-only: its dual (ML-DSA-65) form pulls weftos-pq-sign, whose RNG
+# (getrandom) does not build for wasm32-unknown-unknown without a JS backend.
+weftos-substrate-envelope = { workspace = true }
 
 # WASM build: tokio only needs sync + macros; the kernel poller task is
 # spawned via caller-provided runtime. We don't target wasm for M1.5 but

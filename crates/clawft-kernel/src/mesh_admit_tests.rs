@@ -270,6 +270,10 @@ fn admitted_noise_leaf_keeps_only_its_own_substrate_prefix() {
     assert!(screen_frame(env_bytes("leaf-a", "substrate/leaf-a/sensor", None), &act).is_some());
     assert!(screen_frame(env_bytes("leaf-a", "mesh.subscribe", None), &act).is_some());
     assert!(screen_frame(env_bytes("leaf-a", "substrate/leaf-b/sensor", None), &act).is_none());
+    assert!(
+        screen_frame(env_bytes("leaf-a", "substrate/leaf-a/../leaf-b/sensor", None), &act).is_none(),
+        "`..` traversal out of the leaf's own prefix"
+    );
     assert!(screen_frame(env_bytes("leaf-a", "mesh.leaf.leaf-a.input", None), &act).is_none());
     assert!(screen_frame(env_bytes("leaf-a", "kernel.admin", None), &act).is_none());
 }

@@ -23,12 +23,15 @@
 //! substrate/<node-id>/...
 //! ```
 //!
-//! This module provides the registry (node-id → pubkey) and the
-//! canonical signing payload
-//! ([`node_publish_payload`]). Enforcement of the prefix rule lives
-//! on [`SubstrateService`][crate::substrate_service::SubstrateService];
-//! signature verification lives at the RPC boundary in
-//! `clawft-weave`. Both consult this registry.
+//! This module provides the registry (node-id → pubkey). Every
+//! registered node is an [`IdentityClass::Daemon`] identity: registration
+//! never makes a node a constrained edge publisher. The path rule is the envelope crate's
+//! [`path_belongs_to`] (ADR-063 amendment 6), re-exported here; it also
+//! refuses non-canonical paths (`..`, `.`, empty segments). Signed
+//! envelopes are verified against this registry through its
+//! `KeyRegistry` impl in [`crate::substrate_signed`];
+//! [`SubstrateService`][crate::substrate_service::SubstrateService]
+//! enforces the write policy.
 //!
 //! The registry is in-memory. Node keys are provisioned on the node
 //! side (firmware-burned for the ESP32, persisted on disk for the
@@ -40,6 +43,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Utc};
 use dashmap::DashMap;
+
+pub use clawft_substrate::signed::weftos_substrate_envelope::IdentityClass;
 
 /// Scope of a [`DerivedWriteGrant`]. Decides whether the registered
 /// `topic` matches one literal subtree or all subtrees beneath it.
@@ -160,6 +165,12 @@ impl NodeRegistry {
     /// Register a node. The node-id is derived deterministically from
     /// the pubkey — re-registering the same key updates the label but
     /// keeps the id stable. Returns the (possibly-updated) entry.
+    ///
+    /// Registration proves possession of the key and nothing more, so a
+    /// registered node is never a constrained edge identity: its signed
+    /// envelopes must be dual-signed (ADR-063 amendment 5). Edge identities
+    /// are enrolled leaves, checked on the leaf path (`EnrolledLeafKeys`
+    /// in `mesh_leaf::envelope`).
     pub fn register(&self, pubkey: [u8; 32], label: Option<String>) -> RegisteredNode {
         let node_id = node_id_from_pubkey(&pubkey);
         let entry = RegisteredNode {
@@ -323,6 +334,17 @@ pub fn node_register_payload(pubkey: &[u8; 32], ts: u64, label: &str) -> Vec<u8>
 /// actor signature over an ipc.publish payload cannot be replayed as
 /// a node signature over a substrate.publish — the domain-separation
 /// prefix differs.
+///
+/// **Deprecated (ADR-063 E3).** New publishers send a signed envelope
+/// (`substrate.publish` field `envelope`), which carries a per-author
+/// `seq` for replay protection; this payload has none. The daemon still
+/// verifies it for one deprecation window so rc.1 nodes on the mesh keep
+/// publishing.
+#[deprecated(
+    since = "0.8.5",
+    note = "send an ADR-063 signed envelope (`substrate.publish` field `envelope`); \
+            the NUL-delimited payload is accepted for one deprecation window only"
+)]
 pub fn node_publish_payload(path: &str, message: &str, ts: u64, node_id: &str) -> Vec<u8> {
     let mut buf =
         Vec::with_capacity(22 + path.len() + 1 + message.len() + 1 + 8 + 1 + node_id.len());
@@ -337,20 +359,12 @@ pub fn node_publish_payload(path: &str, message: &str, ts: u64, node_id: &str) -
     buf
 }
 
-/// Required path prefix for any substrate write originated by `node_id`.
-///
-/// Returns `substrate/<node-id>/` (with the trailing slash so a
-/// `starts_with` check correctly rejects e.g.
-/// `substrate/<node-id-prefix-collision>/…`).
-pub fn required_path_prefix(node_id: &str) -> String {
-    format!("substrate/{node_id}/")
-}
-
-/// Whether `path` is a legal write target for `node_id`. Convenience
-/// wrapper over [`required_path_prefix`].
-pub fn path_belongs_to(path: &str, node_id: &str) -> bool {
-    path.starts_with(&required_path_prefix(node_id))
-}
+/// The path-ownership rule shared with `apply_signed` (ADR-063
+/// amendment 6): [`path_belongs_to`] requires a canonical path
+/// ([`is_canonical_path`]) under `substrate/<node-id>/`.
+pub use clawft_substrate::signed::weftos_substrate_envelope::ownership::{
+    is_canonical_path, is_mesh_owned, path_belongs_to, required_path_prefix,
+};
 
 #[cfg(test)]
 mod tests {
@@ -394,6 +408,13 @@ mod tests {
     }
 
     #[test]
+    fn path_belongs_to_rejects_traversal() {
+        assert!(!path_belongs_to("substrate/n1/../n2/x", "n1"));
+        assert!(!path_belongs_to("substrate/n1//x", "n1"));
+        assert!(!path_belongs_to("substrate/n1/x/", "n1"));
+    }
+
+    #[test]
     fn contains_reports_membership() {
         let reg = NodeRegistry::new();
         let e = reg.register([3u8; 32], None);
@@ -412,6 +433,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(deprecated, reason = "the legacy payload is still verified")]
     fn publish_payload_is_deterministic_per_inputs() {
         let p1 = node_publish_payload("substrate/n1/sensor/mic", "{}", 42, "n1");
         let p2 = node_publish_payload("substrate/n1/sensor/mic", "{}", 42, "n1");
@@ -419,6 +441,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(deprecated, reason = "the legacy payload is still verified")]
     fn publish_payload_changes_with_ts() {
         let p1 = node_publish_payload("substrate/n1/x", "v", 1, "n1");
         let p2 = node_publish_payload("substrate/n1/x", "v", 2, "n1");
@@ -426,6 +449,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(deprecated, reason = "the legacy payload is still verified")]
     fn publish_payload_domain_separated_from_actor() {
         // The actor-level `publish_payload` uses `b"ipc.publish\0"`
         // as its prefix. Ours uses `b"substrate.publish.node\0"`.

@@ -34,7 +34,7 @@ impl EncryptedChannel for MemoryChannel {
     async fn close(&mut self) -> Result<(), crate::mesh::MeshError> { Ok(()) }
 }
 
-fn memory_leaf_connection(rt: Arc<MeshRuntime>) -> (tokio::sync::mpsc::Sender<Vec<u8>>, tokio::sync::mpsc::Receiver<Vec<u8>>, tokio::task::JoinHandle<()>) {
+pub(super) fn memory_leaf_connection(rt: Arc<MeshRuntime>) -> (tokio::sync::mpsc::Sender<Vec<u8>>, tokio::sync::mpsc::Receiver<Vec<u8>>, tokio::task::JoinHandle<()>) {
     let (client, inbound) = tokio::sync::mpsc::channel(8);
     let (outbound, reply) = tokio::sync::mpsc::channel(8);
     let channel = Box::new(MemoryChannel { inbound: tokio::sync::Mutex::new(inbound), outbound });

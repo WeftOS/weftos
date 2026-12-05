@@ -32,6 +32,8 @@ use weftos_leaf_types::push_topic;
 use weftos_leaf_scene::session::{b64, envelope as wire, SessionFrame};
 use weftos_leaf_scene::{InputEnvelope, InputEvent};
 use weftos_leaf_types::link::{LeafCertificate, OfflineJournal, ParentAdvertisement, PublishAck, FRAME_MAGIC, ACK_MAGIC};
+use weftos_substrate_envelope::compact;
+use weftos_substrate_envelope::{DeltaOp, DeltaRef, EnvelopeFields, Stamp};
 
 use crate::display::DpiDisplay;
 use crate::session::PadSession;
@@ -43,6 +45,11 @@ include!(concat!(env!("OUT_DIR"), "/leaf_provision.rs"));
 const MAX_NVS_JOURNAL: usize = 4096;
 
 const RX_BUF: usize = 8192;
+/// Largest compact substrate envelope this firmware journals. The whole
+/// journal must fit `MAX_NVS_JOURNAL` as CBOR (which roughly doubles a byte
+/// payload), so a larger envelope could never be stored and would read as
+/// a permanently full journal.
+const MAX_ENVELOPE: usize = 1024;
 
 fn input_envelope(id: &str, topic: &str, event: InputEvent) -> anyhow::Result<String> {
     let input = InputEnvelope::new(0, None, event);
@@ -149,11 +156,26 @@ impl LeafLink {
     /// the caller retains the event and backpressures its producer until
     /// replay frees space.
     fn enqueue_payload(&mut self, topic: String, envelope: String) -> anyhow::Result<bool> {
+        self.enqueue_bytes(topic, envelope.into_bytes())
+    }
+
+    /// [`Self::enqueue_payload`] for a binary payload.
+    fn enqueue_bytes(&mut self, topic: String, payload: Vec<u8>) -> anyhow::Result<bool> {
+        self.enqueue_bytes_at(topic, payload, None)
+    }
+
+    /// [`Self::enqueue_bytes`], refusing before anything is stored when
+    /// `expect_seq` is set and the journal would give the frame another seq.
+    fn enqueue_bytes_at(&mut self, topic: String, payload: Vec<u8>, expect_seq: Option<u64>) -> anyhow::Result<bool> {
         let mut next = self.queue.clone();
-        match next.enqueue(&self.cert, &self.key, topic, envelope.into_bytes()) {
+        match next.enqueue(&self.cert, &self.key, topic, payload) {
             Ok(_) => {},
             Err(weftos_leaf_types::link::LinkError::JournalFull) => return Ok(false),
             Err(e) => return Err(anyhow::anyhow!("signed input journal: {e:?}")),
+        }
+        if let Some(seq) = expect_seq {
+            anyhow::ensure!(next.pending.last().map(|f| f.seq) == Some(seq),
+                "journal seq diverged from envelope seq");
         }
         let bytes = weftos_leaf_types::encode(&next)
             .map_err(|e| anyhow::anyhow!("encode NVS input journal: {e:?}"))?;
@@ -161,6 +183,58 @@ impl LeafLink {
         self.nvs.set_blob("journal", &bytes)?;
         self.queue = next;
         Ok(true)
+    }
+
+    /// ADR-063 E4: journal one substrate write under this device's own
+    /// `substrate/<node-id>/<suffix>` as a compact Ed25519 envelope, carried
+    /// by a signed publish whose target is that path. False means the
+    /// journal is full, as for [`Self::enqueue_payload`].
+    ///
+    /// The author is the full node id derived from the signing key as the
+    /// kernel derives it (`hex(SHA-256(pubkey)[..16])`); the envelope crate
+    /// refuses any shorter id and any path outside that prefix. The
+    /// envelope's `seq` is the journal's next frame sequence, so it reaches
+    /// NVS in the same `set_blob` as the frame carrying it: monotonic across
+    /// reboots, with no extra flash write and no window where one is saved
+    /// without the other.
+    ///
+    /// Not called yet; device-side wiring waits for a hardware build. The
+    /// daemon now routes substrate-targeted leaf publishes (WLF1 branch of
+    /// `mesh_serve`): it applies the envelope through the signed-write gate
+    /// and ACKs on applied or already applied. A refused envelope gets no
+    /// ACK and the connection closes, so a permanently refused frame (for
+    /// example one stamped before SNTP sync or older than the daemon's
+    /// clock-skew bound) stays at the head of the journal and every later
+    /// entry waits behind it. Stamp only after SNTP sync, and only for
+    /// writes that replay within the skew bound.
+    #[expect(dead_code, reason = "device-side wiring waits for a hardware build; the daemon ACKs substrate frames")]
+    fn enqueue_substrate(&mut self, suffix: &str, op: DeltaOp, value: &[u8]) -> anyhow::Result<bool> {
+        let author = weftos_leaf_types::link::node_id(&self.key.verifying_key().to_bytes());
+        anyhow::ensure!(author == self.cert.leaf_id(), "leaf key does not match its certificate");
+        let path = format!("substrate/{author}/{suffix}");
+        let delta = match op {
+            DeltaOp::Append => DeltaRef::append(&path, value),
+            DeltaOp::Replace => DeltaRef::replace(&path, value),
+            DeltaOp::Remove => {
+                anyhow::ensure!(value.is_empty(), "a substrate remove carries no value");
+                DeltaRef::remove(&path)
+            }
+            other => anyhow::bail!("unsupported substrate op {other}"),
+        };
+        // Before SNTP sync this is near 0; the daemon's skew bound refuses
+        // such an envelope rather than misordering it.
+        let ts_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)).unwrap_or(0);
+        let stamp = Stamp { seq: self.queue.next_seq, ts_ms };
+        let fields = EnvelopeFields::new(&author, stamp, delta)
+            .map_err(|e| anyhow::anyhow!("substrate envelope fields: {e}"))?;
+        let mut buf = vec![0u8; MAX_ENVELOPE];
+        let (_, len) = compact::sign_own(fields, &self.key, &mut buf)
+            .map_err(|e| anyhow::anyhow!("substrate envelope: {e}"))?;
+        buf.truncate(len);
+        // The journal must give the frame the seq signed above; a mismatch
+        // is refused before the frame reaches NVS.
+        self.enqueue_bytes_at(path, buf, Some(stamp.seq))
     }
 
     /// A raw touch observation (no session holds the screen).

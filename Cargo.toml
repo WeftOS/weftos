@@ -126,6 +126,8 @@ members = [
     "crates/weftos-pq-sign",
     # ADR-126 S4: release stores (write-once, hash-referenced, signed, retention).
     "crates/weftos-release",
+    # ADR-063 E1: signed, content-addressed substrate envelope (no_std core).
+    "crates/weftos-substrate-envelope",
     # Append-only version index for first-class objects (ADR-121 O1), mirrored
     # into clawft-cow-memory lineages.
     "crates/clawft-versions",
@@ -410,6 +412,7 @@ futures = "0.3"
 # version atomically updates all path-dep version constraints (WEFT-8).
 clawft-rpc = { version = "0.8.5-rc.2", path = "crates/clawft-rpc" }
 weftos-pq-sign = { version = "0.8.5-rc.2", path = "crates/weftos-pq-sign", default-features = false }
+weftos-substrate-envelope = { version = "0.8.5-rc.2", path = "crates/weftos-substrate-envelope" }
 clawft-mesh-local = { version = "0.8.5-rc.2", path = "crates/clawft-mesh-local" }
 clawft-mesh-service = { version = "0.8.5-rc.2", path = "crates/clawft-mesh-service" }
 clawft-types = { version = "0.8.5-rc.2", path = "crates/clawft-types", default-features = false }

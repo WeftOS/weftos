@@ -1652,6 +1652,7 @@ dependencies = [
  "weftos-fsutil",
  "weftos-leaf-types",
  "weftos-pq-sign",
+ "weftos-substrate-envelope",
  "wiremock",
  "zeroize",
 ]
@@ -1996,6 +1997,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "weftos-substrate-envelope",
 ]
 
 [[package]]
@@ -12137,6 +12139,15 @@ dependencies = [
  "tracing",
  "ulid",
  "weftos-fsutil",
+]
+
+[[package]]
+name = "weftos-substrate-envelope"
+version = "0.8.5-rc.2"
+dependencies = [
+ "blake3",
+ "ed25519-dalek",
+ "weftos-pq-sign",
 ]
 
 [[package]]

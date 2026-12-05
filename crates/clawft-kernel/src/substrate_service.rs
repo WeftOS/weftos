@@ -46,6 +46,9 @@ use tracing::{debug, warn};
 
 use crate::topic::{SubscriberId, SubscriberSink};
 
+mod signed;
+pub use signed::SignedPublishError;
+
 /// Privacy sensitivity of a substrate path.
 ///
 /// Mirrors `clawft_substrate::Sensitivity` intentionally so adapter
@@ -228,6 +231,12 @@ pub enum GateDenied {
         /// Attempted path.
         path: String,
     },
+    /// The path has an empty, `.` or `..` segment, or a leading or
+    /// trailing `/`, so it has more than one spelling.
+    NonCanonicalPath {
+        /// Attempted path.
+        path: String,
+    },
     /// The path is mesh-canonical (`substrate/_derived/...`) but the
     /// publishing node holds no [`crate::DerivedWriteGrant`] covering
     /// it. See `.planning/sensors/PIPELINE-PRIMITIVE-JOURNAL.md` §R3.6.
@@ -250,6 +259,10 @@ impl std::fmt::Display for GateDenied {
                 f,
                 "publish to {path} rejected: no node_id declared (every write must be node-attributed)"
             ),
+            GateDenied::NonCanonicalPath { path } => write!(
+                f,
+                "publish to {path:?} rejected: path is not canonical (empty, `.` or `..` segment)"
+            ),
             GateDenied::MissingDerivedGrant { path, node_id } => write!(
                 f,
                 "node {node_id} may not publish to mesh-canonical path {path} \
@@ -260,6 +273,17 @@ impl std::fmt::Display for GateDenied {
 }
 
 impl std::error::Error for GateDenied {}
+
+/// Refuse a path with more than one spelling (ADR-063 E3).
+fn check_canonical(path: &str) -> Result<(), GateDenied> {
+    if crate::node_registry::is_canonical_path(path) {
+        Ok(())
+    } else {
+        Err(GateDenied::NonCanonicalPath {
+            path: path.to_string(),
+        })
+    }
+}
 
 /// Substrate RPC service.
 #[derive(Clone)]
@@ -274,6 +298,10 @@ struct SubstrateInner {
     acl: Mutex<AclTable>,
     /// Authenticated ACL denials buffered for ExoChain emission.
     denial_log: Mutex<Vec<AclDenialEvent>>,
+    /// ADR-063 checks and replay state for [`SubstrateService::publish_signed`].
+    signed: clawft_substrate::SignedWriteGate,
+    /// Node id of the mesh bootstrap identity (ADR-063 write policy).
+    mesh_bootstrap: Mutex<Option<String>>,
 }
 
 impl Default for SubstrateService {
@@ -298,6 +326,8 @@ impl SubstrateService {
                 global_tick: AtomicU64::new(0),
                 acl: Mutex::new(AclTable::with_boot_defaults(mesh_id)),
                 denial_log: Mutex::new(Vec::new()),
+                signed: clawft_substrate::SignedWriteGate::default(),
+                mesh_bootstrap: Mutex::new(None),
             }),
         }
     }
@@ -649,6 +679,7 @@ impl SubstrateService {
         let node_id = node_id.ok_or_else(|| GateDenied::MissingNodeId {
             path: path.to_string(),
         })?;
+        check_canonical(path)?;
         if !crate::node_registry::path_belongs_to(path, node_id) {
             return Err(GateDenied::WrongPrefix {
                 path: path.to_string(),
@@ -685,6 +716,9 @@ impl SubstrateService {
         let node_id = node_id.ok_or_else(|| GateDenied::MissingNodeId {
             path: path.to_string(),
         })?;
+        // Before tier detection: `substrate/_derived/<topic>/../..` must
+        // not reach the grant check as a prefix match.
+        check_canonical(path)?;
         // Tier detection. Mesh-canonical paths get the grant check;
         // anything else falls through to the legacy per-node-prefix
         // rule. Note that `_derived/` is the *only* reserved word

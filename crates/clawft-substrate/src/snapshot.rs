@@ -31,6 +31,8 @@ use crate::adapter::{AdapterError, OntologyAdapter, Sensitivity, SubId};
 use crate::delta::StateDelta;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::health::{AdapterHealthEvent, build_event_delta};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::signed::SignedWriteGate;
 
 /// Read-only snapshot of the substrate state tree at a point in time.
 ///
@@ -209,6 +211,9 @@ pub struct Substrate {
     grants: RwLock<Vec<Permission>>,
     #[cfg(not(target_arch = "wasm32"))]
     subscriptions: Mutex<Vec<TrackedSub>>,
+    /// ADR-063 checks and replay state for [`Substrate::apply_signed`].
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) signed: SignedWriteGate,
 }
 
 impl Default for Substrate {
@@ -230,6 +235,8 @@ impl Substrate {
             grants: RwLock::new(Vec::new()),
             #[cfg(not(target_arch = "wasm32"))]
             subscriptions: Mutex::new(Vec::new()),
+            #[cfg(not(target_arch = "wasm32"))]
+            signed: SignedWriteGate::default(),
         }
     }
 
