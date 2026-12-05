@@ -2470,3 +2470,11 @@ pattern     = "*"
 blob        = "d315d3882376c9c7a0052b8ee79e7f183bf2d201"
 reason      = "pq-dualsig 07ae1fdc: export v3 API"
 approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/substrate_signed.rs"
+pattern     = "*"
+blob        = "a20f81ab0236590b824ee88ea9977d6f8bad12b2"
+reason      = "ADR-063: dual envelope suite renamed to ed25519+ml-dsa-65.v3 (owner 2026-12-05)"
+approved_by = "owner"
