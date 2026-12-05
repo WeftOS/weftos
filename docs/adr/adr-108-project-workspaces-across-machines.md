@@ -1,6 +1,6 @@
 # ADR-108: Install projects locally (discover, install and configure working copies over the mesh)
 
-- **Status**: Accepted (2026-10-05; scope and open questions decided by the owner the same day; implementation tracked on the board)
+- **Status**: Accepted (2026-10-05; scope and open questions decided by the owner the same day). P1 to P3 are implemented: P1 and P2 shipped in v0.8.3, and P2b, P3a, P3b and `--adopt` in v0.8.4. In use on many machines, per the owner (2026-12-04). P4 (configure) is not built.
 - **Updated**: 2026-10-06. P1 and P2 shipped in v0.8.3. Decision 1's `weft project init --adopt <ULID>`
   is built (ahead of the rest of P3): it writes `project.toml` and a manifest with
   `role = "workspace"` and no key, chain, certificate or `[serve]`, hides `.weftos/` in the
@@ -22,6 +22,35 @@
   secrets, symlinks or archived paths. The install handler prefers the mesh and falls back to
   git remotes; with an unpaired primary it records a pair request. Wire contract:
   `docs/plans/adr-108-p2b-p3-contract.md`. P4 (configure) is still open.
+- **Updated**: 2026-12-04. P2b, P3a and P3b are released and in use. The 2026-10-09 entry above
+  called them "unreleased; not yet run between two real machines". That is no longer true:
+  - **Release.** All four commits shipped first in `v0.8.4-rc.1` (2026-10-09) and are in the
+    stable `v0.8.4` tag (2026-10-27), checked with `git merge-base --is-ancestor <sha> v0.8.4`:
+    - `0b840c73d`: P3a install, update and remove handlers
+      (`crates/clawft-weave/src/project_install_handlers.rs`).
+    - `2d87bbd7d`: P2b pairing, node side (`crates/clawft-weave/src/mesh_pair_requests.rs`,
+      `mesh_pair.rs`).
+    - `483fbadab`: P3b `project.fetch`, `git-remote-weftos`, tar stream and fetch grants
+      (`crates/clawft-weave/src/project_fetch_serve.rs`, `project_fetch_client.rs`,
+      `project_fetch_tar.rs`, `project_fetch_grants.rs`, `bin/git-remote-weftos.rs`).
+    - `cfbc950e4`: `weft project init --adopt`.
+
+    `CHANGELOG.md` lists P2b, P3a and P3b under `[0.8.4-rc.1] - 2026-10-09`, the release
+    candidate "for testing on photo-gallery, the owner's Mac and aepod-xpc". P1 and P2 (`89d416c38`)
+    shipped in v0.8.3.
+  - **In use.** The owner said on 2026-12-04: "it is running on many boxes, including this one".
+    "This one" is the owner's MacBook. This is the owner's report; no test log was checked here.
+  - **Revocation (P2b check).** Revoking a pairing removes the peer's fetch grants. The `pair`
+    action's remove branch calls `project_fetch_grants::revoke` (`crates/clawft-weave/src/mesh_pair.rs`
+    line 358 at `0a4443c90`).
+  - **Changed from the Decision.** Decision 4 names helper URLs `weftos://<node>/<ULID>/<repo>`.
+    The shipped form is the ADR-114 name `weftos://<mesh>/projects/<ULID>[/repos/<dir>]`
+    (`crates/clawft-weave/src/project_fetch_client.rs` lines 2–3, and `CHANGELOG.md` 0.8.4-rc.1).
+  - **Not built: P4 (configure).** `git grep 'setup\.toml' HEAD -- crates` finds no files at
+    `0a4443c90`. There is no `.weftos/setup.toml` reader, no plan preview or confirm step, and no
+    secret placeholders. Decision 5 is accepted but not implemented.
+  - **Heading.** The "Decision (proposed)" heading now reads "Decision", to match the Accepted
+    status this record has carried since 2026-10-05.
 - **Deciders**: owner
 - **Builds on**: ADR-103 (projects as identities, project kernels, user daemon, machine mesh),
   ADR-099 (signed `workload.ctl` node-admin channel, amended 2026-10-05 for dashboard
@@ -41,7 +70,7 @@ Members' machines are mesh nodes (the user daemon with its own node key, pinned 
 run the dashboard reporter. The signed `workload.ctl` node-admin channel already carries
 operator requests between nodes with expiry, replay guard and chain records.
 
-## Decision (proposed)
+## Decision
 
 1. **One project identity, many installations.** A project keeps one ULID everywhere. Each
    machine holding it is an *installation* (project × host), with a role:
