@@ -226,6 +226,24 @@ fn evicted_replay_is_still_refused_by_the_high_water_mark() {
 }
 
 #[test]
+fn another_authors_flood_does_not_evict_a_remembered_id() {
+    let fx = Fixture::new();
+    let mine = own(DAEMON, "x");
+    let original = fx.dual(DAEMON, 1, DeltaRef::replace(&mine, b"1"));
+    assert_eq!(fx.apply(&original), Ok(ApplyOutcome::Applied));
+
+    // More applied ids than the whole default capacity, all from one
+    // other author.
+    let theirs = own(EDGE, "x");
+    for seq in 1..=5000 {
+        let env = fx.edge(EDGE, seq, DeltaRef::replace(&theirs, b"2"));
+        assert_eq!(fx.apply(&env), Ok(ApplyOutcome::Applied), "seq {seq}");
+    }
+    assert_eq!(fx.apply(&original), Ok(ApplyOutcome::AlreadyApplied));
+    assert!(fx.sink.denials().is_empty());
+}
+
+#[test]
 fn ts_outside_the_skew_bound_is_refused() {
     let fx = Fixture::new();
     let skew = u64::try_from(ReplayConfig::DEFAULT_MAX_CLOCK_SKEW.as_millis()).expect("fits");

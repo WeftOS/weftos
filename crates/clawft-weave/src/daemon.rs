@@ -5401,9 +5401,9 @@ async fn handle_substrate_publish(
     publish_ok(&k, &p.path, &node_id, tick)
 }
 
-/// Bound on chained `substrate.write.denied` events for envelopes whose
-/// signature never verified (per daemon process).
-static WRITE_DENIAL_BUDGET: OnceLock<clawft_kernel::refusal_budget::RefusalBudget> =
+/// Bounds on chained `substrate.write.denied` events for envelopes whose
+/// signature never verified and for verified replays (per daemon process).
+static WRITE_DENIAL_BUDGET: OnceLock<clawft_kernel::substrate_signed::DenialBudgets> =
     OnceLock::new();
 
 /// The ADR-063 envelope form of `substrate.publish`.

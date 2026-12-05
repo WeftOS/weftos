@@ -12,10 +12,13 @@
 //!    the mesh-owned subtrees `substrate/<mesh-id>/{acl,cluster}` only from
 //!    the mesh bootstrap identity, `substrate/<author>/**` from its owner,
 //!    everything else denied by default.
-//! 3. An envelope id already applied is a no-op ([`ApplyOutcome::AlreadyApplied`]).
+//! 3. `seq` is above the author's high-water mark (amendment 3). At or
+//!    below it, an envelope id the author already applied and the guard
+//!    still remembers is a no-op ([`ApplyOutcome::AlreadyApplied`]); any
+//!    other is refused ([`DenialReason::StaleSeq`]). Ids are remembered
+//!    per author within the [`ReplayConfig`] bounds.
 //! 4. `ts_ms` is within [`ReplayConfig::max_clock_skew`] of the caller's
-//!    `now_ms`, and `seq` is above the author's high-water mark
-//!    (amendment 3).
+//!    `now_ms`.
 //! 5. The value bytes parse as JSON into a [`StateDelta`], which is folded
 //!    in exactly as [`Substrate::apply`] does.
 //!
@@ -37,7 +40,7 @@ pub use replay::ReplayConfig;
 pub use weftos_substrate_envelope;
 
 use policy::check_write_policy;
-use replay::ReplayGuard;
+use replay::{ReplayGuard, SeqStatus};
 
 use std::fmt;
 
@@ -214,8 +217,8 @@ impl SignedWriteGate {
     /// `apply` exactly once.
     ///
     /// Verification, the path policy and value parsing are pure and run
-    /// before the replay lock is taken. The duplicate check, clock and seq
-    /// checks, `apply` and the high-water update then run under that one
+    /// before the replay lock is taken. The seq and duplicate check, the
+    /// clock check, `apply` and the high-water update then run under that one
     /// lock, so concurrent calls cannot both pass the seq check. `apply`
     /// therefore must not call back into this gate, and should only write
     /// the value. `ctx.denials` is called after the lock is released.
@@ -258,11 +261,12 @@ impl SignedWriteGate {
         let delta = to_state_delta(fields.delta());
 
         let mut replay = self.replay.lock();
-        if replay.is_applied(&id) {
+        // A redelivery is a no-op even when its stamp has since left the
+        // skew bound, so the seq check (which finds it) comes first.
+        if replay.check_seq(author, stamp.seq, &id).map_err(deny)? == SeqStatus::AlreadyApplied {
             return Ok(Admitted::AlreadyApplied);
         }
         replay.check_clock(stamp.ts_ms, ctx.now_ms).map_err(deny)?;
-        replay.check_seq(author, stamp.seq).map_err(deny)?;
         let written = apply(delta.map_err(deny)?);
         replay.record(id, author, stamp.seq);
         Ok(Admitted::Applied(written))

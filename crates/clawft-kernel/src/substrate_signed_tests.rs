@@ -82,7 +82,7 @@ struct Fixture {
     edges: Mutex<HashSet<String>>,
     svc: SubstrateService,
     chain: Arc<ChainManager>,
-    budget: RefusalBudget,
+    budgets: DenialBudgets,
 }
 
 /// The node registry with the fixture's enrolled edges upgraded to
@@ -107,7 +107,7 @@ impl Fixture {
         Self {
             svc,
             chain,
-            budget: RefusalBudget::default(),
+            budgets: DenialBudgets::default(),
             nodes,
             edges: Mutex::default(),
         }
@@ -128,8 +128,17 @@ impl Fixture {
         registry: &dyn KeyRegistry,
         wire: &EnvelopeWire,
     ) -> Result<Admitted<u64>, SignedPublishError> {
+        self.publish_under(registry, &self.budgets, wire)
+    }
+
+    fn publish_under(
+        &self,
+        registry: &dyn KeyRegistry,
+        budgets: &DenialBudgets,
+        wire: &EnvelopeWire,
+    ) -> Result<Admitted<u64>, SignedPublishError> {
         let policy = self.svc.write_policy().expect("valid policy");
-        let sink = ChainDenialSink::with_chain(&self.chain, &self.budget);
+        let sink = ChainDenialSink::with_chain(&self.chain, budgets);
         let ctx = SignedApplyContext {
             registry,
             policy: &policy,
@@ -362,8 +371,11 @@ fn append_is_refused_before_any_check() {
 #[test]
 fn unproven_denials_are_budgeted() {
     let fx = Fixture::new();
-    let budget = RefusalBudget::new(1, std::time::Duration::from_secs(3600));
-    let sink = ChainDenialSink::with_chain(&fx.chain, &budget);
+    let budgets = DenialBudgets::new(
+        RefusalBudget::new(1, std::time::Duration::from_secs(3600)),
+        RefusalBudget::default(),
+    );
+    let sink = ChainDenialSink::with_chain(&fx.chain, &budgets);
     let stranger = SigningKey::from_bytes(&[9; 32]);
     let id = crate::node_id::node_id_from_pubkey(&stranger.verifying_key().to_bytes());
     let node = Node { sk: stranger, id };
@@ -385,6 +397,61 @@ fn unproven_denials_are_budgeted() {
         );
     }
     assert_eq!(fx.denial_events().len(), 1, "two suppressed");
+}
+
+#[test]
+fn verified_replay_denials_are_budgeted() {
+    let fx = Fixture::new();
+    let window = std::time::Duration::from_millis(200);
+    let budgets = DenialBudgets::new(RefusalBudget::default(), RefusalBudget::new(1, window));
+    let node = fx.edge(1);
+    let path = node.path("x");
+    let first = node.edge_wire(&path, b"1", 5);
+    assert!(matches!(
+        fx.publish_under(&fx, &budgets, &first),
+        Ok(Admitted::Applied(_))
+    ));
+
+    // A verified envelope anyone can resend: stale seqs and skewed stamps.
+    let stale = |value: &[u8]| node.edge_wire(&path, value, 4);
+    for value in [b"2", b"3", b"4"] {
+        let reason = denied_reason(fx.publish_under(&fx, &budgets, &stale(value)));
+        assert!(
+            matches!(reason, DenialReason::StaleSeq { .. }),
+            "{reason:?}"
+        );
+    }
+    let skewed = {
+        let stamp = Stamp { seq: 9, ts_ms: 0 };
+        let fields =
+            EnvelopeFields::new(&node.id, stamp, DeltaRef::replace(&path, b"5")).expect("fields");
+        EnvelopeWire::from_edge(&EdgeEnvelope::sign(fields, &node.sk))
+    };
+    let reason = denied_reason(fx.publish_under(&fx, &budgets, &skewed));
+    assert!(
+        matches!(reason, DenialReason::ClockSkew { .. }),
+        "{reason:?}"
+    );
+    let events = fx.denial_events();
+    assert_eq!(events.len(), 1, "one chained per window: {events:?}");
+    assert_eq!(events[0]["code"], "stale_seq");
+    assert_eq!(events[0]["identity"], "verified");
+    assert_eq!(events[0]["suppressed"], 0);
+
+    std::thread::sleep(window + std::time::Duration::from_millis(50));
+    denied_reason(fx.publish_under(&fx, &budgets, &stale(b"6")));
+    let events = fx.denial_events();
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events[1]["suppressed"], 3, "two stale and one skewed");
+
+    // Other verified denials are always chained.
+    let foreign = fx.edge(2).path("x");
+    for seq in [10, 11] {
+        let reason =
+            denied_reason(fx.publish_under(&fx, &budgets, &node.edge_wire(&foreign, b"1", seq)));
+        assert_eq!(reason, DenialReason::Verify(VerifyError::PathNotOwned));
+    }
+    assert_eq!(fx.denial_events().len(), 4);
 }
 
 #[test]

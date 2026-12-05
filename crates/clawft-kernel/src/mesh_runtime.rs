@@ -229,8 +229,9 @@ pub struct MeshRuntime {
     /// The store certified-leaf substrate writes land in (ADR-063 E4).
     /// Unset: such frames are refused without an ACK.
     leaf_substrate: std::sync::OnceLock<crate::substrate_service::SubstrateService>,
-    /// Bound on chained leaf-write denials whose identity is unproven.
-    leaf_write_denials: crate::refusal_budget::RefusalBudget,
+    /// Bound on chained leaf-write denials whose identity is unproven or
+    /// that are verified replays.
+    leaf_write_denials: crate::substrate_signed::DenialBudgets,
     /// Leaf-listener connections that have not yet sent the first frame that
     /// names them (card e821c460): their identity is unknown until then, so a
     /// floor reset refuses while any exist.
@@ -435,7 +436,7 @@ impl MeshRuntime {
         Self {
             leaf_ingress: std::sync::OnceLock::new(),
             leaf_substrate: std::sync::OnceLock::new(),
-            leaf_write_denials: crate::refusal_budget::RefusalBudget::default(),
+            leaf_write_denials: crate::substrate_signed::DenialBudgets::default(),
             leaf_pending: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             leaf_bind_specs: std::sync::OnceLock::new(),
             leaf_bound: std::sync::Mutex::new(Vec::new()),
@@ -469,7 +470,7 @@ impl MeshRuntime {
         Self {
             leaf_ingress: std::sync::OnceLock::new(),
             leaf_substrate: std::sync::OnceLock::new(),
-            leaf_write_denials: crate::refusal_budget::RefusalBudget::default(),
+            leaf_write_denials: crate::substrate_signed::DenialBudgets::default(),
             leaf_pending: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             leaf_bind_specs: std::sync::OnceLock::new(),
             leaf_bound: std::sync::Mutex::new(Vec::new()),

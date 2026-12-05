@@ -3,7 +3,8 @@
 //! - [`NodeRegistry`] is the trusted [`KeyRegistry`]: an author's keys
 //!   come from registration, never from the envelope (amendment 2).
 //! - [`ChainDenialSink`] turns every refused signed write into a
-//!   [`WRITE_DENIED_EVENT`] ExoChain event (ADR-022).
+//!   [`WRITE_DENIED_EVENT`] ExoChain event (ADR-022), within the
+//!   [`DenialBudgets`] for writes anyone can send.
 //! - [`EnvelopeWire`] is the JSON form `substrate.publish` carries in its
 //!   `envelope` field.
 //!
@@ -18,7 +19,7 @@ use clawft_substrate::signed::weftos_substrate_envelope::{
     self as envelope, AuthorKeys, DualEnvelope, EdgeEnvelope, EnvelopeFields, EnvelopeId,
     EnvelopeSuite, FieldError, IdentityClass, KeyRegistry,
 };
-use clawft_substrate::{DenialSink, SignedEnvelope, WRITE_DENIED_EVENT, WriteDenied};
+use clawft_substrate::{DenialReason, DenialSink, SignedEnvelope, WRITE_DENIED_EVENT, WriteDenied};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
@@ -65,6 +66,48 @@ impl KeyRegistry for NodeRegistry {
     }
 }
 
+/// The [`RefusalBudget`]s a [`ChainDenialSink`] draws from.
+///
+/// Two kinds of refused write cost nothing to send, so neither may grow
+/// the chain without limit:
+///
+/// - `unproven`: the signature never verified, so the id and author are
+///   only claimed and the sender may be anyone.
+/// - `replay`: a verified envelope refused for its seq ([`StaleSeq`]) or
+///   timestamp ([`ClockSkew`]). Anyone holding a copy of a signed envelope
+///   can send it again, so a verified identity says nothing about the
+///   sender here either.
+///
+/// Every other denial of a verified envelope is always chained. Keep one
+/// `DenialBudgets` for the life of the daemon and lend it to each sink.
+///
+/// [`StaleSeq`]: clawft_substrate::DenialReason::StaleSeq
+/// [`ClockSkew`]: clawft_substrate::DenialReason::ClockSkew
+#[derive(Debug, Default)]
+pub struct DenialBudgets {
+    unproven: RefusalBudget,
+    replay: RefusalBudget,
+}
+
+impl DenialBudgets {
+    /// Budgets for unproven-identity denials and for verified replay
+    /// denials.
+    pub fn new(unproven: RefusalBudget, replay: RefusalBudget) -> Self {
+        Self { unproven, replay }
+    }
+
+    /// The budget `denial` is chained under, if any.
+    fn for_denial(&self, denial: &WriteDenied) -> Option<&RefusalBudget> {
+        if !denial.identity_proven() {
+            return Some(&self.unproven);
+        }
+        match denial.reason() {
+            DenialReason::StaleSeq { .. } | DenialReason::ClockSkew { .. } => Some(&self.replay),
+            _ => None,
+        }
+    }
+}
+
 /// A [`DenialSink`] that logs every refused signed write and appends a
 /// [`WRITE_DENIED_EVENT`] chain event for it.
 ///
@@ -73,12 +116,12 @@ impl KeyRegistry for NodeRegistry {
 /// `claimed` (when the signature was never checked or failed). It never
 /// holds key material, signatures or value bytes.
 ///
-/// Denials with an unproven identity come from someone the node has not
-/// authenticated, so at most the [`RefusalBudget`]'s allowance of them is
-/// chained per window; the rest are counted and the count rides on the
-/// next one chained (`suppressed`). Denials of verified envelopes are
-/// always chained. The sink borrows the budget so a caller can build one
-/// per request while the budget lives as long as the daemon.
+/// Denials of unproven identity and verified replay denials are chained
+/// at most at their [`DenialBudgets`] allowance per window; the rest are
+/// counted, and the count rides on the next one chained under the same
+/// budget (`suppressed`). Other denials of verified envelopes are always
+/// chained. The sink borrows the budgets so a caller can build one per
+/// request while the budgets live as long as the daemon.
 ///
 /// `ChainManager::append` is synchronous and in-memory under the chain's
 /// own mutex. The substrate calls the sink after releasing its replay
@@ -88,25 +131,25 @@ impl KeyRegistry for NodeRegistry {
 pub struct ChainDenialSink<'a> {
     #[cfg(feature = "exochain")]
     chain: Option<&'a crate::chain::ChainManager>,
-    unproven: &'a RefusalBudget,
+    budgets: &'a DenialBudgets,
 }
 
 impl<'a> ChainDenialSink<'a> {
     /// A sink that only logs (no chain attached).
-    pub fn new(unproven: &'a RefusalBudget) -> Self {
+    pub fn new(budgets: &'a DenialBudgets) -> Self {
         Self {
             #[cfg(feature = "exochain")]
             chain: None,
-            unproven,
+            budgets,
         }
     }
 
     /// A sink that appends to `chain`.
     #[cfg(feature = "exochain")]
-    pub fn with_chain(chain: &'a crate::chain::ChainManager, unproven: &'a RefusalBudget) -> Self {
+    pub fn with_chain(chain: &'a crate::chain::ChainManager, budgets: &'a DenialBudgets) -> Self {
         Self {
             chain: Some(chain),
-            unproven,
+            budgets,
         }
     }
 }
@@ -122,8 +165,8 @@ impl DenialSink for ChainDenialSink<'_> {
             "substrate write denied"
         );
         let mut payload = denial.chain_payload();
-        if !denial.identity_proven() {
-            let Some(suppressed) = self.unproven.take() else {
+        if let Some(budget) = self.budgets.for_denial(denial) {
+            let Some(suppressed) = budget.take() else {
                 return;
             };
             payload["suppressed"] = suppressed.into();
