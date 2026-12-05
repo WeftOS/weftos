@@ -14,6 +14,8 @@ use clawft_types::project::cert::{key_id, ProjectCert};
 use serde::{Deserialize, Serialize};
 use weftos_leaf_types::link::{LeafCertificate, ParentAdvertisement, PublishAck, SignedPublish};
 
+pub mod envelope;
+
 pub const MAX_LEAF_FRAME: usize = 32 * 1024;
 pub const MAX_LEAF_PAYLOAD: usize = 16 * 1024;
 pub const DISCOVERY_MAGIC: &[u8; 4] = b"WLD1";
