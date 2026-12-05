@@ -190,8 +190,8 @@ pub use sensor_paths::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use signed::{
-    ApplyOutcome, DenialReason, DenialSink, InvalidWritePolicy, NoopDenialSink,
-    RecordingDenialSink, ReplayConfig, SignedApplyContext, SignedEnvelope, WriteDenied,
-    WritePolicy,
+    Admitted, ApplyOutcome, DenialReason, DenialSink, InvalidWritePolicy, NoopDenialSink,
+    RecordingDenialSink, ReplayConfig, SignedApplyContext, SignedEnvelope, SignedWriteGate,
+    WRITE_DENIED_EVENT, WriteDenied, WritePolicy,
 };
 pub use snapshot::{OntologySnapshot, Substrate};

@@ -26,14 +26,21 @@ mod denial;
 mod policy;
 mod replay;
 
-pub use denial::{DenialReason, DenialSink, NoopDenialSink, RecordingDenialSink, WriteDenied};
+pub use denial::{
+    DenialReason, DenialSink, NoopDenialSink, RecordingDenialSink, WRITE_DENIED_EVENT, WriteDenied,
+};
 pub use policy::{InvalidWritePolicy, WritePolicy};
 pub use replay::ReplayConfig;
-pub(crate) use replay::ReplayGuard;
+/// The envelope crate whose types appear in this API (`SignedEnvelope`,
+/// `KeyRegistry`), re-exported so callers name the same version.
+pub use weftos_substrate_envelope;
 
 use policy::check_write_policy;
+use replay::ReplayGuard;
 
 use std::fmt;
+
+use parking_lot::Mutex;
 
 use weftos_substrate_envelope::{
     DeltaOp, DeltaRef, DualEnvelope, EdgeEnvelope, EnvelopeFields, EnvelopeId, KeyRegistry,
@@ -126,12 +133,9 @@ impl Substrate {
     /// Verify a signed envelope, enforce the write policy and replay
     /// guard, and fold its delta into the state tree.
     ///
-    /// See the [module docs](crate::signed) for the order of checks.
-    /// Verification, the path policy and value parsing are pure and run
-    /// before the replay lock is taken; the duplicate check, clock and seq
-    /// checks, apply and high-water update then run under that one lock, so concurrent calls cannot both pass
-    /// the seq check. Unsigned [`Substrate::apply`] is unchanged and
-    /// unguarded.
+    /// See the [module docs](crate::signed) for the order of checks and
+    /// [`SignedWriteGate::admit`] for the locking. Unsigned
+    /// [`Substrate::apply`] is unchanged and unguarded.
     ///
     /// # Errors
     ///
@@ -142,17 +146,19 @@ impl Substrate {
         envelope: &SignedEnvelope<'_>,
         ctx: &SignedApplyContext<'_>,
     ) -> Result<ApplyOutcome, WriteDenied> {
-        let result = self.try_apply_signed(envelope, ctx);
-        if let Err(denial) = &result {
-            ctx.denials.denied(denial);
-        }
-        result
+        let admitted = self
+            .signed
+            .admit(envelope, ctx, |delta| self.apply(delta))?;
+        Ok(match admitted {
+            Admitted::Applied(()) => ApplyOutcome::Applied,
+            Admitted::AlreadyApplied => ApplyOutcome::AlreadyApplied,
+        })
     }
 
     /// Replace the replay guard's bounds. Shrinking the capacity forgets
     /// the oldest ids; high-water marks are kept.
     pub fn set_replay_config(&self, config: ReplayConfig) {
-        self.replay.lock().set_config(config);
+        self.signed.set_replay_config(config);
     }
 
     /// Builder form of [`Substrate::set_replay_config`].
@@ -161,12 +167,82 @@ impl Substrate {
         self.set_replay_config(config);
         self
     }
+}
 
-    fn try_apply_signed(
+/// What a successful [`SignedWriteGate::admit`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Admitted<T> {
+    /// The delta was handed to the store's write; carries its result.
+    Applied(T),
+    /// An envelope with this id was already applied; nothing was written.
+    AlreadyApplied,
+}
+
+/// The checks of a signed write, apart from the store it lands in.
+///
+/// Holds the replay state (applied ids, per-author seq high-water marks).
+/// [`Substrate::apply_signed`] uses one. A store with its own state tree,
+/// such as the kernel's substrate service, holds one and passes its write
+/// to [`SignedWriteGate::admit`].
+#[derive(Debug)]
+pub struct SignedWriteGate {
+    replay: Mutex<ReplayGuard>,
+}
+
+impl Default for SignedWriteGate {
+    fn default() -> Self {
+        Self::new(ReplayConfig::new())
+    }
+}
+
+impl SignedWriteGate {
+    /// A gate with no history, bounded by `config`.
+    pub fn new(config: ReplayConfig) -> Self {
+        Self {
+            replay: Mutex::new(ReplayGuard::new(config)),
+        }
+    }
+
+    /// Replace the replay bounds. Shrinking the capacity forgets the
+    /// oldest ids; high-water marks are kept.
+    pub fn set_replay_config(&self, config: ReplayConfig) {
+        self.replay.lock().set_config(config);
+    }
+
+    /// Run every check on `envelope` and, when all pass, hand its delta to
+    /// `apply` exactly once.
+    ///
+    /// Verification, the path policy and value parsing are pure and run
+    /// before the replay lock is taken. The duplicate check, clock and seq
+    /// checks, `apply` and the high-water update then run under that one
+    /// lock, so concurrent calls cannot both pass the seq check. `apply`
+    /// therefore must not call back into this gate, and should only write
+    /// the value. `ctx.denials` is called after the lock is released.
+    ///
+    /// # Errors
+    ///
+    /// [`WriteDenied`] for any refusal; `ctx.denials` receives the same
+    /// value first. `apply` is not called and nothing is recorded on a
+    /// denial.
+    pub fn admit<T>(
         &self,
         envelope: &SignedEnvelope<'_>,
         ctx: &SignedApplyContext<'_>,
-    ) -> Result<ApplyOutcome, WriteDenied> {
+        apply: impl FnOnce(StateDelta) -> T,
+    ) -> Result<Admitted<T>, WriteDenied> {
+        let result = self.try_admit(envelope, ctx, apply);
+        if let Err(denial) = &result {
+            ctx.denials.denied(denial);
+        }
+        result
+    }
+
+    fn try_admit<T>(
+        &self,
+        envelope: &SignedEnvelope<'_>,
+        ctx: &SignedApplyContext<'_>,
+        apply: impl FnOnce(StateDelta) -> T,
+    ) -> Result<Admitted<T>, WriteDenied> {
         let fields = envelope.fields();
         let id = envelope.id();
         let deny = |reason| WriteDenied::new(reason, id, fields);
@@ -182,13 +258,13 @@ impl Substrate {
 
         let mut replay = self.replay.lock();
         if replay.is_applied(&id) {
-            return Ok(ApplyOutcome::AlreadyApplied);
+            return Ok(Admitted::AlreadyApplied);
         }
         replay.check_clock(stamp.ts_ms, ctx.now_ms).map_err(deny)?;
         replay.check_seq(author, stamp.seq).map_err(deny)?;
-        self.apply(delta.map_err(deny)?);
+        let written = apply(delta.map_err(deny)?);
         replay.record(id, author, stamp.seq);
-        Ok(ApplyOutcome::Applied)
+        Ok(Admitted::Applied(written))
     }
 }
 

@@ -5,6 +5,9 @@ use std::fmt;
 use parking_lot::Mutex;
 use weftos_substrate_envelope::{EnvelopeFields, EnvelopeId, VerifyError};
 
+/// ExoChain event kind for a refused signed write (ADR-022).
+pub const WRITE_DENIED_EVENT: &str = "substrate.write.denied";
+
 /// Why a signed write was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -38,6 +41,22 @@ pub enum DenialReason {
     },
     /// The value bytes are not valid JSON.
     MalformedValue,
+}
+
+impl DenialReason {
+    /// A stable, machine-readable name for the reason, for audit records.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Verify(_) => "verify_failed",
+            Self::NonCanonicalPath => "non_canonical_path",
+            Self::MeshOwnedRequiresBootstrap => "mesh_owned_requires_bootstrap",
+            Self::ForeignPrefix => "foreign_prefix",
+            Self::Unowned => "unowned",
+            Self::ClockSkew { .. } => "clock_skew",
+            Self::StaleSeq { .. } => "stale_seq",
+            Self::MalformedValue => "malformed_value",
+        }
+    }
 }
 
 impl fmt::Display for DenialReason {
@@ -105,6 +124,33 @@ impl WriteDenied {
     /// The path the envelope targeted.
     pub fn path(&self) -> &str {
         &self.path
+    }
+
+    /// Whether the envelope's id and author were proven by a verified
+    /// signature. False when verification failed before or at the
+    /// signature check: the id and author are then only what the envelope
+    /// claimed. An edge envelope refused for its path
+    /// ([`VerifyError::PathNotOwned`]) was checked after its signature
+    /// verified, so its identity is proven.
+    pub fn identity_proven(&self) -> bool {
+        match self.reason {
+            DenialReason::Verify(err) => err == VerifyError::PathNotOwned,
+            _ => true,
+        }
+    }
+
+    /// The [`WRITE_DENIED_EVENT`] chain payload: envelope id, author, path
+    /// and reason, and whether the id and author are proven or only
+    /// claimed. Never key material, signatures or value bytes.
+    pub fn chain_payload(&self) -> serde_json::Value {
+        serde_json::json!({
+            "envelope_id": self.envelope_id.to_string(),
+            "author": self.author,
+            "path": self.path,
+            "reason": self.reason.to_string(),
+            "code": self.reason.code(),
+            "identity": if self.identity_proven() { "verified" } else { "claimed" },
+        })
     }
 }
 
