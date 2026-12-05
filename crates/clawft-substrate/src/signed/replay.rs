@@ -79,6 +79,14 @@ pub(super) enum SkewRule {
     Symmetric,
     /// A fresh edge envelope: up to [`ReplayConfig::max_edge_backlog`] in
     /// the past, [`ReplayConfig::max_clock_skew`] in the future.
+    ///
+    /// WLF1-only. The in-memory seq high-water mark is lost on a daemon
+    /// restart, so a day-old envelope is safe to accept only because the
+    /// leaf's durable replay floor refuses a resent frame across restarts.
+    /// Edge envelopes reach the store only through the certified-leaf WLF1
+    /// path: the RPC `substrate.publish` resolves authors through the node
+    /// registry, which grants the daemon class only, so an edge envelope
+    /// sent there fails with `NotEdgeIdentity`.
     EdgeBacklog,
 }
 

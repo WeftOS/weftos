@@ -499,3 +499,39 @@ async fn too_old_is_not_terminal_right_after_boot() {
     assert_eq!(stuck.len(), 1, "{stuck:?}");
     assert_eq!(stuck[0]["reason"], "clock_skew");
 }
+
+/// The 24 h edge backlog relies on the durable leaf floor, so it is
+/// WLF1-only: `substrate.publish` (the RPC path) resolves authors through
+/// the node registry, which grants the daemon class only, and refuses an
+/// enrolled leaf's edge envelope even when the leaf's key is also
+/// registered there.
+#[test]
+fn the_rpc_path_refuses_an_enrolled_leafs_edge_envelope() {
+    use clawft_substrate::DenialReason;
+    use clawft_substrate::signed::weftos_substrate_envelope::VerifyError;
+
+    use crate::node_registry::NodeRegistry;
+    use crate::substrate_service::SignedPublishError;
+    use crate::substrate_signed::{ChainDenialSink, DenialBudgets, EnvelopeWire, SignedApplyContext};
+
+    let leaf = Leaf::enrolled();
+    let bytes = leaf.envelope_of(DeltaRef::replace(&own_path(), VECTOR_VALUE), 1, unix_now_ms());
+    let wire = EnvelopeWire::from_edge(&EdgeEnvelope::decode_compact(&bytes).expect("compact"));
+    let policy = leaf.svc.write_policy().expect("policy");
+    let budgets = DenialBudgets::default();
+    let sink = ChainDenialSink::new(&budgets);
+    let publish = |nodes: &NodeRegistry| {
+        let ctx = SignedApplyContext { registry: nodes, policy: &policy, now_ms: unix_now_ms(), denials: &sink };
+        match wire.open(|env| leaf.svc.publish_signed(env, &ctx)).expect("wire opens") {
+            Err(SignedPublishError::Denied(denial)) => denial.reason(),
+            other => panic!("expected a denial, got {other:?}"),
+        }
+    };
+
+    let nodes = NodeRegistry::new();
+    assert_eq!(publish(&nodes), DenialReason::Verify(VerifyError::UnknownAuthor));
+    let registered = nodes.register(leaf.key.verifying_key().to_bytes(), None);
+    assert_eq!(registered.node_id, VECTOR_AUTHOR, "same id as the enrolled leaf");
+    assert_eq!(publish(&nodes), DenialReason::Verify(VerifyError::NotEdgeIdentity));
+    assert_eq!(leaf.read(VECTOR_AUTHOR, &own_path()), None, "nothing written");
+}
