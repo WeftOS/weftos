@@ -184,12 +184,16 @@ impl VerifiedPqBinding {
 }
 
 /// The bytes a rotation record's old keys sign: `ROTATION_CONTEXT || 0 ||
-/// ed25519 || len(old) || old || len(new) || new || ts_ms (u64 BE)`.
+/// ed25519 || len(old) || old || len(new) || new || epoch (u64 BE)`.
+///
+/// `epoch` is the pin's rotation counter after this record: a node's first
+/// pin is epoch 0, its first rotation epoch 1, and so on. It is signed, so
+/// a verifier never compares the record against its own clock.
 pub fn rotation_message(
     ed25519: &[u8; 32],
     old: &MlDsa65VerifyingKey,
     new: &MlDsa65VerifyingKey,
-    ts_ms: u64,
+    epoch: u64,
 ) -> Vec<u8> {
     let mut msg = Vec::with_capacity(ROTATION_CONTEXT.len() + 1 + 32 + 16 + 2 * old.as_bytes().len());
     msg.extend_from_slice(ROTATION_CONTEXT);
@@ -197,7 +201,7 @@ pub fn rotation_message(
     msg.extend_from_slice(ed25519);
     put(&mut msg, old.as_bytes());
     put(&mut msg, new.as_bytes());
-    msg.extend_from_slice(&ts_ms.to_be_bytes());
+    msg.extend_from_slice(&epoch.to_be_bytes());
     msg
 }
 
@@ -214,8 +218,9 @@ pub struct PqRotation {
     pub old: MlDsa65VerifyingKey,
     /// The ML-DSA-65 key replacing it.
     pub new: MlDsa65VerifyingKey,
-    /// When the node made the record, milliseconds since the Unix epoch.
-    pub ts_ms: u64,
+    /// The pin's rotation epoch after this record: exactly the current
+    /// pin's epoch plus one ([`crate::node_pq_pins::PqPins::rotate`]).
+    pub epoch: u64,
     /// Signed by the Ed25519 key and the old ML-DSA-65 key.
     pub by_old: DualSignature,
     /// The new key's binding, scoped to the rotation message.
@@ -232,15 +237,15 @@ impl PqRotation {
         ed: &ed25519_dalek::SigningKey,
         old: &MlDsa65SigningKey,
         new: &MlDsa65SigningKey,
-        ts_ms: u64,
+        epoch: u64,
     ) -> Result<Self, weftos_pq_sign::Error> {
         let ed25519 = ed.verifying_key().to_bytes();
-        let msg = rotation_message(&ed25519, old.verifying_key(), new.verifying_key(), ts_ms);
+        let msg = rotation_message(&ed25519, old.verifying_key(), new.verifying_key(), epoch);
         Ok(Self {
             ed25519,
             old: old.verifying_key().clone(),
             new: new.verifying_key().clone(),
-            ts_ms,
+            epoch,
             by_old: DualSignature::sign_bound(&msg, ROTATION_CONTEXT, ed, old)?,
             by_new: sign_binding(ed, new, &msg)?,
         })
@@ -258,7 +263,7 @@ impl PqRotation {
             return Err(PqBindingError::NoChange);
         }
         let ed = ed25519_key(&self.ed25519)?;
-        let msg = rotation_message(&self.ed25519, &self.old, &self.new, self.ts_ms);
+        let msg = rotation_message(&self.ed25519, &self.old, &self.new, self.epoch);
         self.by_old
             .verify_pq_required(&msg, ROTATION_CONTEXT, &ed, &self.old)
             .map_err(PqBindingError::Signature)?;
@@ -266,7 +271,7 @@ impl PqRotation {
         Ok(VerifiedPqRotation {
             old: self.old.clone(),
             binding,
-            ts_ms: self.ts_ms,
+            epoch: self.epoch,
         })
     }
 }
@@ -276,7 +281,7 @@ impl PqRotation {
 pub struct VerifiedPqRotation {
     old: MlDsa65VerifyingKey,
     binding: VerifiedPqBinding,
-    ts_ms: u64,
+    epoch: u64,
 }
 
 impl VerifiedPqRotation {
@@ -290,9 +295,9 @@ impl VerifiedPqRotation {
         &self.binding
     }
 
-    /// The record's timestamp, milliseconds since the Unix epoch.
-    pub fn ts_ms(&self) -> u64 {
-        self.ts_ms
+    /// The pin's rotation epoch after this record (signed).
+    pub fn epoch(&self) -> u64 {
+        self.epoch
     }
 }
 

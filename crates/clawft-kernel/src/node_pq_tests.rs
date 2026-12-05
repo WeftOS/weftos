@@ -52,23 +52,23 @@ fn binding_is_refused_for_another_scope_or_key() {
 #[test]
 fn rotation_record_verifies_and_forgeries_do_not() {
     let (e, old, new) = (ed(1), ml(1), ml(2));
-    let rot = PqRotation::sign(&e, &old, &new, T0 + 10).unwrap();
+    let rot = PqRotation::sign(&e, &old, &new, 1).unwrap();
     let v = rot.verify().expect("valid rotation");
     assert_eq!(v.old(), old.verifying_key());
     assert_eq!(v.binding().ml_dsa65(), new.verifying_key());
-    assert_eq!(v.ts_ms(), T0 + 10);
+    assert_eq!(v.epoch(), 1);
 
     // Signed by an attacker's ML-DSA key in place of the old one.
-    let forged = PqRotation::sign(&e, &ml(9), &new, T0 + 10).unwrap();
+    let forged = PqRotation::sign(&e, &ml(9), &new, 1).unwrap();
     let forged = PqRotation { old: old.verifying_key().clone(), ..forged };
     assert!(forged.verify().is_err(), "old-key signature must be checked");
 
-    // A tampered timestamp breaks both signatures.
-    let tampered = PqRotation { ts_ms: T0 + 99, ..rot.clone() };
+    // A tampered epoch breaks both signatures.
+    let tampered = PqRotation { epoch: 2, ..rot.clone() };
     assert!(tampered.verify().is_err());
 
     // Same key both sides.
-    let same = PqRotation::sign(&e, &old, &old, T0 + 10).unwrap();
+    let same = PqRotation::sign(&e, &old, &old, 1).unwrap();
     assert!(matches!(same.verify(), Err(PqBindingError::NoChange)));
 }
 
@@ -125,12 +125,13 @@ fn rotation_with_a_valid_record_replaces_the_pin() {
     let pins = PqPins::in_memory();
     let e = ed(1);
     pins.pin(&binding(&e, &ml(1), b"s"), PinSource::Admission, T0).unwrap();
-    let rot = PqRotation::sign(&e, &ml(1), &ml(2), T0 + 5).unwrap().verify().unwrap();
-    pins.rotate(&rot).expect("rotation accepted");
+    let rot = PqRotation::sign(&e, &ml(1), &ml(2), 1).unwrap().verify().unwrap();
+    pins.rotate(&rot, T0 + 5).expect("rotation accepted");
     let id = crate::node_id::node_id_from_pubkey(&e.verifying_key().to_bytes());
     let pin = pins.get(&id).unwrap();
     assert_eq!(pin.ml_dsa65, *ml(2).verifying_key());
     assert_eq!(pin.source, PinSource::Rotation);
+    assert_eq!(pin.epoch, 1);
     // The retired key is now a mismatch.
     assert_eq!(pins.check(&id, &e.verifying_key().to_bytes(), Some(ml(1).verifying_key())), Err(PinError::Mismatch));
 }
@@ -140,21 +141,74 @@ fn rotation_is_refused_when_forged_stale_or_unpinned() {
     let pins = PqPins::in_memory();
     let e = ed(1);
     // Unpinned node.
-    let rot = PqRotation::sign(&e, &ml(1), &ml(2), T0 + 5).unwrap().verify().unwrap();
-    assert_eq!(pins.rotate(&rot), Err(PinError::NotPinned));
+    let rot = PqRotation::sign(&e, &ml(1), &ml(2), 1).unwrap().verify().unwrap();
+    assert_eq!(pins.rotate(&rot, T0), Err(PinError::NotPinned));
 
     pins.pin(&binding(&e, &ml(1), b"s"), PinSource::Admission, T0).unwrap();
     // A valid record whose old key is not the pin (attacker-held key 9).
-    let wrong_old = PqRotation::sign(&e, &ml(9), &ml(2), T0 + 5).unwrap().verify().unwrap();
-    assert_eq!(pins.rotate(&wrong_old), Err(PinError::Mismatch));
-    // Dated at the pin.
-    let stale = PqRotation::sign(&e, &ml(1), &ml(2), T0).unwrap().verify().unwrap();
-    assert_eq!(pins.rotate(&stale), Err(PinError::StaleRotation));
+    let wrong_old = PqRotation::sign(&e, &ml(9), &ml(2), 1).unwrap().verify().unwrap();
+    assert_eq!(pins.rotate(&wrong_old, T0), Err(PinError::Mismatch));
     // A forged record never becomes a VerifiedPqRotation at all.
-    let forged = PqRotation { old: ml(1).verifying_key().clone(), ..PqRotation::sign(&e, &ml(9), &ml(2), T0 + 5).unwrap() };
+    let forged = PqRotation { old: ml(1).verifying_key().clone(), ..PqRotation::sign(&e, &ml(9), &ml(2), 1).unwrap() };
     assert!(forged.verify().is_err());
     let id = crate::node_id::node_id_from_pubkey(&e.verifying_key().to_bytes());
     assert_eq!(pins.get(&id).unwrap().ml_dsa65, *ml(1).verifying_key());
+}
+
+/// Rotate node `e` from `old` to `new` with `epoch`.
+fn rotation(e: &ed25519_dalek::SigningKey, old: u8, new: u8, epoch: u64) -> VerifiedPqRotation {
+    PqRotation::sign(e, &ml(old), &ml(new), epoch).unwrap().verify().unwrap()
+}
+
+#[test]
+fn rotation_epoch_must_be_exactly_the_pin_epoch_plus_one() {
+    let pins = PqPins::in_memory();
+    let e = ed(1);
+    let id = crate::node_id::node_id_from_pubkey(&e.verifying_key().to_bytes());
+    pins.pin(&binding(&e, &ml(1), b"s"), PinSource::Admission, T0).unwrap();
+    assert_eq!(pins.get(&id).unwrap().epoch, 0);
+    let epoch_err = |pinned, offered| Err(PinError::RotationEpoch { pinned, offered });
+
+    // Equal epoch (0 = the pin's): refused.
+    assert_eq!(pins.rotate(&rotation(&e, 1, 2, 0), T0), epoch_err(0, 0));
+    // Skipped epoch: refused. A node's records form a chain, each signed by
+    // the key the previous one installed, so there is no gap to bridge.
+    assert_eq!(pins.rotate(&rotation(&e, 1, 2, 2), T0), epoch_err(0, 2));
+    // u64::MAX cannot jump the counter and so block every later rotation.
+    assert_eq!(pins.rotate(&rotation(&e, 1, 2, u64::MAX), T0), epoch_err(0, u64::MAX));
+    // epoch + 1: accepted.
+    pins.rotate(&rotation(&e, 1, 2, 1), T0).unwrap();
+    pins.rotate(&rotation(&e, 2, 3, 2), T0).unwrap();
+    assert_eq!(pins.get(&id).unwrap().epoch, 2);
+    // Lower and equal epochs from the current key: refused.
+    assert_eq!(pins.rotate(&rotation(&e, 3, 4, 1), T0), epoch_err(2, 1));
+    assert_eq!(pins.rotate(&rotation(&e, 3, 4, 2), T0), epoch_err(2, 2));
+    // A replay of an applied record fails on its old key first.
+    assert_eq!(pins.rotate(&rotation(&e, 1, 2, 1), T0), Err(PinError::Mismatch));
+    assert_eq!(pins.get(&id).unwrap().ml_dsa65, *ml(3).verifying_key());
+}
+
+#[test]
+fn pin_file_without_epochs_loads_as_epoch_zero() {
+    use base64::Engine as _;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(NODE_PQ_PINS_FILE);
+    let e = ed(7);
+    let pk = e.verifying_key().to_bytes();
+    let id = crate::node_id::node_id_from_pubkey(&pk);
+    let body = serde_json::json!({
+        "version": 1,
+        "pins": { id.clone(): {
+            "ed25519": hex::encode(pk),
+            "ml_dsa65": base64::engine::general_purpose::STANDARD.encode(ml(7).verifying_key().as_bytes()),
+            "pinned_at_ms": T0,
+            "source": "admission",
+        }},
+    });
+    std::fs::write(&path, serde_json::to_vec(&body).unwrap()).unwrap();
+    let pins = PqPins::load(&path).unwrap();
+    assert_eq!(pins.get(&id).unwrap().epoch, 0);
+    pins.rotate(&rotation(&e, 7, 8, 1), T0).expect("first rotation of a legacy pin");
 }
 
 #[test]

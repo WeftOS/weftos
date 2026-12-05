@@ -53,8 +53,12 @@ pub struct PqPin {
     pub ed25519: [u8; 32],
     /// The pinned ML-DSA-65 verifying key.
     pub ml_dsa65: MlDsa65VerifyingKey,
-    /// When the pin was set, milliseconds since the Unix epoch.
+    /// When this node set the pin, milliseconds since the Unix epoch (local
+    /// clock; informational, never compared with a peer's clock).
     pub pinned_at_ms: u64,
+    /// Rotation counter: 0 for a first pin, `n` after the `n`th accepted
+    /// rotation record. A rotation must carry exactly `epoch + 1`.
+    pub epoch: u64,
     /// How the pin was set.
     pub source: PinSource,
 }
@@ -94,9 +98,14 @@ pub enum PinError {
     /// A rotation for a node with no pin.
     #[error("no pinned key to rotate")]
     NotPinned,
-    /// A rotation record dated at or before the current pin.
-    #[error("rotation record is not newer than the pin")]
-    StaleRotation,
+    /// A rotation record whose epoch is not the pin's epoch plus one.
+    #[error("rotation epoch {offered} is not the pinned epoch {pinned} plus one")]
+    RotationEpoch {
+        /// The pin's current epoch.
+        pinned: u64,
+        /// The record's epoch.
+        offered: u64,
+    },
     /// The store already holds [`MAX_PINS`] pins; nothing changed.
     #[error("pin store is full ({MAX_PINS} pins)")]
     Full,
@@ -113,7 +122,7 @@ impl PinError {
             Self::Downgrade => "pq_downgrade",
             Self::Ed25519Mismatch => "pq_ed25519_mismatch",
             Self::NotPinned => "pq_not_pinned",
-            Self::StaleRotation => "pq_stale_rotation",
+            Self::RotationEpoch { .. } => "pq_rotation_epoch",
             Self::Full => "pq_pins_full",
             Self::Persist(_) => "pq_pin_unwritten",
         }
@@ -157,6 +166,9 @@ struct PinRecord {
     /// Standard base64.
     ml_dsa65: String,
     pinned_at_ms: u64,
+    /// Absent in files written before rotation epochs: such a pin is epoch 0.
+    #[serde(default)]
+    epoch: u64,
     source: PinSource,
 }
 
@@ -258,6 +270,7 @@ impl PqPins {
             ed25519: *binding.ed25519(),
             ml_dsa65: binding.ml_dsa65().clone(),
             pinned_at_ms: now_ms,
+            epoch: 0,
             source,
         };
         pins.insert(node_id.clone(), pin);
@@ -277,21 +290,25 @@ impl PqPins {
                 ed25519: *binding.ed25519(),
                 ml_dsa65: binding.ml_dsa65().clone(),
                 pinned_at_ms: now_ms,
+                epoch: 0,
                 source: PinSource::Local,
             },
         );
     }
 
     /// Replace a pinned key by a verified rotation record. The record's old
-    /// key must be the pinned key and its timestamp newer than the pin.
+    /// key must be the pinned key and its signed epoch exactly the pin's
+    /// epoch plus one: an equal, lower or skipped epoch is refused, so a
+    /// replayed or out-of-order record never applies, and a record carrying
+    /// `u64::MAX` cannot jump the counter past later rotations.
     ///
     /// # Errors
     ///
     /// [`PinError::NotPinned`], [`PinError::Ed25519Mismatch`],
     /// [`PinError::Mismatch`] (the old key is not the pin),
-    /// [`PinError::StaleRotation`] or [`PinError::Persist`] (nothing
+    /// [`PinError::RotationEpoch`] or [`PinError::Persist`] (nothing
     /// changed).
-    pub fn rotate(&self, rotation: &VerifiedPqRotation) -> Result<(), PinError> {
+    pub fn rotate(&self, rotation: &VerifiedPqRotation, now_ms: u64) -> Result<(), PinError> {
         let binding = rotation.binding();
         let node_id = binding.node_id();
         let mut pins = self.lock();
@@ -299,15 +316,16 @@ impl PqPins {
             return Err(PinError::NotPinned);
         };
         compare(&current, binding.ed25519(), Some(rotation.old()))?;
-        if rotation.ts_ms() <= current.pinned_at_ms {
-            return Err(PinError::StaleRotation);
+        if current.epoch.checked_add(1) != Some(rotation.epoch()) {
+            return Err(PinError::RotationEpoch { pinned: current.epoch, offered: rotation.epoch() });
         }
         pins.insert(
             node_id.clone(),
             PqPin {
                 ed25519: current.ed25519,
                 ml_dsa65: binding.ml_dsa65().clone(),
-                pinned_at_ms: rotation.ts_ms(),
+                pinned_at_ms: now_ms,
+                epoch: rotation.epoch(),
                 source: PinSource::Rotation,
             },
         );
@@ -355,6 +373,7 @@ fn to_record(p: &PqPin) -> PinRecord {
         ed25519: hex::encode(p.ed25519),
         ml_dsa65: BASE64.encode(p.ml_dsa65.as_bytes()),
         pinned_at_ms: p.pinned_at_ms,
+        epoch: p.epoch,
         source: p.source,
     }
 }
@@ -384,7 +403,13 @@ fn parse_file(path: &Path, bytes: &[u8]) -> Result<BTreeMap<String, PqPin>, PinS
         }
         pins.insert(
             node_id,
-            PqPin { ed25519, ml_dsa65, pinned_at_ms: rec.pinned_at_ms, source: rec.source },
+            PqPin {
+                ed25519,
+                ml_dsa65,
+                pinned_at_ms: rec.pinned_at_ms,
+                epoch: rec.epoch,
+                source: rec.source,
+            },
         );
     }
     Ok(pins)
