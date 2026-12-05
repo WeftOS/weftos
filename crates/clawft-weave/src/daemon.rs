@@ -5331,6 +5331,8 @@ fn flush_acl_denials_to_chain(k: &Kernel<NativePlatform>) {
 /// - **Local, unsigned** (`path` / `value` only): the daemon seals the write
 ///   as itself, a dual envelope (Ed25519 + ML-DSA-65) under its node keys
 ///   (ADR-063 amendment 5, ADR-133), and it takes the envelope path above.
+///   Only the daemon's own `sensor/`, `ui/` and `health/` subtrees qualify;
+///   mesh-owned paths (`acl`, `cluster`) and everything else are refused.
 ///   There is no Ed25519-only fallback: a daemon without its node key pair
 ///   (service mode) refuses.
 /// - **Legacy** (`node_id` / `node_signature` / `node_ts`): the
@@ -5420,10 +5422,51 @@ fn unix_now_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+/// Subtrees under `substrate/<daemon-id>/` an unsigned local publish may be
+/// sealed into by the daemon. `substrate.publish` needs only Write, and the
+/// daemon is the mesh bootstrap identity, so anything it seals passes
+/// `WritePolicy`: the list stays to plain data the daemon itself owns.
+/// Mesh-owned subtrees (`acl`, `cluster`), authority records (`control`)
+/// and service outputs (`derived`) are never on it.
+const DAEMON_SEALED_SUBTREES: [&str; 3] = ["sensor", "ui", "health"];
+
+/// Why the daemon will not seal an unsigned publish to `path`, or `None`
+/// when `path` is canonical, under `substrate/<daemon_id>/<listed subtree>`
+/// and not mesh-owned for `mesh_id` or `daemon_id`.
+///
+/// ACL and cluster writes would need `Capability::Admin` and a dedicated
+/// admin path; there is none over RPC, so they are refused here.
+fn daemon_seal_refusal(path: &str, daemon_id: &str, mesh_id: &str) -> Option<&'static str> {
+    use clawft_kernel::substrate_signed::weftos_substrate_envelope::ownership;
+
+    if !ownership::is_canonical_path(path) {
+        return Some("path is not canonical");
+    }
+    if ownership::is_mesh_owned(path, mesh_id) || ownership::is_mesh_owned(path, daemon_id) {
+        return Some("mesh-owned path (acl, cluster): there is no unsigned or Write-scope path to it");
+    }
+    let rest = path
+        .strip_prefix(ownership::SUBSTRATE_ROOT)
+        .and_then(|r| r.strip_prefix(daemon_id))
+        .and_then(|r| r.strip_prefix('/'));
+    let Some(rest) = rest else {
+        return Some("path is not under this daemon's substrate/<node-id>/");
+    };
+    let subtree = rest.split('/').next().unwrap_or_default();
+    if !DAEMON_SEALED_SUBTREES.contains(&subtree) {
+        return Some("the daemon seals only its sensor/, ui/ and health/ subtrees");
+    }
+    None
+}
+
 /// An unsigned local `substrate.publish`: sealed by this daemon as itself,
 /// dual-signed with its node keys (ADR-063 amendment 5, ADR-133), then
-/// applied like any envelope. Refused when the daemon holds no node key
-/// pair (service mode): there is no Ed25519-only fallback.
+/// applied like any envelope.
+///
+/// Only paths [`daemon_seal_refusal`] passes are sealed: never a mesh-owned
+/// path, never anything off [`DAEMON_SEALED_SUBTREES`]. Refused when the
+/// daemon holds no node key pair (service mode): there is no Ed25519-only
+/// fallback.
 async fn publish_as_daemon(
     path: &str,
     value: &serde_json::Value,
@@ -5439,6 +5482,16 @@ async fn publish_as_daemon(
                 .to_string(),
         );
     };
+    let mesh_id = match k.substrate_service().write_policy() {
+        Ok(policy) => policy.mesh_id().to_owned(),
+        Err(e) => return Response::error(format!("substrate.publish: write policy: {e}")),
+    };
+    if let Some(why) = daemon_seal_refusal(path, signer.node_id(), &mesh_id) {
+        warn!(path = %path, reason = why, "substrate.publish: unsigned publish not sealed by the daemon");
+        return Response::error(format!(
+            "substrate.publish: {path}: {why}; send an envelope, or node_id + node_signature"
+        ));
+    }
     let value_bytes = match serde_json::to_vec(value) {
         Ok(b) => b,
         Err(e) => return Response::error(format!("substrate.publish: value: {e}")),
@@ -9796,7 +9849,7 @@ mod tests {
         kernel.substrate_service().set_mesh_bootstrap(identity.node_id.clone());
 
         let kernel = Arc::new(tokio::sync::RwLock::new(kernel));
-        let path = format!("substrate/{}/pq-demo", identity.node_id);
+        let path = format!("substrate/{}/sensor/pq-demo", identity.node_id);
         let resp = handle_substrate_publish(
             serde_json::json!({ "path": path, "value": { "n": 1 } }),
             Arc::clone(&kernel),
@@ -9815,6 +9868,86 @@ mod tests {
         )
         .await;
         assert!(!resp.ok);
+        kernel.write().await.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn daemon_seal_refusal_allows_only_listed_daemon_subtrees() {
+        let me = "0123456789abcdef0123456789abcdef";
+        let mesh = "fedcba9876543210fedcba9876543210";
+        assert_eq!(daemon_seal_refusal(&format!("substrate/{me}/sensor/t"), me, mesh), None);
+        assert_eq!(daemon_seal_refusal(&format!("substrate/{me}/ui/chat"), me, mesh), None);
+        assert_eq!(daemon_seal_refusal(&format!("substrate/{me}/health"), me, mesh), None);
+        for bad in [
+            format!("substrate/{me}/acl"),
+            format!("substrate/{me}/acl/x"),
+            format!("substrate/{me}/cluster/x"),
+            format!("substrate/{mesh}/acl/x"),
+            format!("substrate/{mesh}/sensor/x"),
+            format!("substrate/{me}/control/x"),
+            format!("substrate/{me}/derived/x"),
+            format!("substrate/{me}/sensorx/y"),
+            format!("substrate/{me}/sensor/../acl"),
+            format!("substrate/{me}//sensor"),
+            format!("substrate/{me}"),
+        ] {
+            assert!(daemon_seal_refusal(&bad, me, mesh).is_some(), "{bad} must be refused");
+        }
+    }
+
+    /// Review of ede2f1392 (must fix): the daemon is the mesh bootstrap, so
+    /// sealing an unsigned Write-scope publish as itself must never reach
+    /// the mesh-owned ACL or cluster subtrees, nor any daemon subpath off
+    /// the allow-list. A listed subpath still lands as a dual envelope.
+    #[cfg(feature = "mesh")]
+    #[tokio::test]
+    async fn unsigned_local_publish_refuses_mesh_owned_and_unlisted_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let identity = crate::node_identity::load_or_generate(dir.path()).unwrap();
+        let kernel = boot_kernel_with_identity(
+            Config::default(),
+            isolated_kcfg(),
+            Arc::new(NativePlatform::new()),
+            &identity,
+        )
+        .await
+        .expect("boot");
+        kernel.substrate_service().set_mesh_bootstrap(identity.node_id.clone());
+        let id = identity.node_id.clone();
+        let kernel = Arc::new(tokio::sync::RwLock::new(kernel));
+        let refused = [
+            format!("substrate/{id}/acl"),
+            format!("substrate/{id}/acl/substrate/{id}/**"),
+            format!("substrate/{id}/cluster"),
+            format!("substrate/{id}/cluster/members"),
+            format!("substrate/{id}/control/approve/x"),
+            format!("substrate/{id}/derived/classify/x/mic"),
+            format!("substrate/{id}/pq-demo"),
+            format!("substrate/{id}/sensor/../acl/x"),
+            "substrate/someone-else/sensor/x".to_owned(),
+        ];
+        for path in &refused {
+            let resp = handle_substrate_publish(
+                serde_json::json!({ "path": path, "value": { "rules": [] } }),
+                Arc::clone(&kernel),
+            )
+            .await;
+            assert!(!resp.ok, "{path}: an unsigned Write-scope publish must not be sealed by the daemon");
+            let k = kernel.read().await;
+            let landed = k
+                .substrate_service()
+                .read(Some(&id), path)
+                .ok()
+                .and_then(|snap| snap.value);
+            assert_eq!(landed, None, "{path}: nothing may land");
+        }
+        let ok = format!("substrate/{id}/sensor/temp");
+        let resp = handle_substrate_publish(
+            serde_json::json!({ "path": ok, "value": 21 }),
+            Arc::clone(&kernel),
+        )
+        .await;
+        assert!(resp.ok, "{ok}: {:?}", resp.error);
         kernel.write().await.shutdown().await.unwrap();
     }
 
