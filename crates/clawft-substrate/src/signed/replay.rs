@@ -167,7 +167,13 @@ impl ReplayGuard {
     /// no history.
     pub(crate) fn forget_author(&mut self, author: &str) -> Option<u64> {
         let history = self.authors.remove(author)?;
-        self.seen_total -= history.seen.len();
+        let forgotten = history.seen.len();
+        debug_assert!(
+            forgotten <= self.seen_total,
+            "author {author} holds {forgotten} ids, more than the total {}",
+            self.seen_total
+        );
+        self.seen_total = self.seen_total.saturating_sub(forgotten);
         Some(history.high_water)
     }
 
