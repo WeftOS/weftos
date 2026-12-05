@@ -332,6 +332,9 @@ async fn start_inner(
             genesis,
             platform: std::env::consts::OS.to_owned(),
             capabilities: vec![],
+            // ADR-133: the service does not hold node.mldsa65 yet, so the
+            // machine presents as Ed25519-only on the mesh.
+            ml_key: None,
         })),
     };
     connect_seeds(&rt, &cfg.seed_peers, &cfg.transport, noise, dial);

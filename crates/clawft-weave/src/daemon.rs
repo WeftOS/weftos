@@ -1012,13 +1012,18 @@ pub(crate) async fn boot_kernel_with_identity(
     platform: Arc<NativePlatform>,
     identity: &crate::node_identity::DaemonIdentity,
 ) -> clawft_kernel::KernelResult<Kernel<NativePlatform>> {
-    match identity.signing_key() {
-        Ok(key) => {
+    match (identity.signing_key(), identity.ml_dsa65_key()) {
+        // ADR-133: the node's ML-DSA-65 key rides with its Ed25519 seed.
+        (Ok(key), Some(ml)) => {
+            Kernel::boot_with_node_keys(config, kernel_config, platform, key.to_bytes(), Arc::clone(ml))
+                .await
+        }
+        (Ok(key), None) => {
             Kernel::boot_with_node_key(config, kernel_config, platform, Some(key.to_bytes())).await
         }
         // Service mode: the node id is the mesh service's; there is no key
         // here to derive one from and none is generated.
-        Err(_) => {
+        (Err(_), _) => {
             Kernel::boot_in_service_mode(config, kernel_config, platform, identity.node_id.clone())
                 .await
         }
@@ -5317,12 +5322,17 @@ fn flush_acl_denials_to_chain(k: &Kernel<NativePlatform>) {
 
 /// Handle `substrate.publish`.
 ///
-/// Two request forms, both node-attributed and signed; there is no
+/// Three request forms, all node-attributed and signed; there is no
 /// anonymous-publish bypass:
 ///
 /// - **Envelope** (`envelope` set, ADR-063): verified, policy-checked and
 ///   replay-guarded by `SubstrateService::publish_signed`. Refusals are
 ///   chained as `substrate.write.denied`.
+/// - **Local, unsigned** (`path` / `value` only): the daemon seals the write
+///   as itself, a dual envelope (Ed25519 + ML-DSA-65) under its node keys
+///   (ADR-063 amendment 5, ADR-133), and it takes the envelope path above.
+///   There is no Ed25519-only fallback: a daemon without its node key pair
+///   (service mode) refuses.
 /// - **Legacy** (`node_id` / `node_signature` / `node_ts`): the
 ///   NUL-delimited `node_publish_payload`, accepted for one deprecation
 ///   window so rc.1 nodes keep publishing. No seq, so no replay guard.
@@ -5352,19 +5362,16 @@ async fn handle_substrate_publish(
         return publish_envelope(wire, &kernel).await;
     }
 
-    // Hard requirement: every write is node-attributed.
-    // TODO(97fedea2): an unsigned local publish should be dual-signed by the
-    // daemon as itself (ADR-063 amendment 5). The daemon's ML-DSA-65 key is
-    // the chain checkpoint key, not bound to its node identity, so there is
-    // no daemon signer for the substrate path yet; unsigned stays refused.
+    // Every write is node-attributed: an unsigned local publish is sealed
+    // by this daemon as itself.
     let node_id = match p.node_id.as_ref() {
         Some(n) => n.clone(),
-        None => {
+        None if p.node_signature.is_some() || p.node_ts.is_some() => {
             return Response::error(
-                "substrate.publish: node_id required (every write must be node-attributed)"
-                    .to_string(),
+                "substrate.publish: node_signature/node_ts need node_id".to_string(),
             );
         }
+        None => return publish_as_daemon(&p.path, &p.value, &kernel).await,
     };
     let signature = match p.node_signature.as_ref() {
         Some(s) => s.clone(),
@@ -5406,14 +5413,63 @@ async fn handle_substrate_publish(
 static WRITE_DENIAL_BUDGET: OnceLock<clawft_kernel::substrate_signed::DenialBudgets> =
     OnceLock::new();
 
+/// Wall clock in milliseconds since the Unix epoch.
+fn unix_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// An unsigned local `substrate.publish`: sealed by this daemon as itself,
+/// dual-signed with its node keys (ADR-063 amendment 5, ADR-133), then
+/// applied like any envelope. Refused when the daemon holds no node key
+/// pair (service mode): there is no Ed25519-only fallback.
+async fn publish_as_daemon(
+    path: &str,
+    value: &serde_json::Value,
+    kernel: &Arc<tokio::sync::RwLock<Kernel<NativePlatform>>>,
+) -> Response {
+    use clawft_kernel::substrate_signed::SignedEnvelope;
+
+    let k = kernel.read().await;
+    let Some(signer) = k.node_signer().cloned() else {
+        return Response::error(
+            "substrate.publish: this daemon holds no node key pair to sign with (service mode); \
+             send an envelope, or node_id + node_signature"
+                .to_string(),
+        );
+    };
+    let value_bytes = match serde_json::to_vec(value) {
+        Ok(b) => b,
+        Err(e) => return Response::error(format!("substrate.publish: value: {e}")),
+    };
+    let envelope = match signer.seal_replace(path, &value_bytes, unix_now_ms()) {
+        Ok(env) => env,
+        Err(e) => return Response::error(format!("substrate.publish: sealing as the daemon: {e}")),
+    };
+    publish_signed_envelope(&k, &SignedEnvelope::Dual(envelope))
+}
+
 /// The ADR-063 envelope form of `substrate.publish`.
 async fn publish_envelope(
     wire: &clawft_kernel::substrate_signed::EnvelopeWire,
     kernel: &Arc<tokio::sync::RwLock<Kernel<NativePlatform>>>,
 ) -> Response {
+    let k = kernel.read().await;
+    match wire.open(|env| publish_signed_envelope(&k, env)) {
+        Ok(response) => response,
+        Err(e) => Response::error(format!("substrate.publish: {e}")),
+    }
+}
+
+/// Verify, policy-check and apply one signed envelope through
+/// `SubstrateService::publish_signed`; denials are chained.
+fn publish_signed_envelope(
+    k: &Kernel<NativePlatform>,
+    env: &clawft_kernel::substrate_signed::SignedEnvelope<'_>,
+) -> Response {
     use clawft_kernel::substrate_signed::{Admitted, ChainDenialSink, SignedApplyContext};
 
-    let k = kernel.read().await;
     let svc = k.substrate_service();
     // Mesh id: the one the ADR-057 ACL defaults were seeded for. Bootstrap:
     // set at boot to this daemon's node id.
@@ -5429,27 +5485,18 @@ async fn publish_envelope(
     };
     #[cfg(not(feature = "exochain"))]
     let sink = ChainDenialSink::new(budget);
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
     let ctx = SignedApplyContext {
         registry: k.node_registry(),
         policy: &policy,
-        now_ms,
+        now_ms: unix_now_ms(),
         denials: &sink,
     };
-    let opened = wire.open(|env| {
-        let fields = env.fields();
-        let path = fields.delta().path().to_string();
-        let author = fields.author().to_string();
-        (svc.publish_signed(env, &ctx), path, author, env.id())
-    });
-    let (result, path, author, id) = match opened {
-        Ok(r) => r,
-        Err(e) => return Response::error(format!("substrate.publish: {e}")),
-    };
-    match result {
-        Ok(Admitted::Applied(tick)) => publish_ok(&k, &path, &author, tick),
+    let fields = env.fields();
+    let path = fields.delta().path();
+    let author = fields.author();
+    let id = env.id();
+    match svc.publish_signed(env, &ctx) {
+        Ok(Admitted::Applied(tick)) => publish_ok(k, path, author, tick),
         Ok(Admitted::AlreadyApplied) => {
             debug!(path = %path, envelope = %id, "substrate.publish: duplicate envelope (no-op)");
             Response::success(serde_json::json!({
@@ -9721,6 +9768,52 @@ mod tests {
             assert_eq!(kernel.cluster_membership().local_node_id(), identity.node_id);
             kernel.shutdown().await.unwrap();
         }
+    }
+
+    /// ADR-133 / ADR-063 amendment 5: a local `substrate.publish` with no
+    /// envelope and no node signature is sealed by the daemon as a dual
+    /// (Ed25519 + ML-DSA-65, v3 bound) envelope and applied through the
+    /// signed path, attributed to the daemon's node id.
+    #[cfg(feature = "mesh")]
+    #[tokio::test]
+    async fn unsigned_local_publish_lands_as_a_daemon_dual_envelope() {
+        let dir = tempfile::tempdir().unwrap();
+        let identity = crate::node_identity::load_or_generate(dir.path()).unwrap();
+        let kernel = boot_kernel_with_identity(
+            Config::default(),
+            isolated_kcfg(),
+            Arc::new(NativePlatform::new()),
+            &identity,
+        )
+        .await
+        .expect("boot");
+        let signer = kernel.node_signer().cloned().expect("daemon holds a node signer");
+        assert_eq!(signer.node_id(), identity.node_id);
+        let ml = identity.ml_dsa65_key().expect("node.mldsa65 generated");
+        let own = kernel.node_registry().get(&identity.node_id).expect("own node registered");
+        assert_eq!(own.ml_dsa65.as_ref(), Some(ml.verifying_key()));
+
+        let kernel = Arc::new(tokio::sync::RwLock::new(kernel));
+        let path = format!("substrate/{}/pq-demo", identity.node_id);
+        let resp = handle_substrate_publish(
+            serde_json::json!({ "path": path, "value": { "n": 1 } }),
+            Arc::clone(&kernel),
+        )
+        .await;
+        assert!(resp.ok, "publish refused: {:?}", resp.error);
+        let k = kernel.read().await;
+        let snap = k.substrate_service().read(Some(&identity.node_id), &path).unwrap();
+        assert_eq!(snap.value, Some(serde_json::json!({ "n": 1 })));
+
+        // A forged node_ts without node_id is refused, not daemon-signed.
+        drop(k);
+        let resp = handle_substrate_publish(
+            serde_json::json!({ "path": path, "value": 2, "node_ts": 1 }),
+            Arc::clone(&kernel),
+        )
+        .await;
+        assert!(!resp.ok);
+        kernel.write().await.shutdown().await.unwrap();
     }
 
     #[test]

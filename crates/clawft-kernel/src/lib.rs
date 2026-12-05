@@ -293,6 +293,13 @@ pub mod node_id;
 pub mod node_key;
 #[cfg(feature = "native")]
 pub mod node_registry;
+/// Post-quantum node identity: node ML-DSA-65 key, binding, rotation and
+/// the node envelope signer (ADR-133).
+#[cfg(feature = "native")]
+pub mod node_pq;
+/// Pinned ML-DSA-65 keys of node identities (ADR-133).
+#[cfg(feature = "native")]
+pub mod node_pq_pins;
 /// Node facts probes and TTL cache (ADR-099 section 2, card mesh-placement-03).
 #[cfg(feature = "native")]
 pub mod node_facts;

@@ -139,6 +139,7 @@ fn verified(seed: u8, genesis: [u8; 32], capabilities: Vec<String>) -> VerifiedH
         capabilities,
         genesis_hash: genesis,
         ts: now(),
+        pq: None,
     }
 }
 

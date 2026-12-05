@@ -36,14 +36,14 @@ pub use clawft_substrate::signed::weftos_substrate_envelope;
 /// dependency.
 ///
 /// [`SubstrateService::publish_signed`]: crate::substrate_service::SubstrateService::publish_signed
-pub use clawft_substrate::{Admitted, SignedApplyContext, WritePolicy};
+pub use clawft_substrate::{Admitted, SignedApplyContext, SignedEnvelope, WritePolicy};
 
 /// Chain source of [`WRITE_DENIED_EVENT`] events.
 pub const WRITE_DENIED_SOURCE: &str = "substrate";
 
 impl KeyRegistry for NodeRegistry {
-    /// The registered Ed25519 key of `author`, as an
-    /// [`IdentityClass::Daemon`] identity.
+    /// The registered Ed25519 key of `author` and its pinned ML-DSA-65 key,
+    /// as an [`IdentityClass::Daemon`] identity.
     ///
     /// Every node here registered through `node.register` (or is this
     /// daemon), which proves key possession only, so none is a constrained
@@ -51,14 +51,18 @@ impl KeyRegistry for NodeRegistry {
     /// refused with `NotEdgeIdentity` (ADR-063 amendment 5). Edge
     /// identities are enrolled leaves, checked on the leaf path.
     ///
-    /// `ml_dsa65` is always `None`: the node registry binds no ML-DSA-65
-    /// key to a node identity yet (card 97fedea2, pq-identity-binding).
-    /// A dual envelope from any author is therefore refused with
-    /// `PqKeyMissing`.
+    /// `ml_dsa65` is the key pinned for this node (ADR-133): this daemon's
+    /// own key, or the key a peer bound at its first verified dual hello.
+    /// An Ed25519-only node has none, so its dual envelopes are refused
+    /// with `PqKeyMissing`.
     fn author_keys(&self, author: &str) -> Option<AuthorKeys> {
         let node = self.get(author)?;
         let ed25519 = VerifyingKey::from_bytes(&node.pubkey).ok()?;
-        Some(AuthorKeys::new(ed25519, IdentityClass::Daemon))
+        let keys = AuthorKeys::new(ed25519, IdentityClass::Daemon);
+        Some(match node.ml_dsa65 {
+            Some(ml) => keys.with_ml_dsa65(ml),
+            None => keys,
+        })
     }
 }
 

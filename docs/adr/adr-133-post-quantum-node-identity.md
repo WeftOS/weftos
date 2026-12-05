@@ -84,8 +84,11 @@ the pairing request id and the peer node id.
   so a node without this change ignores the new fields and admits the peer as
   before. One field without the other, or a binding that does not verify, is
   a failed hello (`bad_pq_binding`): never a silent fall back to classical.
-- The first verified dual hello that the gate admits pins `(E, M)` for that
-  node id in the node registry. Pins persist in
+- The first verified dual hello that an enforcing gate admits as a member
+  pins `(E, M)` for that node id and registers the node in the node
+  registry. Key possession alone (`off` / `observe`, where a verified key is
+  not membership) pins and registers nothing, so a stranger cannot fill the
+  store; the store also has a hard cap. Pins persist in
   `<runtime>/node-pq-pins.json` (written through a temporary file and a
   rename). A pin file that cannot be read refuses boot rather than starting
   empty, because an empty store would reopen trust on first use for every

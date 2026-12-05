@@ -11,7 +11,7 @@ use crate::ipc::MessageTarget;
 use crate::mesh::{MeshTransport, TransportListener};
 use crate::mesh_admit::{
     AdmitContext, AdmitHello, Admission, DialIdentity, AdmissionGate, ChannelBinding, ChannelKind, HelloFailure,
-    PeerClass, PeerLimits, Refusal,
+    PeerClass, PeerLimits, Refusal, VerifiedHello,
 };
 use crate::mesh_assess::{AssessmentEnvelope, AssessmentTransport};
 use crate::mesh_delivery::PeerCtx;
@@ -295,14 +295,83 @@ fn unix_now() -> u64 {
         .unwrap_or(0)
 }
 
+/// Check a verified hello against the node's post-quantum pin (ADR-133).
+/// A pinned node that offers a different ML-DSA key, or none, fails the
+/// hello; nothing is written here.
+fn check_pq_pin(
+    pins: Option<&crate::node_pq_pins::PqPins>,
+    hello: VerifiedHello,
+) -> Result<VerifiedHello, HelloFailure> {
+    use crate::node_pq_pins::PinError;
+    let Some(pins) = pins else { return Ok(hello) };
+    match pins.check(&hello.node_id, &hello.pubkey, hello.pq.as_ref().map(|b| b.ml_dsa65())) {
+        Ok(_) => Ok(hello),
+        Err(PinError::Downgrade) => Err(HelloFailure::PqDowngrade),
+        Err(_) => Err(HelloFailure::PqKeyMismatch),
+    }
+}
+
+/// Label of a node registry entry created by mesh admission.
+const ADMITTED_PEER_LABEL: &str = "mesh peer";
+
+/// Most node registry entries mesh admission creates. Admission registers
+/// only admitted members, so this is a backstop, not the membership limit.
+const MAX_ADMITTED_REGISTRATIONS: usize = 4096;
+
+/// After the gate admitted a verified hello as a member (`grant.admitted`:
+/// an enforcing gate said Admit): pin its ML-DSA key if it is the first one
+/// seen for the node (also the upgrade path for a node first seen
+/// Ed25519-only), then register a node-class peer so its keys resolve for
+/// signed envelopes (ADR-063 amendment 2, ADR-133). Key possession alone
+/// (`off` / `observe`) pins and registers nothing.
+///
+/// A pin that changed since [`check_pq_pin`] refuses the connection; a pin
+/// store that is full or cannot be written admits without a pin.
+fn record_admitted(
+    registry: Option<&crate::node_registry::NodeRegistry>,
+    hello: &VerifiedHello,
+    grant: &crate::mesh_admit::Grant,
+) -> Result<(), Refusal> {
+    use crate::node_pq_pins::{PinError, PinOutcome, PinSource};
+    let Some(registry) = registry.filter(|_| grant.admitted) else { return Ok(()) };
+    if let Some(binding) = hello.pq.as_ref() {
+        match registry.pq_pins().pin(binding, PinSource::Admission, crate::node_pq::unix_now_ms()) {
+            Ok(PinOutcome::Pinned) => {
+                tracing::info!(node = %hello.node_id, ml_dsa65 = %binding.ml_dsa65().key_id(),
+                    "pinned the peer's ML-DSA-65 key (first admission)");
+            }
+            Ok(PinOutcome::AlreadyPinned) => {}
+            Err(e @ (PinError::Persist(_) | PinError::Full)) => {
+                tracing::warn!(node = %hello.node_id, error = %e,
+                    "peer's ML-DSA-65 key not pinned; admitted for this session only");
+            }
+            Err(e) => return Err(Refusal { code: e.code(), detail: e.to_string() }),
+        }
+    }
+    if grant.class == PeerClass::Node
+        && !registry.contains(&hello.node_id)
+        && registry.len() < MAX_ADMITTED_REGISTRATIONS
+    {
+        registry.register(hello.pubkey, Some(ADMITTED_PEER_LABEL.to_owned()));
+    }
+    Ok(())
+}
+
 /// Run admission on a connection's first frame. Returns the terms and the
 /// frame to process normally (`None` when the frame was the hello).
+///
+/// `registry` holds the post-quantum pins: a verified hello is checked
+/// against its pin before the gate decides; once an enforcing gate admits
+/// it, its ML-DSA key is pinned and a node-class peer is registered
+/// (ADR-133).
 async fn admit_first_frame(
     channel: &dyn EncryptedChannel,
     kind: ChannelKind,
     gate: &dyn AdmissionGate,
     data: Vec<u8>,
+    registry: Option<&crate::node_registry::NodeRegistry>,
 ) -> Result<(Active, Option<Vec<u8>>), Refusal> {
+    let pins = registry.map(crate::node_registry::NodeRegistry::pq_pins);
     let legacy = AdmitContext { class: PeerClass::Legacy, channel: kind };
     let binding = channel.handshake_hash().map(|h| ChannelBinding {
         handshake_hash: h,
@@ -315,10 +384,21 @@ async fn admit_first_frame(
             Some(data),
         ),
         Some(Err(f)) => (gate.admit_unverified(&f, &legacy).await, None, None),
-        Some(Ok(hello)) => match hello.verify(binding.as_ref(), unix_now()) {
+        Some(Ok(hello)) => match hello
+            .verify(binding.as_ref(), unix_now())
+            .and_then(|v| check_pq_pin(pins, v))
+        {
             Ok(v) => {
                 let ctx = AdmitContext { class: v.class(), channel: kind };
-                (gate.admit(&v, &ctx).await, Some(v.node_id), None)
+                let decision = match gate.admit(&v, &ctx).await {
+                    Admission::Admit(g) => match record_admitted(registry, &v, &g) {
+                        Ok(()) => Admission::Admit(g),
+                        Err(r) => Admission::Refuse(r),
+                    },
+                    refused => refused,
+                };
+                tracing::debug!(node = %v.node_id, pq = v.is_post_quantum(), "hello verified");
+                (decision, Some(v.node_id), None)
             }
             Err(f) => (gate.admit_unverified(&f, &legacy).await, None, None),
         },
@@ -777,7 +857,8 @@ async fn pump(
                         .ok().is_some_and(|v| v.get("reciprocal").and_then(|v| v.as_bool()) == Some(true));
                     let frame = match active {
                         Some(_) => Some(data),
-                        None => match admit_first_frame(&*channel, kind, gate, data).await {
+                        None => match admit_first_frame(&*channel, kind, gate, data,
+                            rt.node_registry()).await {
                             Ok((act, rest)) => {
                                 tracing::info!(peer = %peer_addr,
                                     node = act.bound.as_deref().unwrap_or("-"), "mesh peer admitted");
@@ -1154,7 +1235,7 @@ async fn dial_seed_once(
         let gate = &*auth.expect("checked above").gate;
         let admission = async {
             let frame = channel.recv_encrypted().await.map_err(|e| e.to_string())?;
-            let (active, rest) = admit_first_frame(&*channel, kind, gate, frame).await
+            let (active, rest) = admit_first_frame(&*channel, kind, gate, frame, rt.node_registry()).await
                 .map_err(|e| e.detail)?;
             if !active.admitted || active.bound.as_deref() != expected || rest.is_some() {
                 return Err("seed did not prove the granted identity under admission".to_owned());
@@ -1282,6 +1363,10 @@ mod tests {
 #[cfg(test)]
 #[path = "mesh_serve_tests.rs"]
 mod serve_tests;
+
+#[cfg(test)]
+#[path = "mesh_serve_pq_tests.rs"]
+mod pq_tests;
 
 #[cfg(test)]
 #[path = "mesh_nested_dial_tests.rs"]

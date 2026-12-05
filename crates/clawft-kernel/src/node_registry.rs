@@ -37,12 +37,19 @@
 //! side (firmware-burned for the ESP32, persisted on disk for the
 //! daemon) and registered at kernel boot. Restart-resets by design —
 //! the on-disk provisioning is the source of truth.
+//!
+//! The exception is the post-quantum pin store ([`PqPins`], ADR-133): a
+//! node's ML-DSA-65 key, pinned at first admission, persists so a restart
+//! does not reopen trust on first use. [`RegisteredNode::ml_dsa65`] and the
+//! `KeyRegistry` impl read it from there.
 
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Utc};
 use dashmap::DashMap;
+
+use crate::node_pq::{MlDsa65VerifyingKey, VerifiedPqBinding};
+use crate::node_pq_pins::PqPins;
 
 pub use clawft_substrate::signed::weftos_substrate_envelope::IdentityClass;
 
@@ -110,6 +117,10 @@ pub struct RegisteredNode {
     pub label: Option<String>,
     /// When the node was registered with the kernel.
     pub registered_at: DateTime<Utc>,
+    /// The node's pinned ML-DSA-65 key (ADR-133), when one is pinned for
+    /// this Ed25519 key. `None`: an Ed25519-only (classical) node, whose
+    /// dual envelopes are refused.
+    pub ml_dsa65: Option<MlDsa65VerifyingKey>,
 }
 
 /// In-memory node-id → public-key map.
@@ -128,6 +139,8 @@ pub struct NodeRegistry {
     /// distinct rows; that matches the R3.6 mandate that grants are
     /// path-bounded, not blanket.
     grants: Arc<DashMap<(String, String), DerivedWriteGrant>>,
+    /// Pinned ML-DSA-65 keys (persisted when the store has a path).
+    pq: Arc<PqPins>,
 }
 
 /// Failure modes for [`NodeRegistry::issue_derived_grant`].
@@ -157,9 +170,38 @@ impl std::fmt::Display for DerivedGrantError {
 impl std::error::Error for DerivedGrantError {}
 
 impl NodeRegistry {
-    /// Create a new empty registry.
+    /// Create a new empty registry with an in-memory pin store.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// An empty registry over `pins` (the kernel loads them from
+    /// `node-pq-pins.json` at boot).
+    pub fn with_pq_pins(pins: PqPins) -> Self {
+        Self { pq: Arc::new(pins), ..Self::default() }
+    }
+
+    /// The post-quantum pin store.
+    pub fn pq_pins(&self) -> &PqPins {
+        &self.pq
+    }
+
+    /// Register this node with its own key pair: pins its ML-DSA-65 key
+    /// in memory (the key file is the source of truth) and registers the
+    /// Ed25519 key.
+    pub fn register_local(&self, binding: &VerifiedPqBinding, label: Option<String>) -> RegisteredNode {
+        self.pq.pin_local(binding, crate::node_pq::unix_now_ms());
+        self.register(*binding.ed25519(), label)
+    }
+
+    /// `node` with its pinned ML-DSA-65 key filled in.
+    fn with_pin(&self, mut node: RegisteredNode) -> RegisteredNode {
+        node.ml_dsa65 = self
+            .pq
+            .get(&node.node_id)
+            .filter(|pin| pin.ed25519 == node.pubkey)
+            .map(|pin| pin.ml_dsa65);
+        node
     }
 
     /// Register a node. The node-id is derived deterministically from
@@ -178,14 +220,16 @@ impl NodeRegistry {
             pubkey,
             label,
             registered_at: Utc::now(),
+            ml_dsa65: None,
         };
         self.inner.insert(node_id, entry.clone());
-        entry
+        self.with_pin(entry)
     }
 
     /// Look up a node by its id.
     pub fn get(&self, node_id: &str) -> Option<RegisteredNode> {
-        self.inner.get(node_id).map(|e| e.clone())
+        let node = self.inner.get(node_id).map(|e| e.clone())?;
+        Some(self.with_pin(node))
     }
 
     /// Whether `node_id` is known.
@@ -205,7 +249,8 @@ impl NodeRegistry {
 
     /// List all registered nodes.
     pub fn list(&self) -> Vec<RegisteredNode> {
-        self.inner.iter().map(|e| e.value().clone()).collect()
+        let nodes: Vec<RegisteredNode> = self.inner.iter().map(|e| e.value().clone()).collect();
+        nodes.into_iter().map(|n| self.with_pin(n)).collect()
     }
 
     /// Issue a [`DerivedWriteGrant`] permitting `grantee_node_id` to
@@ -231,10 +276,7 @@ impl NodeRegistry {
         if topic.is_empty() || topic.contains('/') {
             return Err(DerivedGrantError::InvalidTopic { topic });
         }
-        let issued_at_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
+        let issued_at_ms = crate::node_pq::unix_now_ms();
         let grant = DerivedWriteGrant {
             grantee_node_id: grantee_node_id.clone(),
             topic: topic.clone(),

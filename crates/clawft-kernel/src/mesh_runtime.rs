@@ -229,6 +229,9 @@ pub struct MeshRuntime {
     /// The store certified-leaf substrate writes land in (ADR-063 E4).
     /// Unset: such frames are refused without an ACK.
     leaf_substrate: std::sync::OnceLock<crate::substrate_service::SubstrateService>,
+    /// The node registry whose post-quantum pins admission checks and
+    /// writes (ADR-133). Unset: hellos are verified but nothing is pinned.
+    node_registry: std::sync::OnceLock<crate::node_registry::NodeRegistry>,
     /// Bound on chained leaf-write denials whose identity is unproven or
     /// that are verified replays.
     leaf_write_denials: crate::substrate_signed::DenialBudgets,
@@ -309,6 +312,21 @@ impl MeshRuntime {
         substrate: crate::substrate_service::SubstrateService,
     ) -> Result<(), crate::substrate_service::SubstrateService> {
         self.leaf_substrate.set(substrate)
+    }
+
+    /// Install the node registry admission pins post-quantum keys in
+    /// (ADR-133). Call before the listener and seed dialers start. Returns
+    /// the registry back if one is already installed.
+    pub fn set_node_registry(
+        &self,
+        registry: crate::node_registry::NodeRegistry,
+    ) -> Result<(), crate::node_registry::NodeRegistry> {
+        self.node_registry.set(registry)
+    }
+
+    /// The installed node registry, if any.
+    pub fn node_registry(&self) -> Option<&crate::node_registry::NodeRegistry> {
+        self.node_registry.get()
     }
 
     /// The installed leaf substrate store, if any.
@@ -436,6 +454,7 @@ impl MeshRuntime {
         Self {
             leaf_ingress: std::sync::OnceLock::new(),
             leaf_substrate: std::sync::OnceLock::new(),
+            node_registry: std::sync::OnceLock::new(),
             leaf_write_denials: crate::substrate_signed::DenialBudgets::default(),
             leaf_pending: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             leaf_bind_specs: std::sync::OnceLock::new(),
@@ -470,6 +489,7 @@ impl MeshRuntime {
         Self {
             leaf_ingress: std::sync::OnceLock::new(),
             leaf_substrate: std::sync::OnceLock::new(),
+            node_registry: std::sync::OnceLock::new(),
             leaf_write_denials: crate::substrate_signed::DenialBudgets::default(),
             leaf_pending: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             leaf_bind_specs: std::sync::OnceLock::new(),

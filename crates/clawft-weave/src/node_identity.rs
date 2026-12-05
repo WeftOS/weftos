@@ -9,7 +9,8 @@
 //! This module owns the file-backed keypair lifecycle:
 //!
 //! - On first run, generate an ed25519 keypair and persist it to
-//!   `<runtime-dir>/node.key` with `0600` perms.
+//!   `<runtime-dir>/node.key` with `0600` perms, and beside it the node's
+//!   ML-DSA-65 key `<runtime-dir>/node.mldsa65` (ADR-133), also `0600`.
 //! - On subsequent runs, load it back from the same file.
 //! - Derive the daemon's node-id from the pubkey via
 //!   [`clawft_kernel::node_id_from_pubkey`].
@@ -21,7 +22,9 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use clawft_kernel::node_pq::MlDsa65SigningKey;
 use ed25519_dalek::SigningKey;
 
 /// Loaded daemon identity: the node-id and whatever key material backs it.
@@ -35,6 +38,9 @@ pub struct DaemonIdentity {
     /// (see [`clawft_kernel::node_id_from_pubkey`]).
     pub node_id: String,
     binding: IdentityBinding,
+    /// The node's ML-DSA-65 key (ADR-133), for a local identity that has
+    /// one. Never present in service mode.
+    ml_dsa65: Option<Arc<MlDsa65SigningKey>>,
 }
 
 #[derive(Clone)]
@@ -49,7 +55,22 @@ impl DaemonIdentity {
     /// Identity backed by a local node key.
     pub fn local(signing_key: SigningKey) -> Self {
         let node_id = clawft_kernel::node_id_from_pubkey(&signing_key.verifying_key().to_bytes());
-        Self { node_id, binding: IdentityBinding::Local(signing_key) }
+        Self { node_id, binding: IdentityBinding::Local(signing_key), ml_dsa65: None }
+    }
+
+    /// Attach the node's ML-DSA-65 key. Ignored in service mode, where the
+    /// box keys belong to the mesh service.
+    #[must_use]
+    pub fn with_ml_dsa65(mut self, key: Arc<MlDsa65SigningKey>) -> Self {
+        if !self.is_service() {
+            self.ml_dsa65 = Some(key);
+        }
+        self
+    }
+
+    /// The node's ML-DSA-65 key, when this local identity has one.
+    pub fn ml_dsa65_key(&self) -> Option<&Arc<MlDsa65SigningKey>> {
+        self.ml_dsa65.as_ref()
     }
 
     /// Identity of the machine mesh service. `node_id` must be the id of
@@ -59,7 +80,7 @@ impl DaemonIdentity {
         if derived != node_id {
             return Err(IdentityError::ServiceMismatch { claimed: node_id, derived });
         }
-        Ok(Self { node_id, binding: IdentityBinding::Service { machine_pubkey } })
+        Ok(Self { node_id, binding: IdentityBinding::Service { machine_pubkey }, ml_dsa65: None })
     }
 
     /// True when the box key lives in the mesh service.
@@ -92,6 +113,7 @@ impl std::fmt::Debug for DaemonIdentity {
         f.debug_struct("DaemonIdentity")
             .field("node_id", &self.node_id)
             .field("service", &self.is_service())
+            .field("post_quantum", &self.ml_dsa65.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -113,6 +135,9 @@ pub enum IdentityError {
     /// In service mode the node key is held by the mesh service.
     #[error("the node key is held by the machine mesh service; this daemon cannot sign as the node")]
     KeyHeldByService,
+    /// The node's ML-DSA-65 key file could not be loaded or created.
+    #[error("node ML-DSA-65 key: {0}")]
+    PqKey(String),
     /// The service's node id does not belong to its public key.
     #[error("service node id {claimed} does not match its public key (derives {derived})")]
     ServiceMismatch {
@@ -124,7 +149,11 @@ pub enum IdentityError {
 }
 
 /// Load the daemon identity, generating + persisting a fresh
-/// keypair if `<runtime_dir>/node.key` does not exist yet.
+/// keypair if `<runtime_dir>/node.key` does not exist yet, and the node's
+/// ML-DSA-65 key `<runtime_dir>/node.mldsa65` the same way (ADR-133).
+///
+/// A key file that exists but cannot be loaded is an error: neither key is
+/// ever silently regenerated, because peers pin both.
 ///
 /// `runtime_dir` is the daemon's runtime directory — typically
 /// `.weftos/runtime/`. Created if absent. The file is created with
@@ -144,7 +173,9 @@ pub fn load_or_generate(runtime_dir: &Path) -> Result<DaemonIdentity, IdentityEr
                 ))
             }
         })?;
-    Ok(DaemonIdentity::local(signing_key))
+    let (ml, _created) = clawft_kernel::node_pq::load_or_generate_node_pq_key(runtime_dir)
+        .map_err(|e| IdentityError::PqKey(e.to_string()))?;
+    Ok(DaemonIdentity::local(signing_key).with_ml_dsa65(Arc::new(ml)))
 }
 
 #[cfg(test)]
@@ -194,6 +225,24 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn ml_dsa65_key_is_generated_beside_node_key_and_reloaded() {
+        let dir = TempDir::new().unwrap();
+        let first = load_or_generate(dir.path()).unwrap();
+        let pq = dir.path().join(clawft_kernel::node_pq::NODE_PQ_KEY_FILE);
+        assert!(pq.exists(), "node.mldsa65 written beside node.key");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&pq).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let second = load_or_generate(dir.path()).unwrap();
+        assert_eq!(
+            first.ml_dsa65_key().unwrap().verifying_key(),
+            second.ml_dsa65_key().unwrap().verifying_key(),
+        );
     }
 
     #[test]

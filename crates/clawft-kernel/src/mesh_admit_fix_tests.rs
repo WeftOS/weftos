@@ -13,6 +13,7 @@ fn verified_with_key(pk: [u8; 32], genesis: [u8; 32]) -> VerifiedHello {
         capabilities: vec![],
         genesis_hash: genesis,
         ts: now(),
+        pq: None,
     }
 }
 

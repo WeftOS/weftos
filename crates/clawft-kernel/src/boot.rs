@@ -131,8 +131,9 @@ pub struct ObservabilitySubsystem {
 
 /// Where a booting kernel gets its node identity from.
 enum NodeBinding {
-    /// A persisted key seed (`None`: ephemeral, tests and one-shot boots).
-    Key(Option<[u8; 32]>),
+    /// A persisted key seed (`None`: ephemeral, tests and one-shot boots)
+    /// and, beside it, the node's ML-DSA-65 key (ADR-133).
+    Key(Option<[u8; 32]>, Option<Arc<crate::node_pq::MlDsa65SigningKey>>),
     /// The machine mesh service's node id (P3-U); no key is held here.
     Service(String),
 }
@@ -185,6 +186,10 @@ pub struct Kernel<P: Platform> {
     agent_registry: crate::agent_registry::AgentRegistry,
     #[cfg(feature = "native")]
     node_registry: crate::node_registry::NodeRegistry,
+    /// Seals substrate envelopes as this node (ADR-133); `None` without a
+    /// persisted node key pair (service mode, tests, one-shot boots).
+    #[cfg(feature = "native")]
+    node_signer: Option<Arc<crate::node_pq::NodeEnvelopeSigner>>,
     #[cfg(feature = "native")]
     substrate_service: crate::substrate_service::SubstrateService,
     #[cfg(feature = "exochain")]
@@ -236,7 +241,33 @@ impl<P: Platform> Kernel<P> {
         platform: Arc<P>,
         node_key_seed: Option<[u8; 32]>,
     ) -> KernelResult<Self> {
-        Self::boot_bound(config, kernel_config, platform, NodeBinding::Key(node_key_seed)).await
+        Self::boot_bound(config, kernel_config, platform, NodeBinding::Key(node_key_seed, None)).await
+    }
+
+    /// Boot with the node's persisted Ed25519 seed and its ML-DSA-65 key
+    /// (ADR-133, `<runtime>/node.mldsa65`).
+    ///
+    /// As [`Kernel::boot_with_node_key`], and additionally: the mesh hello
+    /// carries the ML-DSA key and its binding, the node registry returns it
+    /// for this node, and [`Kernel::node_signer`] seals dual envelopes.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Kernel::boot_with_node_key`].
+    pub async fn boot_with_node_keys(
+        config: Config,
+        kernel_config: KernelConfig,
+        platform: Arc<P>,
+        node_key_seed: [u8; 32],
+        ml_dsa65: Arc<crate::node_pq::MlDsa65SigningKey>,
+    ) -> KernelResult<Self> {
+        Self::boot_bound(
+            config,
+            kernel_config,
+            platform,
+            NodeBinding::Key(Some(node_key_seed), Some(ml_dsa65)),
+        )
+        .await
     }
 
     /// Boot as a client of the machine mesh service (ADR-103 P3-U).
@@ -275,10 +306,12 @@ impl<P: Platform> Kernel<P> {
         platform: Arc<P>,
         binding: NodeBinding,
     ) -> KernelResult<Self> {
-        let (node_key_seed, service_node_id) = match binding {
-            NodeBinding::Key(seed) => (seed, None),
-            NodeBinding::Service(id) => (None, Some(id)),
+        let (node_key_seed, node_ml_key, service_node_id) = match binding {
+            NodeBinding::Key(seed, ml) => (seed, ml, None),
+            NodeBinding::Service(id) => (None, None, Some(id)),
         };
+        #[cfg(not(feature = "native"))]
+        let _ = &node_ml_key;
         // `required` means a machine mesh service must carry the mesh. A boot
         // path that did not link one (one-shot CLI boot, foreground boot,
         // tests) cannot honour it and must not quietly run its own listener.
@@ -355,6 +388,41 @@ impl<P: Platform> Kernel<P> {
             BootPhase::Init,
             format!("Runtime dir: {}", runtime_paths.root().display()),
         ));
+        // ADR-133: the node registry exists before the mesh listener so
+        // admission checks and writes post-quantum pins from the first
+        // connection. Its pins persist beside the node key; an unreadable
+        // pin file refuses boot instead of reopening trust on first use.
+        #[cfg(feature = "native")]
+        let node_registry = {
+            let path = runtime_paths.root().join(crate::node_pq_pins::NODE_PQ_PINS_FILE);
+            let pins = crate::node_pq_pins::PqPins::load(&path)
+                .map_err(|e| KernelError::BootRefused(format!("post-quantum pin store: {e}")))?;
+            crate::node_registry::NodeRegistry::with_pq_pins(pins)
+        };
+        // The node's envelope signer: the Ed25519 node key with its
+        // ML-DSA-65 key. Only a persisted key pair has one.
+        #[cfg(feature = "native")]
+        let node_signer = match (node_key_seed, node_ml_key.as_ref()) {
+            (Some(seed), Some(ml)) => {
+                let signer = crate::node_pq::NodeEnvelopeSigner::new(
+                    clawft_substrate::signed::weftos_substrate_envelope::ed25519_dalek::SigningKey::from_bytes(&seed),
+                    Arc::clone(ml),
+                );
+                node_registry
+                    .pq_pins()
+                    .pin_local(&signer.local_binding(), crate::node_pq::unix_now_ms());
+                boot_log.push(BootEvent::info(
+                    BootPhase::Init,
+                    format!(
+                        "Node ML-DSA-65 key {} bound to node {}",
+                        ml.verifying_key().key_id(),
+                        signer.node_id()
+                    ),
+                ));
+                Some(Arc::new(signer))
+            }
+            _ => None,
+        };
         // ADR-103 D8: a `project` kernel's rules are the user's signed parent
         // policy plus the project overlay; any failure refuses the boot.
         let project_profile = kernel_config.profile.is_some();
@@ -629,6 +697,9 @@ impl<P: Platform> Kernel<P> {
                 runtime.set_local_router(Arc::clone(&a2a_router));
 
                 let runtime = Arc::new(runtime);
+                // ADR-133: admission pins post-quantum keys in the node
+                // registry; installed before the listener starts.
+                let _ = runtime.set_node_registry(node_registry.clone());
                 runtime.set_leaf_discovery_any(mesh_config.leaf_discovery_any);
                 // A bad or wildcard-without-opt-in leaf bind aborts boot.
                 if let Some(addrs) = mesh_config.leaf_listen_addr.as_ref() {
@@ -784,6 +855,7 @@ impl<P: Platform> Kernel<P> {
                                 genesis,
                                 platform: std::env::consts::OS.to_owned(),
                                 capabilities: vec![],
+                                ml_key: node_ml_key.clone(),
                             }))
                         }
                         _ => None,
@@ -2543,7 +2615,9 @@ impl<P: Platform> Kernel<P> {
             #[cfg(feature = "native")]
             agent_registry: crate::agent_registry::AgentRegistry::new(),
             #[cfg(feature = "native")]
-            node_registry: crate::node_registry::NodeRegistry::new(),
+            node_registry,
+            #[cfg(feature = "native")]
+            node_signer,
             #[cfg(feature = "native")]
             substrate_service,
             #[cfg(feature = "exochain")]
@@ -2753,6 +2827,14 @@ impl<P: Platform> Kernel<P> {
     #[cfg(feature = "native")]
     pub fn node_registry(&self) -> &crate::node_registry::NodeRegistry {
         &self.node_registry
+    }
+
+    /// This node's envelope signer (Ed25519 + ML-DSA-65, ADR-133), when the
+    /// kernel was booted with a persisted key pair
+    /// ([`Kernel::boot_with_node_keys`]).
+    #[cfg(feature = "native")]
+    pub fn node_signer(&self) -> Option<&Arc<crate::node_pq::NodeEnvelopeSigner>> {
+        self.node_signer.as_ref()
     }
 
     /// Get the substrate RPC service.

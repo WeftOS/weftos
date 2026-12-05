@@ -76,6 +76,7 @@ async fn node(seed: u8, mode: MeshAdmissionMode) -> Node {
         genesis: GENESIS,
         platform: "test".into(),
         capabilities: vec![],
+        ml_key: None,
     });
     Node { rt, rec, id, addr, noise, identity, _task: task }
 }

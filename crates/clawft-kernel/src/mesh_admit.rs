@@ -6,6 +6,12 @@
 //! replayed on another session, and binds the node id to the Ed25519 key
 //! that the id is derived from ([`node_id_from_pubkey`]).
 //!
+//! A hello may also carry the node's ML-DSA-65 key and a binding both keys
+//! signed over the hello's signed bytes (ADR-133). Those fields are
+//! optional and outside the Ed25519 `sig`, so a node without them, or a
+//! verifier that predates them, still admits as before. A verified binding
+//! lands in [`VerifiedHello::pq`]; pinning it is `mesh_serve`'s job.
+//!
 //! This module is policy-free plumbing: [`AdmitHello::verify`] is pure
 //! cryptography; the policy (genesis pin, revocation, verdict, mode) lives
 //! behind [`AdmissionGate`]. [`AllowAll`] is today's behaviour;
@@ -19,11 +25,16 @@
 //! admission verified the peer ([`Grant::trust_scope`]); for every other
 //! peer `mesh_serve` strips it before delivery.
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
 use crate::node_id::node_id_from_pubkey;
+use crate::node_pq::{DualSignature, MlDsa65SigningKey, MlDsa65VerifyingKey, VerifiedPqBinding};
 
 pub use crate::mesh_admit_gate::{
     AdmissionRecord, CryptoGate, OpenVerdicts, Verdict, VerdictRequest, VerdictSource,
@@ -67,6 +78,15 @@ pub struct AdmitHello {
     pub noise_static_pub: String,
     /// Signature (128 hex) over [`signed_bytes`].
     pub sig: String,
+    /// The node's ML-DSA-65 verifying key, standard base64; empty for an
+    /// Ed25519-only node (ADR-133).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ml_dsa65: String,
+    /// Binary `DualSignature`, standard base64: both keys' binding of
+    /// `ml_dsa65` to `pubkey`, scoped to [`signed_bytes`]. Empty with
+    /// `ml_dsa65`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pq_binding: String,
 }
 
 /// What the channel itself proves: the session hash and the remote static.
@@ -93,9 +113,17 @@ pub struct VerifiedHello {
     pub genesis_hash: [u8; 32],
     /// Signed timestamp.
     pub ts: u64,
+    /// The node's ML-DSA-65 key, when the hello carried a binding that
+    /// verified. `None`: an Ed25519-only (classical) peer.
+    pub pq: Option<VerifiedPqBinding>,
 }
 
 impl VerifiedHello {
+    /// Whether the peer bound an ML-DSA-65 key to its identity.
+    pub fn is_post_quantum(&self) -> bool {
+        self.pq.is_some()
+    }
+
     /// Class implied by the capabilities. **Self-declared**: a node can
     /// claim `leaf` (taking limits it does not need) or omit it. Under
     /// `enforce` the verdict source may override it
@@ -128,6 +156,13 @@ pub enum HelloFailure {
     BadSignature,
     /// `ts` outside the allowed skew.
     ClockSkew,
+    /// The ML-DSA-65 fields are half present, malformed, or the binding
+    /// did not verify (ADR-133). Never treated as an Ed25519-only hello.
+    BadPqBinding,
+    /// The node has a different ML-DSA-65 key pinned and sent no rotation.
+    PqKeyMismatch,
+    /// The node has an ML-DSA-65 key pinned and sent none.
+    PqDowngrade,
 }
 
 impl HelloFailure {
@@ -141,6 +176,9 @@ impl HelloFailure {
             Self::StaticMismatch => "static_mismatch",
             Self::BadSignature => "bad_signature",
             Self::ClockSkew => "clock_skew",
+            Self::BadPqBinding => "bad_pq_binding",
+            Self::PqKeyMismatch => "pq_key_mismatch",
+            Self::PqDowngrade => "pq_downgrade",
         }
     }
 }
@@ -208,7 +246,34 @@ impl AdmitHello {
             ts,
             noise_static_pub: hex_encode(noise_static_pub),
             sig: hex_encode(&sig.to_bytes()),
+            ml_dsa65: String::new(),
+            pq_binding: String::new(),
         }
+    }
+
+    /// [`AdmitHello::sign`], plus `ml`'s verifying key and the binding both
+    /// keys sign over this hello's [`signed_bytes`] (ADR-133).
+    ///
+    /// # Errors
+    ///
+    /// The ML-DSA-65 signing error (the operating system RNG failed).
+    #[expect(clippy::too_many_arguments, reason = "AdmitHello::sign plus the ML-DSA key")]
+    pub fn sign_dual(
+        key: &SigningKey,
+        ml: &MlDsa65SigningKey,
+        handshake_hash: &[u8],
+        noise_static_pub: &[u8],
+        genesis: &[u8; 32],
+        ts: u64,
+        platform: &str,
+        capabilities: Vec<String>,
+    ) -> Result<Self, crate::node_pq::PqSignError> {
+        let mut hello = Self::sign(key, handshake_hash, noise_static_pub, genesis, ts, platform, capabilities);
+        let scope = signed_bytes(handshake_hash, genesis, ts, &hello.node_id, platform, &hello.capabilities);
+        let binding = crate::node_pq::sign_binding(key, ml, &scope)?;
+        hello.ml_dsa65 = BASE64.encode(ml.verifying_key().as_bytes());
+        hello.pq_binding = BASE64.encode(binding.to_bytes());
+        Ok(hello)
     }
 
     /// Serialize for the wire.
@@ -272,6 +337,7 @@ impl AdmitHello {
             &Signature::from_bytes(&sig),
         )
         .map_err(|_| HelloFailure::BadSignature)?;
+        let pq = self.verify_pq(&pubkey, binding.handshake_hash, &genesis)?;
         Ok(VerifiedHello {
             node_id: self.node_id.clone(),
             pubkey,
@@ -279,7 +345,45 @@ impl AdmitHello {
             capabilities: self.capabilities.clone(),
             genesis_hash: genesis,
             ts: self.ts,
+            pq,
         })
+    }
+
+    /// Verify the optional ML-DSA-65 binding (ADR-133). Both fields empty:
+    /// an Ed25519-only hello. One without the other, a malformed field or a
+    /// binding that does not verify is a failed hello.
+    fn verify_pq(
+        &self,
+        pubkey: &[u8; 32],
+        handshake_hash: &[u8],
+        genesis: &[u8; 32],
+    ) -> Result<Option<VerifiedPqBinding>, HelloFailure> {
+        match (self.ml_dsa65.is_empty(), self.pq_binding.is_empty()) {
+            (true, true) => return Ok(None),
+            (false, false) => {}
+            _ => return Err(HelloFailure::BadPqBinding),
+        }
+        let vk = BASE64
+            .decode(&self.ml_dsa65)
+            .ok()
+            .and_then(|b| MlDsa65VerifyingKey::from_bytes(&b).ok())
+            .ok_or(HelloFailure::BadPqBinding)?;
+        let sig = BASE64
+            .decode(&self.pq_binding)
+            .ok()
+            .and_then(|b| DualSignature::from_bytes(&b).ok())
+            .ok_or(HelloFailure::BadPqBinding)?;
+        let scope = signed_bytes(
+            handshake_hash,
+            genesis,
+            self.ts,
+            &self.node_id,
+            &self.platform,
+            &self.capabilities,
+        );
+        VerifiedPqBinding::verify(pubkey, vk, &scope, &sig)
+            .map(Some)
+            .map_err(|_| HelloFailure::BadPqBinding)
     }
 }
 
@@ -294,12 +398,35 @@ pub struct DialIdentity {
     pub platform: String,
     /// Capability tags.
     pub capabilities: Vec<String>,
+    /// This node's ML-DSA-65 key (ADR-133). With it every hello carries a
+    /// binding; without it the node presents as Ed25519-only.
+    pub ml_key: Option<Arc<MlDsa65SigningKey>>,
 }
 
 impl DialIdentity {
     /// Hello for a session. `noise_static` is our own Noise static public
     /// key (see [`noise_static_public`](crate::mesh_noise::noise_static_public)).
+    ///
+    /// With an ML-DSA-65 key the hello is dual ([`AdmitHello::sign_dual`]).
+    /// If ML-DSA signing fails (the OS RNG failed) the hello goes out
+    /// Ed25519-only with a warning; a peer that pinned this node refuses it
+    /// as a downgrade, so the failure is visible, not silent.
     pub fn hello(&self, handshake_hash: &[u8], noise_static: &[u8], ts: u64) -> AdmitHello {
+        if let Some(ml) = &self.ml_key {
+            match AdmitHello::sign_dual(
+                &self.key,
+                ml,
+                handshake_hash,
+                noise_static,
+                &self.genesis,
+                ts,
+                &self.platform,
+                self.capabilities.clone(),
+            ) {
+                Ok(hello) => return hello,
+                Err(e) => tracing::warn!(error = %e, "ML-DSA-65 hello binding failed; sending an Ed25519-only hello"),
+            }
+        }
         AdmitHello::sign(
             &self.key,
             handshake_hash,
@@ -309,6 +436,17 @@ impl DialIdentity {
             &self.platform,
             self.capabilities.clone(),
         )
+    }
+}
+
+impl std::fmt::Debug for DialIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Never the secret keys.
+        f.debug_struct("DialIdentity")
+            .field("node_id", &node_id_from_pubkey(&self.key.verifying_key().to_bytes()))
+            .field("platform", &self.platform)
+            .field("post_quantum", &self.ml_key.is_some())
+            .finish_non_exhaustive()
     }
 }
 

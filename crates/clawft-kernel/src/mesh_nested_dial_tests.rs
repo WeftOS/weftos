@@ -44,6 +44,7 @@ fn identity(seed: u8) -> Arc<DialIdentity> {
         genesis: GENESIS,
         platform: "d10-test".into(),
         capabilities: Vec::new(),
+        ml_key: None,
     })
 }
 fn noise(seed: u8) -> Arc<NoiseConfig> {
