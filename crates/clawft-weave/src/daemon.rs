@@ -5338,9 +5338,14 @@ async fn handle_substrate_publish(
         Err(e) => return Response::error(format!("invalid params: {e}")),
     };
     if let Some(wire) = &p.envelope {
-        if !p.path.is_empty() || !p.value.is_null() || p.node_id.is_some() {
+        if !p.path.is_empty()
+            || !p.value.is_null()
+            || p.node_id.is_some()
+            || p.node_signature.is_some()
+            || p.node_ts.is_some()
+        {
             return Response::error(
-                "substrate.publish: with `envelope`, omit path/value/node_id (the signed bytes carry them)"
+                "substrate.publish: with `envelope`, omit path/value/node_* (the signed bytes carry them)"
                     .to_string(),
             );
         }

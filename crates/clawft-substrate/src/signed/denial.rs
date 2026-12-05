@@ -45,6 +45,7 @@ pub enum DenialReason {
 
 impl DenialReason {
     /// A stable, machine-readable name for the reason, for audit records.
+    #[must_use]
     pub fn code(&self) -> &'static str {
         match self {
             Self::Verify(_) => "verify_failed",
@@ -132,6 +133,7 @@ impl WriteDenied {
     /// claimed. An edge envelope refused for its path
     /// ([`VerifyError::PathNotOwned`]) was checked after its signature
     /// verified, so its identity is proven.
+    #[must_use]
     pub fn identity_proven(&self) -> bool {
         match self.reason {
             DenialReason::Verify(err) => err == VerifyError::PathNotOwned,
@@ -142,6 +144,7 @@ impl WriteDenied {
     /// The [`WRITE_DENIED_EVENT`] chain payload: envelope id, author, path
     /// and reason, and whether the id and author are proven or only
     /// claimed. Never key material, signatures or value bytes.
+    #[must_use]
     pub fn chain_payload(&self) -> serde_json::Value {
         serde_json::json!({
             "envelope_id": self.envelope_id.to_string(),
