@@ -94,7 +94,12 @@ impl ReplayGuard {
 
     pub(super) fn record(&mut self, id: EnvelopeId, author: &str, seq: u64) {
         self.seen.insert(id, self.config.seen_capacity);
-        self.high_water.insert(author.to_owned(), seq);
+        match self.high_water.get_mut(author) {
+            Some(high_water) => *high_water = seq,
+            None => {
+                self.high_water.insert(author.to_owned(), seq);
+            }
+        }
     }
 }
 

@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use weftos_substrate_envelope::AUTHOR_ID_LEN;
 use weftos_substrate_envelope::ownership::{SUBSTRATE_ROOT, is_mesh_owned, path_belongs_to};
 
 use super::DenialReason;
@@ -20,16 +21,21 @@ impl WritePolicy {
     ///
     /// # Errors
     ///
-    /// [`InvalidWritePolicy`] when either id is empty or contains `/`: such
-    /// an id would make `substrate/<mesh-id>/acl` match the wrong subtree.
+    /// [`InvalidWritePolicy`] when `mesh_id` is empty or contains `/` (it
+    /// would make `substrate/<mesh-id>/acl` match the wrong subtree), or
+    /// `mesh_bootstrap` is not a full node id (32 lowercase hex characters,
+    /// the only form an envelope author can take, so any other value would
+    /// silently lock the mesh-owned subtrees).
     pub fn new(
         mesh_id: impl Into<String>,
         mesh_bootstrap: impl Into<String>,
     ) -> Result<Self, InvalidWritePolicy> {
         let mesh_id = mesh_id.into();
         let mesh_bootstrap = mesh_bootstrap.into();
-        let is_segment = |id: &str| !id.is_empty() && !id.contains('/');
-        if !is_segment(&mesh_id) || !is_segment(&mesh_bootstrap) {
+        let is_node_id = |id: &str| {
+            id.len() == AUTHOR_ID_LEN && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        };
+        if mesh_id.is_empty() || mesh_id.contains('/') || !is_node_id(&mesh_bootstrap) {
             return Err(InvalidWritePolicy);
         }
         Ok(Self {
@@ -49,13 +55,14 @@ impl WritePolicy {
     }
 }
 
-/// A [`WritePolicy`] id was empty or contained `/`.
+/// A [`WritePolicy`] mesh id was empty or contained `/`, or its bootstrap
+/// id was not a full node id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct InvalidWritePolicy;
 
 impl fmt::Display for InvalidWritePolicy {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("mesh id and bootstrap id must be non-empty and contain no '/'")
+        f.write_str("mesh id must be a non-empty path segment and bootstrap id a full node id")
     }
 }
 
@@ -168,5 +175,13 @@ mod tests {
         assert_eq!(WritePolicy::new("", "b"), Err(InvalidWritePolicy));
         assert_eq!(WritePolicy::new("m/x", "b"), Err(InvalidWritePolicy));
         assert_eq!(WritePolicy::new("m", ""), Err(InvalidWritePolicy));
+        assert_eq!(
+            WritePolicy::new("m", "B".repeat(32)),
+            Err(InvalidWritePolicy)
+        );
+        assert_eq!(
+            WritePolicy::new("m", "b".repeat(31)),
+            Err(InvalidWritePolicy)
+        );
     }
 }

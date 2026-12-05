@@ -127,9 +127,9 @@ impl Substrate {
     /// guard, and fold its delta into the state tree.
     ///
     /// See the [module docs](crate::signed) for the order of checks.
-    /// Verification is pure and runs before the replay lock is taken; the
-    /// duplicate check, clock and seq checks, apply and high-water update
-    /// then run under that one lock, so concurrent calls cannot both pass
+    /// Verification, the path policy and value parsing are pure and run
+    /// before the replay lock is taken; the duplicate check, clock and seq
+    /// checks, apply and high-water update then run under that one lock, so concurrent calls cannot both pass
     /// the seq check. Unsigned [`Substrate::apply`] is unchanged and
     /// unguarded.
     ///
@@ -156,6 +156,7 @@ impl Substrate {
     }
 
     /// Builder form of [`Substrate::set_replay_config`].
+    #[must_use]
     pub fn with_replay_config(self, config: ReplayConfig) -> Self {
         self.set_replay_config(config);
         self
@@ -176,6 +177,8 @@ impl Substrate {
             .verify(ctx.registry)
             .map_err(|err| deny(DenialReason::Verify(err)))?;
         check_write_policy(author, fields.delta().path(), ctx.policy).map_err(deny)?;
+        // Parse outside the lock: values can be large (PCM windows).
+        let delta = to_state_delta(fields.delta());
 
         let mut replay = self.replay.lock();
         if replay.is_applied(&id) {
@@ -183,8 +186,7 @@ impl Substrate {
         }
         replay.check_clock(stamp.ts_ms, ctx.now_ms).map_err(deny)?;
         replay.check_seq(author, stamp.seq).map_err(deny)?;
-        let delta = to_state_delta(fields.delta()).map_err(deny)?;
-        self.apply(delta);
+        self.apply(delta.map_err(deny)?);
         replay.record(id, author, stamp.seq);
         Ok(ApplyOutcome::Applied)
     }

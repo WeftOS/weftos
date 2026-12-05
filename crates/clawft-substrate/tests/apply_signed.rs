@@ -1,6 +1,8 @@
 //! `Substrate::apply_signed` (ADR-063 E2): verification, path policy,
 //! idempotence, replay guard and denial reporting.
 
+#![cfg(not(target_arch = "wasm32"))]
+
 use std::num::NonZeroUsize;
 use std::time::Duration;
 

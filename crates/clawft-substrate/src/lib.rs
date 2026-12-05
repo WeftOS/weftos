@@ -49,6 +49,9 @@ pub mod delta;
 pub mod health;
 pub mod healthcheck;
 pub mod projection;
+/// ADR-063 signed writes ([`Substrate::apply_signed`]). Native-only: the
+/// envelope crate's ML-DSA-65 dependency does not build for wasm32.
+#[cfg(not(target_arch = "wasm32"))]
 pub mod signed;
 pub mod snapshot;
 
@@ -185,6 +188,7 @@ pub use sensor_paths::{
     sensor_pcm_chunk_path, sensor_rms_path, sensor_state_path, sensor_summary_path, MicLevelEmitPlan,
     MicPcmEmitPlan,
 };
+#[cfg(not(target_arch = "wasm32"))]
 pub use signed::{
     ApplyOutcome, DenialReason, DenialSink, InvalidWritePolicy, NoopDenialSink,
     RecordingDenialSink, ReplayConfig, SignedApplyContext, SignedEnvelope, WriteDenied,

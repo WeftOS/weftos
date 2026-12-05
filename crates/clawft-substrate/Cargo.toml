@@ -21,9 +21,6 @@ thiserror = { workspace = true }
 # so ADR-017 adapter code and ADR-015 manifest code speak the same type.
 clawft-app = { workspace = true }
 
-# ADR-063 signed, content-addressed envelopes for `Substrate::apply_signed`.
-weftos-substrate-envelope = { workspace = true }
-
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { workspace = true, features = ["sync", "rt", "time", "macros"] }
 # Kernel adapter re-uses the existing daemon RPC client. It unconditionally
@@ -33,6 +30,10 @@ clawft-rpc = { workspace = true }
 # Mic adapter (WEFT-418) base64-encodes s16le PCM windows for the
 # windowed-Append `pcm_chunk` topic consumed by whisper / classify.
 base64 = "0.22"
+# ADR-063 signed, content-addressed envelopes for `Substrate::apply_signed`.
+# Native-only: its dual (ML-DSA-65) form pulls weftos-pq-sign, whose RNG
+# (getrandom) does not build for wasm32-unknown-unknown without a JS backend.
+weftos-substrate-envelope = { workspace = true }
 
 # WASM build: tokio only needs sync + macros; the kernel poller task is
 # spawned via caller-provided runtime. We don't target wasm for M1.5 but
