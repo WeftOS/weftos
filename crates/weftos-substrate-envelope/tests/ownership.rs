@@ -1,13 +1,22 @@
-//! Path ownership matches clawft-kernel's node_registry functions exactly.
+//! Path ownership: the old kernel prefix rule on canonical paths, and no
+//! owner at all for a non-canonical path.
 
 #![cfg(feature = "alloc")]
 
-use weftos_substrate_envelope::ownership::{is_mesh_owned, path_belongs_to, required_path_prefix};
+use weftos_substrate_envelope::ownership::{
+    is_canonical_path, is_mesh_owned, path_belongs_to, required_path_prefix,
+};
 
 /// clawft-kernel `node_registry::path_belongs_to` at 0a4443c90, verbatim in
-/// behaviour: `path.starts_with(&format!("substrate/{node_id}/"))`.
+/// behaviour: `path.starts_with(&format!("substrate/{node_id}/"))`. It
+/// accepted `..` traversal; the shared helper must not.
 fn kernel_path_belongs_to(path: &str, node_id: &str) -> bool {
     path.starts_with(&format!("substrate/{node_id}/"))
+}
+
+/// One non-empty segment other than `.` / `..`.
+fn is_owner_segment(id: &str) -> bool {
+    !id.is_empty() && id != "." && id != ".." && !id.contains('/')
 }
 
 #[test]
@@ -30,7 +39,7 @@ fn prefix_collision_is_rejected() {
 }
 
 #[test]
-fn agrees_with_the_kernel_on_every_case() {
+fn agrees_with_the_kernel_on_canonical_paths_only() {
     let ids = ["n-ab", "n-abcd", "a-01", "", "mesh-1", "n-ab/c"];
     let paths = [
         "substrate/n-ab/",
@@ -49,15 +58,18 @@ fn agrees_with_the_kernel_on_every_case() {
     ];
     for id in ids {
         for path in paths {
+            let canonical = is_canonical_path(path) && is_owner_segment(id);
             assert_eq!(
                 path_belongs_to(path, id),
-                kernel_path_belongs_to(path, id),
+                canonical && kernel_path_belongs_to(path, id),
                 "path {path:?} id {id:?}"
             );
-            assert_eq!(
-                path.starts_with(&required_path_prefix(id)),
-                path_belongs_to(path, id)
-            );
+            if canonical {
+                assert_eq!(
+                    path.starts_with(&required_path_prefix(id)),
+                    path_belongs_to(path, id)
+                );
+            }
         }
     }
 }
@@ -67,7 +79,6 @@ fn mesh_owned_subtrees() {
     let mesh = "m-7";
     for owned in [
         "substrate/m-7/acl",
-        "substrate/m-7/acl/",
         "substrate/m-7/acl/substrate/n-ab/**",
         "substrate/m-7/cluster",
         "substrate/m-7/cluster/members/n-ab",
@@ -83,7 +94,64 @@ fn mesh_owned_subtrees() {
         "substrate/m/acl/x",
         "substrate/m-7",
         "kernel/m-7/acl/x",
+        // Non-canonical: a gate must refuse these before asking.
+        "substrate/m-7/acl/",
+        "substrate/m-7//acl",
     ] {
         assert!(!is_mesh_owned(not_owned, mesh), "{not_owned}");
+    }
+}
+
+#[test]
+fn canonical_paths() {
+    for good in ["substrate/a/b", "substrate/a/b.c/..d", "x"] {
+        assert!(is_canonical_path(good), "{good:?}");
+    }
+    for bad in [
+        "",
+        "/",
+        "/substrate/a/b",
+        "substrate/a/b/",
+        "substrate//a",
+        "substrate/./a",
+        "substrate/a/..",
+        "substrate/a/../b",
+        ".",
+        "..",
+    ] {
+        assert!(!is_canonical_path(bad), "{bad:?}");
+    }
+}
+
+/// Regression (ADR-063 E3): `..`, `.` and empty segments used to pass as
+/// the author's own path because the check was a bare prefix match.
+#[test]
+fn traversal_does_not_belong_to_anyone() {
+    let me = "0123456789abcdef0123456789abcdef";
+    let mesh = "m-7";
+    for path in [
+        format!("substrate/{me}/../{mesh}/acl/x"),
+        format!("substrate/{me}/../../kernel/x"),
+        format!("substrate/{me}/./x"),
+        format!("substrate/{me}//x"),
+        format!("substrate/{me}/x/"),
+        format!("substrate/{me}/x/.."),
+        format!("/substrate/{me}/x"),
+    ] {
+        assert!(!path_belongs_to(&path, me), "{path}");
+        assert!(!path_belongs_to(&path, mesh), "{path}");
+        assert!(!is_mesh_owned(&path, mesh), "{path}");
+        assert!(
+            kernel_path_belongs_to(&path, me) || path.starts_with('/'),
+            "the old rule accepted {path}"
+        );
+    }
+}
+
+#[test]
+fn owner_ids_must_be_one_segment() {
+    for id in ["", ".", "..", "a/b"] {
+        assert!(!path_belongs_to("substrate/a/b/c", id), "{id:?}");
+        assert!(!is_mesh_owned("substrate/a/b/acl", id), "{id:?}");
     }
 }

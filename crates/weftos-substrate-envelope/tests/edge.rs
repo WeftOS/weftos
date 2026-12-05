@@ -371,6 +371,9 @@ fn edge_write_outside_own_prefix_is_rejected() {
         "substrate/fedcba9876543210fedcba9876543210/sensor/mic/summary",
         "substrate/0123456789abcdef0123456789abcdefx/a",
         "kernel/x",
+        // `..` traversal out of the author's own prefix (ADR-063 E3).
+        "substrate/0123456789abcdef0123456789abcdef/../m-7/acl/x",
+        "substrate/0123456789abcdef0123456789abcdef//x",
     ];
     for path in paths {
         let env = EdgeEnvelope::sign(fields(path, VALUE, stamp()), &sk);

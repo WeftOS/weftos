@@ -3,7 +3,9 @@
 use std::fmt;
 
 use weftos_substrate_envelope::AUTHOR_ID_LEN;
-use weftos_substrate_envelope::ownership::{SUBSTRATE_ROOT, is_mesh_owned, path_belongs_to};
+use weftos_substrate_envelope::ownership::{
+    SUBSTRATE_ROOT, is_canonical_path, is_mesh_owned, path_belongs_to,
+};
 
 use super::DenialReason;
 
@@ -74,7 +76,9 @@ pub(super) fn check_write_policy(
     path: &str,
     policy: &WritePolicy,
 ) -> Result<(), DenialReason> {
-    if !is_canonical(path) {
+    // First: the ownership helpers answer `false` for a non-canonical
+    // path, which must not read as "not mesh-owned".
+    if !is_canonical_path(path) {
         return Err(DenialReason::NonCanonicalPath);
     }
     if is_mesh_owned(path, &policy.mesh_id) {
@@ -100,13 +104,6 @@ fn explicit_grant_permits(_author: &str, _path: &str) -> bool {
     false
 }
 
-/// No empty, `.` or `..` segment and no trailing `/`, so one path has one
-/// spelling and no reader can resolve it into another owner's subtree.
-fn is_canonical(path: &str) -> bool {
-    path.split('/')
-        .all(|seg| !seg.is_empty() && seg != "." && seg != "..")
-}
-
 /// The `<id>` of a `substrate/<id>/…` path.
 fn path_owner(path: &str) -> Option<&str> {
     let (owner, _) = path.strip_prefix(SUBSTRATE_ROOT)?.split_once('/')?;
@@ -122,16 +119,21 @@ mod tests {
     }
 
     #[test]
-    fn canonical_paths() {
-        assert!(is_canonical("substrate/a/b"));
+    fn non_canonical_paths_are_refused_before_ownership() {
+        let a = "a".repeat(32);
+        let p = policy();
         for bad in [
-            "",
-            "substrate//a",
-            "substrate/a/",
-            "substrate/./a",
-            "substrate/a/../b",
+            format!("substrate/{a}/../mesh/acl/x"),
+            format!("substrate/{a}//x"),
+            format!("substrate/{a}/x/"),
+            format!("substrate/{a}/./x"),
+            String::new(),
         ] {
-            assert!(!is_canonical(bad), "{bad:?}");
+            assert_eq!(
+                check_write_policy(&a, &bad, &p),
+                Err(DenialReason::NonCanonicalPath),
+                "{bad:?}"
+            );
         }
     }
 
