@@ -1,0 +1,24 @@
+[package]
+name = "weftos-substrate-envelope"
+version.workspace = true
+# rationale: ADR-063 wire contract; consumed in-tree (daemon, ESP32 publisher) before any publish decision.
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "ADR-063: signed, content-addressed substrate envelope. no_std signing core for edge publishers; Ed25519 + ML-DSA-65 dual form for daemons."
+
+[features]
+default = ["std"]
+# Allocating conveniences: owned signing bytes, verification, required_path_prefix.
+alloc = []
+# The dual-signed (Ed25519 + ML-DSA-65) form. weftos-pq-sign is std-only.
+std = ["alloc", "blake3/std", "ed25519-dalek/std", "dep:weftos-pq-sign"]
+
+[dependencies]
+# default-features = false so the core builds no_std with no allocator
+# (same pattern as crates/clawft-edge-pad and crates/weftos-leaf-types).
+blake3 = { version = "1.5", default-features = false }
+ed25519-dalek = { version = "2", default-features = false }
+weftos-pq-sign = { workspace = true, optional = true }

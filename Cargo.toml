@@ -126,6 +126,8 @@ members = [
     "crates/weftos-pq-sign",
     # ADR-126 S4: release stores (write-once, hash-referenced, signed, retention).
     "crates/weftos-release",
+    # ADR-063 E1: signed, content-addressed substrate envelope (no_std core).
+    "crates/weftos-substrate-envelope",
     # Append-only version index for first-class objects (ADR-121 O1), mirrored
     # into clawft-cow-memory lineages.
     "crates/clawft-versions",

@@ -12140,6 +12140,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "weftos-substrate-envelope"
+version = "0.8.5-rc.2"
+dependencies = [
+ "blake3",
+ "ed25519-dalek",
+ "weftos-pq-sign",
+]
+
+[[package]]
 name = "weftos-vault"
 version = "0.8.5-rc.2"
 dependencies = [
