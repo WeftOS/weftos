@@ -112,7 +112,7 @@ impl<'a> DualEnvelope<'a> {
             return Err(VerifyError::PqKeyMissing);
         };
         match self.signature.suite {
-            SigSuite::Ed25519MlDsa65V2 => {}
+            SigSuite::Ed25519MlDsa65V2 | SigSuite::Ed25519MlDsa65V3Bound => {}
             SigSuite::LegacyPlaceholderV1 => return Err(VerifyError::PqLegacySuite),
         }
         if self.signature.ml_dsa65.is_none() {
@@ -129,6 +129,10 @@ impl<'a> DualEnvelope<'a> {
             Verdict::Rejected(RejectReason::Ed25519) => Err(VerifyError::BadSignature),
             Verdict::Rejected(RejectReason::MlDsa65) => Err(VerifyError::BadPostQuantumSignature),
             Verdict::Rejected(RejectReason::Downgrade) => Err(VerifyError::PqDowngrade),
+            Verdict::Rejected(RejectReason::PqAbsent) => Err(VerifyError::PqHalfMissing),
+            Verdict::Rejected(RejectReason::LegacySuite) => Err(VerifyError::PqLegacySuite),
+            // UnboundSuite, UnsupportedSuite, Context and any later reason.
+            Verdict::Rejected(_) => Err(VerifyError::BadPostQuantumSignature),
         }
     }
 }

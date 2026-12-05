@@ -181,6 +181,8 @@ fn parse_checkpoint(cm: &ChainManager, tail: &[u8]) -> Result<Parsed, String> {
                 .is_ok_and(|s| vk.verify(&tail[..cp_end], CHECKPOINT_PQ_CONTEXT, &s).is_ok()),
             _ => false,
         }),
+        // Checkpoints are never written with the bound dual-signature suite.
+        SigSuite::Ed25519MlDsa65V3Bound => Some(false),
     };
     Ok(Parsed {
         head: event_count - 1,
