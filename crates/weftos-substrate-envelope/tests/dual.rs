@@ -31,11 +31,8 @@ impl Keys {
     }
 
     fn registered(&self, class: IdentityClass) -> AuthorKeys {
-        AuthorKeys {
-            ed25519: self.ed.verifying_key(),
-            ml_dsa65: Some(self.ml.verifying_key().clone()),
-            class,
-        }
+        AuthorKeys::new(self.ed.verifying_key(), class)
+            .with_ml_dsa65(self.ml.verifying_key().clone())
     }
 }
 
@@ -182,10 +179,8 @@ fn missing_post_quantum_half_is_refused() {
 fn author_without_a_registered_pq_key_is_refused() {
     let keys = Keys::new(1);
     let env = signed(&keys);
-    let no_pq = AuthorKeys {
-        ml_dsa65: None,
-        ..keys.registered(IdentityClass::Daemon)
-    };
+    let mut no_pq = keys.registered(IdentityClass::Daemon);
+    no_pq.ml_dsa65 = None;
     assert_eq!(
         env.verify(&Registry::new(AUTHOR, no_pq)),
         Err(VerifyError::PqKeyMissing)
@@ -225,18 +220,15 @@ fn tampered_or_foreign_post_quantum_half_is_rejected() {
 #[test]
 fn wrong_author_key_is_rejected() {
     let env = signed(&Keys::new(1));
-    let wrong_ed = AuthorKeys {
-        ed25519: Keys::new(2).ed.verifying_key(),
-        ..Keys::new(1).registered(IdentityClass::Daemon)
-    };
+    let mut wrong_ed = Keys::new(1).registered(IdentityClass::Daemon);
+    wrong_ed.ed25519 = Keys::new(2).ed.verifying_key();
     assert_eq!(
         env.verify(&Registry::new(AUTHOR, wrong_ed)),
         Err(VerifyError::BadSignature)
     );
-    let wrong_ml = AuthorKeys {
-        ml_dsa65: Some(Keys::new(2).ml.verifying_key().clone()),
-        ..Keys::new(1).registered(IdentityClass::Daemon)
-    };
+    let wrong_ml = Keys::new(1)
+        .registered(IdentityClass::Daemon)
+        .with_ml_dsa65(Keys::new(2).ml.verifying_key().clone());
     assert_eq!(
         env.verify(&Registry::new(AUTHOR, wrong_ml)),
         Err(VerifyError::BadPostQuantumSignature)

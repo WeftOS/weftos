@@ -38,13 +38,13 @@ impl fmt::Debug for EnvelopeId {
     }
 }
 
-/// The string was not 64 hex digits.
+/// The string was not 64 lowercase hex digits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ParseEnvelopeIdError;
 
 impl fmt::Display for ParseEnvelopeIdError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("envelope id must be 64 hex digits")
+        f.write_str("envelope id must be 64 lowercase hex digits")
     }
 }
 
@@ -53,7 +53,8 @@ impl core::error::Error for ParseEnvelopeIdError {}
 impl FromStr for EnvelopeId {
     type Err = ParseEnvelopeIdError;
 
-    /// Parse 64 hex digits (either case).
+    /// Parse 64 lowercase hex digits, the form `Display` writes. Uppercase
+    /// is refused so each id has exactly one text form.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let hex = s.as_bytes();
         if hex.len() != Self::LEN * 2 {
@@ -71,7 +72,31 @@ fn nibble(c: u8) -> Result<u8, ParseEnvelopeIdError> {
     match c {
         b'0'..=b'9' => Ok(c - b'0'),
         b'a'..=b'f' => Ok(c - b'a' + 10),
-        b'A'..=b'F' => Ok(c - b'A' + 10),
         _ => Err(ParseEnvelopeIdError),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_only_the_lowercase_form_display_writes() {
+        let id = EnvelopeId::from_bytes([0xab; EnvelopeId::LEN]);
+        let mut text = [0u8; EnvelopeId::LEN * 2];
+        for pair in text.chunks_exact_mut(2) {
+            pair.copy_from_slice(b"ab");
+        }
+        let lower = core::str::from_utf8(&text).expect("ascii");
+        assert_eq!(lower.parse::<EnvelopeId>(), Ok(id));
+
+        text[0] = b'A';
+        let mixed = core::str::from_utf8(&text).expect("ascii");
+        assert_eq!(mixed.parse::<EnvelopeId>(), Err(ParseEnvelopeIdError));
+        for pair in text.chunks_exact_mut(2) {
+            pair.copy_from_slice(b"AB");
+        }
+        let upper = core::str::from_utf8(&text).expect("ascii");
+        assert_eq!(upper.parse::<EnvelopeId>(), Err(ParseEnvelopeIdError));
     }
 }

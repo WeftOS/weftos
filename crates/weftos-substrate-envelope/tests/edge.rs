@@ -47,11 +47,7 @@ impl KeyRegistry for Registry {
 }
 
 fn edge_keys(key: &SigningKey) -> AuthorKeys {
-    AuthorKeys {
-        ed25519: key.verifying_key(),
-        ml_dsa65: None,
-        class: IdentityClass::ConstrainedEdge,
-    }
+    AuthorKeys::new(key.verifying_key(), IdentityClass::ConstrainedEdge)
 }
 
 fn key(seed: u8) -> SigningKey {
@@ -310,10 +306,8 @@ fn unknown_author_is_rejected() {
 fn edge_form_needs_the_constrained_edge_marker() {
     let sk = key(1);
     let env = EdgeEnvelope::sign(fields(PATH, VALUE, stamp()), &sk);
-    let daemon = AuthorKeys {
-        class: IdentityClass::Daemon,
-        ..edge_keys(&sk)
-    };
+    let mut daemon = edge_keys(&sk);
+    daemon.class = IdentityClass::Daemon;
     let reg = Registry::new(vec![(AUTHOR, daemon)]);
     assert_eq!(env.verify(&reg), Err(VerifyError::NotEdgeIdentity));
 }

@@ -44,11 +44,8 @@ struct OneEdge(SigningKey);
 
 impl KeyRegistry for OneEdge {
     fn author_keys(&self, author: &str) -> Option<AuthorKeys> {
-        (author == AUTHOR).then(|| AuthorKeys {
-            ed25519: self.0.verifying_key(),
-            ml_dsa65: None,
-            class: IdentityClass::ConstrainedEdge,
-        })
+        (author == AUTHOR)
+            .then(|| AuthorKeys::new(self.0.verifying_key(), IdentityClass::ConstrainedEdge))
     }
 }
 

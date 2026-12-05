@@ -43,11 +43,8 @@ impl Keys {
     }
 
     fn registered(&self, class: IdentityClass) -> AuthorKeys {
-        AuthorKeys {
-            ed25519: self.ed.verifying_key(),
-            ml_dsa65: Some(self.ml.verifying_key().clone()),
-            class,
-        }
+        AuthorKeys::new(self.ed.verifying_key(), class)
+            .with_ml_dsa65(self.ml.verifying_key().clone())
     }
 }
 

@@ -25,6 +25,7 @@ const MAX_DECIMAL_DIGITS: usize = 20;
 /// suite to another (for example, a dual envelope stripped to its Ed25519
 /// half) without changing its id and breaking its signatures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum EnvelopeSuite {
     /// Ed25519 only: the constrained edge form ([`crate::EdgeEnvelope`]).
     Ed25519,
@@ -59,6 +60,7 @@ impl fmt::Display for EnvelopeSuite {
 
 /// The substrate operation an envelope carries (the `StateDelta` verbs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum DeltaOp {
     /// Append a value to a list-shaped path.
     Append,

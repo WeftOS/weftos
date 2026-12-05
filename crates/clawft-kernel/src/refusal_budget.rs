@@ -61,7 +61,7 @@ impl RefusalBudget {
         }
         if s.used >= self.per_window {
             if s.suppressed == 0 {
-                tracing::warn!("unauthenticated workload.ctl refusals over budget; not chaining");
+                tracing::warn!("refusals over budget; not chaining until the window ends");
             }
             s.suppressed = s.suppressed.saturating_add(1);
             return None;

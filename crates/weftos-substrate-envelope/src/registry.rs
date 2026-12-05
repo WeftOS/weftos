@@ -15,7 +15,11 @@ pub enum IdentityClass {
 }
 
 /// The registered public keys and class of one author.
+///
+/// Built with [`AuthorKeys::new`] and [`AuthorKeys::with_ml_dsa65`]; the
+/// fields stay public to read and update.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AuthorKeys {
     /// The Ed25519 key.
     pub ed25519: ed25519_dalek::VerifyingKey,
@@ -24,6 +28,24 @@ pub struct AuthorKeys {
     pub ml_dsa65: Option<weftos_pq_sign::MlDsa65VerifyingKey>,
     /// The class the author is registered as.
     pub class: IdentityClass,
+}
+
+impl AuthorKeys {
+    /// An author registered with an Ed25519 key only.
+    pub fn new(ed25519: ed25519_dalek::VerifyingKey, class: IdentityClass) -> Self {
+        Self {
+            ed25519,
+            ml_dsa65: None,
+            class,
+        }
+    }
+
+    /// Bind the author's registered ML-DSA-65 key.
+    #[must_use]
+    pub fn with_ml_dsa65(mut self, key: weftos_pq_sign::MlDsa65VerifyingKey) -> Self {
+        self.ml_dsa65 = Some(key);
+        self
+    }
 }
 
 /// Resolves an author's node id to its registered keys and class.

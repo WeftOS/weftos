@@ -287,5 +287,6 @@ fn to_state_delta(delta: DeltaRef<'_>) -> Result<StateDelta, DenialReason> {
             value: value()?,
         },
         DeltaOp::Remove => StateDelta::Remove { path },
+        _ => return Err(DenialReason::UnsupportedOp),
     })
 }

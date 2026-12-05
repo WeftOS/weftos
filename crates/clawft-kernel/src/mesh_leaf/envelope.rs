@@ -76,11 +76,8 @@ impl KeyRegistry for EnrolledLeafKeys<'_> {
         {
             return None;
         }
-        Some(AuthorKeys {
-            ed25519: VerifyingKey::from_bytes(&enrolled.cert.leaf_pubkey).ok()?,
-            ml_dsa65: None,
-            class: IdentityClass::ConstrainedEdge,
-        })
+        let ed25519 = VerifyingKey::from_bytes(&enrolled.cert.leaf_pubkey).ok()?;
+        Some(AuthorKeys::new(ed25519, IdentityClass::ConstrainedEdge))
     }
 }
 

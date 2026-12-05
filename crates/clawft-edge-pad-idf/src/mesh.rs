@@ -161,11 +161,21 @@ impl LeafLink {
 
     /// [`Self::enqueue_payload`] for a binary payload.
     fn enqueue_bytes(&mut self, topic: String, payload: Vec<u8>) -> anyhow::Result<bool> {
+        self.enqueue_bytes_at(topic, payload, None)
+    }
+
+    /// [`Self::enqueue_bytes`], refusing before anything is stored when
+    /// `expect_seq` is set and the journal would give the frame another seq.
+    fn enqueue_bytes_at(&mut self, topic: String, payload: Vec<u8>, expect_seq: Option<u64>) -> anyhow::Result<bool> {
         let mut next = self.queue.clone();
         match next.enqueue(&self.cert, &self.key, topic, payload) {
             Ok(_) => {},
             Err(weftos_leaf_types::link::LinkError::JournalFull) => return Ok(false),
             Err(e) => return Err(anyhow::anyhow!("signed input journal: {e:?}")),
+        }
+        if let Some(seq) = expect_seq {
+            anyhow::ensure!(next.pending.last().map(|f| f.seq) == Some(seq),
+                "journal seq diverged from envelope seq");
         }
         let bytes = weftos_leaf_types::encode(&next)
             .map_err(|e| anyhow::anyhow!("encode NVS input journal: {e:?}"))?;
@@ -209,6 +219,7 @@ impl LeafLink {
                 anyhow::ensure!(value.is_empty(), "a substrate remove carries no value");
                 DeltaRef::remove(&path)
             }
+            other => anyhow::bail!("unsupported substrate op {other}"),
         };
         // Before SNTP sync this is near 0; the daemon's skew bound refuses
         // such an envelope rather than misordering it.
@@ -221,14 +232,9 @@ impl LeafLink {
         let (_, len) = compact::sign_own(fields, &self.key, &mut buf)
             .map_err(|e| anyhow::anyhow!("substrate envelope: {e}"))?;
         buf.truncate(len);
-        let stored = self.enqueue_bytes(path, buf)?;
-        if stored {
-            // The journal assigned the frame the seq read above; a mismatch
-            // would sign one seq and journal another.
-            anyhow::ensure!(self.queue.pending.last().map(|f| f.seq) == Some(stamp.seq),
-                "journal seq diverged from envelope seq");
-        }
-        Ok(stored)
+        // The journal must give the frame the seq signed above; a mismatch
+        // is refused before the frame reaches NVS.
+        self.enqueue_bytes_at(path, buf, Some(stamp.seq))
     }
 
     /// A raw touch observation (no session holds the screen).

@@ -41,6 +41,9 @@ pub enum DenialReason {
     },
     /// The value bytes are not valid JSON.
     MalformedValue,
+    /// The delta's operation has no [`StateDelta`](crate::StateDelta)
+    /// equivalent.
+    UnsupportedOp,
 }
 
 impl DenialReason {
@@ -56,6 +59,7 @@ impl DenialReason {
             Self::ClockSkew { .. } => "clock_skew",
             Self::StaleSeq { .. } => "stale_seq",
             Self::MalformedValue => "malformed_value",
+            Self::UnsupportedOp => "unsupported_op",
         }
     }
 }
@@ -77,6 +81,7 @@ impl fmt::Display for DenialReason {
                 write!(f, "seq {seq} is not above high-water mark {high_water}")
             }
             Self::MalformedValue => f.write_str("value bytes are not valid json"),
+            Self::UnsupportedOp => f.write_str("delta operation is not supported"),
         }
     }
 }

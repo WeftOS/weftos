@@ -58,11 +58,7 @@ impl KeyRegistry for NodeRegistry {
     fn author_keys(&self, author: &str) -> Option<AuthorKeys> {
         let node = self.get(author)?;
         let ed25519 = VerifyingKey::from_bytes(&node.pubkey).ok()?;
-        Some(AuthorKeys {
-            ed25519,
-            ml_dsa65: None,
-            class: IdentityClass::Daemon,
-        })
+        Some(AuthorKeys::new(ed25519, IdentityClass::Daemon))
     }
 }
 
