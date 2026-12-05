@@ -176,24 +176,24 @@ impl DenialSink for ChainDenialSink<'_> {
     /// denial either suppresses is neither logged nor chained, only
     /// counted.
     fn denied(&self, denial: &WriteDenied) {
-        let repeats = if denial.identity_proven() {
-            match self
-                .budgets
-                .repeats
-                .observe(denial.author(), denial.envelope_id())
-            {
-                Some(repeats) => repeats,
-                None => return,
-            }
-        } else {
-            0
-        };
+        let dedup = &self.budgets.repeats;
+        let proven = denial.identity_proven();
+        if proven && dedup.is_repeat(denial.author(), denial.envelope_id()) {
+            return;
+        }
         let suppressed = match self.budgets.for_denial(denial) {
             Some(budget) => match budget.take() {
                 Some(suppressed) => Some(suppressed),
                 None => return,
             },
             None => None,
+        };
+        // Marked only once the budget granted it: a denial the budget
+        // suppressed is chained on its next occurrence.
+        let repeats = if proven {
+            dedup.chained(denial.author(), denial.envelope_id())
+        } else {
+            0
         };
         // The path is whatever the sender put in the envelope: Debug
         // escapes control characters, and the cut bounds the line.
