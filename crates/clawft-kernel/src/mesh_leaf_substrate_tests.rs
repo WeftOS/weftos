@@ -98,13 +98,24 @@ impl Leaf {
     /// A WLF1 frame to the leaf's own vector path carrying `delta` as
     /// `seq`, stamped `ts_ms`.
     fn frame_of(&self, delta: DeltaRef<'_>, seq: u64, ts_ms: u64) -> SignedPublish {
+        self.frame_raw(own_path(), seq, self.envelope_of(delta, seq, ts_ms))
+    }
+
+    /// The compact edge envelope carrying `delta` as `seq`, stamped `ts_ms`.
+    fn envelope_of(&self, delta: DeltaRef<'_>, seq: u64, ts_ms: u64) -> Vec<u8> {
         let stamp = Stamp { seq, ts_ms };
         let fields = EnvelopeFields::new(VECTOR_AUTHOR, stamp, delta).expect("fields");
         let mut out = vec![0u8; 512];
         let (_, len) = EdgeEnvelope::sign_compact(fields, &self.key, &mut out).expect("fits");
         out.truncate(len);
         assert_eq!(&out[..compact::MAGIC.len()], &compact::MAGIC, "compact form");
-        SignedPublish::sign(self.cert.clone(), &self.key, seq, own_path(), out).expect("sign frame")
+        out
+    }
+
+    /// A WLF1 frame to `target` carrying `payload` as `seq`, validly signed
+    /// by the leaf whatever the payload holds.
+    fn frame_raw(&self, target: String, seq: u64, payload: Vec<u8>) -> SignedPublish {
+        SignedPublish::sign(self.cert.clone(), &self.key, seq, target, payload).expect("sign frame")
     }
 
     fn denials(&self) -> Vec<serde_json::Value> {
@@ -146,7 +157,7 @@ fn issue(parent: &SigningKey, machine: &SigningKey, key: &SigningKey, serial: u6
         serial,
         1,
         u64::MAX,
-        vec!["substrate.publish".into()],
+        vec!["substrate.publish".into(), "input.publish".into()],
     )
     .expect("issue")
 }
@@ -389,4 +400,73 @@ async fn a_terminal_refusal_is_chained_once() {
         }),
         "ids, digest and reason only; no payload bytes or keys"
     );
+}
+
+/// Frames the leaf signed but this daemon cannot use: version skew between
+/// leaf and daemon, which a later daemon may resolve. Never refused for
+/// good; the entry stays and the wedge is chained once per (leaf, seq).
+#[tokio::test]
+async fn a_payload_this_daemon_cannot_use_is_kept_and_chained_once() {
+    use crate::mesh_leaf::refusal::{FRAME_REFUSED_EVENT, STUCK_EVENT};
+
+    let leaf = Leaf::enrolled();
+    let mut bad_sig = leaf.envelope_of(DeltaRef::replace(&own_path(), VECTOR_VALUE), 1, unix_now_ms());
+    *bad_sig.last_mut().expect("signature bytes") ^= 0x01;
+    let id = VECTOR_AUTHOR;
+    let cases = [
+        ("verify_failed", leaf.frame_raw(own_path(), 1, bad_sig)),
+        ("payload_decode", leaf.frame_raw(own_path(), 1, b"WSEC\x09 a newer compact form".to_vec())),
+        ("ipc_route", leaf.frame_raw(format!("mesh.leaf.{id}.input"), 1, b"not a mesh envelope".to_vec())),
+    ];
+    for (reason, frame) in &cases {
+        for _ in 0..3 {
+            assert_kept(&leaf, frame).await;
+        }
+        assert_eq!(leaf.ingress.floor_of(VECTOR_AUTHOR), None, "{reason}: no floor commit");
+    }
+    assert!(leaf.mesh_events(FRAME_REFUSED_EVENT).is_empty());
+    let stuck = leaf.mesh_events(STUCK_EVENT);
+    // All three are seq 1 of the same leaf: one event for the pair, with
+    // the retries counted on the next one after the window.
+    assert_eq!(stuck.len(), 1, "once per (leaf, seq): {stuck:?}");
+    assert_eq!(stuck[0]["leaf_id"], VECTOR_AUTHOR);
+    assert_eq!(stuck[0]["seq"], 1);
+    assert_eq!(stuck[0]["reason"], "verify_failed");
+    assert_eq!(stuck[0]["frame_digest"], hex::encode(cases[0].1.digest()));
+    assert_eq!(leaf.read(VECTOR_AUTHOR, &own_path()), None, "nothing written");
+
+    // The good frame for that seq lands once the daemon can use it.
+    let good = leaf.frame(&own_path(), 1);
+    let (client, mut replies, task) = memory_leaf_connection(Arc::clone(&leaf.rt));
+    client.send(wire(&good)).await.expect("send");
+    assert!(reply(&mut replies).await.starts_with(ACK_MAGIC));
+    task.abort();
+}
+
+#[test]
+fn only_reasons_that_hold_forever_are_terminal() {
+    use clawft_substrate::DenialReason;
+    use clawft_substrate::signed::weftos_substrate_envelope::VerifyError;
+
+    use crate::mesh_leaf::refusal::denial_refusal;
+
+    let now = 10_000_000;
+    let cases = [
+        (DenialReason::Verify(VerifyError::PathNotOwned), Some(RefusalReason::NOT_OWNED)),
+        (DenialReason::StaleSeq { seq: 1, high_water: 2 }, Some(RefusalReason::STALE_SEQ)),
+        (DenialReason::ClockSkew { ts_ms: 1, now_ms: now }, Some(RefusalReason::TOO_OLD)),
+        (DenialReason::ClockSkew { ts_ms: now + 1, now_ms: now }, None),
+        (DenialReason::Verify(VerifyError::BadSignature), None),
+        (DenialReason::Verify(VerifyError::IdMismatch), None),
+        (DenialReason::Verify(VerifyError::UnknownAuthor), None),
+        (DenialReason::NonCanonicalPath, None),
+        (DenialReason::MalformedValue, None),
+        (DenialReason::UnsupportedOp, None),
+        (DenialReason::ForeignPrefix, None),
+        (DenialReason::Unowned, None),
+        (DenialReason::MeshOwnedRequiresBootstrap, None),
+    ];
+    for (reason, want) in cases {
+        assert_eq!(denial_refusal(reason), want, "{reason:?}");
+    }
 }

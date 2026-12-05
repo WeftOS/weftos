@@ -16,6 +16,7 @@ use weftos_leaf_types::link::{LeafCertificate, ParentAdvertisement, PublishAck, 
 
 pub mod envelope;
 pub mod refusal;
+pub mod stuck;
 
 pub const MAX_LEAF_FRAME: usize = 32 * 1024;
 pub const MAX_LEAF_PAYLOAD: usize = 16 * 1024;

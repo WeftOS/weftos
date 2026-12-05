@@ -232,6 +232,8 @@ pub struct MeshRuntime {
     /// Bound on chained leaf-write denials whose identity is unproven or
     /// that are verified replays.
     leaf_write_denials: crate::substrate_signed::DenialBudgets,
+    /// Which wedged leaf frames are chained as `leaf.frame.stuck`.
+    leaf_stuck: crate::mesh_leaf::stuck::StuckFrames,
     /// Leaf-listener connections that have not yet sent the first frame that
     /// names them (card e821c460): their identity is unknown until then, so a
     /// floor reset refuses while any exist.
@@ -468,6 +470,7 @@ impl MeshRuntime {
             leaf_ingress: std::sync::OnceLock::new(),
             leaf_substrate: std::sync::OnceLock::new(),
             leaf_write_denials: crate::substrate_signed::DenialBudgets::default(),
+            leaf_stuck: crate::mesh_leaf::stuck::StuckFrames::default(),
             leaf_pending: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             leaf_bind_specs: std::sync::OnceLock::new(),
             leaf_bound: std::sync::Mutex::new(Vec::new()),
@@ -502,6 +505,7 @@ impl MeshRuntime {
             leaf_ingress: std::sync::OnceLock::new(),
             leaf_substrate: std::sync::OnceLock::new(),
             leaf_write_denials: crate::substrate_signed::DenialBudgets::default(),
+            leaf_stuck: crate::mesh_leaf::stuck::StuckFrames::default(),
             leaf_pending: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             leaf_bind_specs: std::sync::OnceLock::new(),
             leaf_bound: std::sync::Mutex::new(Vec::new()),
@@ -700,6 +704,17 @@ impl MeshRuntime {
     #[cfg(feature = "exochain")]
     pub fn set_chain_manager(&self, cm: Arc<crate::chain::ChainManager>) {
         let _ = self.chain_manager.set(cm);
+    }
+
+    /// Log and chain a leaf frame left at the head of its journal by a
+    /// non-terminal refusal (`reason`, a stable code), at most once per
+    /// (leaf, seq) per hour and within a budget.
+    pub(crate) fn note_stuck_leaf_frame(&self, frame: &weftos_leaf_types::link::SignedPublish, reason: &'static str) {
+        if let Some(payload) = self.leaf_stuck.note(frame, reason) {
+            tracing::warn!(node = %frame.cert.leaf_id(), seq = frame.seq, reason,
+                "leaf frame stuck: not committed, the leaf keeps and retries it");
+            self.chain_mesh_event(crate::mesh_leaf::refusal::STUCK_EVENT, payload);
+        }
     }
 
     /// Append one `mesh` chain event of `kind` (ADR-022 audit), when a

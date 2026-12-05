@@ -32,6 +32,8 @@ use crate::refusal_budget::RefusalBudget;
 
 mod dedup;
 pub use dedup::DenialDedup;
+#[cfg(feature = "mesh")]
+pub(crate) use dedup::KeyedDedup;
 
 /// The envelope crate whose types [`EnvelopeWire`] converts from.
 pub use clawft_substrate::signed::weftos_substrate_envelope;

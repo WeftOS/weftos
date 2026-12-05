@@ -11,12 +11,14 @@
 //! [`Prepare::Refused`](super::Prepare::Refused) and gets the same refusal
 //! again, never a second apply.
 //!
-//! Only reasons that hold for that exact frame forever are terminal: an
-//! envelope that does not verify, a path the leaf does not own, a seq at or
-//! below its author's high-water mark, a malformed payload, a stamp older
-//! than the backlog bound. A missing store or write policy, an unknown
-//! author (enrollment race) and a future stamp may pass later, so they keep
-//! the old behaviour: no commit, no reply, the connection closes.
+//! The leaf deletes the write on a refusal, so only reasons that hold for
+//! that exact frame forever, whatever the daemon's version, config or
+//! clock, are terminal ([`write_refusal`]): a path the leaf does not own, a
+//! seq at or below its author's applied high-water mark, a stamp older
+//! than the backlog bound once the daemon clock has settled. Everything
+//! else keeps the old behaviour: no commit, no reply, the connection
+//! closes, the leaf keeps the entry, and the wedge is chained once as
+//! [`STUCK_EVENT`].
 //!
 //! The refusal is Ed25519 only, like `PublishAck`: a tracked post-quantum
 //! gap with the ACK (card 4d347001).
@@ -69,33 +71,34 @@ pub fn refused_event(frame: &SignedPublish, reason: RefusalReason) -> serde_json
     })
 }
 
-/// The terminal refusal for a substrate payload that did not decode or did
-/// not match its signed frame. Every such payload is malformed for good.
-pub fn ingest_refusal(err: &EnvelopeIngestError) -> RefusalReason {
+/// The terminal refusal for a refused signed write, or `None` when the
+/// refusal may pass on a retry (the frame is then kept, see
+/// [`STUCK_EVENT`]).
+///
+/// The outer WLF1 signature already proves the leaf wrote the frame, so a
+/// payload the daemon cannot use is version skew between leaf and daemon
+/// code, not an attack, and a later daemon may accept it. Terminal only:
+///
+/// - `PathNotOwned`: the author's own prefix is fixed by its certificate.
+/// - `StaleSeq`: at or below the author's applied high-water mark, with
+///   the envelope id not remembered as applied.
+/// - `ClockSkew` in the past (`TOO_OLD`): a stamp only grows older.
+///
+/// Everything else is not: an id or signature that does not verify, an
+/// operation the store does not take yet (append, remove), a value or path
+/// form the daemon refuses, an ownership rule that depends on grants or
+/// the bootstrap identity, an unknown author, a future stamp.
+pub fn write_refusal(err: &SignedPublishError) -> Option<RefusalReason> {
     match err {
-        EnvelopeIngestError::Verify(e) => verify_refusal(*e).unwrap_or(RefusalReason::MALFORMED),
-        _ => RefusalReason::MALFORMED,
+        SignedPublishError::UnsupportedOp(_) => None,
+        SignedPublishError::Denied(denial) => denial_refusal(denial.reason()),
     }
 }
 
-/// The terminal refusal for a refused signed write, or `None` when the
-/// refusal may pass on a retry.
-///
-/// An operation the kernel store does not take yet (append, remove) is not
-/// terminal: a later daemon may apply it, so the leaf keeps the entry.
-pub fn write_refusal(err: &SignedPublishError) -> Option<RefusalReason> {
-    let denial = match err {
-        SignedPublishError::UnsupportedOp(_) => return None,
-        SignedPublishError::Denied(denial) => denial,
-    };
-    match denial.reason() {
-        DenialReason::Verify(e) => verify_refusal(e),
-        DenialReason::NonCanonicalPath | DenialReason::MalformedValue | DenialReason::UnsupportedOp => {
-            Some(RefusalReason::MALFORMED)
-        }
-        DenialReason::MeshOwnedRequiresBootstrap | DenialReason::ForeignPrefix | DenialReason::Unowned => {
-            Some(RefusalReason::NOT_OWNED)
-        }
+/// [`write_refusal`] for a gate denial of `reason`.
+pub fn denial_refusal(reason: DenialReason) -> Option<RefusalReason> {
+    match reason {
+        DenialReason::Verify(VerifyError::PathNotOwned) => Some(RefusalReason::NOT_OWNED),
         DenialReason::StaleSeq { .. } => Some(RefusalReason::STALE_SEQ),
         // Too old only grows older; a future stamp comes into range.
         DenialReason::ClockSkew { ts_ms, now_ms } if ts_ms < now_ms => Some(RefusalReason::TOO_OLD),
@@ -103,10 +106,19 @@ pub fn write_refusal(err: &SignedPublishError) -> Option<RefusalReason> {
     }
 }
 
-fn verify_refusal(err: VerifyError) -> Option<RefusalReason> {
+/// Chain event kind (source `mesh`) for a frame left at the head of the
+/// leaf's journal by a non-terminal refusal: no floor commit, no reply, the
+/// leaf retries it. Chained at most once per (leaf, seq) per hour and
+/// within a budget ([`super::stuck::StuckFrames`]).
+pub const STUCK_EVENT: &str = "leaf.frame.stuck";
+
+/// Why a frame is stuck, as a stable code for [`STUCK_EVENT`].
+pub fn ingest_stuck_reason(err: &EnvelopeIngestError) -> &'static str {
     match err {
-        VerifyError::IdMismatch | VerifyError::BadSignature => Some(RefusalReason::BAD_SIGNATURE),
-        VerifyError::PathNotOwned => Some(RefusalReason::NOT_OWNED),
-        _ => None,
+        EnvelopeIngestError::NotSubstrateTarget => "not_substrate_target",
+        EnvelopeIngestError::Decode(_) => "payload_decode",
+        EnvelopeIngestError::AuthorMismatch => "author_mismatch",
+        EnvelopeIngestError::PathMismatch => "path_mismatch",
+        EnvelopeIngestError::Verify(_) => "verify_failed",
     }
 }

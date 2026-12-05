@@ -496,6 +496,16 @@ impl LeafSubstrateRefused {
             Self::Write(e) => crate::mesh_leaf::refusal::write_refusal(e),
         }
     }
+
+    /// A stable code for a non-terminal refusal, for `leaf.frame.stuck`.
+    fn stuck_reason(&self) -> &'static str {
+        match self {
+            Self::NoStore => "no_store",
+            Self::Policy(_) => "write_policy",
+            Self::Write(SignedPublishError::UnsupportedOp(_)) => "unsupported_op",
+            Self::Write(SignedPublishError::Denied(denial)) => denial.reason().code(),
+        }
+    }
 }
 
 /// Apply one leaf substrate write that arrived in the compact edge form.
@@ -721,23 +731,24 @@ async fn pump(
                         let route = if frame.target.starts_with(SUBSTRATE_ROOT) {
                             ingress.decode_substrate_envelope(&frame).map(LeafRoute::Substrate).map_err(|e| {
                                 tracing::warn!(peer = %peer_addr, node = %id, error = %e, "leaf substrate payload refused");
-                                crate::mesh_leaf::refusal::ingest_refusal(&e)
+                                crate::mesh_leaf::refusal::ingest_stuck_reason(&e)
                             })
                         } else {
                             leaf_routed_envelope(&frame).map(LeafRoute::Ipc).ok_or_else(|| {
                                 tracing::warn!(peer = %peer_addr, node = %id, "leaf payload does not match signed target");
-                                RefusalReason::MALFORMED
+                                "ipc_route"
                             })
                         };
                         let route = match route {
                             Ok(route) => route,
-                            // The leaf signed this payload; a retry cannot
-                            // repair it.
-                            Err(reason) if prepared == Prepare::New => {
-                                if !refuse_leaf_frame(rt, &mut *channel, ingress, &frame, reason, limits.write_stall, peer_addr).await { break; }
-                                continue;
+                            // The leaf signed this payload, so a daemon that
+                            // cannot use it differs from the leaf in version:
+                            // a later one may. Never refused for good; the
+                            // leaf keeps the entry and the wedge is chained.
+                            Err(reason) => {
+                                if prepared == Prepare::New { rt.note_stuck_leaf_frame(&frame, reason); }
+                                break;
                             }
-                            Err(_) => break,
                         };
                         if active.is_none() {
                             if !rt.register_authenticated_as(id.clone(), out_tx.clone(), true, PeerClass::Leaf, &tally) {
@@ -765,7 +776,10 @@ async fn pump(
                                     let terminal = e.terminal();
                                     tracing::warn!(peer = %peer_addr, node = %id, error = %e,
                                         terminal = terminal.map(RefusalReason::name), "leaf substrate write refused; no ACK");
-                                    let Some(reason) = terminal else { break };
+                                    let Some(reason) = terminal else {
+                                        rt.note_stuck_leaf_frame(&frame, e.stuck_reason());
+                                        break;
+                                    };
                                     if !refuse_leaf_frame(rt, &mut *channel, ingress, &frame, reason, limits.write_stall, peer_addr).await { break; }
                                     continue;
                                 }
