@@ -85,9 +85,10 @@ impl Leaf {
         }
     }
 
-    /// A WLF1 frame publishing the vector value to `path` as `seq`. The
-    /// envelope is signed without the own-prefix check, so a foreign path
-    /// reaches the daemon.
+    /// A WLF1 frame to the leaf's own vector path whose envelope publishes
+    /// the vector value to `path` as `seq`. The envelope is signed without
+    /// the own-prefix check, so a foreign `path` reaches the daemon (the
+    /// frame target itself must stay under the leaf's prefix).
     fn frame(&self, path: &str, seq: u64) -> SignedPublish {
         let stamp = Stamp {
             seq,
@@ -99,7 +100,7 @@ impl Leaf {
         let (_, len) = EdgeEnvelope::sign_compact(fields, &self.key, &mut out).expect("fits");
         out.truncate(len);
         assert_eq!(&out[..compact::MAGIC.len()], &compact::MAGIC, "compact form");
-        SignedPublish::sign(self.cert.clone(), &self.key, seq, path.to_owned(), out).expect("sign frame")
+        SignedPublish::sign(self.cert.clone(), &self.key, seq, own_path(), out).expect("sign frame")
     }
 
     fn denials(&self) -> Vec<serde_json::Value> {
@@ -121,6 +122,10 @@ impl Leaf {
     }
 }
 
+fn own_path() -> String {
+    format!("substrate/{VECTOR_AUTHOR}/{VECTOR_SUFFIX}")
+}
+
 fn wire(frame: &SignedPublish) -> Vec<u8> {
     let mut wire = FRAME_MAGIC.to_vec();
     wire.extend_from_slice(&weftos_leaf_types::encode(frame).expect("encode"));
@@ -130,7 +135,7 @@ fn wire(frame: &SignedPublish) -> Vec<u8> {
 #[tokio::test]
 async fn own_path_envelope_lands_and_is_acked() {
     let leaf = Leaf::enrolled();
-    let path = format!("substrate/{VECTOR_AUTHOR}/{VECTOR_SUFFIX}");
+    let path = own_path();
     let frame = leaf.frame(&path, 1);
     let (client, mut replies, task) = memory_leaf_connection(Arc::clone(&leaf.rt));
     client.send(wire(&frame)).await.expect("send");

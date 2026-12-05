@@ -15,7 +15,7 @@
 use weftos_leaf_types::link::SignedPublish;
 use weftos_substrate_envelope::compact::CompactError;
 use weftos_substrate_envelope::ed25519_dalek::VerifyingKey;
-use weftos_substrate_envelope::ownership::SUBSTRATE_ROOT;
+use weftos_substrate_envelope::ownership::{SUBSTRATE_ROOT, path_belongs_to};
 use weftos_substrate_envelope::{
     AuthorKeys, EdgeEnvelope, IdentityClass, KeyRegistry, VerifyError,
 };
@@ -35,7 +35,8 @@ pub enum EnvelopeIngestError {
     /// The envelope's author is not the leaf that signed the publish.
     #[error("envelope author is not the publishing leaf")]
     AuthorMismatch,
-    /// The envelope's delta path differs from the signed publish target.
+    /// The envelope's delta path is under the leaf's own prefix but
+    /// differs from the signed publish target.
     #[error("envelope path differs from the signed publish target")]
     PathMismatch,
     /// The envelope did not verify against the leaf's enrolled key.
@@ -95,7 +96,11 @@ impl LeafIngress {
     ///
     /// Checks, in order: the publish target is a `substrate/` path; the
     /// payload decodes as a compact envelope; its author is the frame's
-    /// leaf id and its path is the frame's target.
+    /// leaf id; and its path is the frame's target. A path outside the
+    /// leaf's own prefix is not refused here: the frame signature already
+    /// confines the target to that prefix, and verification refuses such an
+    /// envelope as `VerifyError::PathNotOwned`, which the signed-write gate
+    /// chains as a `substrate.write.denied` event with a proven identity.
     ///
     /// # Errors
     ///
@@ -113,7 +118,8 @@ impl LeafIngress {
         if fields.author() != frame.cert.leaf_id() {
             return Err(EnvelopeIngestError::AuthorMismatch);
         }
-        if fields.delta().path() != frame.target {
+        let path = fields.delta().path();
+        if path != frame.target && path_belongs_to(path, fields.author()) {
             return Err(EnvelopeIngestError::PathMismatch);
         }
         Ok(envelope)
@@ -307,6 +313,23 @@ mod tests {
         assert_eq!(
             f.ingress.open_substrate_envelope(&frame, NOW).map(|_| ()),
             Err(EnvelopeIngestError::PathMismatch)
+        );
+    }
+
+    #[test]
+    fn foreign_envelope_path_is_left_to_verification() {
+        let f = fixture();
+        let other = node_id(&SigningKey::from_bytes(&[16; 32]).verifying_key().to_bytes());
+        let foreign = format!("substrate/{other}/v");
+        let mut out = vec![0u8; 512];
+        let fields = EnvelopeFields::new(&f.id, Stamp { seq: 1, ts_ms: 1 }, DeltaRef::replace(&foreign, b"1"))
+            .expect("fields");
+        let (_, len) = EdgeEnvelope::sign_compact(fields, &f.leaf, &mut out).expect("fits");
+        let frame = publish(&f, format!("substrate/{}/v", f.id), out[..len].to_vec());
+        assert!(f.ingress.decode_substrate_envelope(&frame).is_ok());
+        assert_eq!(
+            f.ingress.open_substrate_envelope(&frame, NOW).map(|_| ()),
+            Err(EnvelopeIngestError::Verify(VerifyError::PathNotOwned))
         );
     }
 
