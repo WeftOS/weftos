@@ -734,7 +734,7 @@ async fn pump(
                             // The leaf signed this payload; a retry cannot
                             // repair it.
                             Err(reason) if prepared == Prepare::New => {
-                                if !refuse_leaf_frame(&mut *channel, ingress, &frame, reason, limits.write_stall, peer_addr).await { break; }
+                                if !refuse_leaf_frame(rt, &mut *channel, ingress, &frame, reason, limits.write_stall, peer_addr).await { break; }
                                 continue;
                             }
                             Err(_) => break,
@@ -766,7 +766,7 @@ async fn pump(
                                     tracing::warn!(peer = %peer_addr, node = %id, error = %e,
                                         terminal = terminal.map(RefusalReason::name), "leaf substrate write refused; no ACK");
                                     let Some(reason) = terminal else { break };
-                                    if !refuse_leaf_frame(&mut *channel, ingress, &frame, reason, limits.write_stall, peer_addr).await { break; }
+                                    if !refuse_leaf_frame(rt, &mut *channel, ingress, &frame, reason, limits.write_stall, peer_addr).await { break; }
                                     continue;
                                 }
                                 if let Err(e) = ingress.commit(&frame) {
@@ -952,7 +952,12 @@ async fn send_leaf_reply<T: serde::Serialize>(
 /// `reason` and send the signed `WLR1` refusal, so the leaf drops that one
 /// journal entry. False: close the connection. When the floor does not
 /// commit nothing is sent, and the leaf keeps the entry for a retry.
+///
+/// Once the floor commits, one `leaf.frame.refused` event is chained. A
+/// resend of the frame is `Prepare::Refused`, answered before this point,
+/// so it never chains a second one.
 async fn refuse_leaf_frame(
+    rt: &MeshRuntime,
     channel: &mut dyn EncryptedChannel,
     ingress: &LeafIngress,
     frame: &SignedPublish,
@@ -964,6 +969,8 @@ async fn refuse_leaf_frame(
         Ok(refusal) => {
             tracing::warn!(peer, node = %refusal.leaf_id, seq = refusal.seq, reason = %reason,
                 "leaf frame refused for good; sent WLR1");
+            use crate::mesh_leaf::refusal::{FRAME_REFUSED_EVENT, refused_event};
+            rt.chain_mesh_event(FRAME_REFUSED_EVENT, refused_event(frame, reason));
             send_leaf_reply(channel, REFUSAL_MAGIC, &refusal, limit, peer).await
         }
         Err(e) => {

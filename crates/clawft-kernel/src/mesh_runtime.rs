@@ -702,6 +702,18 @@ impl MeshRuntime {
         let _ = self.chain_manager.set(cm);
     }
 
+    /// Append one `mesh` chain event of `kind` (ADR-022 audit), when a
+    /// chain manager is installed; without one (or without the `exochain`
+    /// feature) the event is dropped. The caller already logged it.
+    pub(crate) fn chain_mesh_event(&self, kind: &str, payload: serde_json::Value) {
+        #[cfg(feature = "exochain")]
+        if let Some(cm) = self.chain_manager.get() {
+            cm.append("mesh", kind, Some(payload));
+        }
+        #[cfg(not(feature = "exochain"))]
+        let _ = (kind, payload);
+    }
+
     /// Register a peer connection using an already-established channel.
     ///
     /// This is the low-level entry point used after a TCP (or other

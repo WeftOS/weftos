@@ -51,6 +51,24 @@ impl LeafIngress {
     }
 }
 
+/// Chain event kind (source `mesh`) for a frame refused for good: one per
+/// refused frame, when the floor commits (ADR-022 mandatory audit). A
+/// resend is [`Prepare::Refused`](super::Prepare::Refused) and is answered
+/// from the floor, so it never chains a second one.
+pub const FRAME_REFUSED_EVENT: &str = "leaf.frame.refused";
+
+/// The [`FRAME_REFUSED_EVENT`] payload: leaf id, frame seq, frame digest
+/// (hex) and reason. Never payload bytes or key material.
+pub fn refused_event(frame: &SignedPublish, reason: RefusalReason) -> serde_json::Value {
+    serde_json::json!({
+        "leaf_id": frame.cert.leaf_id(),
+        "seq": frame.seq,
+        "frame_digest": hex::encode(frame.digest()),
+        "reason": reason.name(),
+        "reason_code": reason.code(),
+    })
+}
+
 /// The terminal refusal for a substrate payload that did not decode or did
 /// not match its signed frame. Every such payload is malformed for good.
 pub fn ingest_refusal(err: &EnvelopeIngestError) -> RefusalReason {

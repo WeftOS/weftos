@@ -116,6 +116,16 @@ impl Leaf {
             .collect()
     }
 
+    /// The payloads of the `mesh` chain events of `kind`.
+    fn mesh_events(&self, kind: &str) -> Vec<serde_json::Value> {
+        self.chain
+            .tail(0)
+            .into_iter()
+            .filter(|e| e.source == "mesh" && e.kind == kind)
+            .filter_map(|e| e.payload)
+            .collect()
+    }
+
     /// The value at `path`, read as its owner `owner`.
     fn read(&self, owner: &str, path: &str) -> Option<serde_json::Value> {
         let caller = format!("node:{owner}");
@@ -349,4 +359,34 @@ async fn an_unsupported_op_keeps_the_entry() {
     assert_kept(&leaf, &frame).await;
     assert_eq!(leaf.ingress.floor_of(VECTOR_AUTHOR), None, "no floor commit");
     assert_eq!(leaf.read(VECTOR_AUTHOR, &own_path()), None, "nothing written");
+}
+
+/// ADR-022: a terminal refusal deletes a durable write on the leaf, so it
+/// is chained, once. A resend is answered from the floor and adds nothing.
+#[tokio::test]
+async fn a_terminal_refusal_is_chained_once() {
+    use crate::mesh_leaf::refusal::FRAME_REFUSED_EVENT;
+
+    let leaf = Leaf::enrolled();
+    let other = node_id(&SigningKey::from_bytes(&[54; 32]).verifying_key().to_bytes());
+    let frame = leaf.frame(&format!("substrate/{other}/{VECTOR_SUFFIX}"), 1);
+    for _ in 0..3 {
+        let (client, mut replies, task) = memory_leaf_connection(Arc::clone(&leaf.rt));
+        client.send(wire(&frame)).await.expect("send");
+        assert_refused(&leaf, &reply(&mut replies).await, &frame, RefusalReason::NOT_OWNED);
+        task.abort();
+    }
+    let events = leaf.mesh_events(FRAME_REFUSED_EVENT);
+    assert_eq!(events.len(), 1, "one event per refused frame, none per resend: {events:?}");
+    assert_eq!(
+        events[0],
+        serde_json::json!({
+            "leaf_id": VECTOR_AUTHOR,
+            "seq": 1,
+            "frame_digest": hex::encode(frame.digest()),
+            "reason": "not_owned",
+            "reason_code": RefusalReason::NOT_OWNED.code(),
+        }),
+        "ids, digest and reason only; no payload bytes or keys"
+    );
 }
