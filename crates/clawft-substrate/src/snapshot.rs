@@ -29,6 +29,7 @@ use crate::acl::{AclDenied, AclTable, CallerIdentity, plan_publish_public};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::adapter::{AdapterError, OntologyAdapter, Sensitivity, SubId};
 use crate::delta::StateDelta;
+use crate::signed::{ReplayConfig, ReplayGuard};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::health::{AdapterHealthEvent, build_event_delta};
 
@@ -209,6 +210,9 @@ pub struct Substrate {
     grants: RwLock<Vec<Permission>>,
     #[cfg(not(target_arch = "wasm32"))]
     subscriptions: Mutex<Vec<TrackedSub>>,
+    /// ADR-063 replay guard for [`Substrate::apply_signed`]: applied
+    /// envelope ids and per-author seq high-water marks.
+    pub(crate) replay: parking_lot::Mutex<ReplayGuard>,
 }
 
 impl Default for Substrate {
@@ -230,6 +234,7 @@ impl Substrate {
             grants: RwLock::new(Vec::new()),
             #[cfg(not(target_arch = "wasm32"))]
             subscriptions: Mutex::new(Vec::new()),
+            replay: parking_lot::Mutex::new(ReplayGuard::new(ReplayConfig::new())),
         }
     }
 

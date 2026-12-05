@@ -49,6 +49,7 @@ pub mod delta;
 pub mod health;
 pub mod healthcheck;
 pub mod projection;
+pub mod signed;
 pub mod snapshot;
 
 // Kernel adapter requires a real daemon RPC client and tokio's full
@@ -183,5 +184,10 @@ pub use sensor_paths::{
     mic_pcm_chunk_path, mic_pcm_emit_plan, mic_rms_path, mic_summary_path, sensor_leaf_path,
     sensor_pcm_chunk_path, sensor_rms_path, sensor_state_path, sensor_summary_path, MicLevelEmitPlan,
     MicPcmEmitPlan,
+};
+pub use signed::{
+    ApplyOutcome, DenialReason, DenialSink, InvalidWritePolicy, NoopDenialSink,
+    RecordingDenialSink, ReplayConfig, SignedApplyContext, SignedEnvelope, WriteDenied,
+    WritePolicy,
 };
 pub use snapshot::{OntologySnapshot, Substrate};
