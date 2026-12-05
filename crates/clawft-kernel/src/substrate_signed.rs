@@ -19,7 +19,7 @@ use clawft_substrate::signed::weftos_substrate_envelope::{
     self as envelope, AuthorKeys, DualEnvelope, EdgeEnvelope, EnvelopeFields, EnvelopeId,
     EnvelopeSuite, FieldError, IdentityClass, KeyRegistry,
 };
-use clawft_substrate::{DenialReason, DenialSink, SignedEnvelope, WRITE_DENIED_EVENT, WriteDenied};
+use clawft_substrate::{DenialReason, DenialSink, WRITE_DENIED_EVENT, WriteDenied};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
