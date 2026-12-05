@@ -1,6 +1,7 @@
 # ADR-096: MetaHarness as foundational agent/fusion evolution layer
 
-- **Status**: Draft (Proposed — foundation adoption; not a `weft` runtime hard dep)
+- **Status**: Proposed — partially implemented (foundation adoption; not a `weft` runtime hard dep)
+- **Updated**: 2026-12-04
 - **Date**: 2026-07-31
 - **Deciders**: Pending (platform / agent / sensor-fusion maintainers)
 - **Related**:
@@ -133,3 +134,15 @@ that composition. Ecosystem strategy:
 3. `@metaharness/darwin` — freeze model, evolve harness.  
 4. MCP: `metaharness_score`, `metaharness_flywheel` (claude-flow/ruflo).  
 5. WeftOS Graph Views: `docs/research/graph-views.md`.  
+
+## Implementation status (2026-12-04)
+
+- Phase 1 tooling is in the tree: `scripts/metaharness/` (score, flywheel evaluate, loop
+  runner, Darwin loop, seed patterns, view validation), `package.json` scripts
+  `metaharness:score|foundation|eval`, and `.grok/rules/metaharness.md`.
+- Two follow-ups above are done although still unticked: harness task minting (commit
+  75023075c, WEFT-725) and the AgentDB pattern seed (`scripts/metaharness/seed-patterns.sh`,
+  commit c6b541f2b).
+- Constraint 1 holds: no workspace crate depends on MetaHarness; it is Node tooling only.
+- Still open: acceptance by the owner (the last follow-up), the score flywheel card (in progress
+  on the board), and signed promote with receipts for ViewSpecs.

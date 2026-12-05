@@ -1,7 +1,8 @@
 # ADR-075: Grok Build (and peer CLIs) as WeftOS MCP clients
 
 **Date**: 2026-07-30  
-**Status**: Accepted  
+**Status**: Accepted — partially implemented  
+**Updated**: 2026-12-04  
 **Deciders**: product + integration (owner: Grok CLI must drive a live WeftOS instance as a first-class agent client)  
 **Depends-On**: ADR-070 (MCP registry ownership), existing `weft mcp-server` / `McpServerShell`  
 **Relates-To**: ADR-054 (claude-flow via MCP), ADR-073 (`WindowIntent` + MCP as equal intent source), ADR-074 (xAI voice; separate from CLI MCP), **ADR-076** (tool surface principles + capability catalog), Claude outbound bridge in `docs/guides/tool-calls.md`
@@ -159,3 +160,10 @@ Ship project-local Grok MCP stanza (`.grok/config.toml` or documented snippet) s
 - `docs/guides/tool-calls.md` — Claude outbound bridge  
 - `docs/guides/grok-weftos-mcp.md` — operator guide (this decision)  
 - ADR-070, ADR-073, ADR-074, **ADR-076** (capability catalog / profiles)  
+
+## Implementation status (2026-12-04)
+
+- **G0 is in**: the project Grok stanza is `.grok/config.toml` (`[mcp_servers.weftos]`) and the guide is `docs/guides/grok-weftos-mcp.md`.
+- **G1 and G2**: the profiles and the `--attach` daemon façade are in `crates/clawft-cli/src/commands/mcp_profile.rs` and `mcp_attach.rs`.
+- **G4 and G5 landed**: `weft mcp-server --listen` (HTTP/SSE, token required) plus session capability tokens with a client label (`crates/clawft-services/src/mcp/session_cap.rs:284`) arrived in commit da9684130 (WEFT-696/697).
+- **G3 is wire-only**: the `window_*` tools exist (`mcp_window.rs`, commit 79ce68b20). But `weft mcp-server` discards the intent bus receiver (`mcp_server.rs:293`), and no cross-process route to the GUI exists. The G3 exit ("Grok moves panes / spawns visible agents") is not met.

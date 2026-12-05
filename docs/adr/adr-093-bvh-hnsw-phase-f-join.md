@@ -1,7 +1,8 @@
 # ADR-093: BVH × HNSW Phase F dual-index join
 
 **Date**: 2026-07-31  
-**Status**: Accepted  
+**Status**: Accepted — implemented  
+**Updated**: 2026-12-04  
 **Deciders**: ECC / spatial maintainers  
 **Source**: ADR-056 (deferred join), ADR-088 (`VectorRef`), WEFT-723, WEFT-709
 
@@ -83,3 +84,11 @@ producer concern (`index_ids::ECC_HNSW` / `VISUAL_FEATURES` / …).
 - **ADR-095** — when association graphs (not just ANN) outgrow RAM: batch
   join-agg plane; DiskANN remains the vector cold tier for this join’s
   feature side (`docs/research/diskann-and-large-scale-indexes.md`)
+
+## Implementation status (2026-12-04)
+
+- `crates/clawft-bvh/src/vector_join.rs`: `vector_ref_from_payload` (line 38),
+  `join_spatial_with_vector_refs` (50), `filter_feature_hits_by_spatial` (91),
+  `rank_spatial_hits_by_feature_distance` (116).
+- No kernel or weave service composes them with a live `SpatialBackend` and `VectorBackend`
+  yet: nothing outside `clawft-bvh` calls these helpers.

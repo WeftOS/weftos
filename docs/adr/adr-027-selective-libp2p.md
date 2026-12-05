@@ -1,7 +1,8 @@
 # ADR-027: Selective libp2p Components over Full Framework
 
 **Date**: 2026-04-03
-**Status**: Accepted
+**Status**: Accepted — partially implemented
+**Updated**: 2026-12-04. Status audited against the code; see "Implementation status (2026-12-04)" below.
 **Deciders**: K5 Symposium Mesh Architecture Panel (D1, M1)
 **Depends-On**: ADR-024 (Noise Protocol), ADR-026 (QUIC Primary Transport)
 
@@ -78,3 +79,10 @@ above.** A lighter DHT is not scheduled for 0.8.x / early 0.9.x; re-open
 only after K6 mesh has field telemetry showing that kad cost or protocol
 friction justifies a custom design. See
 `docs/plans/decisions/0.8-decision-batch-open-questions.md` (WEFT-111).
+
+## Implementation status (2026-12-04)
+
+- No `libp2p-kad` or `libp2p-mdns` dependency exists, in any `Cargo.toml` or in `Cargo.lock`. The `mesh-discovery` / `mesh-full` features are not defined.
+- Discovery is in-house: a simplified Kademlia table (`crates/clawft-kernel/src/mesh_kad.rs`) and a raw-UDP mDNS module (`mesh_mdns.rs`), both from `de6a0d230` (2026-03-26). This contradicts the WEFT-111 confirmation above.
+- Neither is wired into live discovery. `kernel.mesh.discovery = true` creates an empty `KademliaTable` (`mesh_runtime.rs:447`) that only tests populate. `MdnsDiscovery` has no caller outside its module.
+- Peers are found through static `seed_peers` only (`boot.rs`). The `snow` and `quinn` halves of the composition are in use (see ADR-024 and ADR-026).

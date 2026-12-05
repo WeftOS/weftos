@@ -1,6 +1,7 @@
 # ADR-121: AI org: definition, installation and instance; versions, dependencies and chain-reported instances
 
-- **Status**: Accepted (2026-10-11; owner answered the model's decisions the same day)
+- **Status**: Accepted — partially implemented (2026-10-11; owner answered the model's decisions the same day)
+- **Updated**: 2026-12-04 (ADR audit: O1 to O3 are built; O4 and O5 are not in this repository. See "Implementation status (2026-12-04)")
 - **Deciders**: owner
 - **Builds on**: `docs/plans/ai-org-model.md` (the model, adopted here) and
   `docs/plans/ai-org-page.md` (the page), ADR-112 (agent teams: TM2 project apply, TM3 apply over
@@ -72,3 +73,10 @@ through them, and install requests flow through them.
 | O3 | Install request → approval (self allowed) → install end to end through the agents API | the owner requests an install, approves it, and the node installs and reports it |
 | O4 | Dashboard AI org page (stage tabs, flat org above chiefs of staff), versions/dependencies view, explain modal | the page shows packages, installs and instances with names and versions; explain opens on each action |
 | O5 | Transcripts | (card) instances report transcripts, under the privacy rules of ADR-110 |
+
+## Implementation status (2026-12-04)
+
+- **O1 built:** catalog digests, versions, parents, state and dependencies (c98039d12, 2026-10-11; one digest definition b3cec8fb4); `agents/catalog.json`.
+- **O2 built:** node instance registry, chain records, heartbeat summary and digest enforcement (`crates/clawft-weave/src/instance_registry.rs`, d268f7adf).
+- **O3 built:** the `agent.install` node action verifies the pinned digest, installs and chains (`agent_install.rs`, 9bf4398b1); O1 to O3 merged as 9e27667bb (2026-10-12).
+- **Not in this repository:** O4 (dashboard AI org page, explain modal) and O5 (instance transcripts); their state cannot be told from this tree.

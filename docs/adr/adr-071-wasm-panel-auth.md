@@ -1,6 +1,7 @@
 # ADR-071: WASM panel auth — per-panel token / capability model for the webview proxy
 
-- **Status**: Accepted (2026-07-30)
+- **Status**: Accepted — implemented (accepted 2026-07-30)
+- **Updated**: 2026-12-04
 - **Closes**: WEFT-495
 - **Related**: WEFT-479 (daemon per-method capability gating), ADR-066
   (capability tokens / human-join), `extensions/vscode-weft-panel`,
@@ -143,3 +144,8 @@ share a write-capable identity.
 | Wire `auth` on UDS JSON-RPC | `extensions/vscode-weft-panel/src/rpc.ts` |
 | Daemon re-check | `crates/clawft-weave/src/{capability,daemon}.rs` (WEFT-479, unchanged) |
 | Unit tests (deny-by-identity) | `extensions/vscode-weft-panel/test/suite/panelAuth.test.ts` |
+
+## Implementation status (2026-12-04)
+
+- **Implementation map matches the tree**: `extensions/vscode-weft-panel/src/panelAuth.ts` handles `WEFTOS_MULTI_USER` mode detection (line 62), the proxy wiring is in `extension.ts:302`, and the tests are in `test/suite/panelAuth.test.ts` plus `scripts/test-panel-auth.mjs` (commit 617b71c36).
+- **Residuals unchanged**: there is no `kernel.multi_user` config key and no `panel:<id>` AuthService tokens; `rg multi_user crates/` finds nothing.

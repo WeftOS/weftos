@@ -1,7 +1,8 @@
 # ADR-021: CLI Commands Must Route Through Kernel Daemon
 
 **Date**: 2026-04-03
-**Status**: Accepted
+**Status**: Accepted — partially implemented
+**Updated**: 2026-12-04
 **Deciders**: Architecture review, Sprint 14
 **Depends-On**: ADR-048 (Kernel Phase Responsibilities) — formerly numbered ADR-020; renumbered 2026-04-28 (WEFT-140) to deduplicate.
 
@@ -76,3 +77,10 @@ Meanwhile, `weaver` (clawft-weave) has 51/52 commands correctly routing through 
 ### Neutral
 - `weaver` already demonstrates the correct pattern — this is extending it to `weft`
 - The daemon already handles the equivalent operations via its RPC interface
+
+## Implementation status (2026-12-04)
+
+- Step 1 is done. `crates/clawft-rpc` holds the shared `DaemonClient` (`crates/clawft-rpc/src/client.rs`; extracted in `6cd3952e1`), and both `weft` and `weaver` use it.
+- Step 2 is partly done. `b0b180f7c` ("migrate 32 CLI commands to daemon-first RPC") made the commands try the daemon first. When no daemon is reachable, cron, agents, workspace and assess refuse state changes through `refuse_state_change` (`crates/clawft-cli/src/commands/daemon_fallback.rs`, ADR-103 D14; e.g. `cron.rs:250,276,308`). Read-only commands fall back to local files with a warning.
+- Gap: `weft tools deny|allow` and `weft skills install` send `tools.deny`, `tools.allow` and `skills.install`, but the daemon has no handler for any of them. `rg` finds those method names only in `crates/clawft-cli`. `try_daemon_rpc` returns `None` on the RPC error (`tools_cmd.rs:92-107`), so these commands always end up writing local files directly, with a warning (`tools_cmd.rs:164-181`, `skills_cmd.rs:255-268`). That is the exact bypass this ADR forbids.
+- Step 3 is not met as written. Several mutations still fall back to local writes instead of printing "No kernel running" and stopping.

@@ -1,7 +1,8 @@
 # ADR-067: Conversation Graph View — timeline-scrubbed causal graph with classification-as-node-property in the egui GUI
 
 **Date**: 2026-07-04
-**Status**: Proposed
+**Status**: Proposed — partially implemented
+**Updated**: 2026-12-04
 **Deciders**: GUI graph-view design pipeline (recon + design agents), 2026-07-04
 **Depends-On**: **ADR-062** (ECC graph-walk conversation — the node/edge/state model this renders), **ADR-046** (Forest of Trees — the CausalGraph + CrossRef/Impulse structures walked), **ADR-047** (self-calibrating tick — the cadence the daemon-side loop mutates on), **ADR-058** (per-conversation context tier — the `SessionView` frontier this projects), `.planning/hermes-loop/m2-daemon-ecc-loop-design.md` (M2 — the committed-turn lifecycle this view visualizes)
 **Relates-To**: ADR-061 (voice loop — the Speculative→Committed supersession this must render), ADR-017 (kernel-as-OntologyAdapter / Substrate — the GUI's data-feed substrate), ADR-057 (substrate read ACL — gates history replay), `.planning/ruv/integration/agenticow-integration-plan.md` (COW branching over `rvf_runtime::RvfStore` — the same checkpoint-diff *pattern* this ADR's replay model uses, but that plan's COW is for the **vector brain**; this view snapshots the **typed graph** over its own serialization instead — related by pattern, **separate effort**, not a dependency), the existing `ui://graph` primitive (`crates/clawft-gui-egui/src/explorer/viewers/graph.rs`)
@@ -433,3 +434,10 @@ needs *no state-path kernel change*:
   lineage) are the one thing the linear snapshot lineage does not render natively —
   that visualization is the optional **P1-brain** layer, never required for faithful
   state replay.
+
+## Implementation status (2026-12-04)
+
+- **P0 landed**: the `conversation.graph` RPC ships in `crates/clawft-weave/src/daemon.rs:8792` (commit a16a57014, 2026-07-04) and returns the honest empty shape when ECC is off. `weft voice watch` and the voice daemon brain call it (`crates/clawft-cli/src/commands/voice_daemon_brain.rs:177`).
+- **P2 partly in**: node metadata carries a `classification` blob, written in `crates/clawft-service-agent/src/session_forest.rs:129` and exported by the RPC.
+- **The GUI view is only a scaffold**: `crates/clawft-gui-egui/src/explorer/conversation_graph/` (commit a7f07d95d) reports every phase G1–G5 as `PhaseStatus::Scaffolded` (`mod.rs:53`) and renders a fixture. The module is declared (`explorer/mod.rs:33`), but no shell or app mounts `ConversationGraphPanel`; only the colour tests use it.
+- **Missing**: P1-graph per-commit snapshots and replay. The scrubber shows `HISTORY_INCOMPLETE_HINT` (`mod.rs:92`). The live feed in a mounted panel is also missing.

@@ -1,7 +1,8 @@
 # ADR-034: Five-Dimensional Effect Algebra for Governance Scoring
 
 **Date**: 2026-04-03
-**Status**: Accepted
+**Status**: Accepted — implemented
+**Updated**: 2026-12-04. Status audited against the code; see "Implementation status (2026-12-04)" below.
 **Deciders**: K2 Symposium (C9: N-dimensional EffectVector), K3 Symposium D2 (context-based gate actions), ECC Symposium D7 (per-tree scoring), kernel-governance.md specification
 
 ## Context
@@ -60,3 +61,10 @@ The maximum possible magnitude is `sqrt(5) = 2.236` (all dimensions at 1.0). In 
 ### Neutral
 - The 5 chosen dimensions (risk, fairness, privacy, novelty, security) align with AI-SDLC SOP categories and cover the governance concerns identified across K2, K3, and ECC symposiums
 - A future ADR superseding this one would implement the C9 N-dimensional refactor, replacing the fixed struct with a `Vec<(String, f64)>` or similar
+
+## Implementation status (2026-12-04)
+
+- `EffectVector` has the five fixed dimensions (`crates/clawft-kernel/src/governance.rs:380`), with `magnitude()` as the L2 norm (`governance.rs:409`), `any_exceeds()` (`:451`) and `max_dimension()` (`:460`).
+- The engine compares the magnitude against `risk_threshold` (`governance.rs:1381`). Genesis sets the threshold at boot.
+- Beyond the ADR: `EffectVector::score()` optionally consults an EML `GovernanceScorerModel` and falls back to `magnitude()` when the model is untrained.
+- The C9 N-dimensional refactor has not been done.

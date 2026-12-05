@@ -1,7 +1,8 @@
 # ADR-022: All State-Changing Operations Must Log to ExoChain
 
 **Date**: 2026-04-03
-**Status**: Accepted
+**Status**: Accepted — partially implemented
+**Updated**: 2026-12-04
 **Deciders**: Architecture review, Sprint 14
 **Depends-On**: ADR-048 (Kernel Phase Responsibilities, formerly ADR-020 — renumbered 2026-04-28 / WEFT-140), ADR-021 (CLI Kernel Compliance)
 
@@ -53,3 +54,11 @@ Every step is logged. An auditor can verify: this assessment was triggered by th
 ### Neutral
 - ExoChain already supports all event types via `ChainEvent`
 - SHAKE-256 hash computation is sub-microsecond
+
+## Implementation status (2026-12-04)
+
+- Agent lifecycle is chain-logged under per-action kinds, not `agent.lifecycle`: `agent.spawn`, `agent.exit`, `agent.force_stop`, `agent.restart` and `agent.self_heal_restart` (`crates/clawft-kernel/src/supervisor.rs:578,770,831,908,969`), plus `agent.suspend` and `agent.resume` (`crates/clawft-kernel/src/agent_loop.rs:105,340`).
+- Governance decisions are logged as `governance.permit`, `warn`, `defer` and so on through `GovernanceDecisionEvent` (`crates/clawft-kernel/src/governance.rs:1662`, ADR-020).
+- Assessment is logged at command level only: `assess.run`, `assess.link` and `assess.compare` (`crates/clawft-weave/src/daemon.rs:8301,8357,8407`). There is no per-file `assess.scan` or `assess.report` event, so the chain-of-custody SCAN step is not on the chain.
+- Cron is partial. `cron.remove` (`daemon.rs:8007`) and `cron.fire` (`daemon.rs:3116`) are logged, but the `cron.add` handler (`daemon.rs:7945`) appends nothing.
+- Missing: none of `skill.mutation`, `tool.policy`, `config.mutation`, `coordination.link` or `network.egress` appears in a chain append in `crates/`. Skill install and tool allow/deny still change local files from the CLI without the daemon (see the ADR-021 status).

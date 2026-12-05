@@ -1,7 +1,8 @@
 # ADR-015: Three-Property Web Architecture
 
 **Date**: 2026-03-28
-**Status**: Accepted
+**Status**: Accepted — partially implemented
+**Updated**: 2026-12-04
 **Deciders**: Web Presence Strategy Team
 
 ## Context
@@ -43,3 +44,9 @@ Live vs planned deploy origins for each property are pinned in
 sibling marketing repo and this repo respectively; `assess.weavelogic.ai` is
 **not deployed** (NXDOMAIN as of 2026-07-31) and originates from the sibling
 `agentic_ai_assessor` project — not from weftos CI.
+
+## Implementation status (2026-12-04)
+
+- Two of the three properties are live, per the last recorded check (2026-10-27, `docs/deployment/web-properties.md:13-33`). `weavelogic.ai` returns HTTP 200 from the sibling marketing repo. `weftos.weavelogic.ai` returns HTTP 200 from this repo's `docs/src/` Fumadocs site on Vercel.
+- `assess.weavelogic.ai` is still not deployed: no DNS answer (`docs/deployment/web-properties.md:19`). For now, assessment intake runs at `weavelogic.ai/assess` on the marketing property.
+- This audit made no new live HTTP check. The status above relies on the 2026-10-27 record.

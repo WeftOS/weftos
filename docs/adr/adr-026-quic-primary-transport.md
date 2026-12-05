@@ -1,7 +1,8 @@
 # ADR-026: QUIC as Primary Mesh Transport, WebSocket as Browser Fallback
 
 **Date**: 2026-04-03
-**Status**: Accepted
+**Status**: Accepted — partially implemented
+**Updated**: 2026-12-04. Status audited against the code; see "Implementation status (2026-12-04)" below.
 **Deciders**: K5 Symposium Mesh Architecture Panel (D6, M4), Security Panel
 **Depends-On**: ADR-024 (Noise Protocol Encryption)
 
@@ -79,3 +80,11 @@ Default builds include zero networking code, preserving single-node zero-depende
 - QUIC stream prioritization (Chain > Tree > IPC > Cognitive > Impulse) is configured at the application layer via `SyncStreamType` discriminators in RVF wire frames (D15)
 - The same Noise-encrypted connection carries control messages, chain replication, tree sync, IPC forwarding, and (in K7) cognitive structure sync
 - WebSocket transport inherits the same Noise encryption, message framing, and protocol semantics as QUIC -- the mesh protocol is transport-agnostic by design
+
+## Implementation status (2026-12-04)
+
+- QUIC exists: `QuicTransport` on `quinn` 0.11.12 (`crates/clawft-kernel/src/mesh_quic.rs`, `8f063e2f4`, WEFT-118), behind the `quic` feature, which is in the kernel's default features.
+- QUIC is not the primary transport. The default `kernel.mesh.transport` is `"tcp"` (`crates/clawft-types/src/config/kernel.rs:1091`), and `transport_for` falls back to TCP for any unknown name (`mesh_serve.rs:31-53`). WebSocket (`mesh_ws.rs`) is the third option.
+- quinn runs its own TLS with an ephemeral self-signed certificate and client-side verification skipped. Peer authentication rests on Noise, which is itself opt-in (see ADR-024).
+- Framing is `[4-byte len][1-byte FrameType][payload]` with a 16 MiB cap (`mesh.rs:58`). The type bytes differ from the table above; ADR-031 documents the real `FrameType` values (`mesh_framing.rs`, `0x01`-`0x13`).
+- No QUIC stream multiplexing or connection migration is used by the mesh protocol. BLE, LoRa and WebRTC are not implemented.

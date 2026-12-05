@@ -1,7 +1,8 @@
 # ADR-033: Three-Branch Constitutional Governance Model
 
 **Date**: 2026-04-03
-**Status**: Accepted
+**Status**: Accepted — partially implemented
+**Updated**: 2026-12-04. Status audited against the code; see "Implementation status (2026-12-04)" below.
 **Updated**: 2026-11-13. Rules may carry an optional `principal_selector` (exact id or trailing `*`) matched against the request's `agent_id`; absent means every principal. See ADR-103 A18.
 **Deciders**: K2 Symposium (Governance Design), K3 Symposium (Gate Actions), kernel-governance.md specification
 
@@ -54,3 +55,10 @@ Both gates must permit for execution to proceed.
 ### Neutral
 - The rule distribution is balanced: Legislative 8, Executive 7, Judicial 7 (22 total), with 8 Blocking, 8 Warning, 6 Advisory severity levels
 - The `GovernanceEngine::evaluate()` returns `GovernanceDecision::Permit` when the `governance` feature gate is disabled, enabling open governance for development builds
+
+## Implementation status (2026-12-04)
+
+- Branches are implemented: `GovernanceBranch` (`crates/clawft-kernel/src/governance.rs:330`) is set on every `GovernanceRule`.
+- Boot writes `governance.genesis` (version `2.0.0`, risk threshold, rules) and one `governance.rule` event per rule (`crates/clawft-kernel/src/boot.rs:1975-1992`).
+- Both enforcement layers exist: the routing gate in `a2a.rs` (`gate`, `a2a.rs:104`) and the handler gate in `agent_loop.rs`.
+- Missing: `governance.root.supersede` is never emitted or handled (it appears only in comments, `boot.rs:1602`). The cluster's `genesis_hash` is operator-configured (`kernel.mesh.genesis_hash`), not derived from the `governance.genesis` event, so the split-brain lineage check described above does not exist.

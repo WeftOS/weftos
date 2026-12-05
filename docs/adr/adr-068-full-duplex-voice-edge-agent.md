@@ -1,7 +1,8 @@
 # ADR-068: Full-duplex conversation floor + dumb streaming VoiceEdge
 
 **Date**: 2026-07-04
-**Status**: Proposed
+**Status**: Proposed — partially implemented
+**Updated**: 2026-12-04
 **Deciders**: Voice-edge architecture design (system-architect thread, 2026-07-04),
 directed by the two theses recorded under "Context"
 **Depends-On**: ADR-062 (ECC graph-walk conversation — the decider this actuates),
@@ -341,3 +342,10 @@ the opt-in provisional-duck reflex (build only if a WAN deployment needs it).
   has no principled fix without the ERL-in-floor rule.
 - **Full-duplex S2S (Moshi) on the edge.** Rejected as ADR-062 rejects it: welds
   the LLM to the voice stack, losing the swappable daemon brain.
+
+## Implementation status (2026-12-04)
+
+- **Phase 0 landed**: the daemon-side `DuplexChannel` state machine is in `crates/clawft-kernel/src/duplex.rs`, with tests in `duplex_tests.rs`, and the edge reflex mirror is in `crates/clawft-channels/src/voice/edge_reflex.rs` (commit 97250c74b).
+- **Phase 1 scaffold only**: `crates/clawft-kernel/src/thin_edge.rs` defines the localhost wire vocabulary plus an in-process loopback session. The ERL floor read is in `floor.rs:286` (`floor_verdict_from_erl`), from commits a6bcfe751 (WEFT-628) and df90d40fe (WEFT-615). There is no real transport.
+- **Not wired**: nothing in `clawft-weave`, `clawft-cli` or `clawft-voice-talk` constructs `DuplexChannel` or the thin-edge session. The live voice path still runs `TalkModeController`, which keeps a `barge_in_enabled` flag (`crates/clawft-channels/src/voice/talkmode.rs:320`).
+- **Missing**: Phase 2 (remote session-authenticated transport), Phase 3 (ESP32 thin-edge firmware) and the D6 text edge.

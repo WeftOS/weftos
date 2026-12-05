@@ -1,7 +1,8 @@
 # ADR-025: Ed25519 Public Key as Node Identity
 
 **Date**: 2026-04-03
-**Status**: Accepted
+**Status**: Accepted — partially implemented
+**Updated**: 2026-12-04. Status audited against the code; see "Implementation status (2026-12-04)" below.
 **Deciders**: K5 Symposium Security Panel (D2, S1), Mesh Architecture Panel (M2)
 **Depends-On**: None (foundational)
 **Amended by**: ADR-103 D11 (node-id hash is SHA-256, not SHAKE-256)
@@ -72,3 +73,10 @@ On acceptance, the peer ID is computed as `hex(SHA-256(pubkey)[0..16])` and adde
 - Platform-specific key storage: CloudNative/Edge use file permissions (0600), Browser uses IndexedDB or session-scoped ephemeral keys, WASI receives keys via host injection
 - Browser nodes default to session-scoped ephemeral keypairs (new identity each session) unless the user opts into IndexedDB persistence
 - The node-id hash is SHA-256 (amended by ADR-103 D11, matching `cluster.rs` and `node_id_from_pubkey`); the cluster ID still uses SHAKE-256
+
+## Implementation status (2026-12-04)
+
+- Node identity is implemented: `node_id_from_pubkey` (`crates/clawft-kernel/src/node_id.rs:18`) is the single derivation, and `NodeIdentity` holds the Ed25519 key with `generate`, `from_signing_key`, `public_key` and `sign` (`crates/clawft-kernel/src/cluster.rs:326`).
+- The daemon persists the key as `<runtime>/node.key` and boots with it (`Kernel::boot_with_node_key`, `boot.rs:223`), so the id is stable across restarts. There is no `from_file` / `identity.key` and no `short_id` field.
+- Mesh peers prove the identity with a signed `AdmitHello` that binds the node id, the pubkey and the Noise session hash (`crates/clawft-kernel/src/mesh_admit.rs:46`).
+- Missing: the genesis trust root. The `governance.genesis` event records no founding-node pubkey (`boot.rs:1975-1985`), and the cluster's `genesis_hash` is an operator-pinned config value (`kernel.mesh.genesis_hash`), not `SHAKE-256(genesis payload)`.

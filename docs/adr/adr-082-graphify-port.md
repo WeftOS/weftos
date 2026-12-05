@@ -1,6 +1,7 @@
 # ADR-082: Graphify Rust Port — `clawft-graphify` knowledge-graph crate
 
-- **Status**: Accepted (2026-07-31)
+- **Status**: Accepted — implemented (accepted 2026-07-31)
+- **Updated**: 2026-12-04
 - **Closes**: WEFT-371
 - **Date**: Design 2026-04-04; accepted retrospectively 2026-07-31
 - **Deciders**: Workstream 12 (knowledge-graph) maintainers; clawft-graphify
@@ -296,3 +297,21 @@ Documented so status is honest; tracked under workstream 12 / related WEFTs:
 7. `crates/clawft-weave/src/commands/graphify_cmd.rs` — CLI
 8. ADR-049 (`adr-049-weftos-kernel.md`) — number collision explanation only
 )
+
+## Implementation status (2026-12-04)
+
+The phase table and deferred list above are stale. Most of what they call open landed on 2026-07-31:
+
+- **Phase 6 MCP server**: `crates/clawft-graphify/src/mcp/` (commit e2375e407, WEFT-369), enabled in `crates/clawft-weave/Cargo.toml:72`.
+- **Phase 6 benches**: `src/bench/` plus `benches/` (commit f8d85a891, WEFT-370).
+- **Deferred items 1, 2 and 6 closed**:
+  - item 1: Cypher export `export/cypher.rs` (commit 2391faacb) and SVG export `export/svg.rs` (commit d2c854ef7)
+  - item 2: Sugiyama layout in `layout/sugiyama.rs` (commit 71a76d616)
+  - item 6: `run_incremental` in `pipeline.rs:233`, edge embeddings in `edge_embed.rs` (commit 4887fab60) and the graph-aware re-rank in `graph_rerank.rs` (commit 7612a0050)
+- **Sprint 17 table drift**:
+  - KG-011/012 are no longer stubs: `crates/clawft-kernel/src/vector_quantization.rs`.
+  - KG-013 has a scaffold: `crates/clawft-kernel/src/sensor_graph/` (see ADR-087).
+  - KG-018 modularity appears in `cluster.rs`.
+  - OWL/RDF ingest exists in `ingest/rdf.rs`.
+- **Overclaim**: KG-008 "Entity dedup via HNSW (CodaRAG) — Done" is not accurate. `find_duplicates` and `KnowledgeGraph::dedup` (`model.rs:577`, `:613`) use label edit distance, not HNSW, and nothing outside the crate's tests calls them (see ADR-085).
+- **Path note**: the CLI lives at `crates/clawft-weave/src/commands/graphify_cmd.rs`.

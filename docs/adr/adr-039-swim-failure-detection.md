@@ -1,7 +1,8 @@
 # ADR-039: SWIM Protocol for Mesh Failure Detection
 
 **Date**: 2026-04-03
-**Status**: Accepted
+**Status**: Accepted — partially implemented
+**Updated**: 2026-12-04. Status audited against the code; see "Implementation status (2026-12-04)" below.
 **Deciders**: K6 Development (mesh_heartbeat.rs implementation), K6.5 mesh framework design
 
 ## Context
@@ -65,3 +66,10 @@ Transitions: `Alive -> Suspect` (on first missed ping), `Suspect -> Dead` (when 
 - The state machine is tested with unit tests covering `Alive -> Suspect`, `Suspect -> Dead` (with zero-duration suspect timeout), and `Alive -> Alive` (on successful response) transitions
 - `PingRequest`/`PingResponse` use serde for serialization, enabling transport over any `MeshTransport` implementation (QUIC, WebSocket, etc.)
 - Dead peer detection cascades to `mesh_process.rs` (`DistributedProcessTable`), `mesh_service_adv.rs` (`ClusterServiceRegistry::remove_node()`), and chain replication (`mesh_chain.rs`) -- these downstream effects are managed by their respective subsystems
+
+## Implementation status (2026-12-04)
+
+- `HeartbeatTracker`, `PeerHeartbeat`, `HeartbeatConfig`, `PingRequest` and `PingResponse` exist (`crates/clawft-kernel/src/mesh_heartbeat.rs`). The tracker is created only when `kernel.mesh.discovery = true` (`mesh_runtime.rs:449`).
+- The live mechanism is not SWIM. `mesh_liveness.rs` (`0883fcdaa`, 2026-10-04) pings every verified peer every 10 s with a 30 s timeout: all-peers, O(n) per node. A pong feeds `record_heartbeat` (Alive only).
+- No indirect probing or random-peer selection exists. `PingRequest` / `PingResponse` have no caller outside their module.
+- Misses never reach the tracker (`record_miss` is called only in tests), and `remove_dead_peers` is called only in tests (`mesh_runtime.rs:1377`), so Suspect and Dead are never reached in a running node.

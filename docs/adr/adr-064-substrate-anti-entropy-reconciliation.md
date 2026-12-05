@@ -2,6 +2,7 @@
 
 **Date**: 2026-07-03
 **Status**: Proposed
+**Updated**: 2026-12-04
 **Deciders**: Substrate/mesh security review 2026-07-03 (AgentBBS pattern study)
 **Depends-On**: ADR-063 (substrate signed envelope), ADR-025 (Ed25519 node
 identity), ADR-028 (ML-DSA dual signing), ADR-022 (ExoChain audit),
@@ -214,3 +215,38 @@ by forging the original author's signature over altered bytes).
 - WeftOS internal: ADR-063, ADR-025, ADR-028, ADR-057, ADR-022, ADR-039,
   ADR-040; `crates/clawft-substrate/src/mesh.rs`, `snapshot.rs`;
   `.planning/sensors/JOURNALED-NODE-ESP32.md` §8.
+
+## Implementation status (2026-12-04)
+
+Still Proposed, and still not built. Nothing syncs substrate state between
+nodes, and it has not run between two real machines. Checked on
+`target-0.8.5` (workspace 0.8.5-rc.2; rc.1 is the latest tag).
+
+- **Substrate:** `crates/clawft-substrate` has no digest, reconcile, snapshot
+  or `apply_signed` path. `src/mesh.rs` still only reads `cluster.status` and
+  `cluster.nodes`, and the substrate map is per-process.
+- **Blocked on ADR-063:** the signed envelope this ADR reconciles is not built.
+  The closest existing check is the node-signed `substrate.publish` gate
+  (9c99ee108, `node_registry.rs`), which applies only at the RPC boundary.
+- **Other state that does sync between nodes (built since 2026-07-03; none of
+  it is this ADR's fail-closed batch protocol):**
+  - Chain catch-up (WEFT-105): `MeshRuntime::build_chain_sync_request` /
+    `handle_chain_sync_outcome` (`clawft-kernel/src/mesh_runtime.rs:1415-1520`).
+    It is linear catch-up applied event by event, and
+    `ChainManager::append_signed` (`chain.rs:1897`) checks hashes and links but
+    no signature. `FrameType::ChainSync` is declared in `mesh_framing.rs` but
+    never dispatched, so only in-process tests use it.
+  - Resource-tree Merkle diff (WEFT-106): `TreeManager::merkle_diff` /
+    `apply_merkle_diff_verified` (`tree_manager.rs:1360-1499`). Only
+    in-process tests use it, and `FrameType::TreeSync` is never dispatched.
+  - Live on the mesh: ADR-106 licence catch-up sync
+    (`licence/exchange_sync.rs`; per-entry verification, bans the peer on the
+    first bad signature, but already-accepted entries stay), ADR-099
+    revocation replay on rejoin (`mesh_swarm_revoke_log.rs`), and governance
+    rule gossip (`rule_distribution.rs`, last-writer-wins).
+  - ADR-126 mesh object store: hub-and-spoke shared storage, not peer
+    anti-entropy, and it uses no signed envelopes.
+- **Still to build:** ADR-063 envelope, then digest, reconcile and snapshot
+  RPCs with whole-batch fail-closed verification, wired to a dispatched mesh
+  frame, then a two-machine run.
+

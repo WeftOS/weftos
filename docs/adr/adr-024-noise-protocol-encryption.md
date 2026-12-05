@@ -1,7 +1,8 @@
 # ADR-024: Noise Protocol (snow) for All Inter-Node Encryption
 
 **Date**: 2026-04-03
-**Status**: Accepted
+**Status**: Accepted — partially implemented
+**Updated**: 2026-12-04. Status audited against the code; see "Implementation status (2026-12-04)" below.
 **Deciders**: K5 Symposium Security Panel (D3), Mesh Architecture Panel (M3)
 **Depends-On**: ADR-025 (Ed25519 Node Identity)
 
@@ -57,3 +58,11 @@ Browser nodes run WASM-compiled `snow` for Noise handshakes over WebSocket, sinc
 - ChaChaPoly removes any dependency on AES-NI hardware, making performance consistent across x86, ARM, and WASM targets
 - BLAKE2b as the Noise hash function is distinct from the SHAKE-256 used by ExoChain (coexistence documented in ADR-043)
 - The hybrid ML-KEM-768 post-quantum key exchange (K6.4b) runs inside the Noise-encrypted channel, not alongside it
+
+## Implementation status (2026-12-04)
+
+- Real Noise via `snow` 0.10 landed in `e11a42227` (2026-04-17): `NoiseChannel::initiate` / `respond` in `crates/clawft-kernel/src/mesh_noise.rs`, used by the mesh listener and seed dialer (`mesh_serve.rs:476`, `mesh_serve.rs:998`), `workload_ctl/transport.rs` and `cog_ingest/owner.rs`.
+- The pattern string is `Noise_XX_25519_ChaChaPoly_SHA256` (`mesh_noise.rs:139`), not the `BLAKE2b` variant in the Decision. IK is never performed: `NoisePattern::IK` exists, but the handshake always builds XX and boot always selects XX (`boot.rs:736`).
+- Noise is off by default (`kernel.mesh.noise`, default `false`, `crates/clawft-types/src/config/kernel.rs:959`). Without it, peers get a plaintext `PassthroughChannel`. `admission = "enforce"` refuses plaintext peers.
+- The Noise static key is random per boot, or read from `noise_key_path`. It is not derived from the node's Ed25519 identity. Identity is bound by the signed `AdmitHello` over the handshake hash instead (`mesh_admit.rs`, P3-K1).
+- The hybrid ML-KEM-768 upgrade is a stub (`mesh_noise.rs:516-520`). No browser or WASM Noise path exists.

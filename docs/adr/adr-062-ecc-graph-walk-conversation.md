@@ -1,7 +1,8 @@
 # ADR-062: ECC graph-walk conversation — responses as nodes built by walking the causal graph
 
 **Date**: 2026-06-29
-**Status**: Proposed
+**Status**: Proposed — partially implemented
+**Updated**: 2026-12-04
 **Deciders**: Hive-mind coordinator + research swarm (SOTA literature, weftos doc inventory, kernel-reality analysis, clawstage symposium analysis), 2026-06-29
 **Depends-On**: **ADR-042** (Three Operating Modes — this is the *Act* mode), **ADR-046** (Forest of Trees — the CMVG structures + CrossRef/Impulse linkage this walks), **ADR-047** (Self-Calibrating Cognitive Tick — the tick this hosts on), ADR-058 (per-conversation context memory tier — the L2 graft substrate), ADR-061 (conversational voice agent loop — the front end this is the brain of), ADR-053 (voice STT canonical path), ADR-018 + ADR-060 (Hermes/local LLM serving — the brain that fills committed nodes)
 **Relates-To**: ADR-056 (BVH-on-RVF 4D spatial-temporal index — temporal/causal recall in the walk, v2 fusion), ADR-045 (Tiered Router — the speed/power model tiers behind the Speculative/Committed split), `.planning/voice-ecc-synthesis.md` (the clawstage→ECC bridge; §B.2 loop + §C.7 lifecycle are the seed of this ADR — **not superseded, this ADR crystallizes it as a decision**), the dormant `DemocritusLoop` (`crates/clawft-kernel/src/democritus.rs`), the live L2 tier (`context_graft.rs` / `session_tier.rs`)
@@ -144,3 +145,12 @@ path no longer writes two per-turn conversation stores:
 The graph-join proper (fusing HNSW recall with `CausalGraph` lineage +
 `CrossRefStore`, per-turn Speculative→Committed) remains the open part of
 build-target #5.
+
+## Implementation status (2026-12-04)
+
+Most build targets were built on 2026-06-29 without a formal acceptance; acceptance stays the owner's call.
+
+- Targets 3 and 4: the Talk-Mode tick service `TalkModeLoop` (`crates/clawft-kernel/src/talk_loop.rs:124`, 1a94ec1dc), turn impulses `TurnClaim` 0x50 / `EndOfUtterance` 0x51 / `TurnShift` 0x52 / `Backchannel` 0x60 (`crates/clawft-kernel/src/impulse.rs`) and the `Continuer` cross-ref (`crates/clawft-kernel/src/crossref.rs:144`), both 0d7e8ff22.
+- Target 1: Speculative state assignment on the L2 view (`SessionView::set_speculative`, `crates/clawft-kernel/src/context_graft.rs:415`).
+- Targets 2 and 6: render-from-node with a `ContradictionDetector` repair hook (`NodeRenderer`, `crates/clawft-voice-talk/src/render.rs:97`), and the forest/loop binding to the `clawft-channels` controller (`TalkForest`, `crates/clawft-voice-talk/src/forest.rs`, c44fc9975).
+- Target 5 is half done: the M3 store collapse landed (see the update above), but `graft` still does not fuse HNSW recall with `CausalGraph` lineage or `CrossRefStore` (no `trace_causal_chain` / `traverse_forward` / `by_type` use in `context_graft.rs`, `session_tier.rs` or the agent loop).

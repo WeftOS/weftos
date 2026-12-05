@@ -1,6 +1,7 @@
 # ADR-129: Upstream rvf-crypto and rvf-wire, real ML-DSA-65 in weftos-pq-sign, and a legacy policy for placeholder chain signatures
 
-- **Status**: Accepted (2026-11-02, owner). Proposed 2026-10-30 on owner direction "go with your recommendation", relayed by the lead. Implemented on target-0.8.5 in `be4d6c6c7` and `03d75b6ad`.
+- **Status**: Accepted — implemented (2026-11-02, owner). Proposed 2026-10-30 on owner direction "go with your recommendation", relayed by the lead. Implemented on target-0.8.5 in `be4d6c6c7` and `03d75b6ad`.
+- **Updated**: 2026-12-04 (ADR audit: status gains "implemented"; open question 2 is answered by the `ml-dsa` approval rows; question 3 stays open. See "Implementation status (2026-12-04)")
 - **Updated**: 2026-11-02: status Proposed to Accepted; the decision text is unchanged. Open questions 2 and 3 below are still open.
 - **Supersedes**: ADR-029 (weftos-rvf-crypto fork strategy).
 - **Fixes**: the ADR-028 finding of 2026-10-30, where the ML-DSA-65 half of the dual signature was an HMAC placeholder.
@@ -121,3 +122,9 @@ No old node can produce a real ML-DSA signature, and no new node treats an old o
 1. ~~`pqcrypto-mldsa` is flagged unmaintained.~~ Resolved 2026-10-30: the owner chose RustCrypto `ml-dsa` (see "Backend").
 2. **Diff-gate approvals.** The new dependencies (`ml-dsa` and its RustCrypto tree, the new crate, and the swap from the forks to upstream `rvf-crypto` / `rvf-wire`) are `new-dep` findings for the owner to approve.
 3. Should ADR-028's cross-node rule now be enforced: reject a cross-node event unless `is_post_quantum()`? That needs ML-DSA verifying keys in the node identity, which is out of scope here.
+
+## Implementation status (2026-12-04)
+
+- **Built:** be4d6c6c7 and 03d75b6ad on `target-0.8.5`; `crates/weftos-pq-sign` uses the workspace `ml-dsa`; the workspace is on `rvf-runtime` 0.5, `rvf-types` 0.3 and upstream `rvf-crypto` 0.3 (`Cargo.toml`).
+- **Open question 2 answered:** owner approval rows for `ml-dsa` in `config/diff-gate-approvals.toml` (the ADR-129 reasons on the `ml-dsa` rows).
+- **Still open:** question 3, enforcing ADR-028's cross-node post-quantum rule.

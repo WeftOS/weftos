@@ -1,8 +1,9 @@
 # ADR-122: Cog data plane: a broker in the node daemon
 
-- **Status**: Accepted (2026-10-25: the owner asked to start B1, taking the recommended
+- **Status**: Accepted — implemented (2026-10-25: the owner asked to start B1, taking the recommended
   answer to each open question; see "Decisions on the open questions"). Card
   `venq-cog-broker-adr`; implementation on cards `venq-cogbus-b1` .. `b6`.
+- **Updated**: 2026-12-04 (ADR audit: B1 to B6 and S1 have all landed, not only B1 and B4; gap 6 and the one-hour B2 soak remain. See "Implementation status (2026-12-04)")
 - **Updated**: 2026-10-27 (section 14: the owner answered the five B6 questions, each cog declares its own mesh limits in `[mesh_limits]`, and open question 2 is approved); 2026-10-25 (B1 and B4 shipped; known gaps recorded with closing cards; section 12 adds service calls for the NPU service, card `d9272837`; gaps 2 and 3 closed in code, pending the owner-run host setup; B5 blob store, section 13; gaps 1, 4 and 5, sections 4b and 11)
 - **Deciders**: owner
 - **Builds on**: ADR-099 (governed placement, node facts), ADR-100 (cog workload kind),
@@ -777,3 +778,8 @@ The owner took the recommended option for each:
 3. **Audit depth**: governance decisions and the activity log for declare, subscribe and
    refuse; no chain event per subscription.
 4. **Defaults**: 4 MiB per stream ring and 2 GiB of blobs per node.
+
+## Implementation status (2026-12-04)
+
+- **Built on `target-0.8.5`:** B1 and B4 (2026-10-25), B2 stream rings with reader policies (b67b8e6d4), B3 governance, activity log and `topics` report (13a78cc31; `dashboard_report_body.rs` attaches it), B5 blob store (fb8a6236e), B6a to B6e mesh topics under credits (73f29e98f, b98b02c8b, 6715a2db2, 2026-10-27), S1 service calls (`crates/weftos-cogbus/src/svc.rs`; used by `infer.vision`, 8830e65fc). The 2026-10-27 Updated line still reads as if only B1 and B4 had shipped.
+- **Still open:** gap 6 (blob-store review leftovers) in "Known gaps"; B2's done-when asks for an hour of 16 kHz PCM, and the recorded soak is 300 s (`tests/stream_soak.rs`); gaps 2 and 3 are closed in code but wait on the owner-run host setup.

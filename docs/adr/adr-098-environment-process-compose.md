@@ -1,6 +1,7 @@
 # ADR-098: Per-project process-compose; environment pane is planned only
 
-- **Status**: Draft (Proposed)
+- **Status**: Proposed — partially implemented
+- **Updated**: 2026-12-04. Status audit; see Implementation status (2026-12-04).
 - **Updated**: 2026-10-10. ADR-116 builds the query-and-route half of the deferred overlay
   (many process-compose instances plus one pane, no YAML merge); §2 is amended by it.
 - **Date**: 2026-08-16
@@ -103,3 +104,14 @@ No ad-hoc Python for those jobs.
 - [ ] Registry schema under `config/` when a second overlay-ready project exists
 - [ ] Fixture: merge two prefixed yamls without name loss
 - [ ] Optional: `weaver compose` as the query pane (does not spawn a second scheduler)
+
+## Implementation status (2026-12-04)
+
+- Decision 1 holds in this repository: `process-compose.yaml` at the root, `compose/ports.yaml`
+  for port claims.
+- Decision 3's contract file exists: `compose/manifest.yaml` (`overlay_ready: false`, line 9).
+- `weaver project add` reads a checkout's `process-compose.yaml` and `compose/ports.yaml`
+  to plan its run and its router route (`crates/clawft-weave/src/project_add_detect.rs:3-23`),
+  and ADR-116's router is the query-and-route side of the deferred overlay.
+- Not built, as decided: the overlay registry and rewriter. The checklist items above (registry
+  schema, two-yaml merge fixture, `weaver compose`) are still open.

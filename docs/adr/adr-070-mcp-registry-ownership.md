@@ -1,6 +1,7 @@
 # ADR-070: MCP server registry ownership — CLI durable config vs daemon runtime
 
-- **Status**: Accepted (2026-07-30)
+- **Status**: Accepted — implemented (accepted 2026-07-30)
+- **Updated**: 2026-12-04
 - **Closes**: WEFT-494
 - **Related**: WEFT-188 (CLI `weft mcp add/list/remove`), WEFT-187 (config
   hot-reload watcher), ADR-054 (claude-flow user-install path),
@@ -89,3 +90,10 @@ socket trust), so operator CLI keep working after WEFT-479 gating.
   path (complements WEFT-187 / WEFT-493).
 - Optional: CLI flag `--runtime-only` that proxies add/remove to RPC without
   touching the file (out of scope for WEFT-494).
+
+## Implementation status (2026-12-04)
+
+- **Daemon RPCs live**: `mcp.add`, `mcp.list`/`tools.mcp`, `mcp.remove` and `mcp.reload` dispatch at `crates/clawft-weave/src/daemon.rs:8056-8059` to `crates/clawft-weave/src/mcp_rpc.rs`, whose manager is seeded at boot (commit bb3383d66).
+- **Capability classes match the table**: see `crates/clawft-weave/src/capability.rs:147-149` and `:223-224`.
+- **CLI side**: `weft mcp` best-effort `mcp.reload` and the `mcp.list`/`tools.mcp` fallback are in `crates/clawft-cli/src/commands/mcp_cmd.rs:306` and `:682`.
+- **Follow-up still open**: `start_config_watcher` exists (`crates/clawft-services/src/mcp/discovery.rs:635`), but no daemon or CLI boot path calls it.

@@ -1,6 +1,7 @@
 # ADR-084: Dependency-Graph Retrieval in Graphify (SGKR)
 
-- **Status**: Proposed (Candidate)
+- **Status**: Proposed (Candidate) — partially implemented
+- **Updated**: 2026-12-04
 - **Closes / tracks**: WEFT-372 (candidate write-up); implementation not yet scheduled
 - **Date**: 2026-07-31
 - **Deciders**: Pending (graphify / ECC maintainers)
@@ -138,3 +139,13 @@ path (`semantic_extract.rs`) and must not be required for the BFS core.
 2. Should pipeline retrieval register as a kernel Analyzer method or stay
    graphify-only until bridge demand is proven?
 3. Max path length / beam width defaults for large monorepos?
+
+## Implementation status (2026-12-04)
+
+- **The BFS core already existed before this ADR was written**: `KnowledgeGraph::trace_data_flow` (`crates/clawft-graphify/src/model.rs:461`, KG-006, commit 3795b8c29, 2026-04-14) walks Calls/Imports/Uses/DependsOn edges from one start entity, up or downstream, to a maximum depth.
+- **Related BFS**: the graphify MCP `graphify_query` tool does keyword-seeded BFS/DFS neighbourhood expansion (`src/mcp/handlers.rs:357`).
+- **Missing**:
+  - the `retrieve_pipeline(input_tag, output_tag)` API (tag resolution, union of paths as a subgraph)
+  - the `weaver graphify` CLI flag and the DEMOCRITUS/bridge consumers
+  - Rust, JS/TS and Go cross-file resolution work
+- **No callers**: nothing outside the crate's tests calls `trace_data_flow`.

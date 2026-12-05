@@ -1,7 +1,8 @@
 # ADR-020: ChainLoggable Trait for Audit Gap Closure
 
 **Date**: 2026-03-28
-**Status**: Accepted
+**Status**: Accepted — partially implemented
+**Updated**: 2026-12-04
 **Deciders**: Sprint 11 Symposium Tracks 1, 2, 4, 8 (compound theme)
 **Note (2026-04-28, WEFT-140)**: ADR-020 was previously shared with
 "Kernel Phase (K-Level) Responsibilities". The kernel-phases ADR has
@@ -37,3 +38,11 @@ Pair with Track 2's chain-audit-completeness tests (T8) to verify that no audita
 - This is a v0.2 deliverable (W18 in the work items)
 - Depends on the ExoChain being available (feature-gated behind `exochain`)
 - Related to ADR-019 (Registry trait) -- both are trait extractions from Track 1
+
+## Implementation status (2026-12-04)
+
+- The trait and helper exist: `ChainLoggable` at `crates/clawft-kernel/src/chain.rs:3177` and `ChainManager::append_loggable` at `chain.rs:3190` (landed in `8f29daa1c`).
+- Four implementors: `RestartEvent` (`chain.rs:3221`), `GovernanceDecisionEvent` (`chain.rs:3267`, kinds `governance.permit` / `warn` / `defer` / ...), `IpcDeadLetterEvent` (`chain.rs:3322`) and `MemoryPromote` (`crates/clawft-kernel/src/context_promote.rs:122`).
+- Production call sites: governance decisions (`crates/clawft-kernel/src/governance.rs:1662`), IPC dead letters (`crates/clawft-kernel/src/dead_letter.rs:134`) and memory promotion (`context_promote.rs:163`).
+- Gap: supervisor restarts still log with a raw `cm.append("supervisor", "agent.restart", ...)` (`crates/clawft-kernel/src/supervisor.rs:969`). `RestartEvent` is only built in tests.
+- Gap: DEMOCRITUS ticks and console shell commands have no `ChainLoggable` implementor, and no chain-audit-completeness test suite exists.

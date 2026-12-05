@@ -1,7 +1,8 @@
 # ADR-019: Registry Trait in clawft-types
 
 **Date**: 2026-03-28
-**Status**: Accepted
+**Status**: Accepted — partially implemented
+**Updated**: 2026-12-04
 **Deciders**: Sprint 11 Symposium Track 1 (Code Pattern Extraction)
 
 ## Context
@@ -30,3 +31,10 @@ Also extract `EffectVector` and `GovernanceDecision` types to `clawft-types` so 
 ### Neutral
 - This is a v0.2 deliverable (W17, W19 in the work items)
 - Related to ADR-020 (ChainLoggable trait) -- both are trait extractions from Track 1
+
+## Implementation status (2026-12-04)
+
+- The `Registry` trait exists in `crates/clawft-types/src/registry.rs:41` (re-exported at `crates/clawft-types/src/lib.rs:78`; landed in `8f29daa1c`). It is read-side only: `get`, `list_keys`, `contains`, `count`, `is_empty`. The module doc (lines 9-19) deliberately leaves out `insert` and `remove`, which the Decision asked for.
+- Three production registries implement it, not the 15 planned: `NamedPipeRegistry` (`crates/clawft-kernel/src/named_pipe.rs:268`), `ServiceRegistry` (`crates/clawft-kernel/src/service.rs:675`) and `WorkspaceRegistry` (`crates/clawft-types/src/workspace.rs:121`).
+- Not done: `EffectVector` and `GovernanceDecision` still live in the kernel (`crates/clawft-kernel/src/governance.rs:380,626`). A second `EffectVector` is in `crates/clawft-core/src/agent/effects.rs:20`. Neither is in `clawft-types`.
+- The Tauri Registry Browser consumer is gone with the Tauri shell (`8f0afa235`).

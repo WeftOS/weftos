@@ -1,6 +1,7 @@
 # ADR-102: Gateway health detail, daemon-issued tokens, and the API playground
 
-- **Status**: Partially implemented (decisions D1–D5 set by the user 2026-09-29). Done: D1 tiered `/api/health` and `/status` removal, D3 gateway validation through the daemon, D5 mint route and `TokenStore` removed, the non-loopback TLS guard (cards 01-05, 09 in part). Also done: `/mcp` mounted in the gateway (card 06, POST only, no SSE). Not done: the `/playground` page (card 08), upstream MCP servers and bind-address/client-count fields in `/api/health`, `weft mcp-server --issue-token` change.
+- **Status**: Accepted — partially implemented (decisions D1–D5 set by the user 2026-09-29). Done: D1 tiered `/api/health` and `/status` removal, D3 daemon-issued tokens (`weft token issue|revoke|list`) and gateway validation through the daemon, D5 mint route and `TokenStore` removed, D6 `DaemonKernelFacade`, `/mcp` mounted in the gateway (card 06, POST only, no SSE), the OpenAPI spec (card 07), the `/playground` page (card 08, commit d9adea2ce, shipped in v0.8.2) and the non-loopback TLS guard (card 09). Not done: bind-address and client-count fields in `/api/health`, upstream MCP servers in `/api/health` (the code leaves them out on purpose), and the `weft mcp-server --issue-token` change.
+- **Updated**: 2026-12-04. Status audit; see Implementation status (2026-12-04).
 - **Date**: 2026-09-29
 - **Updated**: 2026-10-05: read tokens may be bound to one project (`weft token issue --read-only --project`), the gateway serves project read routes and the console under `/console/`, and `POST /api/console/token` mints those tokens from a tailnet identity (`gateway.tailnetIdentity`). See `docs/guides/configuration.md#gateway`.
 - **Deciders**: Platform / ops
@@ -115,3 +116,18 @@ The `InMemoryKernelFacade` stub is replaced by a `DaemonKernelFacade` over `claw
 | api-playground-07 | `utoipa` annotations; `/api/openapi.json` | Spec validates; every route in `handlers.rs` is present |
 | api-playground-08 | `/playground` page (D2) | Manual run plus a headless browser test: open link, call a REST route and an MCP tool, revoke, next call 401 |
 | api-playground-09 | Docs: `docs/guides/api-playground.md`, update `mcp.md` and `configuration.md`; TLS-on-non-loopback guard | Gate green; docs match behaviour |
+
+## Implementation status (2026-12-04)
+
+- The 2026-09-29 status listed `/playground` as not done; it was built on 2026-10-03
+  (commit d9adea2ce, `crates/clawft-services/src/api/playground.rs`, tests from
+  `crates/clawft-services/tests/gateway_auth.rs:1139`, guide `docs/guides/api-playground.md`)
+  and shipped in v0.8.2.
+- D1 drift: the tokened `/api/health` reports the gateway's uptime only
+  (`crates/clawft-services/src/api/health.rs:152`), with no bind address and no API/WS/SSE client
+  counts. Its MCP section lists only this gateway's `/mcp` surface and deliberately omits
+  upstream servers, because their definitions carry commands, URLs and environment
+  (`health.rs:292-305`). D1 needs an amendment, or the code needs the fields.
+- `weft mcp-server --issue-token` still mints into a throwaway in-process store
+  (`crates/clawft-cli/src/commands/mcp_server.rs:475-492`); the Consequences item "changed to
+  call the daemon, or removed" is open.

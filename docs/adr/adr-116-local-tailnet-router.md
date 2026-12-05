@@ -1,6 +1,7 @@
 # ADR-116: A tailnet router on every dev machine: one HTTPS front door, projects by path
 
-- **Status**: Proposed (2026-10-10; the owner called it critical for running projects side by side)
+- **Status**: Proposed — partially implemented (2026-10-10; the owner called it critical for running projects side by side)
+- **Updated**: 2026-12-04 (ADR audit: the R1 and R2/R3 branches named below landed on `target-0.8.4` on 2026-10-10 and are on `target-0.8.5`; R4 is not built. See "Implementation status (2026-12-04)")
 - **Implementation**: R1 built on branch `wt/router` (2026-10-09): router in the user daemon (`[router]` in `weave.toml`, off by default), routes from `compose/ports.yaml`, conflict refusal, WebSocket proxying, `/_weftos/` index with process-compose state, `weaver route list|reload|serve --plan|--apply`. Guide: `docs/guides/tailnet-router.md`. Cutover on the owner's Mac is pending (the lead does it with the owner).
 - **R2 + R3 (node side)**: built on branch `wt/router-r2r3` (2026-10-10) against `docs/plans/adr-116-r2-r3-contract.md`: per-route `allow` lists checked against `Tailscale-User-Login` (uniform 403, tagged devices refused, other `Tailscale-*` headers stripped, login and name forwarded), `report.routes` in the heartbeat (`base_url` from `tailscale status`, `served` from `tailscale serve status`, `restricted` and `source` per route, 32/16 bounds), and the `route` node action writing `~/.weftos/routes/<ULID>.yaml` overlays that the repository always beats on a prefix. The dashboard half of R3 (migration allowing `kind = 'route'`, the UI) is the dashboard lane's.
 - **Deciders**: owner
@@ -126,3 +127,10 @@ has a route.
 1. The project slug is the default prefix (`/<slug>/`), overridable per route.
 2. Shasta keeps the root (`default: true`) during testing; the root moves to the router index
    once Shasta's `basePath` is `/shastaos`.
+
+## Implementation status (2026-12-04)
+
+- **R1 built:** d19dc85c8 (2026-10-10): `crates/clawft-weave/src/router_*.rs`, `commands/route_cmd.rs` (`weaver route list|reload|serve --plan|--apply`, Funnel refusal in `router_serve.rs`); default listen 127.0.0.1:18000 (e45753afa).
+- **R2 and the node half of R3 built:** 009d04fd9 (`Tailscale-User-Login` allowlist in `router_proxy.rs`; `report.routes` in `dashboard_routes.rs`; `route` node action in `router_action.rs`). The dashboard half of R3 lives outside this repository.
+- **Not built:** R4 (start-on-demand); no on-demand start path in `router_*.rs`.
+- The "Implementation" and "R2 + R3" lines above name the branches as they were on 2026-10-09 and 2026-10-10; both are on `target-0.8.5`. Whether the Mac cutover happened is not recorded here.

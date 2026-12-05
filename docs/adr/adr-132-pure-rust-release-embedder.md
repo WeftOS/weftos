@@ -1,6 +1,7 @@
 # ADR-132: A pure-Rust engine (tract) runs the release embedder on the cargo-dist archives and the Docker image
 
-- **Status**: Proposed (2026-11-13). Implemented on branch `w2/dist-embedder`; not landed. Needs the owner's diff-gate approval rows (new dependency tree, `tract-linalg`'s build script) and merge call.
+- **Status**: Proposed — implemented (2026-11-13). Landed on `target-0.8.5` in merge 63b9ce52d (2026-11-13) and included in the v0.8.5-rc.1 tag; the `tract-onnx` diff-gate approval rows are in `config/diff-gate-approvals.toml`. Formal acceptance is the owner's call.
+- **Updated**: 2026-12-04 (ADR audit: status line said "not landed"; see "Implementation status (2026-12-04)")
 - **Date**: 2026-11-13
 - **Deciders**: owner
 - **Owner direction**: 2026-11-13 00:38 ET: hold the release until the cargo-dist archives and the Docker (musl) image ship a real embedder, real models only, with tests. Addendum: "Embedded we have in ruvector tools": use the embedder ruvector already has.
@@ -109,3 +110,9 @@ binary dies with SIGILL at start-up; tract picks its kernels at run time. The
 real-model recall tests of core, kernel, cos and tools pass on tract with no
 skips. Not run: aarch64 Linux (musl archive, arm64 image), the full
 x86_64-apple-darwin and Windows dist builds.
+
+## Implementation status (2026-12-04)
+
+- **Landed:** merge 63b9ce52d (2026-11-13; feature commit 4e4513c1c), in the v0.8.5-rc.1 tag. `tract-onnx = "=0.23.10"` in the workspace `Cargo.toml`; `[package.metadata.dist] features = ["tract-embeddings"]` in `crates/clawft-cli/Cargo.toml` and `crates/clawft-weave/Cargo.toml`; the `Dockerfile` builds with `clawft-cli/tract-embeddings,clawft-weave/tract-embeddings`; `scripts/release/embedder-smoke.sh` is present.
+- **Approvals:** `tract-onnx` rows with ADR-132 reasons are in `config/diff-gate-approvals.toml`.
+- **Not run (unchanged):** aarch64 Linux (musl archive, arm64 image), the full x86_64-apple-darwin and Windows dist builds.

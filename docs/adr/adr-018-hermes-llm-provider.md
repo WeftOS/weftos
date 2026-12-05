@@ -1,7 +1,8 @@
 # ADR-018: Hermes Models as clawft-llm Provider (Not Framework Adoption)
 
 **Date**: 2026-03-28
-**Status**: Accepted
+**Status**: Accepted — implemented
+**Updated**: 2026-12-04
 **Deciders**: Hermes Integration Analysis
 
 ## Context
@@ -28,3 +29,10 @@ Add Hermes models as an `clawft-llm` provider via OpenAI-compatible endpoint sup
 ### Neutral
 - clawft's advantages over Hermes: 7-stage pipeline, ExoChain provenance, governance engine, WASM sandboxing, compiled performance, governed prompt evolution
 - Hermes's advantages: context compression, GEPA prompt evolution, user modeling (gaps clawft should close per ADR-017)
+
+## Implementation status (2026-12-04)
+
+- The OpenAI-compatible local provider landed in `b7571acf2` (Sprint 12): `crates/clawft-llm/src/local_provider.rs`, "Local/Hermes-compatible LLM provider", covering Ollama, vLLM, llama.cpp, LM Studio and Hermes.
+- `cf1a77c15` (ADR-060 0.2) added Hermes-specific serving: `crates/clawft-llm/src/hermes.rs` (tool_call round-trip, think routing), plus `HERMES_SERVING_BASE_URL`, `HERMES_DEFAULT_MODEL` and `HERMES_DEFAULT_NUM_CTX` in `local_provider.rs:49-64`. ADR-060 (Accepted 2026-06-28) owns the serving recipe and KV management.
+- The Hermes agent framework was not adopted. clawft stays the agent framework.
+- Not found: the optional path of running Python Hermes agents as kernel-tracked processes has no dedicated code in `crates/`.

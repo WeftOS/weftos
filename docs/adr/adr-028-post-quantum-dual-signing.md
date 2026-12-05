@@ -1,7 +1,8 @@
 # ADR-028: Mandatory Dual Signing (Ed25519 + ML-DSA-65) for ExoChain Events
 
 **Date**: 2026-04-03
-**Status**: Accepted
+**Status**: Accepted — partially implemented
+**Updated**: 2026-12-04. Status audited against the code; see "Implementation status (2026-12-04)" below.
 - **Updated**: 2026-10-30. **Finding: the ML-DSA-65 half is not post-quantum today.** In `weftos-rvf-crypto` 0.3.0 (`src/dual_sign.rs`), `MlDsa65Key` is an HMAC placeholder whose signing key equals its verify key (also noted at `crates/clawft-kernel/src/chain.rs:2766`). Anyone holding the "verify key" can forge the ML-DSA half. Ed25519 still gives classical authenticity. Fix tracked on the board (real FIPS 204 ML-DSA-65, for example via `pqcrypto-mldsa`, which ADR-128's T4 spike used).
 - **Updated**: 2026-10-30. **Fixed by [ADR-129](adr-129-upstream-rvf-and-real-ml-dsa.md)** (Proposed): real ML-DSA-65 in `crates/weftos-pq-sign`, a versioned suite tag on chain signatures, and legacy placeholder signatures accepted on Ed25519 only and never reported as post-quantum. The `pqcrypto-dilithium` and `weftos-rvf-crypto` `DualSignature` references below describe the old design.
 **Deciders**: K2 Symposium (D11), K5 Symposium Security Panel (D9, S5)
@@ -65,3 +66,10 @@ The `DualSignature` type from `weftos-rvf-crypto` (version 0.3) provides the sig
 - ML-DSA-65 is a NIST FIPS 204 standard (finalized 2024), not an experimental algorithm; the standardization risk is low
 - The `pqcrypto-dilithium` crate used by `weftos-rvf-crypto` is a Rust wrapper around the reference C implementation; it is not constant-time on all platforms, but signing keys are per-node (not shared), limiting the side-channel attack surface
 - Chain storage growth from larger signatures is bounded by chain compaction and archival policies, which are orthogonal to this decision
+
+## Implementation status (2026-12-04)
+
+- ADR-129 is Accepted (2026-11-02) and implemented (`be4d6c6c7`, `03d75b6ad`). The "(Proposed)" note in the header predates that.
+- Real ML-DSA-65 comes from `crates/weftos-pq-sign`. Boot loads or creates a per-node ML-DSA-65 key next to the Ed25519 key (`crates/clawft-kernel/src/boot.rs:1225-1250`). Without that key the chain stays Ed25519-only.
+- Dual signing covers the RVF checkpoint/save segment (`chain.rs:2423-2449`, suite `Ed25519MlDsa65V2`) and `ChainManager::dual_sign` (`chain.rs:3019`). It is not per event: `ChainEvent` carries no signature fields (`chain.rs:181`).
+- The cross-node rule (both signatures MUST verify) is not enforced. Mesh chain sync (`mesh_chain.rs`) exchanges events as plain JSON and verifies no signatures.

@@ -1,7 +1,8 @@
 # ADR-041: Chain-Agnostic Blockchain Anchoring via ChainAnchor Trait
 
 **Date**: 2026-04-03
-**Status**: Accepted
+**Status**: Accepted — partially implemented
+**Updated**: 2026-12-04. Status audited against the code; see "Implementation status (2026-12-04)" below.
 **Deciders**: K2 Symposium (D12), K-phases K4 scope (C7)
 
 ## Context
@@ -49,3 +50,10 @@ The trait is chain-agnostic by design: the WeftOS kernel never references a spec
 ### Neutral
 - The trait is K4 scope and not yet implemented in the codebase; this ADR documents the accepted design that will guide implementation
 - The `status()` method (separate from `verify()`) allows checking anchoring progress for backends with confirmation delays (e.g., Bitcoin block confirmations)
+
+## Implementation status (2026-12-04)
+
+- The trait is implemented, contrary to the Neutral note above. `ChainAnchor` (`crates/clawft-kernel/src/chain.rs:3134`) is a synchronous trait: `anchor(hash)`, `verify(receipt) -> bool` and `backend_name()`. It has no `status()` and no `AnchorMeta`.
+- Backends: `MockAnchor` (`chain.rs:3146`), `FileLedgerAnchor` and `ExternalLedgerAnchor` (`crates/clawft-kernel/src/chain_anchor.rs:231`, `:348`; `48e34b5f5`, WEFT-137), and `ParentAnchor`, which anchors a project kernel's chain to the user daemon (`chain_anchor_parent.rs:453`; `3852846fe`, ADR-103 A7).
+- `AnchoringController` applies the frequency policy from `kernel.chain.external_anchor` (`ChainExternalAnchorConfig`, `crates/clawft-types/src/config/kernel.rs:1317`). The default backend is `none`.
+- No public-ledger backend exists. `ExternalLedgerAnchor` writes an intent log; its network submission is deferred, and there is no OpenTimestamps, Ethereum or other chain backend.

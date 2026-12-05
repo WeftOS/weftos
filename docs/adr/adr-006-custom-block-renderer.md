@@ -1,7 +1,8 @@
 # ADR-006: Custom Block Renderer (json-render Pattern, Not Dependency)
 
 **Date**: 2026-03-28
-**Status**: Accepted
+**Status**: Superseded by egui shell (2026-04-28)
+**Updated**: 2026-12-04
 **Deciders**: Sprint 11 Symposium Track 4 (UI/UX Design)
 
 ## Context
@@ -29,3 +30,9 @@ Build a custom block renderer that follows the json-render pattern (flat adjacen
 ### Neutral
 - The descriptor schema (v0.2.0) is documented in the block catalog specification
 - The pattern is validated by two major projects with 13K+ stars each
+
+## Implementation status (2026-12-04)
+
+- A custom React renderer was built (`gui/src/engine/BlockRenderer.tsx`, `gui/src/engine/BlockRegistry.ts`, 12 block components under `gui/src/blocks/`) with no json-render or a2ui dependency. It was deleted with the Tauri shell in `8f0afa235` (2026-10-18).
+- Its sibling ADR-013 (JSON block descriptor) was marked superseded on 2026-04-28 (WEFT-242). The replacement is the egui canon primitives in `crates/clawft-canon/` and the surface IR composer in `crates/clawft-surface/`, rendered by `crates/clawft-gui-egui/`.
+- No Zod catalog or Zustand StateStore remains in the tree. Zustand went with `gui/package.json` in `8f0afa235`.

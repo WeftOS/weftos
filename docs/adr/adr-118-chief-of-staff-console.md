@@ -1,6 +1,7 @@
 # ADR-118: The chief-of-staff console: a voice-driven agent on a green vector display
 
-- **Status**: Proposed (2026-10-10; owner request)
+- **Status**: Proposed — partially implemented (2026-10-10; owner request)
+- **Updated**: 2026-12-04 (ADR audit: C1 to C3 are built; C4 and C5 are not shown end to end. See "Implementation status (2026-12-04)")
 - **Deciders**: owner
 - **Builds on**: ADR-117 (display endpoints: objects, bindings, grants; this console is its
   first app and replaces the "command center" sketch in ADR-117 §8), `vector-leaf-display.md`,
@@ -123,3 +124,11 @@ models are. Moving the agent to PG is a later step.
 1. **Microphone:** v1 uses the Mac mic. Should a mic be wired to the pad?
 2. **Spoken replies:** text only for now, or speak through a speaker on the pad or the Mac?
 3. **Where it runs:** the Mac for v1, then PG?
+
+## Implementation status (2026-12-04)
+
+- **C1:** met by ADR-117 D1 (`crates/weftos-display-client`, 6bc424c75).
+- **C2 built:** `crates/weftos-cos-console` (cd0112d44, 2026-10-10): split, page and guide layouts, theme, chat log; `bin/cos_console_host.rs`.
+- **C3 built:** `crates/weftos-cos` (a8612d245, 2026-10-10: conversation API and push-to-talk; 99478167b, 2026-10-12: local model, live tools, voice, frozen `cos.v1` API).
+- **C4 partly:** pad push-to-talk button in `crates/clawft-edge-pad-idf/src/ptt.rs` (d922c037f); the same conversation working on the pad end to end is not recorded.
+- **C5 partly:** page mode exists in the console (`Layout::Page`, `console.rs`); markdown with SVG figures, a pad mic and spoken replies on the pad are not evidenced.

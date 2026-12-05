@@ -1,7 +1,8 @@
 # ADR-069: Atom Primary Index & Locator Resolver (the Panopticon) — one reverse-resolvable map over every projection
 
 **Date**: 2026-07-05
-**Status**: Proposed
+**Status**: Proposed — partially implemented
+**Updated**: 2026-12-04
 **Deciders**: system-architect design agent + team-lead, from the user's "primary index / panopticon" directive; grounded against HEAD `dcb70de1` (`feat/hermes-loop-base`)
 **Depends-On**: **ADR-046** (Forest of Trees — the ExoChain / Causal / HNSW / CrossRef structures this maps between), **ADR-058** (per-conversation context memory tier — the L2 `SessionView`/`chain_seq` substrate + its index-as-projection framing), ADR-062 (ECC graph-walk conversation — the anchor→`index_turn`→dual-write path the locator mints on), ADR-067 (conversation graph view — the `conversation.graph` RPC this generalizes)
 **Relates-To**: ADR-056 (BVH-on-RVF 4D index — the deferred spatial lens, "cross-keys BVH leaves … by chain sequence"; the panopticon is where that key is made real), ADR-059 (embedder — the semantic lens the e5 study upgrades), ADR-063 (signed-envelope A2A — federation carrying locators), `.planning/research/e5-rvf-integration-study.md` (Part 6 overlay table: "one atom stream, many projections, joined by `chain_seq`" — this ADR is the resolver that overlay assumes), `.planning/research/panopticon-primary-index.md` (the full ground-truth analysis behind this decision)
@@ -307,3 +308,10 @@ implementation lands in three slices, cheapest and most valuable first:
 Full ground-truth analysis, the per-projection join-key table, the
 materialized-vs-computed weighing, and the metaphor derivation:
 `.planning/research/panopticon-primary-index.md`.
+
+## Implementation status (2026-12-04)
+
+- **Registry landed**: `AtomRegistry` and `AtomLocator` are in `crates/clawft-service-agent/src/atom_registry.rs`, with tests in `tests/atom_registry.rs` (commit de597264f, WEFT-641).
+- **Daemon wired**: the registry is attached at the anchor seam whenever the chain is present (`crates/clawft-weave/src/daemon.rs:1973`). The `atom.locate` and `atom.audit` RPCs are at `daemon.rs:8748` and `:8776`.
+- **The motivating defect is fixed**: democritus now threads the real `chain_seq` (`crates/clawft-kernel/src/democritus.rs:415`, commit a7cce21f0, WEFT-642).
+- **Missing**: the GUI lens (deferred in the module header). No owner has ratified the acceptance criteria, so the status stays Proposed.

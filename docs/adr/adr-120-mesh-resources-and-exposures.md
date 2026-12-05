@@ -1,6 +1,7 @@
 # ADR-120: Mesh resources and exposures: announce, see, switch off, log
 
-- **Status**: Proposed (2026-10-11; owner direction)
+- **Status**: Proposed — partially implemented (2026-10-11; owner direction)
+- **Updated**: 2026-12-04 (ADR audit: X1, X2 and the node half of X3 are built; the dashboard half of X3 and X4 are not in this repository. See "Implementation status (2026-12-04)")
 - **Updated**: 2026-11-07 (exposure record gains an `agent` field naming the agent it runs; see "Exposure to agent link")
 - **Deciders**: owner
 - **Builds on**: ADR-099 (governed placement; signed node facts, `ServiceAdvertisement`,
@@ -139,3 +140,10 @@ only, to be confirmed or changed by the owner:
 - **Report** (`report.resources`, `report.exposures`): see `dashboard_budget.rs`; trimmed after
   `routes` and before `pair_requests` (resources: library list first; exposures: item rows).
 
+
+## Implementation status (2026-12-04)
+
+- **X1 and X2 built:** 53ace02b8 (2026-10-12); registry, activity log and tests in `crates/clawft-kernel/src/exposure/`; agent field 38f0c7aa7 (2026-11-07); cogbus topic exposures reuse the registry (73f29e98f).
+- **X3 node half built:** `expose.set` node action, off and pause only (`crates/clawft-weave/src/expose_set.rs`, 7500d1ce3, 2026-10-12). The dashboard panels are outside this repository.
+- **Not built:** X4 (harness exposures through `workload.ctl` with budgets).
+- No owner answer to the three open questions is recorded in this ADR; the defaults above are what runs.

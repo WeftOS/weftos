@@ -1,6 +1,7 @@
 # ADR-087: Spatio-Temporal Dual-Branch Architecture for Sensor Systems (K-STEMIT)
 
-- **Status**: Proposed (Candidate)
+- **Status**: Proposed (Candidate) — partially implemented
+- **Updated**: 2026-12-04
 - **Closes / tracks**: WEFT-372 (candidate write-up); implementation not yet scheduled
 - **Date**: 2026-07-31
 - **Deciders**: Pending (sensor / sonobuoy / EML maintainers)
@@ -141,3 +142,15 @@ is enough for an experiment.
    k-NN vs BVH-derived edges?
 3. Should EML fusion land in `eml-core` generically or only behind an `ecc`
    feature in kernel?
+
+## Implementation status (2026-12-04)
+
+- **Dual-branch scaffold landed**: `crates/clawft-kernel/src/sensor_graph/` (commit 74821e30f, WEFT-354, 2026-07-31) contains:
+  - GraphSAGE spatial branch and GLU temporal branch (`layers.rs`)
+  - adaptive α fusion and an ocean physics prior (`KstemitModel`, `model.rs`)
+  - SGD training on a synthetic array fixture (`train.rs`)
+  - it sits behind the kernel `sensor` feature (`lib.rs:200`)
+  - the design note is `docs/plans/weft-354-k-stemit.md`
+- **Drift from §2**: the model lives in `clawft-kernel`, not in the dedicated crate §2 prefers.
+- **No consumers**: nothing outside the module uses it, and there is no real sonobuoy data path.
+- **Missing**: §3 (the EML coherence structural/temporal split; `eml_coherence.rs` has none) and the §4 Graph View integration.

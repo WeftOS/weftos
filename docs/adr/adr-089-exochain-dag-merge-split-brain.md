@@ -1,7 +1,8 @@
 # ADR-089: ExoChain DAG merge strategy and split-brain handling
 
 **Date**: 2026-07-31  
-**Status**: Accepted  
+**Status**: Accepted — partially implemented  
+**Updated**: 2026-12-04  
 **Deciders**: 0.8 decision batch (WEFT-109)  
 **Depends-On**: ADR-022 (mandatory audit), ADR-033 (three-branch governance),
 ADR-040 (LWW-CRDT process table), ADR-041 (ChainAnchor), ADR-043 (BLAKE3),
@@ -93,3 +94,23 @@ Recovery:
 - Wire format stays CBOR / rvf-wire (ADR-030/031).
 - Tests: two-node concurrent append → heal → both tips visible → merge
   parent links; foreign-genesis peer rejected.
+
+## Implementation status (2026-12-04)
+
+- Built: linear catch-up only. `ChainManager::append_signed`
+  (`crates/clawft-kernel/src/chain.rs:1897`) refuses a same-sequence, different-hash event
+  as `AppendSignedError::Fork` (`chain.rs:308`) instead of keeping both tips, and
+  `MeshRuntime::handle_chain_sync_outcome` (`crates/clawft-kernel/src/mesh_runtime.rs:1479`)
+  replays a peer's events through it ("linear catch-up only", `mesh_runtime.rs:1467`).
+- Not wired: `FrameType::ChainSync` (0x03, `crates/clawft-kernel/src/mesh_framing.rs:36`)
+  is declared but never dispatched, and `build_chain_sync_request`/`handle_chain_sync_*` are
+  called only from the in-file tests (`mesh_runtime.rs:1573` onward). No chain sync runs
+  between real nodes.
+- `append_signed` checks the chain id, sequence, `prev_hash`, payload hash and event hash; it
+  verifies no Ed25519 signature on the remote event.
+- Not built: the DAG merge itself (multi-parent merge commits, retained concurrent tips,
+  heal-time anti-entropy, the merge-completion audit event). `crates/exo-dag` has a
+  multi-parent `DagStore` (`crates/exo-dag/src/dag.rs:28`), but the kernel does not depend on it.
+- Split-brain detection exists only as mesh admission: `kernel.mesh.genesis_hash` with
+  `admission = "enforce"` (`crates/clawft-kernel/src/boot.rs:766-799`). It is opt-in; the
+  MacBook and aepod-xpc daemons ran without it when last checked (2026-11-16).

@@ -1,6 +1,7 @@
 # ADR-100: The cog workload kind
 
-- **Status**: Accepted (2026-09-29; decisions settled 2026-09-29, implementation tracked on cards mesh-placement-01..23); updated 2026-10-28 with the macOS native route (below)
+- **Status**: Accepted — implemented (2026-09-29; decisions settled 2026-09-29; the mesh-placement cards for the cog kind are done); updated 2026-10-28 with the macOS native route (below)
+- **Updated**: 2026-12-04
 - **Numbering**: This ADR was briefly filed as "COG-001" on 2026-09-29 and moved back to ADR-100 the same day. The COG-NNN series now belongs to the cogs project repo, which is private (`weave-logic-ai/cognitum-cogs`; its `docs/decisions/`), and holds cog-project decisions. This ADR stays in WeftOS because it defines how WeftOS hosts cogs.
 - **Cogs project**: operational detail on Seeds, the Pi 5, fleets, tooling and upstream work now lives in the cogs repo (`docs/devices/`, `docs/testing.md`, `docs/upstream.md`). This ADR keeps only what WeftOS implements.
 - **Date**: 2026-09-28
@@ -196,3 +197,21 @@ A governed `weaver workload place` can run a native cog on an Apple Silicon Mac.
 - **Isolation.** A user daemon on macOS cannot `setuid`, so the macOS route does not use a per-cog uid (ADR-122 section 4a). The cog runs as the daemon user. Admission records a note saying so, and `load` logs a warning; this route does not claim uid isolation. A daemon running as root on macOS is refused at admission (`admit` and `load` both), and so is a controller-requested `host.run_as` identity: the route cannot give one. All macOS cogs on a daemon share its uid, so one cog can read another's data directory and its cogbus token. RAM limits are not enforced on macOS (`RLIMIT_AS` is ignored there); the admission note says so.
 - **Mixed-version meshes.** A daemon older than this change rejects a package that carries an `aarch64-macos` key as an unknown arch. Publish macOS cogs as their own package, or only after every node has updated.
 - **Payload strictness.** A Mach-O must be a thin, 64-bit, little-endian executable (`MH_EXECUTE`, header of at least 16 bytes). Dylibs, 32-bit, big-endian and truncated files are Unknown and refused. `weaver workload pack` applies the same classifier and rejects a `--bin` whose bytes do not match its arch key.
+
+## Implementation status (2026-12-04)
+
+- The cog kind, its adapters and its trust rules are built: `crates/clawft-kernel/src/workload_kind/cog.rs`,
+  `workload_runtime/{native,container,seed*,cog_spec,cog_decl}.rs` and `workload_pkg/`. Cards
+  mesh-placement-07, 09, 10, 14, 15, 16 and 22 are done.
+- The 2026-10-26 memory amendment is implemented except for two items. Built: the RSS
+  watchdog with `killed_for_memory` evidence and `RLIMIT_DATA` (`workload_runtime/supervise.rs:24`,
+  `evidence.rs`), and cgroup v2 `memory.max` (`workload_runtime/cgroup.rs`, card 59b07953). Not
+  built: the `address_space_mb` manifest field (no occurrence in `crates/`) and `HOME`/`TMPDIR`
+  for placed cogs.
+- The macOS route is built (`PayloadKind::MachO` in `workload_runtime/native.rs`, tests in
+  `tests_native.rs`).
+- The Cogs product crates moved to WeftOS/weftos-cogs on 2026-10-27 (commit 42aec0311) and are
+  consumed at v0.1.4 (`Cargo.toml:459-466`). The WeftOS hosting side described here stays in
+  `clawft-kernel`.
+- Still deferred: nftables or landlock egress rules for native cogs, the WASM lane, and
+  cross-LAN sensor relay.

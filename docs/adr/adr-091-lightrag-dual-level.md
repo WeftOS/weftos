@@ -1,6 +1,7 @@
 # ADR-091: LightRAG dual-level keyword retrieval in graphify
 
-- **Status**: Accepted
+- **Status**: Accepted — implemented
+- **Updated**: 2026-12-04
 - **Closes / tracks**: WEFT-517
 - **Date**: 2026-07-31
 - **Related**: ADR-082 (graphify port), ADR-084 (SGKR), LightRAG P4/P5 (WEFT-376/375)
@@ -40,3 +41,11 @@ synthetic 2-community graph; savings ratio is typically ≫ 10×.
   existing AST extraction.
 - GraphRAG community-summary path remains available for audits that
   explicitly want long-form community context.
+
+## Implementation status (2026-12-04)
+
+- `crates/clawft-graphify/src/lightrag.rs`: `TokenCostEstimate` (line 54), `tokenize_keywords`
+  (118), `split_levels` (127), `dual_level_retrieve` (176), re-exported from
+  `crates/clawft-graphify/src/lib.rs:88`.
+- As decided, it is a library primitive: no caller outside `clawft-graphify` uses
+  `dual_level_retrieve` yet (conversation and `suggest_questions()` do not call it).

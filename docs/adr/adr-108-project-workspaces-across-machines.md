@@ -1,6 +1,7 @@
 # ADR-108: Install projects locally (discover, install and configure working copies over the mesh)
 
-- **Status**: Accepted (2026-10-05; scope and open questions decided by the owner the same day; implementation tracked on the board)
+- **Status**: Accepted — partially implemented (2026-10-05; scope and open questions decided by the owner the same day; P1 and P2 shipped in v0.8.3, P2b, P3a and P3b in v0.8.4; P4 not built; the "Install on my machine" check has not passed between two real machines)
+- **Updated**: 2026-12-04. Status audit; see Implementation status (2026-12-04).
 - **Updated**: 2026-10-06. P1 and P2 shipped in v0.8.3. Decision 1's `weft project init --adopt <ULID>`
   is built (ahead of the rest of P3): it writes `project.toml` and a manifest with
   `role = "workspace"` and no key, chain, certificate or `[serve]`, hides `.weftos/` in the
@@ -9,8 +10,8 @@
   (`project_is_workspace`). `--repo DIR` (repeatable) records sibling repositories of a
   workspace, which the reporter includes. `project.fetch`, the remote helper and pairing are
   still open.
-- **Updated**: 2026-10-09. P2b, P3a and P3b are built on `target-0.8.4` (unreleased; not yet run
-  between two real machines). P3a: the `install` action clones from the project's own git
+- **Updated**: 2026-10-09. P2b, P3a and P3b are built on `target-0.8.4` (released in v0.8.4 on
+  2026-10-27; for what has run between real machines see Implementation status (2026-12-04)). P3a: the `install` action clones from the project's own git
   remotes (dashboard `source.*` rows) and registers the workspace; `update` fast-forwards;
   `remove` unregisters and never deletes files. P2b: `report.mesh_identity` and
   `report.pair_requests`, `weaver mesh pair request|list|cancel`, and the `pair` action, which
@@ -120,3 +121,41 @@ operator requests between nodes with expiry, replay guard and chain records.
   area on the primary (`<data_dir>/archive/`), are listed (name, size, reason) in the dashboard,
   and are never fetched by local installs. Nothing is silently skipped: an install of a project
   with unmarked very large content warns before fetching.
+
+## Implementation status (2026-12-04)
+
+- **Built and released.** P1 and P2 shipped in v0.8.3. P2b pairing, P3a install, update and
+  remove, and P3b `project.fetch` with `git-remote-weftos` and the tar stream shipped in v0.8.4
+  (2026-10-27): `crates/clawft-weave/src/{mesh_pair*,project_install*,project_fetch*}.rs` and
+  `src/bin/git_remote_weftos/unix.rs`. Revocation removes the peer, the pairing and the fetch
+  grant (`mesh_pair.rs:355-359`), and `.weftos/archive.toml` is honoured
+  (`project_fetch_tar.rs:16`). Added after the 2026-10-09 update: `weftos://` names whose
+  authority is the MeshId (ADR-114, `weftos_uri.rs`, commit 7a35631d2); `weaver project
+  add|up|down|status|remove` (2a671f063, card 4cbb8651); mesh genesis for meshes without a Seed
+  licence (dbb27eec0); and the `--fileserver` field on pair requests (1e80a9dc5, 2026-11-14).
+- **Run between real machines.**
+  - P1: the MacBook's checkouts were registered as workspaces of projects whose primaries are
+    on the primary server (card f7524ee2, done 2026-10-07).
+  - P2b, partial: the 2026-10-11 Shasta pairing (aepod-xpc as member, the primary server's
+    Shasta daemon as primary) was approved in the dashboard, but only the member half applied.
+    It led to fixes a583ba2fa (a primary accepts a member with no advertise address; cards
+    958ada20 and ef43cff6) and 47a68563b (primaries forward an imported MeshId with a
+    countersignature, v0.8.4-rc.13). After rc.13 the aepod-xpc pairing needed a dashboard Retry;
+    no record shows that it completed.
+  - P2b, complete: on 2026-10-23 (v0.8.4-rc.14) the Arduino Ventuno Q paired with the primary
+    server's hub through `weaver mesh pair request` and dashboard approval, and learned the
+    mesh's MeshId from it. This is the only fully recorded two-machine pairing.
+  - P3: the first `weaver project add weftos://…` for Shasta found that a primary whose project
+    root is not a git repository served nothing (CHANGELOG `[0.8.4-rc.14]`, fixed in f353b8080,
+    which names the repository per call and adds `--repo`). No successful run is recorded after
+    the fix.
+- **Not yet proven.** A successful install over the mesh between two real machines: clone
+  every repository from the primary, register the same ULID, and show the workspace on the
+  panel. Card 804b7515 (MeshId) is still in progress with "Done when the Shasta install on a
+  second machine runs from the copied command", and the ADR-108 card 2b908cb9 is in progress,
+  last updated 2026-10-09. Refusal of a revoked machine's fetch is tested only in process
+  (`project_fetch_*tests.rs`).
+- **Not built.** P4 configure: no `.weftos/setup.toml` handling exists in `crates/`.
+- **Limit (survey of 2026-11-25).** A pair request reaches the primary only through the
+  dashboard heartbeat (`report.pair_requests`, `mesh_pair_requests.rs`) and completes only
+  through the dashboard `pair` action (`mesh_pair.rs`). There is no mesh-native pair request.

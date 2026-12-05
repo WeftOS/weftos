@@ -1,7 +1,8 @@
 # ADR-078: Splat pipeline feeds a structured world model (not appearance-only)
 
 **Date**: 2026-07-30  
-**Status**: Accepted  
+**Status**: Accepted — partially implemented  
+**Updated**: 2026-12-04  
 **Deciders**: product + ECC / spatial (owner: reconstruction is input to BVH entities—objects, surfaces, volumes—not only a SOG for viewing)  
 **Depends-On**: ADR-056 (BVH), splat pipeline design, multi-modal capture design  
 **Relates-To**: ADR-077 (capture edge), ADR-073 (workspace visualizes; BVH is truth), LeWM latent world-model track (compose later), **ADR-095** (batch graph analytics + Graph Views), **ADR-096** (MetaHarness flywheel for fusion policy under churn), **`docs/research/graph-views.md`**, **`docs/research/ruv-worldgraph-vs-weftos.md`**
@@ -141,3 +142,11 @@ Minimal W0: publish `SPLAT_SCENE` (+ optional camera Events) when a job complete
 - `docs/weftos/splat-freeform-quilt.md`  
 - `crates/clawft-bvh/src/leaf.rs` tags  
 - ADR-056, ADR-077  
+
+## Implementation status (2026-12-04)
+
+- **W0 is in**: `world_model.json` export with a `SPLAT_SCENE` shell and AABB, in `crates/clawft-splat-pipeline/src/world_model.rs` (commit 4d8fa5d24).
+- **W1 is in**: the geometric partition into surface, object and volume leaves, in `partition.rs` (commit e528d3265).
+- **Leaves follow ADR-088**: they carry `vector: null`.
+- **BVH and chain publish not done**: the export hard-codes `"bvh_published": false` (`world_model.rs:97`), so the "publish into BVH + chain" stage (§2 step 5) is not done.
+- **Missing**: W2–W6 (semantic labels, stable object IDs across rescans, Graph View fusion).

@@ -1,7 +1,8 @@
 # ADR-014: Fumadocs as Single Documentation Source of Truth
 
 **Date**: 2026-03-28
-**Status**: Accepted
+**Status**: Accepted — implemented
+**Updated**: 2026-12-04
 **Deciders**: Sprint 11 Symposium Track 5 + Fumadocs Unification Plan
 
 ## Context
@@ -30,3 +31,9 @@ Do not version docs at 0.x -- maintain a single "latest" site until 1.0.
 ### Neutral
 - clawft framework docs remain as a sub-section of the WeftOS site
 - Symposium and working documents stay in the repo as reference
+
+## Implementation status (2026-12-04)
+
+- The Fumadocs site lives in `docs/src/` (`docs/src/package.json`: `fumadocs-core`/`fumadocs-ui` ^16.16, `fumadocs-mdx` ^14.3). There are 100 MDX pages under `docs/src/content/docs/` (`weftos/` and `clawft/` sections), not the 56 the Decision planned.
+- It is deployed at https://weftos.weavelogic.ai from this repo on Vercel (verified 2026-10-27, `docs/deployment/web-properties.md:18`). There is one "latest" site with no per-version docs.
+- Migration headers are partial. Some standalone files point at their MDX page (e.g. `docs/guides/kernel.md:13` points to `kernel-guide.mdx`), but `docs/guides/` and other standalone markdown still sit alongside the site.

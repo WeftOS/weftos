@@ -1,6 +1,7 @@
 # ADR-112: Agent teams: define them once, apply them to projects, and run them
 
-- **Status**: Accepted (2026-10-07; owner decisions in §7). TM1-TM3 start now.
+- **Status**: Accepted — partially implemented (2026-10-07; owner decisions in §7). TM1-TM3 start now.
+- **Updated**: 2026-12-04 (ADR audit: TM1 to TM3 are built on `target-0.8.5`; TM4 is partly met by `agents/teams/weftos-core`; TM5 and TM6 are not built. See "Implementation status (2026-12-04)")
 - **Deciders**: owner
 - **Extends**: the Agent Directory decision
   ([`docs/research/agent-directory/adr-draft-agent-directory.md`](../research/agent-directory/adr-draft-agent-directory.md),
@@ -194,3 +195,11 @@ spec v1. They carry **method only**:
 | 2 | **The runtime is WeftOS-native.** WeftOS already has the surfaces: the daemon and mesh, the dashboard control plane, and Weave Manager (egui, builds as a binary and runs from the control plane). OpenRig is a design source only. |
 | 3 | **First project after WeftOS itself: the Cogs project** (`WeftOS/weftos-cogs`), now its own product extracted from WeftOS. Its extraction rules apply: changes go through its integration branch and nothing is pushed there without the owner's approval. |
 | 4 | **The team is the owner's own** (Stew, Doc/Gus, Liber, Mo and the rest), not a client's. It is modelled as a deployable team that carries no memory from any project and builds new memories on each project it joins (§6). |
+
+## Implementation status (2026-12-04)
+
+- **TM1 built:** `agents/teams/SCHEMA.md` and `scripts/agents-team-validate.mjs` (c2cf3a2d9, 2026-10-07; tests `scripts/agents-team-validate.test.mjs`), run from `scripts/agents-validate.mjs`; `agents/teams/weftos-core/team.yaml` is `schema: 1`.
+- **TM2 built:** `weftos init` / `weftos team apply` read team spec v1 strictly (`crates/weftos/src/init/team.rs`, 97dd8d10a; `teamspec.rs`, f4049f498; birth report in `init/birth.rs`).
+- **TM3 node half built:** the `agent.install` and `agent.uninstall` node actions accept `subject = team` (`crates/clawft-weave/src/agent_install.rs`, 9bf4398b1; `agent_uninstall.rs`). The dashboard and Weave Manager halves are not in this repository.
+- **TM4 partly:** the owner's lanes are modelled in `weftos-core`; fresh per-project memory binding on apply is not evidenced.
+- **Not built:** TM5 (`weaver team up|down|ps`, agent bus with MCP tools; `scripts/grok-team-bus.mjs` is a ruflo shim, not this runtime) and TM6 (signed, content-addressed team bundles).

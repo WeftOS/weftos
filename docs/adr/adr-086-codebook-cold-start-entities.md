@@ -1,6 +1,7 @@
 # ADR-086: Codebook Cold-Start for Emerging Entities (TransFIR)
 
-- **Status**: Proposed (Candidate)
+- **Status**: Proposed (Candidate) — partially implemented
+- **Updated**: 2026-12-04
 - **Closes / tracks**: WEFT-372 (candidate write-up); implementation not yet scheduled
 - **Date**: 2026-07-31
 - **Deciders**: Pending (ECC / causal graph / HNSW maintainers)
@@ -129,3 +130,12 @@ This preserves tick budget and avoids a new Transformer dependency.
 1. One global codebook vs per-domain (code / forensic / conversation)?
 2. Should priors write `CausalEdge` immediately or only a side “candidate” store?
 3. Interaction with ADR-085 dedup: classify after merge decision or before?
+
+## Implementation status (2026-12-04)
+
+- **A codebook primitive predates this ADR**:
+  - `VqCodebook` (`crates/clawft-kernel/src/causal.rs:2389`, KG-014, commit 3795b8c29, 2026-04-14) does k-means++ training.
+  - `quantize()` returns the nearest centroid, which is the §1 assignment π(e) (`:2521`).
+  - `lookup()` is keyed by entity type.
+- **Unwired**: nothing outside `causal.rs` tests constructs `VqCodebook`. Nothing assigns cluster ids on node creation.
+- **Missing**: the dynamic prototypes and EML transfer (§2), speculative edge priors for DEMOCRITUS, EMA online updates and codebook versioning against the embedder id.

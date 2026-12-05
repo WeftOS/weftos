@@ -1,7 +1,8 @@
 # ADR-063: Signed, content-addressed envelope for substrate A2A messaging
 
 **Date**: 2026-07-03
-**Status**: Proposed
+**Status**: Accepted (owner 2026-12-05, with the amendments below)
+**Updated**: 2026-12-05. Accepted with the 2026-12-05 amendments; build cards E1–E5 on the dashboard board.
 **Deciders**: Substrate/mesh security review 2026-07-03 (AgentBBS pattern study)
 **Depends-On**: ADR-025 (Ed25519 node identity), ADR-028 (ML-DSA dual signing),
 ADR-057 (substrate per-path read ACLs), ADR-022 (ExoChain mandatory audit)
@@ -127,7 +128,7 @@ Consistent with ADR-028's split for chain events:
   substrate sync, ADR-064) MUST carry **both** `ed_sig` and `pq_sig`
   (ML-DSA-65), and both MUST verify or the envelope is rejected.
 - **Local / edge-publish envelopes** default to Ed25519-only. ESP32 nodes are
-  performance- and memory-constrained; requiring a 2,420-byte ML-DSA signature
+  performance- and memory-constrained; requiring a 3,309-byte ML-DSA-65 signature
   on every `pcm_chunk` publish is not viable on an S3. Edge publishes are
   Ed25519-signed; if their deltas are later replicated cross-node, the
   receiving daemon re-seals them into dual-signed envelopes under its own
@@ -207,6 +208,86 @@ verifier and policy point.
   require the two derivations to converge. Reconciling the two derivations is
   deferred to a dedicated identity ADR.
 
+## Amendments on acceptance (2026-12-05)
+
+The owner accepted this ADR on 2026-12-05 with these changes. Where they
+conflict with the text above, they win.
+
+1. **The value is carried as the exact signed bytes.** The envelope carries
+   `value_bytes`, the value's serialized bytes exactly as signed and sent, and
+   length-prefixes them in the signing bytes. The receiver parses the value
+   only after the id and signature verify. There is no separate
+   canonicalisation step. Two implementations (the daemon with `serde_json`
+   and a `no_std` ESP32 publisher without it) would otherwise have to agree on
+   one canonical JSON form, which is a lasting source of bugs. Content
+   addressing and idempotent apply are unchanged, because the id still hashes
+   the bytes that were signed.
+2. **The author's key comes from a registry, never from the envelope.**
+   Verification resolves `author` to a public key through a trusted key
+   registry (the node registry for nodes, the agent registry for Actors). A
+   key carried in the message is never trusted. A constrained publisher can
+   therefore send its key by reference (the author id only), and the compact
+   edge form omits the key. Pattern from rufield-provenance
+   (`TrustedKeyRegistry`) and rucelium's compact envelope v2; no code copied.
+3. **Replay protection.** Besides idempotence on `id`, `apply_signed` keeps a
+   per-author `seq` high-water mark, and `ts_ms` is checked against a
+   configurable skew bound. A lower `seq` with a new `id` is refused.
+4. **Dual signing uses `weftos-pq-sign`.** `pq_sig` is a
+   `weftos_pq_sign::DualSignature` (Ed25519 + ML-DSA-65, ADR-129). A
+   cross-node envelope is accepted only when the `Verdict` says the
+   post-quantum half verified; a legacy-suite signature is refused. ML-DSA-65
+   signatures are 3,309 bytes (the earlier text said 2,420, which is ML-DSA-44).
+5. **Post-quantum default for daemons.** Owner rule 2026-12-05: review
+   everything for post-quantum exposure as the work proceeds. Every envelope
+   a daemon authors is dual-signed, local or cross-node. Ed25519-only
+   envelopes are accepted only from a registered constrained edge identity,
+   and only for that identity's own prefix. That classical edge hop is a
+   known, tracked post-quantum gap (a board card), not a silent default.
+6. **One path-ownership function.** `node_registry::required_path_prefix` and
+   `path_belongs_to` move into the envelope crate, so the RPC gate and
+   `apply_signed` share one implementation.
+
+Build order (dashboard cards): E1 envelope crate, E2 `Substrate::apply_signed`,
+E3 `substrate.publish` takes envelopes, E4 ESP32 compact publisher, E5
+cross-node dual-signed envelopes and re-sealing (the unit ADR-064 reconciles).
+
+## Implementation status (2026-12-05)
+
+E1–E4 landed on `target-0.8.5` (merge `8db77d027`, suite rename `53ad9bae2`).
+E5 is not built.
+
+- **E1** `crates/weftos-substrate-envelope`: v1 signing bytes, BLAKE3
+  `EnvelopeId`, `EdgeEnvelope` (Ed25519, `no_std`), `DualEnvelope` (std),
+  `KeyRegistry`, and the shared ownership functions (amendment 6), which refuse
+  `.`, `..` and empty segments. The dual suite line is `ed25519+ml-dsa-65.v3`
+  and its signature is `weftos_pq_sign` v3 context-bound, checked with
+  `verify_pq_required`; an unbound v2, legacy or ML-DSA-stripped signature is
+  refused (amendment 4).
+- **E2** `Substrate::apply_signed` (`clawft-substrate/src/signed.rs`): verify,
+  path policy, then under one lock the per-author duplicate check, seq
+  high-water mark and ts skew (amendment 3). Nothing is applied or recorded on
+  a denial. Replay state is in memory only.
+- **E3** kernel and RPC: `substrate.publish` accepts an `envelope`; the node
+  registry is the key registry; denials become `substrate.write.denied` chain
+  events, rate-limited. RPC `node.register` grants the Daemon class only;
+  `ConstrainedEdge` comes only from leaf enrollment (amendment 5). The old
+  `node_publish_payload` form is accepted for one deprecation window.
+- **E4** compact edge form (`WSEC`, 69 bytes over the signing bytes) and leaf
+  ingest in `mesh_serve.rs`: ACK only on applied or already applied. The ESP32
+  publisher `LeafLink::enqueue_substrate` builds in the ESP-IDF container but
+  is not called yet.
+
+Open, each on a board card:
+
+- No ML-DSA-65 key is bound to node identities, so every dual envelope is
+  refused (`PqKeyMissing`) and the daemon has no envelope signer (97fedea2).
+  This blocks E5.
+- A refused leaf frame blocks the leaf's journal and is retried (e965610d);
+  reflash seq reset and pre-SNTP timestamps are refused (24e03d8e).
+- Post-quantum gaps: Ed25519-only edge hop (b8cd8712), WLF1 link (f56a385b),
+  `node.register` proof (d0513d8d), the legacy payload form (05c938c4), the
+  leaf `PublishAck` (4d347001).
+
 ## Alternatives considered
 
 - **Sign at the transport layer (per-connection), not per-delta.** A
@@ -225,7 +306,7 @@ verifier and policy point.
   Rejected as the *primary* unit; a signed snapshot digest is still used for
   bootstrap in ADR-064, layered on top of per-delta envelopes.
 - **Require ML-DSA on every publish for uniform post-quantum safety.** Correct
-  in the abstract, but a ~2.4 KB signature per `pcm_chunk` is not affordable on
+  in the abstract, but a ~3.3 KB ML-DSA-65 signature per `pcm_chunk` is not affordable on
   an ESP32-S3 and would dominate the WiFi budget. Rejected in favor of the
   ADR-028 cross-node/local split.
 

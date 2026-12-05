@@ -1,6 +1,7 @@
 # ADR-099: Governed workload placement across the mesh
 
-- **Status**: Accepted (2026-09-29; decisions settled 2026-09-29, implementation tracked on cards mesh-placement-01..23)
+- **Status**: Accepted — implemented (2026-09-29; decisions settled 2026-09-29; every mesh-placement card done except 20, in progress for ADR-101, and 21, deferred; the items deferred in section 9 remain)
+- **Updated**: 2026-12-04
 - **Date**: 2026-09-28 (rewritten same day; supersedes the earlier draft titled "Cog workloads and mesh placement", which is now ADR-100 plus this ADR)
 - **Deciders**: Platform / ops. Open questions settled 2026-09-29 (defaults accepted by user); status is Accepted (2026-09-29) and the decisions below are settled, with implementation tracked on the cards named in Status.
 - **Depends-On**: ADR-022 (mandatory ExoChain audit), ADR-024 (Noise), ADR-025 (Ed25519 node identity), ADR-031 (rvf-wire mesh format), ADR-033 (three-branch governance), ADR-092 (governance rule distribution), ADR-094 (spawn permission)
@@ -221,3 +222,23 @@ A `workload-host` kept its instances in memory, so a daemon restart emptied the 
 - **What is checked at restore.** The file is signed with the node key over the node id, a generation and the entries; an edited or foreign file is refused whole. Each save writes the file and then records the generation on the chain (`workload.journal`, a reserved kind: not replicable, not appendable through the `chain.append` RPC or the tracing bridge). A file whose generation is below the chain's is an older copy and is refused. A file the chain has no record of, or no chain at all, restores instances loaded and starts none. A journal that is missing or unreadable while the chain says one existed restores nothing and reports `journal missing`. The journaled requester must still be a controller under the live policy.
 - **Failures.** A permanent refusal (verification, governance, authorisation, a bad request) drops the entry; anything else, including a governance denial caused by an unreadable revocation list, keeps it and retries at the next start, giving up after five. The restore report, the log and the host's `status` listing (`include_departed`) carry the outcome and `journal_status`.
 - **Limit of the replay check.** The generation is tamper-evidence only up to the chain's durability. The chain is written out at a clean shutdown, so after a crash it can be older than the journal, and an attacker who can roll the chain back as well as the file defeats the check. Owner card a93f7abe (a durable chain) closes that; until it lands, treat the generation as protection against a copied or stale file, not against a rollback of the whole node.
+
+## Implementation status (2026-12-04)
+
+- The layer is built in `crates/clawft-kernel/src/`: `placement_vocabulary.rs` and `node_facts/`
+  (capabilities, signed adverts, exchange), `workload_ctl/` (signed `workload.ctl`, the
+  `workload-host` service, `plane_place.rs` `place`, reconcile, reschedule, revocation),
+  `workload_runtime/` (`WorkloadRuntime` trait at `types.rs:369`; native, container, logical,
+  Seed and inference adapters), `workload_governance/` (workload gate, default deny),
+  `workload_pkg/` (signed manifests, trust) and `mesh_artifact*.rs` plus `mesh_swarm_*.rs`
+  (piece transfer, multi-source rarest-first fetch, card 25). Chain kinds `workload.*` are at
+  `chain.rs:611-621`.
+- The section 3 sentence "Placement itself is still unimplemented" is out of date: placement
+  ran weaver to weaver from the Mac to the real Pi 5 on 2026-09-29, including an admission
+  refusal and retry on the next candidate (commit 9531d94ad).
+- Board: every mesh-placement card is done except 20 (migrate local hosting, in progress;
+  ADR-101) and 21 (NPU/TPU/TSU adapters, deferred until the hardware exists).
+- Still deferred as section 9 says: the WASM cog adapter on `clawft-wasm-host` (only the
+  Wasmtime project adapter exists, `workload_runtime/tests_wasmtime.rs`), landlock or seccomp
+  and egress rules for native workloads (`workload_runtime/native.rs:540`), ML-DSA dual
+  signing, and hardware attestation.

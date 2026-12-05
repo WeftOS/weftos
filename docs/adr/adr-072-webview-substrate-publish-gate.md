@@ -1,6 +1,7 @@
 # ADR-072: Webview vs daemon substrate write boundary
 
-- **Status**: Accepted (2026-07-30)
+- **Status**: Accepted — implemented (accepted 2026-07-30)
+- **Updated**: 2026-12-04
 - **Closes**: WEFT-496
 - **Related**: WEFT-250 (daemon allowlist refresh), WEFT-253 (`agent.chat_stream`),
   ADR-057 (substrate read ACLs), chat-agent-v1 plan decision #1,
@@ -95,3 +96,8 @@ would re-open the raw write verb the static seed deliberately omitted.
 | Tighten agent.chat tools back to `read_file`/`list_directory` | Wrong layer; product needs write tools; substrate not at risk via tools |
 | Rely only on static omission of `substrate.publish` | WEFT-250 union re-opens it if the daemon advertises the method |
 | Move enforcement solely into daemon capability table | Still needed long-term, but does not replace the proxy floor for untrusted webview code today |
+
+## Implementation status (2026-12-04)
+
+- **`WEBVIEW_DENIED_METHODS` landed**: it is in `extensions/vscode-weft-panel/src/allowlist.ts`, and the `substrate.publish` deny is pinned by `allowlist.test.ts:15-17` (commit b933f1140, WEFT-496).
+- **Follow-up still open**: the daemon-side per-caller capability floor for non-panel UDS clients.

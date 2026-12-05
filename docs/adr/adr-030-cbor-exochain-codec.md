@@ -1,7 +1,8 @@
 # ADR-030: CBOR (ciborium) as ExoChain Payload Codec
 
 **Date**: 2026-04-03
-**Status**: Accepted
+**Status**: Accepted — partially implemented
+**Updated**: 2026-12-04. Status audited against the code; see "Implementation status (2026-12-04)" below.
 **Deciders**: Architecture review, Sprint 14 (informed by K5 implementation, Cargo.toml dependency audit)
 **Depends-On**: ADR-022 (ExoChain Mandatory Audit)
 
@@ -64,3 +65,9 @@ JSON remains available for `KernelMessage` transport (type byte `0x01` in the me
 - CBOR coexists with JSON in the codebase: chain payloads use CBOR, `KernelMessage` transport uses JSON (or RVF wire segments). The boundary is clear: CBOR for persistence and hashing, JSON for transport debugging
 - The `ciborium` crate's API mirrors `serde_json` closely (`into_writer`/`from_reader`), so the migration from JSON payloads was straightforward
 - CBOR's binary format means chain payloads are not human-readable in raw form, but the `weaver chain inspect` CLI command decodes CBOR to JSON for display
+
+## Implementation status (2026-12-04)
+
+- CBOR via `ciborium` is used only for RVF persistence: event payloads and checkpoint payloads in the saved chain file (`crates/clawft-kernel/src/chain.rs:2385`, `chain.rs:2428`, decoded at `chain.rs:157` and `chain.rs:2508`).
+- The hash path is JSON, not canonical CBOR. `compute_payload_hash` hashes `serde_json::to_vec(payload)` with SHAKE-256 (`chain.rs:376`), and `ChainEvent.payload` is a `serde_json::Value` (`chain.rs:202`).
+- No canonical-CBOR enforcement exists: no sorted-key, shortest-integer or no-indefinite-length check before hashing.

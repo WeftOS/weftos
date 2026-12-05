@@ -1,8 +1,8 @@
 # ADR-101: The inference workload kind and migration of local model hosting
 
-- **Status**: Accepted (2026-09-29; decisions settled 2026-09-29, implementation tracked on cards mesh-placement-01..23)
+- **Status**: Accepted — partially implemented (2026-09-29; decisions settled 2026-09-29; cards mesh-placement-17, 18 and 19 done, card 20 in progress)
 - **Date**: 2026-09-28
-- **Updated**: 2026-11-16 (advert TTL shortened from 180 s to 120 s, card 83fb4ea6); 2026-11-04 (remote hosted-API roles, per-role stall timeout, model pinning); 2026-10-29 (advert defaults slowed to a 60 s announce and a 180 s TTL, both configurable); 2026-10-28 (roles backed by a cogbus service)
+- **Updated**: 2026-12-04 (status audit; see Implementation status (2026-12-04)); 2026-11-16 (advert TTL shortened from 180 s to 120 s, card 83fb4ea6); 2026-11-04 (remote hosted-API roles, per-role stall timeout, model pinning); 2026-10-29 (advert defaults slowed to a 60 s announce and a 180 s TTL, both configurable); 2026-10-28 (roles backed by a cogbus service)
 - **Deciders**: Platform / ops. Open questions settled 2026-09-29 (defaults accepted by user); status is Accepted (2026-09-29) and the decisions below are settled, with implementation tracked on the cards named in Status.
 - **Depends-On**: ADR-099 (governed workload placement)
 - **Relates-To**: ADR-060 (local Hermes serving and KV management), ADR-018 (Hermes as clawft-llm provider), ADR-100, `~/llm` ADR-0004 (open capability vocabulary), 0016 (local model serving), 0022 (model storage tiers), 0025 (ruflo local models across hosts; title only, not read)
@@ -318,3 +318,16 @@ Three additions to `inference.json`, all off unless a role sets them.
   part in placement, residency or memory accounting, cannot be `expose`d
   beyond loopback (it spends this node's key) and cannot be named in the
   `mesh` settings, so it is never advertised or served to a peer.
+
+## Implementation status (2026-12-04)
+
+- Built: model manifests and adopt in place (`crates/clawft-kernel/src/model_manifest/`, card
+  17), inference adapters (`workload_runtime/infer/`, card 18), the stable address and proxy
+  (`crates/clawft-kernel/src/infer_proxy/`, `crates/clawft-llm/src/placement.rs`, card 19), and
+  the first migration slice described in section 5 (roster import, residency ledger, managed
+  roles).
+- Migration step 5 (a second inference node, failover with a KV-cold mark, weights locality
+  across nodes) is not done. Card mesh-placement-20 is still in progress on the board.
+- Section 5's "not done" list is partly out of date: `weaver infer` now exists
+  (`crates/clawft-weave/src/commands/infer_cmd.rs`, 2026-10-28). This audit did not check the
+  service-mode grant hand-off.

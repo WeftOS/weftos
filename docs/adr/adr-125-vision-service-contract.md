@@ -1,8 +1,9 @@
 # ADR-125: Vision service contract: `svc.vision.*` kinds and `vision.v1`
 
-- **Status**: Proposed (draft, 2026-10-28). Not accepted until the owner says so. The owner
+- **Status**: Proposed — partially implemented (draft, 2026-10-28). Not accepted until the owner says so. The owner
   asked for the build to start on it (2026-10-28), so cards that depend on it may build against
   this draft; a change on acceptance is a `vision.v1` edit before anything is released.
+- **Updated**: 2026-12-04 (ADR audit: the contract, schema checks and broker enforcement are built on that draft; no in-tree provider. See "Implementation status (2026-12-04)")
 - **Date**: 2026-10-28
 - **Updated**: 2026-11-16 (the `infer.vision` advert TTL, shared with every infer role, is 120 s, was 180 s; see ADR-101; card 83fb4ea6)
 - **Deciders**: owner
@@ -297,3 +298,9 @@ Vision calls see whatever is in the image. The contract keeps three lines:
   handle are not affected. The broker's own handles have exactly these four fields, so no
   in-tree caller is refused. Older peers cannot be affected either: `vision.v1` is new in this
   release and already refused unknown keys at every other level.
+
+## Implementation status (2026-12-04)
+
+- **Built against this draft:** the `vision.v1` schema and checks (`crates/clawft-types/src/cog_topics/vision.rs`, `vision_reply.rs`; 6073a6014, 2026-10-28), vectors under `contracts/cogs/vectors/vision.v1/`, broker-side request validation in `crates/weftos-cogbus/src/svc.rs` (runtime enforcement above), and an inference role served from a cogbus service (`infer.vision`, 8830e65fc).
+- **Not in this repository:** the providers (`apple-featureprint-r2`, `siglip2-so400m-p16-384` appear only in vectors and the contract README).
+- The four open questions for acceptance are unanswered; acceptance is the owner's call.

@@ -1,7 +1,8 @@
 # ADR-077: Android native splat capture as a WeftOS edge node
 
 **Date**: 2026-07-30  
-**Status**: Accepted (plan)  
+**Status**: Accepted — partially implemented  
+**Updated**: 2026-12-04  
 **Deciders**: product + edge (owner: native Android beats web capture for camera/IMU/background; phone is a WeftOS peer, not a dumb uploader)  
 **Depends-On**: ADR-026 (QUIC transport), ADR-024/025 (Noise + Ed25519 identity), splatd pipeline (`docs/weftos/splat-pipeline-design.md`), existing `Kernel<AndroidPlatform>` direction (Mentra / ECC symposium)  
 **Relates-To**: ADR-056 (BVH world model later), ADR-073 (workspace is host-side), ADR-074 (voice is separate)
@@ -188,3 +189,11 @@ crates/clawft-android-edge/     # UniFFI surface: session, identity, upload clie
 - `docs/weftos/splat-pipeline-design.md`  
 - Mentra / ECC: phone as `Kernel<AndroidPlatform>`  
 - ADR-026 QUIC, ADR-024 Noise, ADR-025 identity  
+
+## Implementation status (2026-12-04)
+
+- **A1–A3 landed** in commit 63ae65d87 (WEFT-705/706/707):
+  - the Android app is `apps/android-splat-capture/`
+  - the edge core is `crates/clawft-android-edge/`: identity, pair store and session upload to splatd, with UniFFI bindings
+- **Host side**: splatd accepts capture sessions (`crates/clawft-splatd/src/api.rs`, `crates/clawft-splat-pipeline/src/session.rs`).
+- **Missing**: A4 (QUIC/Noise stream with resumable chunks), A5 (host→phone coverage holes) and A6 (ARCore priors). No on-device test evidence is recorded in the repo.

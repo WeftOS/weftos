@@ -1,7 +1,8 @@
 # ADR-003: CodeMirror 6 Over Monaco for Code Editor Block
 
 **Date**: 2026-03-28
-**Status**: Accepted
+**Status**: Superseded by egui shell (2026-04-28)
+**Updated**: 2026-12-04
 **Deciders**: Sprint 11 Symposium Track 4 (UI/UX Design)
 
 ## Context
@@ -28,3 +29,9 @@ Use CodeMirror 6 for all code editing blocks in the WeftOS GUI. Do not use Monac
 ### Neutral
 - Both libraries support syntax highlighting, completions, and customization
 - CodeMirror 6 has strong TypeScript support
+
+## Implementation status (2026-12-04)
+
+- CodeMirror was never added. The retired React GUI's `gui/package.json` had no `@codemirror/*` dependency, and its `gui/src/blocks/CodeBlock.tsx` was a plain `<pre>/<code>` viewer with a "integrate a CodeMirror or Shiki instance" TODO.
+- The React/Tauri GUI this ADR targeted was retired. The egui shell (`crates/clawft-gui-egui/`) became canon on 2026-04-28 (WEFT-242, see ADR-005, ADR-013 and ADR-038), and `gui/` plus `clawft-ui/src-tauri` were deleted in `8f0afa235` (2026-10-18).
+- No CodeMirror or Monaco code remains under `crates/`, `apps/` or `extensions/`.

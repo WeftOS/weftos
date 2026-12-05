@@ -1,6 +1,7 @@
 # ADR-106: The Cognitum Seed is the licence proxy for its WeftOS mesh
 
-- **Status**: Proposed, review complete (3 rounds). Phases 1a to 2 built and integrated; phase 3 in progress (part B: steward relay, run gate, checkout CLI)
+- **Status**: Proposed — partially implemented. Review complete (3 rounds). Phases 1a to 3 built and integrated (phase 3 parts A and B, the checkout verbs and the `weft-cog-host` start check); the owner-run checks on a real Seed are not recorded; phase 4 waits on Cognitum.
+- **Updated**: 2026-12-04. Status audit; see Implementation status (2026-12-04).
 - **Successor**: [COG-106](https://github.com/WeftOS/weftos-cogs/blob/v0.1.4/docs/decisions/COG-106-host-licence.md) in WeftOS/weftos-cogs (Cogs extraction, 2026-10-27). Cogs owns Cog Host licence enforcement and its operator behaviour. This ADR still owns the licence protocol, mesh identity, governance facts and the run gate. `weftos-cog-host` now lives in that repository (as `cog-host`); `weft-licence` stays in WeftOS. This record stays as written.
 - **Review history**:
   - Round 1: B1–B2, H1–H5, M1–M7, L1–L6.
@@ -679,3 +680,25 @@ Tests: `crates/clawft-kernel/src/licence/tests_service_links.rs`, `crates/clawft
 - **W2.** Should there be a standby steward?
 - **W3.** Should unused checkouts be released automatically?
 - **W4.** TLS in `weft-licence`, or the tailnet only (decided in phase 2)?
+
+## Implementation status (2026-12-04)
+
+- Phase 3 is no longer "in progress": the board cards for phase 3 (75c226e7) and the remainder
+  (d641f2b1: release, renew and list verbs, start check) are done. Code:
+  `crates/clawft-kernel/src/licence/` (`http_transport.rs`, `steward_client.rs`, `run_gate.rs`,
+  `renewal.rs`, `service_links.rs`), `crates/clawft-weave/src/licence_*.rs`, and `weaver cog
+  checkout` with `Release` and `Renew` (`crates/clawft-weave/src/commands/cog_checkout_cmd.rs:63-72`).
+  It also chains `cog.checkout.*` events (`crates/clawft-weave/src/licence_checkout_rpc.rs:172`).
+- `weft-licence` and `weft-licence-wire` remain in WeftOS (`crates/weft-licence*`).
+  `weftos-cog-host` moved to WeftOS/weftos-cogs as `cog-host` on 2026-10-27 (commit 42aec0311),
+  so the start-check paths in the "Phase 3 `weft-cog-host` start check" section now live in that
+  repository.
+- Not recorded: the phase 2 and phase 3 acceptance runs on a real Seed. The repository holds the
+  owner-run steps (`docs/cogs/weft-licence.md:391-426`, "Not run from the repository") but no
+  result, and no commit or receipt reports one.
+- Mesh identity in practice: the WeftOS mesh in use got its MeshId from the no-Seed genesis
+  path (`weaver mesh create`, commit dbb27eec0, card 804b7515; the MacBook holds a genesis record
+  dated 2026-10-13), not from a Seed binding. Members learn it on pairing; the Ventuno Q learned
+  it from the mesh's primary server on 2026-10-23.
+- Phase 4 (Cognitum entitlements, signed registry entries, grant-backed placement) is not
+  started; it depends on Cognitum answers C1–C9.

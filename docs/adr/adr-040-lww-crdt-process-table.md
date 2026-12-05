@@ -1,7 +1,8 @@
 # ADR-040: LWW-CRDT for Distributed Process Table
 
 **Date**: 2026-04-03
-**Status**: Accepted
+**Status**: Accepted — partially implemented
+**Updated**: 2026-12-04. Status audited against the code; see "Implementation status (2026-12-04)" below.
 **Deciders**: K5 Symposium Panel 1 (Mesh Architecture), K6 Implementation
 
 ## Context
@@ -38,3 +39,10 @@ A `ConsistentHashRing` (virtual-node-based) provides PID-to-node assignment for 
 ### Neutral
 - The choice of LWW over OR-Set means process "add" and "remove" are not distinguished at the CRDT level; `remove_node()` is an imperative purge, not a CRDT tombstone
 - The `MetadataConsensus` Raft module provides a strong-consistency path for operations where LWW is insufficient, creating a dual-consistency architecture (eventual for gossip, strong for registry mutations)
+
+## Implementation status (2026-12-04)
+
+- The types exist in `crates/clawft-kernel/src/mesh_process.rs`: `DistributedProcessTable`, `CrdtGossipState`, `ConsistentHashRing` and `MetadataConsensus`. None has a caller outside its module and tests.
+- No process advertisements cross the mesh. `FrameType::ProcessAdvert` (`0x06`) is defined, but the runtime does not handle it.
+- `ClusterServiceRegistry` LWW `merge` (`mesh_service_adv.rs:60`) is used: the workload control plane merges service advertisements it learns from node facts (`workload_ctl/plane.rs:479-484`).
+- The Raft-style `MetadataConsensus` path is not used anywhere.

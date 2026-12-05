@@ -1,7 +1,8 @@
 # ADR-001: Workspace-Level Lockstep Semver Versioning
 
 **Date**: 2026-03-28
-**Status**: Accepted
+**Status**: Accepted — implemented
+**Updated**: 2026-12-04
 **Deciders**: Sprint 11 Symposium Track 3 (Release Engineering)
 
 ## Context
@@ -26,3 +27,11 @@ All 22 crates share a single version via `[workspace.package] version` in the ro
 
 ### Neutral
 - Tools like `cargo-workspaces` and `release-plz` are designed for this pattern
+
+## Implementation status (2026-12-04)
+
+- Root `Cargo.toml:202-203` sets `[workspace.package] version = "0.8.5-rc.2"`. 69 crate manifests under `crates/` inherit it with `version.workspace = true`.
+- The release flow bumps that one version and cuts one tag (see the ADR-002 amendment and `docs/deployment/release.md`).
+- Exception: two workspace members keep their own version and are publishable. `crates/eml-core/Cargo.toml:3-4` and `crates/clawft-treecalc/Cargo.toml:3-4` both have `version = "0.1.0"` and `publish = true` (extracted in `e116d6b4a` and `f0f77eb4c`).
+- Exception: the firmware and leaf crates outside the workspace (each has its own `[workspace]` table and is listed in the root `exclude`, `Cargo.toml:150-199`) have their own versions, e.g. `crates/lgfx-bus-rgb-rs` at 0.2.2 and `crates/clawft-edge-bench` at 0.5.4.
+- The tree now holds 91 crate directories, not the 22 the Decision names.

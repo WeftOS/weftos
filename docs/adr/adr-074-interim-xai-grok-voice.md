@@ -1,7 +1,8 @@
 # ADR-074: Interim primary voice path — xAI Grok Voice (local remains offline/fallback)
 
 **Date**: 2026-07-30  
-**Status**: Accepted  
+**Status**: Accepted — partially implemented  
+**Updated**: 2026-12-04  
 **Deciders**: product + voice (owner: local stack is acceptable long-term but currently **sub-par** for realtime agent control; use best available cloud voice in the interim)  
 **Depends-On**: ADR-053 (STT backend seam), ADR-061 (conversational loop shape), ADR-068 (full-duplex edge)  
 **Relates-To**: ADR-060 (local Hermes LLM), ADR-073 (voice → `WindowIntent`), xAI Voice docs (`wss://api.x.ai/v1/realtime`, Grok STT/TTS APIs)
@@ -136,3 +137,14 @@ CNVS using Grok Voice is **evidence of product fit**, not a dependency. WeftOS b
 - https://docs.x.ai/developers/model-capabilities/audio/voice  
 - https://x.ai/news/grok-stt-and-tts-apis  
 - ADR-053, ADR-061, ADR-068, ADR-073  
+
+## Implementation status (2026-12-04)
+
+- **V0–V2 code landed** (commit 4d8fa5d24) in `crates/clawft-channels`:
+  - `VoiceMode::{XaiS2s, XaiHybrid, …}` in `crates/clawft-types/src/config/voice.rs:116`
+  - the Realtime client in `voice/xai_realtime.rs`
+  - the tool bridge in `voice/xai_tool_bridge.rs`
+  - the fallback and metrics in `voice/xai_health.rs`
+- **The health probe is still a stub**: `probe_xai_voice_health` only implements `XaiHealthProbeMode::Stub` (`xai_health.rs:28`, `:44`).
+- **Not reachable from any binary**: the `voice-xai` feature is defined only in `crates/clawft-channels/Cargo.toml:45`, and no crate or `scripts/build.sh` enables it. Nothing outside `clawft-channels` calls `xai_realtime`.
+- **Missing**: an end-to-end Talk-Mode session over xAI, tool calls on the shared ADR-073 intent bus (the bridge uses its own enum) and V3.

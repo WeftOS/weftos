@@ -1,7 +1,8 @@
 # ADR-035: Layered Protocol Architecture (ServiceApi Trait)
 
 **Date**: 2026-04-03
-**Status**: Accepted
+**Status**: Accepted — partially implemented
+**Updated**: 2026-12-04. Status audited against the code; see "Implementation status (2026-12-04)" below.
 **Deciders**: K2 Symposium D4 (Layered Protocol Architecture), K3 Symposium (C2 status tracking)
 
 ## Context
@@ -69,3 +70,10 @@ The agent loop dispatches through the API layer, not directly to protocols. The 
 ### Neutral
 - The `ServiceRegistry` (DashMap-backed, per ADR-032) provides the runtime mapping from service names to implementations; `ServiceApi::call()` resolves against this registry
 - Protocol adapters hold `Arc<dyn ServiceApi>`, enabling runtime swapping of the API implementation for testing or configuration changes
+
+## Implementation status (2026-12-04)
+
+- The trait and adapters exist in `crates/clawft-kernel/src/service.rs`: `ServiceApi` (`:479`), `ShellAdapter` (`:510`), `McpAdapter` (`:552`) and `KernelServiceApi` (`:604`), from `2a1a87747`.
+- None of them is wired into a running path. `KernelServiceApi::new` is called only in tests (`service.rs:1472+`), and neither adapter has a caller outside `service.rs` and its `lib.rs` re-export.
+- Daemon RPC and the MCP server dispatch through `clawft-weave` handlers, not through `ServiceApi`. gRPC and HTTP adapters do not exist.
+- The Tauri `invoke()` route named above was removed with the Tauri shell (ADR-038).

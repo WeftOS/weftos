@@ -1,6 +1,7 @@
 # ADR-114: `weftos://` names: internal mesh addressing for business concepts, mesh resources and artifacts
 
-- **Status**: Proposed (2026-10-09; the owner chose the `weftos://` scheme and asked for this ADR)
+- **Status**: Proposed — partially implemented (2026-10-09; the owner chose the `weftos://` scheme and asked for this ADR)
+- **Updated**: 2026-12-04 (ADR audit: N1 is built and in use by project fetch and the store; a store-level form of N5 exists in ADR-126 S5; N2 to N4 are not in this repository. See "Implementation status (2026-12-04)")
 - **Updated**: 2026-10-12 (owner: a mesh without a Seed licence gets its MeshId by genesis, §2 note). 2026-10-11 (ADR-121: `agents` names packages, new `instances` kind; §5a: every first-class surface gets a kind; proposed). 2026-10-09. Owner: names are internal mesh addressing and cover companies, projects
   and other business concepts as well as mesh resources; the authority is the mesh, not a node.
   N1 built on `target-0.8.4`: `crates/clawft-weave/src/weftos_uri.rs` (strict parser, round-trip
@@ -247,3 +248,9 @@ stays a reviewed change to the enum (§6).
   the same label without ambiguity, because the label is never resolved. N1 refuses
   `weftos://weavelogic/...` and has no `mesh-aliases.json`.
 
+
+## Implementation status (2026-12-04)
+
+- **N1 built:** `crates/clawft-weave/src/weftos_uri.rs` (59538ab49, 2026-10-09) with `weftos_uri_tests.rs`; `git-remote-weftos` (`crates/clawft-weave/src/bin/git-remote-weftos.rs`); used by project fetch (`project_fetch_mesh.rs`, `project_fetch_rpc.rs`, `project_add_spec.rs`) and the store (`store_account.rs`, `commands/store_client_cmd.rs`).
+- **N5, store-level only:** ADR-126 S5 cross-mesh grants (`xmesh-<mesh>` members, `ClientStore::install_xmesh` / `revoke_xmesh` in `crates/clawft-weave/src/client_store.rs`; `weaver store client xmesh-sign`). A project installed and fetched across meshes by its owner's name is not shown.
+- **Not found in this repository:** N2 (the TypeScript twin and shared vectors), N3 (cog packages and team bundles cited by `rev`), N4 (memory resolver with uniform refusals).

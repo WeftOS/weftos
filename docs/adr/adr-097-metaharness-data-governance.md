@@ -1,6 +1,7 @@
 # ADR-097: Universal MetaHarness governance over all WeftOS data surfaces
 
-- **Status**: Draft (Proposed)
+- **Status**: Proposed — partially implemented
+- **Updated**: 2026-12-04
 - **Date**: 2026-07-31
 - **Plane**: WEFT-728 (governance), parent WEFT-724
 - **Deciders**: Pending (platform, security, sensor, mesh maintainers)
@@ -124,3 +125,12 @@ this split, not invent parallel governance.
 2. Graph Views research F1–F10  
 3. ruflo ADR-150 optional MH constraints  
 4. `@metaharness/flywheel` promote semantics  
+
+## Implementation status (2026-12-04)
+
+- The machine-readable inventory exists: `.metaharness/weftos/surfaces.yaml` (2026-07-31),
+  with ViewSpec fixtures under `.metaharness/weftos/views/` and `config/views/`, checked
+  evaluate-only by `scripts/metaharness/validate-views.sh`; `scripts/metaharness/weftos-score.sh`
+  scores the presence of this ADR and the surfaces file.
+- Not built: the evaluate, receipt and promote loop for policy changes on any surface. No code
+  refuses an ungoverned policy change, and the kernel has no MetaHarness hook (as intended).

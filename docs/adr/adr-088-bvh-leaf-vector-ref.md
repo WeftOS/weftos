@@ -1,7 +1,8 @@
 # ADR-088: Optional VectorRef on BVH spatial leaf payloads
 
 **Date**: 2026-07-31  
-**Status**: Accepted  
+**Status**: Accepted — implemented  
+**Updated**: 2026-12-04  
 **Deciders**: ECC / spatial maintainers; splat / world-model (ADR-077/078)  
 **Source**: `docs/design/bvh_schema_updates.md` (2026-07-31); ADR-056; WEFT-717; WEFT-709
 
@@ -94,3 +95,9 @@ populate handles without a payload schema break.
 - Design note: `docs/design/bvh_schema_updates.md`
 - Implementation: `weftos-leaf-types::spatial::vector_ref`, payload `vector` fields
 - Plane: WEFT-721 (schema), WEFT-722 (decision), WEFT-723 (Phase F join deferred 0.9.x), WEFT-709 (W1 must default `vector: None`)
+
+## Implementation status (2026-12-04)
+
+- **`VectorRef` landed**: it is in `crates/weftos-leaf-types/src/spatial/vector_ref.rs:29`, and the spatial primitives carry 18 `pub vector: Option<VectorRef>` fields (commit 31febfedd).
+- **W1 honours the default**: it emits `vector: null` (`crates/clawft-splat-pipeline/src/world_model.rs`).
+- **The WEFT-723 join is no longer just deferred**: join helpers were added in `crates/clawft-bvh/src/vector_join.rs` under ADR-093 (commit e528d3265).

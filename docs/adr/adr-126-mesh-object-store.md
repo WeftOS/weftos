@@ -1,6 +1,7 @@
 # ADR-126: Mesh object store: WeftOS-governed buckets for nodes, projects, worktrees and releases
 
-- **Status**: Accepted (owner, 2026-11-18 09:40 ET; proposed 2026-10-29). S1 to S5 ship in 0.8.5. Acceptance does not pass any WO-069 §4a gate item: shared worktrees are still not cleared for client projects (items 1, 2, 5 and 7 are open)
+- **Status**: Accepted — partially implemented (owner, 2026-11-18 09:40 ET; proposed 2026-10-29). S1 to S5 ship in 0.8.5. Acceptance does not pass any WO-069 §4a gate item: shared worktrees are still not cleared for client projects (items 1, 2, 5 and 7 are open)
+- **Updated**: 2026-12-04 (ADR audit: status gains "partially implemented"; the WO-069 work and the caller-identity cards 6f0bc9c8 and 5e5b5d23, described below as local branches, are on `target-0.8.5` and on origin; gate items unchanged since 2026-11-16; see "Implementation status (2026-12-04)")
 - **Updated**: 2026-11-18 (status: Accepted on the owner's word, 09:40 ET; no gate item is passed)
 - **Updated**: 2026-11-18 (status line only: states that S1 to S5 are implemented and ship in 0.8.5; the ADR stays Proposed and no gate item is passed)
 - **Updated**: 2026-11-16 (card 5e5b5d23, branch `w2/card-5e5b5d23`, local, not pushed: follow-up to card 6f0bc9c8 after the owner answered Q1 to Q4; `gc` for a project admin, `store.view.*` and `store.drive.*` under the same caller check, review r2 Lows N1 to N4. Under the owner's model several roles may share one OS user, so the peer uid cannot separate them and D1-1 and D1-2 stay open; what could separate them is an owner question in "S2 status". No gate item is passed)
@@ -1321,14 +1322,16 @@ tolerated (`trim_matches('"')` in the fs and memory backends, quoted on the wire
 - **WO-069 lane D3 (2026-11-15, branch `w2/wo069-d3-content-addressed`, card 6b58589c):** manifest
   schema 2 and content-addressed objects with a grace sweep (section 4), the conditional manifest write
   and post-check (closes B1), `changes_recorded` (finding 6f), the daemon switches
-  `WEFTOS_WORKTREE_MANIFEST_SCHEMA` and `WEFTOS_WORKTREE_SWEEP`. Not pushed.
+  `WEFTOS_WORKTREE_MANIFEST_SCHEMA` and `WEFTOS_WORKTREE_SWEEP`. Landed on `target-0.8.5` with the
+  WO-069 merge below (fence commit 759ccad5a); on origin since the 2026-11-18 push.
 
 - **WO-069 additions (2026-11-15):** lanes A (sweep trigger), B (browse), E (orphan marking and gc), F
   (manifest cache), the file splits (`follower*`, `share_*`, `store_worktree_*`), the drill harness and
   the drill fixes (`gc --confirmed` removes a landed worktree's registry entry, `leftovers` reports
   orphans, `fetch` of a tree with no bundle succeeds with a note, `worktree-store.sh follow --full`)
   and one tree listing per publish are together on the local branch `w2/wo069-worktree-mirror`
-  (df4f723d1, from 40ff68976). It is not on `target-0.8.5` and not pushed. Verified on that
+  (df4f723d1, from 40ff68976). It landed on `target-0.8.5` through `w2/local-land-wo069` (last merge
+  56ead4516, 2026-11-16) and is on origin since the 2026-11-18 push; it is not in the v0.8.5-rc.1 tag. Verified on that
   commit: `weftos-store` 371 tests, `clawft-weave store_` 168, clippy clean on both, shell suites 64
   and 81, live drills 59 passed and 0 failed against a throwaway loopback RustFS. The §4a gate is
   not passed.
@@ -1666,3 +1669,10 @@ Built on `feat/adr126-s5`, tested on local directories only; nothing is installe
    setting, not a number (see "Archive retention"): the default is for ever; the operator names days
    per kind of store.
 3. Do cloud agent sessions get write access to worktree stores, or only read?
+
+## Implementation status (2026-12-04)
+
+- **Built on `target-0.8.5` (and on origin):** S1 to S5 (land order 15dcf72c3, 7ba34b071, 64c547f4a, e58899bb0; all four are in the v0.8.5-rc.1 tag); the WO-069 lanes, manifest schema 2 and the claim fence (`w2/wo069-worktree-mirror`, merges up to 56ead4516; fence commit 759ccad5a is not in v0.8.5-rc.1, only in the untagged rc.2 line); verified caller identity for the worktree verbs (card 6f0bc9c8, `crates/clawft-weave/src/store_caller.rs`) and its follow-up (card 5e5b5d23, merge b66e8cc98, approval rows e0d0e644a); store fs writes on `weftos-fsutil` (a7f39900c, 2026-11-18). The "local branch, not pushed" wording in the 2026-11-15 and 2026-11-16 Updated lines and in §4 (orphans, browse, manifest cache, writer trigger) describes those dates, not today.
+- **§4a gate (no change since 2026-11-16):** passed 3, 4, 6 and 8 (owner); open 1 (same run against the PG store), 2 (no Windows run; CRLF/BOM/NUL byte-for-byte fetch test exists only on branch `w2/adr126-l1-follower-view`, 8beec217f), 5 (direct-key writer kill on another machine; registry refresh cut with a second-host daemon) and 7 (ADR-131 D1 not landed, D2 not run). Item 8 rested on unsigned local builds of 0992ade32; the signed rc that replaces them is not tagged.
+- **Not built or not run:** S4 not wired into `release.sh`; no S1 to S5 code has run against the PG RustFS (no evidence after 2026-11-09 says otherwise); bucket rename `wt/adr126-s1-names` / `w2/t-names-and-conflicts` still unlanded; open question 3 (cloud agent write access) unanswered.
+- **Branch-only since acceptance:** follower wake queue `RegistryWakeSink` (`w2/adr126-l1-follower-view`, 8beec217f, not wired into the daemon); dangerous-path list for editor and agent config trees (`feat/tapestry-protected-dirs`, 6eeb6cebb).

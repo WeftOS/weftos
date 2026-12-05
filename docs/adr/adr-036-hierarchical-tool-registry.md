@@ -1,7 +1,8 @@
 # ADR-036: Hierarchical ToolRegistry with Kernel Base and Per-Agent Overlays
 
 **Date**: 2026-04-03
-**Status**: Accepted
+**Status**: Accepted — partially implemented
+**Updated**: 2026-12-04. Status audited against the code; see "Implementation status (2026-12-04)" below.
 **Deciders**: K3 Symposium D1 (Hierarchical ToolRegistry), Sprint 09b Decision Resolutions (CF-3)
 
 ## Context
@@ -63,3 +64,9 @@ Each `BuiltinToolSpec` includes the tool name, description, `ToolCategory`, `gat
 ### Neutral
 - The GUI tool browser displays tools by walking the hierarchy, showing which tools are base vs. overlay
 - All future tool registration (WASM tools, plugin tools, K4 ClawHub tools) must follow this pattern: register in the overlay, not the base
+
+## Implementation status (2026-12-04)
+
+- `ToolRegistry` has the parent link, `with_parent`, signed registration and `trusted_keys` (`crates/clawft-kernel/src/wasm_runner/registry.rs:37`, `:62`, `:104`).
+- Production does not use the hierarchy. The daemon builds a flat registry per spawn with two tools, `FsReadFileTool` and `AgentSpawnTool` (`crates/clawft-weave/src/daemon.rs:7701-7708`).
+- No shared 27-tool base registry is created at boot, and no per-agent overlay exists. `with_parent` is called only in tests (`boot.rs:3838`, `wasm_runner/mod.rs:461+`).

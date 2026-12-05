@@ -1,6 +1,7 @@
 # ADR-080: Pending-skill review timing — CLI + non-blocking start notice
 
-- **Status**: Accepted (2026-07-30)
+- **Status**: Accepted — implemented (accepted 2026-07-30)
+- **Updated**: 2026-12-04
 - **Closes**: WEFT-74
 - **Related**: WEFT-59 (`weft skills approve|reject`), WEFT-60 (`weft skills pending`),
   WEFT-67 (`weft skills autogen`), `crates/clawft-core/src/agent/skill_autogen.rs`,
@@ -92,3 +93,9 @@ Pending skills (2): alpha-auto, beta-auto. Review: weft skills pending | approve
 - GUI / panel surface listing pending skills (same `list_pending_skills`).
 - Skill discovery skip of `.pending` directories at load time (separate from
   review timing; load path already intended to ignore unapproved markers).
+
+## Implementation status (2026-12-04)
+
+- **Core API is in**: `PendingReviewTiming` and `pending_review_start_notice` live in `crates/clawft-core/src/agent/skill_autogen.rs`, and the default policy is pinned by the test at `:1848`.
+- **Notice is emitted** in both interactive paths: `crates/clawft-cli/src/commands/agent.rs:412` (in-process) and `agent_daemon.rs:173` (daemon-routed).
+- **Follow-ups not done**: there is no `skills.pending_review_timing` config key and no GUI pending-skills list.

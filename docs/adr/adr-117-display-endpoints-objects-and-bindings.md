@@ -1,6 +1,7 @@
 # ADR-117: Display endpoints: any app can target a leaf display with live objects bound to mesh data
 
-- **Status**: Proposed (2026-10-10; the owner asked for the edge pad to be "a plain end point we can send any app we want at", driven "like vectors or objects on the screen, so it is less like a monitor and more like an interface with sensors", with pixel frames "for showing images or video only")
+- **Status**: Proposed — partially implemented (2026-10-10; the owner asked for the edge pad to be "a plain end point we can send any app we want at", driven "like vectors or objects on the screen, so it is less like a monitor and more like an interface with sensors", with pixel frames "for showing images or video only")
+- **Updated**: 2026-12-04 (ADR audit: D1 is built; D2 is partly built (daemon display endpoint with a grant policy checked on every call); D3 to D5 are not built. See "Implementation status (2026-12-04)")
 - **Deciders**: owner
 - **Builds on**: `docs/design/vector-leaf-display.md` (retained scene graph, `SceneOp`,
   `InputRegion`, tweens, `DisplayId`; Proposed), the scene crates on `target-0.8.4`
@@ -152,3 +153,9 @@ sources.
    (b) board, history and notifications, (c) outside channels such as Slack or email.
    Proposed: (a) and (b) first.
 2. **Where the command center runs:** on the Mac, or on PG so it's always up?
+
+## Implementation status (2026-12-04)
+
+- **D1 built:** `crates/weftos-display-client` (6bc424c75, 2026-10-10: sessions, scene ops, object events against `weftos-leaf-sim`, `examples/tap_demo.rs`); leaf-side session state machine in `crates/weftos-leaf-scene/src/session/mod.rs`.
+- **D2 partly:** the daemon display endpoint and `display.*` RPC (902e55f47, 2026-10-12; `crates/clawft-weave/src/display_endpoint/`, `display_rpc.rs`) check a `GrantPolicy` on open and on every op and poll. Queuing a second app, swipe switching and the firmware system strip are not evidenced; `weftos-display-client/src/grant.rs` still describes D2 as the seam.
+- **Not built:** D3 bindings with transforms and staleness, D4 command center, D5 media objects (`caps.rs` notes video is `None` until D5).

@@ -1,7 +1,8 @@
 # ADR-004: No Dockview -- CSS Grid + Custom Lego Engine
 
 **Date**: 2026-03-28
-**Status**: Accepted
+**Status**: Superseded by egui shell (2026-04-28)
+**Updated**: 2026-12-04
 **Deciders**: Sprint 11 Symposium Track 4 (UI/UX Design)
 
 ## Context
@@ -27,3 +28,9 @@ Do not adopt dockview. Use CSS Grid for layout and build a custom Lego engine th
 
 ### Neutral
 - CSS Grid is well-supported and performant in all modern browsers and Tauri's WebView
+
+## Implementation status (2026-12-04)
+
+- The CSS Grid layout and React "Lego" block engine (`gui/src/engine/BlockRenderer.tsx`, `BlockRegistry.ts`, `gui/src/blocks/{Column,Row,Grid}Block.tsx`) were built, then deleted with the Tauri shell in `8f0afa235` (2026-10-18).
+- The canon shell is now egui (`crates/clawft-gui-egui/`, WEFT-242, 2026-04-28), and it does use a docking library: `egui_dock = "0.19"` in `crates/clawft-gui-egui/Cargo.toml:135` and `crates/clawft-canon/Cargo.toml:30` (the `ui://dock` canon primitive). That is the opposite of this ADR's "no panel docking library" rule.
+- Dockview itself was never adopted.

@@ -1,7 +1,8 @@
 # ADR-073: Agent Workspace interaction principles (CNVS-informed)
 
 **Date**: 2026-07-30  
-**Status**: Accepted  
+**Status**: Accepted — partially implemented  
+**Updated**: 2026-12-04  
 **Deciders**: product + desktop (owner directive: match the *effortlessness* of CNVS multi-window / multi-agent canvas UX)  
 **Depends-On**: ADR-004 (composer / surface grammar), ADR-038 (desktop shell direction), DESIGN.md desktop archetypes  
 **Relates-To**: ADR-061 / ADR-068 (voice loop), ADR-056 (BVH — **not** the window manager), ADR-185-style multi-agent runtime, research on [cnvs.dev](https://cnvs.dev/) + demo [@_MaxBlade/2082679537377144936](https://x.com/_MaxBlade/status/2082679537377144936)
@@ -136,3 +137,13 @@ Phase A exit criterion: OOB desktop solid + inventory listable for later UI bind
 - DESIGN.md desktop / app-window archetypes  
 - `docs/plans/desktop-implementation-0.8.0.md` (snap/tiling deferred)  
 - ADR-061 conversational voice; ADR-074 interim xAI voice  
+
+## Implementation status (2026-12-04)
+
+- **Phase A met**: see the exit notes above.
+- **Phases B and C landed**: the freeform window manager is in `crates/clawft-gui-egui/src/shell/window_manager.rs` (z-order, drag/resize, snap, versioned layout). The Agent Workspace mode, with its rate-limited attention glow, is in `shell/workspace.rs` (commit 0b3186a2f, WEFT-686/687/688).
+- **One shared intent type**: `WindowIntent` and `WindowIntentBus` live in `crates/clawft-types/src/window_intent.rs`. The GUI re-exports them in `shell/window_intent.rs`, and the MCP `window_*` tools emit them from `crates/clawft-cli/src/commands/mcp_window.rs`.
+- **Phase D is only partly wired**:
+  - The xAI voice bridge declares its own skeleton `WindowIntent` enum in `crates/clawft-channels/src/voice/xai_tool_bridge.rs:108` instead of the shared type.
+  - The headless `weft mcp-server` drops the bus receiver (`mcp_server.rs:293`, `_bus`), so no voice or MCP intent reaches a running workspace yet.
+- **Missing**: Phase E (remote workspace isomorphism).

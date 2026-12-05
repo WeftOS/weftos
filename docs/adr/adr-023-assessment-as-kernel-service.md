@@ -1,7 +1,8 @@
 # ADR-023: Assessment as a Kernel Service
 
 **Date**: 2026-04-03 (Proposed) / 2026-04-28 (Accepted)
-**Status**: Accepted (as of 2026-04-28, WEFT-141)
+**Status**: Accepted — partially implemented (accepted 2026-04-28, WEFT-141)
+**Updated**: 2026-12-04. Status audited against the code; see "Implementation status (2026-12-04)" below.
 **Deciders**: Architecture review, Sprint 14; accepted at the 0.7.0
 release-gate now that the dependent mesh-assess code (sprint 16,
 v0.6.13–v0.6.19) has shipped against this decision.
@@ -115,3 +116,10 @@ Initial scan (files) → discovers infrastructure references
 ### Neutral
 - Current CLI code can be reused inside the service — logic doesn't change, just the entry point
 - Feature-gated: projects that don't use assessment don't pay for it
+
+## Implementation status (2026-12-04)
+
+- `AssessmentService` is a `SystemService` (`crates/clawft-kernel/src/assessment/mod.rs:921`) built at boot with a shared mesh coordinator (`crates/clawft-kernel/src/boot.rs:539`); `AssessmentSync` (frame `0x0E`) is demuxed by the mesh runtime (`mesh_runtime.rs:502`).
+- `AnalyzerRegistry` registers eight analyzers (`assessment/analyzer.rs:51-58`): complexity, dependency, security, topology, data source, network, plus RabbitMQ and Terraform, which the ADR listed as future.
+- Daemon RPCs `assess.run`, `assess.status`, `assess.link`, `assess.peers` and `assess.compare` exist (`crates/clawft-weave/src/daemon.rs:8290-8409`) and append chain events.
+- Missing: the `assess.init` and `assess.analyzers` RPCs and a `TechDebtAnalyzer`. The LLM assessor is a heuristic stub (`generate_insights`, `assessment/mod.rs:768`) that spawns no agent through the supervisor.

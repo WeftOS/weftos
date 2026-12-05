@@ -1,8 +1,8 @@
 # ADR-076: MCP tool surface principles + unified capability catalog
 
 **Date**: 2026-07-30  
-**Status**: Accepted  
-**Updated**: 2026-11-07 (`agent_list` now serves the joined agent directory over `agent.list`, `expose.list` and the catalog; `agent_get` added; see docs/grok-build-fork/agent-directory-design.md)  
+**Status**: Accepted — implemented  
+**Updated**: 2026-12-04 (status audit); 2026-11-07 (`agent_list` now serves the joined agent directory over `agent.list`, `expose.list` and the catalog; `agent_get` added; see docs/grok-build-fork/agent-directory-design.md)  
 **Deciders**: product + integration (owner: outbound MCP must be a designed API, not a dump of the agent registry)  
 **Depends-On**: ADR-070 (MCP registry ownership), ADR-075 (Grok/peer MCP clients)  
 **Relates-To**: ADR-073 (`WindowIntent`), ADR-074 (voice frontends), weave capabilities (`clawft-weave` capability map), HTTP `/api/*` facade
@@ -191,3 +191,11 @@ Full living table lives in `docs/weftos/mcp-capability-catalog.md`.
 - `crates/clawft-weave/src/capability.rs`  
 - `docs/guides/grok-weftos-mcp.md`  
 - `docs/weftos/mcp-capability-catalog.md`  
+
+## Implementation status (2026-12-04)
+
+- **C0 is in**: the catalog doc is `docs/weftos/mcp-capability-catalog.md`.
+- **C1 and C2 are in**: the profile filter (default is not full) and the `--reexport-mcp` guard are in `crates/clawft-cli/src/commands/mcp_profile.rs` and `mcp_server.rs:95`.
+- **C3 is in**: `--attach` uses the daemon façade (`mcp_attach.rs`, `mcp_server.rs:103`).
+- **C4 is in**: the `window_*` tools with media gating are in `mcp_window.rs` (commit 79ce68b20, WEFT-695/702). Their delivery to a live shell is still open (see ADR-075 status).
+- **C5 is a hand-copied test, not codegen**: `catalog_default_live_tools_allowed_by_default_profile` (`mcp_profile.rs:318`) duplicates the catalog rows. A catalog edit that is not mirrored there will not fail CI.

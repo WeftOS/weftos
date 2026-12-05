@@ -1,7 +1,8 @@
 # ADR-057: Substrate per-path read ACLs as a MUST-HAVE gate
 
 **Date**: 2026-05-12
-**Status**: Accepted — MUST-HAVE for 0.8.x (subscriber-node landing cycle)
+**Status**: Accepted — partially implemented (MUST-HAVE for 0.8.x, subscriber-node landing cycle)
+**Updated**: 2026-12-04
 **Deciders**: Main-thread decision 2026-05-12 (watch-as-Actor discussion)
 **Depends-On**: ADR-025 (Ed25519 node identity), ADR-022 (ExoChain mandatory audit)
 **Supersedes**: nothing — fills a gap in the read-gate model that the capability layer (`crates/clawft-weave/src/capability.rs`) leaves open
@@ -204,3 +205,10 @@ key like any other publish.
 4. **Federation across meshes.** When meshes link (ADOPTION.md), the
    ACL identity strings will need a `mesh:<id>:` prefix. Reserved but
    not implemented.
+
+## Implementation status (2026-12-04)
+
+- Daemon-side read gate landed in 9a121457d (WEFT-596, 2026-07-30; record in `docs/plans/wave-0a-WEFT-596-result.md`): path-trie `AclTable` with boot defaults and `CallerIdentity` in `crates/clawft-substrate/src/acl.rs`, `publish_public` (acl.rs:478), `READ_DENIED_EVENT = "substrate.read.denied"` (acl.rs:34).
+- Enforcement runs in `SubstrateService::egress_check` for `substrate.read` / `.list` / `.subscribe` (`crates/clawft-kernel/src/substrate_service.rs`), with `acl_denied` wire errors and authenticated denials flushed to ExoChain from the daemon (`crates/clawft-weave/src/daemon.rs:5234`). The `pcm_chunk`-private / `meta`-public case is a unit test in acl.rs, not a daemon integration test.
+- Still missing from the acceptance list above: the Explorer lock icon for `acl_denied` (nothing in `crates/clawft-gui-egui` handles it); `publish_public` on the no_std ESP32 client; ACL rules persisted under `substrate/<mesh-id>/acl/**` (only the path helper exists); the real mesh id at boot (`SubstrateService::new` still defaults to `"local"`, substrate_service.rs:287-290, and has no production caller of `with_mesh_id`); rate-limited summaries of anonymous denials; populating `scope:` from capability tokens.
+- The checkboxes in "MUST-HAVE acceptance criteria" above were never ticked; this section is the current record.

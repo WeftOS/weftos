@@ -1,7 +1,8 @@
 # ADR-016: Multi-Target Theming System
 
 **Date**: 2026-03-28
-**Status**: Accepted
+**Status**: Superseded by egui shell (2026-04-28)
+**Updated**: 2026-12-04
 **Deciders**: Sprint 11 Symposium Track 4 (K8.6 deliverable, brought forward)
 
 ## Context
@@ -29,3 +30,10 @@ The default theme (`ocean-dark`) derives its palette from the Fumadocs ocean pre
 
 ### Neutral
 - The Fumadocs ocean.css preset governs the docs site separately; this system governs the Tauri GUI, console, and HUD
+
+## Implementation status (2026-12-04)
+
+- A JSON-theme system was built for the React GUI (`gui/src/themes/ThemeProvider.tsx`, `ansi.ts`, `high-contrast.json`, `gui/src/components/ThemeSwitcher.tsx`). It was deleted with the Tauri shell in `8f0afa235` (2026-10-18).
+- The egui shell (canon since 2026-04-28, WEFT-242) themes from compiled Rust tokens instead: `crates/clawft-gui-egui/src/theming/` (`mod.rs` `Tokens`, `palette.rs`, `palette_contract.rs`, `ansi.rs`; split out in `be00beb06`). Its module doc says it is "not a brand color system". It uses neutral surfaces with one warm accent.
+- None of these remain: JSON theme files, the `ocean-dark` default, the indigo brand mapping, or the workspace > user > built-in discovery chain. `rg ocean-dark crates/` returns nothing.
+- The surviving idea is semantic tokens mapped to a target's primitives, including ANSI in `theming/ansi.rs`.
