@@ -19,6 +19,7 @@ use weftos_leaf_types::link::{
 use super::serve_tests::memory_leaf_connection;
 use super::*;
 use crate::chain::ChainManager;
+use crate::mesh_leaf::refusal::DaemonClock;
 use crate::substrate_service::SubstrateService;
 use crate::substrate_signed::WRITE_DENIED_SOURCE;
 
@@ -40,7 +41,13 @@ struct Leaf {
 }
 
 impl Leaf {
+    /// An enrolled leaf on a daemon whose clock has settled.
     fn enrolled() -> Self {
+        Self::enrolled_with_uptime(DaemonClock::SETTLE)
+    }
+
+    /// An enrolled leaf on a daemon that booted `uptime` ago.
+    fn enrolled_with_uptime(uptime: Duration) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         #[cfg(unix)]
         {
@@ -55,7 +62,9 @@ impl Leaf {
         assert_eq!(cert.leaf_id(), VECTOR_AUTHOR, "leaf id is the vector author");
         let ingress = Arc::new(LeafIngress::open(dir.path(), machine.clone()).expect("open"));
         enrol(&dir, &cert);
-        let rt = Arc::new(MeshRuntime::new("srv".into()));
+        let mut rt = MeshRuntime::new("srv".into());
+        rt.set_uptime(uptime);
+        let rt = Arc::new(rt);
         rt.set_leaf_ingress(Arc::clone(&ingress)).ok().expect("ingress");
         let chain = Arc::new(ChainManager::new(0, 1000));
         rt.set_chain_manager(Arc::clone(&chain));
@@ -467,6 +476,26 @@ fn only_reasons_that_hold_forever_are_terminal() {
         (DenialReason::MeshOwnedRequiresBootstrap, None),
     ];
     for (reason, want) in cases {
-        assert_eq!(denial_refusal(reason), want, "{reason:?}");
+        assert_eq!(denial_refusal(reason, DaemonClock::Settled), want, "{reason:?}");
     }
+    // Within the boot window the daemon's own clock may still step.
+    let too_old = DenialReason::ClockSkew { ts_ms: 1, now_ms: now };
+    assert_eq!(denial_refusal(too_old, DaemonClock::Settling), None);
+    assert_eq!(DaemonClock::after(DaemonClock::SETTLE - Duration::from_secs(1)), DaemonClock::Settling);
+    assert_eq!(DaemonClock::after(DaemonClock::SETTLE), DaemonClock::Settled);
+}
+
+/// Within ten minutes of daemon boot its wall clock may not be synced yet,
+/// so a stamp that looks older than the backlog bound keeps the entry.
+#[tokio::test]
+async fn too_old_is_not_terminal_right_after_boot() {
+    use crate::mesh_leaf::refusal::STUCK_EVENT;
+
+    let leaf = Leaf::enrolled_with_uptime(Duration::from_secs(60));
+    let frame = leaf.frame_at(&own_path(), 1, 0);
+    assert_kept(&leaf, &frame).await;
+    assert_eq!(leaf.ingress.floor_of(VECTOR_AUTHOR), None, "no floor commit");
+    let stuck = leaf.mesh_events(STUCK_EVENT);
+    assert_eq!(stuck.len(), 1, "{stuck:?}");
+    assert_eq!(stuck[0]["reason"], "clock_skew");
 }

@@ -317,8 +317,9 @@ Open, each on a board card:
     high-water mark and its id is not remembered as applied. The mark only
     rises (a reset needs a re-issued certificate, which also voids the old
     frames), and the leaf delivers in order, so that seq never becomes new.
-  - `too_old`: a stamp older than the backlog bound only grows older; see
-    the clock rule below for when the daemon's clock is not trusted yet.
+  - `too_old`: a stamp older than the backlog bound only grows older, once
+    the daemon's clock has settled (10 minutes after boot; see the clock
+    rule below, including the risk of a forward clock step).
 
   Not terminal (no floor commit, no reply, the connection closes, the leaf
   keeps the entry): an envelope id or signature that does not verify, a
@@ -344,7 +345,14 @@ Open, each on a board card:
   keep the symmetric bound both ways. Replay of an old envelope is still
   refused by the seq high-water mark and, across daemon restarts (the mark is
   in memory), by the leaf's durable replay floor, the only way an edge
-  envelope enters. Past 24 h the write is refused for good (`too_old`). The
+  envelope enters. Past 24 h the write is refused for good (`too_old`), but
+  only once the daemon trusts its own clock: within the first 10 minutes
+  after daemon boot (`DaemonClock::SETTLE`) a too-old stamp is not terminal
+  and the entry stays, because the host clock may not be synced yet. The
+  daemon has no clock-synced signal of its own (its mesh `ClockSource` is
+  always `Local`), so the boot window is the only guard. Accepted risk: a
+  daemon clock that steps forward by more than 24 h after that window makes
+  every pending journal entry look too old, and those entries are dropped. The
   leaf does not sign a substrate envelope while its wall clock reads earlier
   than its certificate's `issued_at` (`LeafCertificate::synced_wall_ms`), so
   a pre-SNTP stamp near the epoch is never journaled; the daemon refuses one

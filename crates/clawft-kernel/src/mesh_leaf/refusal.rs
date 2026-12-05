@@ -23,6 +23,8 @@
 //! The refusal is Ed25519 only, like `PublishAck`: a tracked post-quantum
 //! gap with the ACK (card 4d347001).
 
+use std::time::Duration;
+
 use clawft_substrate::DenialReason;
 use clawft_substrate::signed::weftos_substrate_envelope::VerifyError;
 use weftos_leaf_types::link::{PublishRefusal, RefusalReason, SignedPublish};
@@ -88,21 +90,51 @@ pub fn refused_event(frame: &SignedPublish, reason: RefusalReason) -> serde_json
 /// operation the store does not take yet (append, remove), a value or path
 /// form the daemon refuses, an ownership rule that depends on grants or
 /// the bootstrap identity, an unknown author, a future stamp.
-pub fn write_refusal(err: &SignedPublishError) -> Option<RefusalReason> {
+pub fn write_refusal(err: &SignedPublishError, clock: DaemonClock) -> Option<RefusalReason> {
     match err {
         SignedPublishError::UnsupportedOp(_) => None,
-        SignedPublishError::Denied(denial) => denial_refusal(denial.reason()),
+        SignedPublishError::Denied(denial) => denial_refusal(denial.reason(), clock),
     }
 }
 
 /// [`write_refusal`] for a gate denial of `reason`.
-pub fn denial_refusal(reason: DenialReason) -> Option<RefusalReason> {
+pub fn denial_refusal(reason: DenialReason, clock: DaemonClock) -> Option<RefusalReason> {
     match reason {
         DenialReason::Verify(VerifyError::PathNotOwned) => Some(RefusalReason::NOT_OWNED),
         DenialReason::StaleSeq { .. } => Some(RefusalReason::STALE_SEQ),
-        // Too old only grows older; a future stamp comes into range.
-        DenialReason::ClockSkew { ts_ms, now_ms } if ts_ms < now_ms => Some(RefusalReason::TOO_OLD),
+        // Too old only grows older, once the daemon's own clock can be
+        // trusted; a future stamp comes into range.
+        DenialReason::ClockSkew { ts_ms, now_ms } if ts_ms < now_ms && clock == DaemonClock::Settled => {
+            Some(RefusalReason::TOO_OLD)
+        }
         _ => None,
+    }
+}
+
+/// Whether the daemon trusts its own wall clock to call a stamp too old.
+///
+/// A host that just booted may not have synced its clock yet: a clock that
+/// starts far ahead and steps back would make fresh journal entries look
+/// older than the backlog bound. The daemon has no clock-synced signal of
+/// its own (its mesh `ClockSource` is always `Local`), so it waits out a
+/// window after boot. A clock that steps forward by more than the backlog
+/// bound (24 h) after the window still drops entries: a documented risk
+/// (ADR-063, Leaf robustness).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DaemonClock {
+    /// Within [`DaemonClock::SETTLE`] of boot: `too_old` is not terminal.
+    Settling,
+    /// Past the window: `too_old` is terminal.
+    Settled,
+}
+
+impl DaemonClock {
+    /// How long after boot the daemon distrusts its own wall clock.
+    pub const SETTLE: Duration = Duration::from_secs(10 * 60);
+
+    /// The clock state `uptime` after boot.
+    pub fn after(uptime: Duration) -> Self {
+        if uptime < Self::SETTLE { Self::Settling } else { Self::Settled }
     }
 }
 

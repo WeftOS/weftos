@@ -490,10 +490,10 @@ enum LeafSubstrateRefused {
 impl LeafSubstrateRefused {
     /// The terminal refusal for this frame (card e965610d), or `None` when
     /// a retry may pass: the store or policy may be installed later.
-    fn terminal(&self) -> Option<RefusalReason> {
+    fn terminal(&self, clock: crate::mesh_leaf::refusal::DaemonClock) -> Option<RefusalReason> {
         match self {
             Self::NoStore | Self::Policy(_) => None,
-            Self::Write(e) => crate::mesh_leaf::refusal::write_refusal(e),
+            Self::Write(e) => crate::mesh_leaf::refusal::write_refusal(e, clock),
         }
     }
 
@@ -773,7 +773,7 @@ async fn pump(
                                 // reply; the leaf replays the frame on its
                                 // next connection.
                                 if let Err(e) = apply_leaf_substrate_envelope(rt, ingress, envelope, now) {
-                                    let terminal = e.terminal();
+                                    let terminal = e.terminal(rt.daemon_clock());
                                     tracing::warn!(peer = %peer_addr, node = %id, error = %e,
                                         terminal = terminal.map(RefusalReason::name), "leaf substrate write refused; no ACK");
                                     let Some(reason) = terminal else {
