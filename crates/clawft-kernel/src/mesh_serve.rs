@@ -327,7 +327,7 @@ const MAX_ADMITTED_REGISTRATIONS: usize = 4096;
 ///
 /// A pin that changed since [`check_pq_pin`] refuses the connection; a pin
 /// store that is full or cannot be written admits without a pin.
-fn record_admitted(
+async fn record_admitted(
     registry: Option<&crate::node_registry::NodeRegistry>,
     hello: &VerifiedHello,
     grant: &crate::mesh_admit::Grant,
@@ -335,7 +335,8 @@ fn record_admitted(
     use crate::node_pq_pins::{PinError, PinOutcome, PinSource};
     let Some(registry) = registry.filter(|_| grant.admitted) else { return Ok(()) };
     if let Some(binding) = hello.pq.as_ref() {
-        match registry.pq_pins().pin(binding, PinSource::Admission, crate::node_pq::unix_now_ms()) {
+        // The store reserves under its lock and writes off the runtime.
+        match registry.pq_pins().pin_async(binding, PinSource::Admission, crate::node_pq::unix_now_ms()).await {
             Ok(PinOutcome::Pinned) => {
                 tracing::info!(node = %hello.node_id, ml_dsa65 = %binding.ml_dsa65().key_id(),
                     "pinned the peer's ML-DSA-65 key (first admission)");
@@ -391,7 +392,7 @@ async fn admit_first_frame(
             Ok(v) => {
                 let ctx = AdmitContext { class: v.class(), channel: kind };
                 let decision = match gate.admit(&v, &ctx).await {
-                    Admission::Admit(g) => match record_admitted(registry, &v, &g) {
+                    Admission::Admit(g) => match record_admitted(registry, &v, &g).await {
                         Ok(()) => Admission::Admit(g),
                         Err(r) => Admission::Refuse(r),
                     },

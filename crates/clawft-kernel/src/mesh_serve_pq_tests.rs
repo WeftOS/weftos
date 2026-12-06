@@ -94,40 +94,40 @@ fn pin_check_refuses_a_changed_key_and_a_downgrade() {
     assert!(matches!(check_pq_pin(Some(&pins), classical), Err(HelloFailure::PqDowngrade)));
 }
 
-#[test]
-fn only_an_admitted_member_is_pinned_and_registered() {
+#[tokio::test]
+async fn only_an_admitted_member_is_pinned_and_registered() {
     let registry = NodeRegistry::new();
     let v = dual_hello(&ed(1), &ml(1)).verify(Some(&channel()), now_s()).unwrap();
 
     // observe / off / AllowAll: key possession is not membership.
-    record_admitted(Some(&registry), &v, &Grant::open(PeerClass::Node)).unwrap();
+    record_admitted(Some(&registry), &v, &Grant::open(PeerClass::Node)).await.unwrap();
     assert!(registry.pq_pins().is_empty());
     assert!(!registry.contains(&v.node_id));
 
-    record_admitted(Some(&registry), &v, &member()).unwrap();
+    record_admitted(Some(&registry), &v, &member()).await.unwrap();
     assert_eq!(registry.pq_pins().len(), 1);
     let node = registry.get(&v.node_id).expect("registered");
     assert_eq!(node.ml_dsa65.as_ref(), Some(ml(1).verifying_key()));
 }
 
-#[test]
-fn ed25519_only_member_registers_then_upgrades_to_dual() {
+#[tokio::test]
+async fn ed25519_only_member_registers_then_upgrades_to_dual() {
     let registry = NodeRegistry::new();
     let classical = classical_hello(&ed(2)).verify(Some(&channel()), now_s()).unwrap();
-    record_admitted(Some(&registry), &classical, &member()).unwrap();
+    record_admitted(Some(&registry), &classical, &member()).await.unwrap();
     assert!(registry.get(&classical.node_id).unwrap().ml_dsa65.is_none());
 
     let dual = dual_hello(&ed(2), &ml(2)).verify(Some(&channel()), now_s()).unwrap();
     let dual = check_pq_pin(Some(registry.pq_pins()), dual).expect("unpinned: accepted");
-    record_admitted(Some(&registry), &dual, &member()).unwrap();
+    record_admitted(Some(&registry), &dual, &member()).await.unwrap();
     assert_eq!(registry.get(&dual.node_id).unwrap().ml_dsa65.as_ref(), Some(ml(2).verifying_key()));
 }
 
 /// The card's done condition: a remote daemon admitted over the mesh
 /// resolves to a trusted ML-DSA-65 key, and its dual envelope verifies
 /// through the registry with the post-quantum half checked.
-#[test]
-fn remote_daemon_dual_envelope_verifies_through_the_registry() {
+#[tokio::test]
+async fn remote_daemon_dual_envelope_verifies_through_the_registry() {
     let dir = tempfile::tempdir().unwrap();
     let pins_path = dir.path().join(crate::node_pq_pins::NODE_PQ_PINS_FILE);
     let registry = NodeRegistry::with_pq_pins(PqPins::load(&pins_path).unwrap());
@@ -136,7 +136,7 @@ fn remote_daemon_dual_envelope_verifies_through_the_registry() {
     let (remote_ed, remote_ml) = (ed(9), Arc::new(ml(9)));
     let v = dual_hello(&remote_ed, &remote_ml).verify(Some(&channel()), now_s()).unwrap();
     let v = check_pq_pin(Some(registry.pq_pins()), v).unwrap();
-    record_admitted(Some(&registry), &v, &member()).unwrap();
+    record_admitted(Some(&registry), &v, &member()).await.unwrap();
 
     let keys = registry.author_keys(&v.node_id).expect("remote daemon resolves");
     assert_eq!(keys.ml_dsa65.as_ref(), Some(remote_ml.verifying_key()));

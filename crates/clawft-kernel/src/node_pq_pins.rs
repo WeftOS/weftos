@@ -5,29 +5,40 @@
 //! refused unless a verified rotation record replaces it, and a peer that
 //! offers no ML-DSA key is refused as a downgrade.
 //!
-//! Pins persist in [`NODE_PQ_PINS_FILE`] under the runtime directory,
-//! rewritten through a temporary file and a rename on every change. A pin
+//! Pins persist in [`NODE_PQ_PINS_FILE`] under the runtime directory. A pin
 //! file that cannot be read refuses [`PqPins::load`] rather than starting
 //! empty, because an empty store would reopen trust on first use for every
 //! peer. The node's own pin ([`PinSource::Local`]) is held in memory only:
 //! the key file is its source of truth.
+//!
+//! # Writes
+//!
+//! A change is *reserved* in memory under the store lock (so a racing hello
+//! with another key already sees it and is refused), then written with the
+//! lock released, and finally committed, or rolled back if the write failed.
+//! Writes are serialized by a second lock that is only ever taken off the
+//! async runtime ([`PqPins::pin_async`] runs it on `spawn_blocking`), so a
+//! hello's [`PqPins::check`] never waits on disk.
+//!
+//! Each write rewrites the whole file and syncs it: O(pins) bytes, about
+//! 2.7 KB per pin (the base64 ML-DSA key), so up to ~11 MB at [`MAX_PINS`].
+//! New pins come only from first admissions and rotations, so this is rare;
+//! an append-only log with compaction would make it O(1) and is follow-up
+//! work.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::{Deserialize, Serialize};
 
-use crate::node_id::node_id_from_pubkey;
 use crate::node_pq::{MlDsa65VerifyingKey, VerifiedPqBinding, VerifiedPqRotation};
+
+#[path = "node_pq_pins_file.rs"]
+mod file;
 
 /// File name of the pin store under the runtime directory.
 pub const NODE_PQ_PINS_FILE: &str = "node-pq-pins.json";
-
-/// Version of the pin file format.
-const FILE_VERSION: u32 = 1;
 
 /// Most pins the store holds. Pins come only from admitted members, so this
 /// bounds a misbehaving gate, not normal growth.
@@ -109,6 +120,9 @@ pub enum PinError {
     /// The store already holds [`MAX_PINS`] pins; nothing changed.
     #[error("pin store is full ({MAX_PINS} pins)")]
     Full,
+    /// Another change to this node's pin is still being written.
+    #[error("another change to this pin is being written")]
+    Pending,
     /// The pin store could not be written; nothing changed.
     #[error("pin store not written: {0}")]
     Persist(String),
@@ -124,6 +138,7 @@ impl PinError {
             Self::NotPinned => "pq_not_pinned",
             Self::RotationEpoch { .. } => "pq_rotation_epoch",
             Self::Full => "pq_pins_full",
+            Self::Pending => "pq_pin_pending",
             Self::Persist(_) => "pq_pin_unwritten",
         }
     }
@@ -151,32 +166,42 @@ pub enum PinStoreError {
     },
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PinFile {
-    version: u32,
-    pins: BTreeMap<String, PinRecord>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PinRecord {
-    /// 64 lowercase hex.
-    ed25519: String,
-    /// Standard base64.
-    ml_dsa65: String,
-    pinned_at_ms: u64,
-    /// Absent in files written before rotation epochs: such a pin is epoch 0.
-    #[serde(default)]
-    epoch: u64,
-    source: PinSource,
-}
-
-/// The node id → pinned keys store.
+/// One node's pin: what is on disk (`durable`) and, while a write is in
+/// flight, the change being written (`reserved`). Checks see `reserved`
+/// first, so a reservation already refuses a conflicting key.
 #[derive(Debug, Default)]
-pub struct PqPins {
+struct Slot {
+    durable: Option<PqPin>,
+    reserved: Option<PqPin>,
+}
+
+impl Slot {
+    fn current(&self) -> Option<&PqPin> {
+        self.reserved.as_ref().or(self.durable.as_ref())
+    }
+}
+
+#[derive(Debug, Default)]
+struct Inner {
     path: Option<PathBuf>,
-    pins: Mutex<BTreeMap<String, PqPin>>,
+    slots: Mutex<BTreeMap<String, Slot>>,
+    /// Serializes file writes. Taken only off the async runtime, and never
+    /// while `slots` is held.
+    writer: Mutex<()>,
+}
+
+/// The node id → pinned keys store. Cheap to clone (shared state).
+#[derive(Clone, Debug, Default)]
+pub struct PqPins {
+    inner: Arc<Inner>,
+}
+
+/// What [`PqPins::reserve_pin`] left to do.
+enum Reserved {
+    /// Nothing to write.
+    Done(PinOutcome),
+    /// A new pin for this node id is reserved and must be written.
+    Write(String),
 }
 
 impl PqPins {
@@ -191,28 +216,38 @@ impl PqPins {
     /// # Errors
     ///
     /// [`PinStoreError`] when the file exists but cannot be read or parsed,
-    /// has an unknown version, or holds an entry whose id is not the id of
-    /// its Ed25519 key.
+    /// has an unknown version, holds more than [`MAX_PINS`] pins, or holds
+    /// an entry whose id is not the id of its Ed25519 key.
     pub fn load(path: impl Into<PathBuf>) -> Result<Self, PinStoreError> {
         let path = path.into();
         let pins = match std::fs::read(&path) {
-            Ok(bytes) => parse_file(&path, &bytes)?,
+            Ok(bytes) => file::parse(&path, &bytes)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
             Err(source) => return Err(PinStoreError::Io { path, source }),
         };
-        Ok(Self { path: Some(path), pins: Mutex::new(pins) })
+        let slots = pins
+            .into_iter()
+            .map(|(id, pin)| (id, Slot { durable: Some(pin), reserved: None }))
+            .collect();
+        Ok(Self {
+            inner: Arc::new(Inner {
+                path: Some(path),
+                slots: Mutex::new(slots),
+                writer: Mutex::new(()),
+            }),
+        })
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, PqPin>> {
-        self.pins.lock().expect("pq pin store lock poisoned")
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Slot>> {
+        self.inner.slots.lock().expect("pq pin store lock poisoned")
     }
 
-    /// The pin of `node_id`, if any.
+    /// The pin of `node_id`, if any (a reserved one included).
     pub fn get(&self, node_id: &str) -> Option<PqPin> {
-        self.lock().get(node_id).cloned()
+        self.lock().get(node_id).and_then(Slot::current).cloned()
     }
 
-    /// Number of pins (the local one included).
+    /// Number of pins, reserved ones and the local one included.
     pub fn len(&self) -> usize {
         self.lock().len()
     }
@@ -223,7 +258,8 @@ impl PqPins {
     }
 
     /// Check what `node_id` offers (its Ed25519 key and, when it sent one,
-    /// a verified ML-DSA binding) against its pin. Changes nothing.
+    /// a verified ML-DSA binding) against its pin. Changes nothing and never
+    /// waits on disk.
     ///
     /// # Errors
     ///
@@ -235,35 +271,82 @@ impl PqPins {
         ed25519: &[u8; 32],
         offered: Option<&MlDsa65VerifyingKey>,
     ) -> Result<PinCheck, PinError> {
-        let pins = self.lock();
-        match pins.get(node_id) {
+        let slots = self.lock();
+        match slots.get(node_id).and_then(Slot::current) {
             None => Ok(PinCheck::Unpinned),
             Some(pin) => compare(pin, ed25519, offered).map(|()| PinCheck::Matches),
         }
     }
 
-    /// Pin `binding` for its node id unless a pin exists. Check and write
-    /// happen under one lock, so two racing first contacts cannot both pin.
+    /// Pin `binding` for its node id unless a pin exists, writing the store
+    /// on the calling thread. From async code use [`PqPins::pin_async`].
+    ///
+    /// The existence check, the [`MAX_PINS`] check and the reservation
+    /// happen under one lock, so two racing first contacts cannot both pin
+    /// and the cap cannot be overshot.
     ///
     /// # Errors
     ///
     /// [`PinError::Mismatch`] / [`PinError::Ed25519Mismatch`] when a
-    /// different pin exists; [`PinError::Full`] at [`MAX_PINS`];
-    /// [`PinError::Persist`] when the store could not be written (the pin is
-    /// not kept).
+    /// different pin exists (or is reserved); [`PinError::Full`] at
+    /// [`MAX_PINS`]; [`PinError::Persist`] when the store could not be
+    /// written (the reservation is rolled back).
     pub fn pin(
         &self,
         binding: &VerifiedPqBinding,
         source: PinSource,
         now_ms: u64,
     ) -> Result<PinOutcome, PinError> {
-        let node_id = binding.node_id();
-        let mut pins = self.lock();
-        if let Some(pin) = pins.get(&node_id) {
-            return compare(pin, binding.ed25519(), Some(binding.ml_dsa65()))
-                .map(|()| PinOutcome::AlreadyPinned);
+        match self.reserve_pin(binding, source, now_ms)? {
+            Reserved::Done(outcome) => Ok(outcome),
+            Reserved::Write(node_id) => self.write_reserved(&node_id).map(|()| PinOutcome::Pinned),
         }
-        if pins.len() >= MAX_PINS {
+    }
+
+    /// [`PqPins::pin`] for async callers: the reservation is made here, the
+    /// file write runs on `spawn_blocking`, so neither the store lock nor an
+    /// async worker is held across disk I/O.
+    ///
+    /// # Errors
+    ///
+    /// As [`PqPins::pin`]; a write task that panicked is
+    /// [`PinError::Persist`] and its reservation is rolled back.
+    pub async fn pin_async(
+        &self,
+        binding: &VerifiedPqBinding,
+        source: PinSource,
+        now_ms: u64,
+    ) -> Result<PinOutcome, PinError> {
+        let node_id = match self.reserve_pin(binding, source, now_ms)? {
+            Reserved::Done(outcome) => return Ok(outcome),
+            Reserved::Write(node_id) => node_id,
+        };
+        let store = self.clone();
+        let id = node_id.clone();
+        match tokio::task::spawn_blocking(move || store.write_reserved(&id)).await {
+            Ok(written) => written.map(|()| PinOutcome::Pinned),
+            Err(join) => {
+                self.settle(&node_id, false);
+                Err(PinError::Persist(format!("pin write task failed: {join}")))
+            }
+        }
+    }
+
+    /// Under the store lock: compare against an existing pin, or check the
+    /// cap and reserve a new one.
+    fn reserve_pin(
+        &self,
+        binding: &VerifiedPqBinding,
+        source: PinSource,
+        now_ms: u64,
+    ) -> Result<Reserved, PinError> {
+        let node_id = binding.node_id();
+        let mut slots = self.lock();
+        if let Some(pin) = slots.get(&node_id).and_then(Slot::current) {
+            return compare(pin, binding.ed25519(), Some(binding.ml_dsa65()))
+                .map(|()| Reserved::Done(PinOutcome::AlreadyPinned));
+        }
+        if slots.len() >= MAX_PINS {
             return Err(PinError::Full);
         }
         let pin = PqPin {
@@ -273,83 +356,104 @@ impl PqPins {
             epoch: 0,
             source,
         };
-        pins.insert(node_id.clone(), pin);
-        if let Err(e) = self.persist(&pins) {
-            pins.remove(&node_id);
-            return Err(e);
-        }
-        Ok(PinOutcome::Pinned)
+        slots.insert(node_id.clone(), Slot { durable: None, reserved: Some(pin) });
+        Ok(Reserved::Write(node_id))
     }
 
     /// Set this node's own pin, replacing any earlier one (the local key
     /// file is the source of truth). Not persisted.
     pub fn pin_local(&self, binding: &VerifiedPqBinding, now_ms: u64) {
-        self.lock().insert(
-            binding.node_id(),
-            PqPin {
-                ed25519: *binding.ed25519(),
-                ml_dsa65: binding.ml_dsa65().clone(),
-                pinned_at_ms: now_ms,
-                epoch: 0,
-                source: PinSource::Local,
-            },
-        );
+        let pin = PqPin {
+            ed25519: *binding.ed25519(),
+            ml_dsa65: binding.ml_dsa65().clone(),
+            pinned_at_ms: now_ms,
+            epoch: 0,
+            source: PinSource::Local,
+        };
+        self.lock().insert(binding.node_id(), Slot { durable: Some(pin), reserved: None });
     }
 
-    /// Replace a pinned key by a verified rotation record. The record's old
-    /// key must be the pinned key and its signed epoch exactly the pin's
-    /// epoch plus one: an equal, lower or skipped epoch is refused, so a
-    /// replayed or out-of-order record never applies, and a record carrying
-    /// `u64::MAX` cannot jump the counter past later rotations.
+    /// Replace a pinned key by a verified rotation record, writing the
+    /// store on the calling thread. The record's old key must be the pinned
+    /// key and its signed epoch exactly the pin's epoch plus one: an equal,
+    /// lower or skipped epoch is refused, so a replayed or out-of-order
+    /// record never applies, and a record carrying `u64::MAX` cannot jump
+    /// the counter past later rotations.
     ///
     /// # Errors
     ///
     /// [`PinError::NotPinned`], [`PinError::Ed25519Mismatch`],
     /// [`PinError::Mismatch`] (the old key is not the pin),
-    /// [`PinError::RotationEpoch`] or [`PinError::Persist`] (nothing
-    /// changed).
+    /// [`PinError::RotationEpoch`], [`PinError::Pending`] (a write for this
+    /// pin is in flight) or [`PinError::Persist`] (nothing changed).
     pub fn rotate(&self, rotation: &VerifiedPqRotation, now_ms: u64) -> Result<(), PinError> {
         let binding = rotation.binding();
         let node_id = binding.node_id();
-        let mut pins = self.lock();
-        let Some(current) = pins.get(&node_id).cloned() else {
-            return Err(PinError::NotPinned);
-        };
-        compare(&current, binding.ed25519(), Some(rotation.old()))?;
-        if current.epoch.checked_add(1) != Some(rotation.epoch()) {
-            return Err(PinError::RotationEpoch { pinned: current.epoch, offered: rotation.epoch() });
-        }
-        pins.insert(
-            node_id.clone(),
-            PqPin {
+        {
+            let mut slots = self.lock();
+            let Some(slot) = slots.get_mut(&node_id) else {
+                return Err(PinError::NotPinned);
+            };
+            if slot.reserved.is_some() {
+                return Err(PinError::Pending);
+            }
+            let Some(current) = slot.durable.as_ref() else {
+                return Err(PinError::NotPinned);
+            };
+            compare(current, binding.ed25519(), Some(rotation.old()))?;
+            if current.epoch.checked_add(1) != Some(rotation.epoch()) {
+                return Err(PinError::RotationEpoch { pinned: current.epoch, offered: rotation.epoch() });
+            }
+            slot.reserved = Some(PqPin {
                 ed25519: current.ed25519,
                 ml_dsa65: binding.ml_dsa65().clone(),
                 pinned_at_ms: now_ms,
                 epoch: rotation.epoch(),
                 source: PinSource::Rotation,
-            },
-        );
-        if let Err(e) = self.persist(&pins) {
-            pins.insert(node_id, current);
-            return Err(e);
+            });
         }
-        Ok(())
+        self.write_reserved(&node_id)
     }
 
-    /// Rewrite the pin file (non-local pins only) through a temporary file
-    /// and a rename.
-    fn persist(&self, pins: &BTreeMap<String, PqPin>) -> Result<(), PinError> {
-        let Some(path) = &self.path else { return Ok(()) };
-        let file = PinFile {
-            version: FILE_VERSION,
-            pins: pins
-                .iter()
-                .filter(|(_, p)| p.source != PinSource::Local)
-                .map(|(id, p)| (id.clone(), to_record(p)))
-                .collect(),
+    /// Write the store with `node_id`'s reservation in it, then commit or
+    /// roll back that reservation. Blocking: call off the async runtime.
+    ///
+    /// Holding the writer lock from snapshot to commit means every write
+    /// contains every change committed before it, so a later write never
+    /// drops an earlier one. Other nodes' in-flight reservations are left
+    /// out: they reach disk with their own write, or never.
+    fn write_reserved(&self, node_id: &str) -> Result<(), PinError> {
+        let Some(path) = self.inner.path.as_deref() else {
+            self.settle(node_id, true);
+            return Ok(());
         };
-        let body = serde_json::to_vec_pretty(&file).map_err(|e| PinError::Persist(e.to_string()))?;
-        write_atomic(path, &body).map_err(|e| PinError::Persist(e.to_string()))
+        let _writer = self.inner.writer.lock().expect("pq pin writer lock poisoned");
+        let body = {
+            let slots = self.lock();
+            let pins = slots.iter().filter_map(|(id, slot)| {
+                let pin = if id == node_id { slot.reserved.as_ref() } else { slot.durable.as_ref() };
+                pin.map(|p| (id, p))
+            });
+            file::encode(pins)
+        };
+        let written = body
+            .map_err(|e| PinError::Persist(e.to_string()))
+            .and_then(|body| file::write_atomic(path, &body).map_err(|e| PinError::Persist(e.to_string())));
+        self.settle(node_id, written.is_ok());
+        written
+    }
+
+    /// Commit (`true`) or roll back `node_id`'s reservation.
+    fn settle(&self, node_id: &str, commit: bool) {
+        let mut slots = self.lock();
+        let Some(slot) = slots.get_mut(node_id) else { return };
+        let reserved = slot.reserved.take();
+        if commit {
+            slot.durable = reserved.or(slot.durable.take());
+        }
+        if slot.durable.is_none() {
+            slots.remove(node_id);
+        }
     }
 }
 
@@ -368,66 +472,6 @@ fn compare(
     }
 }
 
-fn to_record(p: &PqPin) -> PinRecord {
-    PinRecord {
-        ed25519: hex::encode(p.ed25519),
-        ml_dsa65: BASE64.encode(p.ml_dsa65.as_bytes()),
-        pinned_at_ms: p.pinned_at_ms,
-        epoch: p.epoch,
-        source: p.source,
-    }
-}
-
-fn parse_file(path: &Path, bytes: &[u8]) -> Result<BTreeMap<String, PqPin>, PinStoreError> {
-    let bad = |reason: String| PinStoreError::Malformed { path: path.to_path_buf(), reason };
-    let file: PinFile = serde_json::from_slice(bytes).map_err(|e| bad(e.to_string()))?;
-    if file.version != FILE_VERSION {
-        return Err(bad(format!("unknown version {}", file.version)));
-    }
-    let mut pins = BTreeMap::new();
-    for (node_id, rec) in file.pins {
-        let ed25519: [u8; 32] = hex::decode(&rec.ed25519)
-            .ok()
-            .and_then(|b| b.try_into().ok())
-            .ok_or_else(|| bad(format!("{node_id}: ed25519 is not 64 hex characters")))?;
-        if node_id_from_pubkey(&ed25519) != node_id {
-            return Err(bad(format!("{node_id}: id is not the id of its ed25519 key")));
-        }
-        let ml_dsa65 = BASE64
-            .decode(&rec.ml_dsa65)
-            .ok()
-            .and_then(|b| MlDsa65VerifyingKey::from_bytes(&b).ok())
-            .ok_or_else(|| bad(format!("{node_id}: ml_dsa65 is not a base64 ML-DSA-65 key")))?;
-        if rec.source == PinSource::Local {
-            return Err(bad(format!("{node_id}: a local pin is never persisted")));
-        }
-        pins.insert(
-            node_id,
-            PqPin {
-                ed25519,
-                ml_dsa65,
-                pinned_at_ms: rec.pinned_at_ms,
-                epoch: rec.epoch,
-                source: rec.source,
-            },
-        );
-    }
-    Ok(pins)
-}
-
-/// Write `body` to `path` through `<path>.tmp`, synced, then renamed.
-fn write_atomic(path: &Path, body: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    let mut f = std::fs::File::create(&tmp)?;
-    let written = f.write_all(body).and_then(|()| f.sync_all());
-    drop(f);
-    if let Err(e) = written.and_then(|()| std::fs::rename(&tmp, path)) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    Ok(())
-}
+#[cfg(test)]
+#[path = "node_pq_pins_tests.rs"]
+mod tests;
