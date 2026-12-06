@@ -133,3 +133,48 @@ async fn observe_serves_a_dialer_that_sends_no_hello() {
     push(&a, &b, "legacy").await;
     assert_eq!(got(&b, "legacy").await, Some(false));
 }
+
+fn dial_identity(with_ml: bool) -> DialIdentity {
+    DialIdentity {
+        key: SigningKey::from_bytes(&[5; 32]),
+        genesis: GENESIS,
+        platform: "linux".into(),
+        capabilities: vec![],
+        ml_key: with_ml.then(|| Arc::new(MlDsa65SigningKey::from_seed(&[5; 32]))),
+    }
+}
+
+/// A signer standing in for an OS RNG failure; it has `sign_dual`'s shape.
+#[expect(clippy::too_many_arguments, reason = "must match AdmitHello::sign_dual's signature")]
+fn failing_signer(
+    _: &SigningKey,
+    _: &MlDsa65SigningKey,
+    _: &[u8],
+    _: &[u8],
+    _: &[u8; 32],
+    _: u64,
+    _: &str,
+    _: Vec<String>,
+) -> Result<AdmitHello, crate::node_pq::PqSignError> {
+    Err(crate::node_pq::PqSignError::Rng)
+}
+
+#[test]
+fn a_dialer_with_an_ml_dsa_key_fails_the_dial_instead_of_sending_a_classical_hello() {
+    let hash = [1u8; 32];
+    let id = dial_identity(true);
+
+    let err = id
+        .hello_with(&hash, &[2; 32], 1_000, failing_signer)
+        .expect_err("a failed ML-DSA signature must not fall back to Ed25519-only");
+    assert!(matches!(err, crate::node_pq::PqSignError::Rng));
+
+    // The working signer yields a dual hello; a node with no ML-DSA key is
+    // classical by design and never reaches the signer.
+    let dual = id.hello(&hash, &[2; 32], 1_000).unwrap();
+    assert!(!dual.ml_dsa65.is_empty() && !dual.pq_binding.is_empty());
+    let classical = dial_identity(false)
+        .hello_with(&hash, &[2; 32], 1_000, failing_signer)
+        .expect("no ML-DSA key means no ML-DSA signing");
+    assert!(classical.ml_dsa65.is_empty() && classical.pq_binding.is_empty());
+}

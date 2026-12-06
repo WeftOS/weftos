@@ -408,12 +408,34 @@ impl DialIdentity {
     /// key (see [`noise_static_public`](crate::mesh_noise::noise_static_public)).
     ///
     /// With an ML-DSA-65 key the hello is dual ([`AdmitHello::sign_dual`]).
-    /// If ML-DSA signing fails (the OS RNG failed) the hello goes out
-    /// Ed25519-only with a warning; a peer that pinned this node refuses it
-    /// as a downgrade, so the failure is visible, not silent.
-    pub fn hello(&self, handshake_hash: &[u8], noise_static: &[u8], ts: u64) -> AdmitHello {
-        if let Some(ml) = &self.ml_key {
-            match AdmitHello::sign_dual(
+    ///
+    /// # Errors
+    ///
+    /// The ML-DSA-65 signing error (the OS RNG failed). The hello is never
+    /// downgraded to Ed25519-only: a node that holds a post-quantum key and
+    /// cannot use it must fail the dial, not present as a classical peer
+    /// (ADR-133; a peer that pinned this node would refuse it as a downgrade
+    /// anyway, and one that had not pinned it would be misled).
+    pub fn hello(
+        &self,
+        handshake_hash: &[u8],
+        noise_static: &[u8],
+        ts: u64,
+    ) -> Result<AdmitHello, crate::node_pq::PqSignError> {
+        self.hello_with(handshake_hash, noise_static, ts, AdmitHello::sign_dual)
+    }
+
+    /// [`hello`](Self::hello) with the dual signer injected, so a test can
+    /// make ML-DSA signing fail.
+    fn hello_with(
+        &self,
+        handshake_hash: &[u8],
+        noise_static: &[u8],
+        ts: u64,
+        sign_dual: DualSigner,
+    ) -> Result<AdmitHello, crate::node_pq::PqSignError> {
+        match &self.ml_key {
+            Some(ml) => sign_dual(
                 &self.key,
                 ml,
                 handshake_hash,
@@ -422,22 +444,31 @@ impl DialIdentity {
                 ts,
                 &self.platform,
                 self.capabilities.clone(),
-            ) {
-                Ok(hello) => return hello,
-                Err(e) => tracing::warn!(error = %e, "ML-DSA-65 hello binding failed; sending an Ed25519-only hello"),
-            }
+            ),
+            None => Ok(AdmitHello::sign(
+                &self.key,
+                handshake_hash,
+                noise_static,
+                &self.genesis,
+                ts,
+                &self.platform,
+                self.capabilities.clone(),
+            )),
         }
-        AdmitHello::sign(
-            &self.key,
-            handshake_hash,
-            noise_static,
-            &self.genesis,
-            ts,
-            &self.platform,
-            self.capabilities.clone(),
-        )
     }
 }
+
+/// The shape of [`AdmitHello::sign_dual`].
+type DualSigner = fn(
+    &SigningKey,
+    &MlDsa65SigningKey,
+    &[u8],
+    &[u8],
+    &[u8; 32],
+    u64,
+    &str,
+    Vec<String>,
+) -> Result<AdmitHello, crate::node_pq::PqSignError>;
 
 impl std::fmt::Debug for DialIdentity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

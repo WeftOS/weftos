@@ -703,8 +703,12 @@ impl<P: Platform> Kernel<P> {
 
                 let runtime = Arc::new(runtime);
                 // ADR-133: admission pins post-quantum keys in the node
-                // registry; installed before the listener starts.
-                let _ = runtime.set_node_registry(node_registry.clone());
+                // registry; installed before the listener starts. The runtime
+                // is new, so a second install is a wiring bug: refuse to boot
+                // with admission unable to pin rather than boot without pins.
+                runtime
+                    .set_node_registry(node_registry.clone())
+                    .map_err(|_| KernelError::Boot("kernel.mesh: node registry already installed".into()))?;
                 runtime.set_leaf_discovery_any(mesh_config.leaf_discovery_any);
                 // A bad or wildcard-without-opt-in leaf bind aborts boot.
                 if let Some(addrs) = mesh_config.leaf_listen_addr.as_ref() {

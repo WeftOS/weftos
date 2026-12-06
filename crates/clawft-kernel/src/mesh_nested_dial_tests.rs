@@ -127,7 +127,8 @@ async fn nested_seed_requires_reciprocal_proof_before_routing() {
                         channel.handshake_hash(),
                         &noise_static_public(&nb.local_private_key).unwrap(),
                         unix_now(),
-                    );
+                    )
+                    .unwrap();
                     hello.node_id = expected_server;
                     hello.to_bytes()
                 }
@@ -137,6 +138,7 @@ async fn nested_seed_requires_reciprocal_proof_before_routing() {
                         &noise_static_public(&nb.local_private_key).unwrap(),
                         unix_now(),
                     )
+                    .unwrap()
                     .to_bytes(),
                 _ => b
                     .hello(
@@ -144,6 +146,7 @@ async fn nested_seed_requires_reciprocal_proof_before_routing() {
                         &noise_static_public(&[99; 32]).unwrap(),
                         unix_now(),
                     )
+                    .unwrap()
                     .to_bytes(),
             };
             channel.send_encrypted(&frame).await.unwrap();

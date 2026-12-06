@@ -905,7 +905,14 @@ async fn pump(
                                     let Some(auth) = rt.authentication() else { break };
                                     let Some(hash) = channel.handshake_hash() else { break };
                                     if !act.admitted { break; }
-                                    let reply = auth.identity.hello(hash, &auth.noise_static, unix_now());
+                                    let reply = match auth.identity.hello(hash, &auth.noise_static, unix_now()) {
+                                        Ok(reply) => reply,
+                                        Err(e) => {
+                                            tracing::warn!(peer = %peer_addr, error = %e,
+                                                "ML-DSA-65 hello signing failed, closing");
+                                            break;
+                                        }
+                                    };
                                     if !write_frame(&mut *channel, &reply.to_bytes(), limits.write_stall, peer_addr).await { break; }
                                 }
                                 active = Some(act);
@@ -1239,7 +1246,14 @@ async fn dial_seed_once(
     {
         match noise_static_public(&cfg.local_private_key) {
             Some(stat) => {
-                let hello = id.hello(&hash, &stat, unix_now());
+                let hello = match id.hello(&hash, &stat, unix_now()) {
+                    Ok(hello) => hello,
+                    Err(e) => {
+                        tracing::warn!(peer = %addr, error = %e,
+                            "ML-DSA-65 hello signing failed, not dialling");
+                        return;
+                    }
+                };
                 let hello_bytes = if strict_seed {
                     // This flag only asks for a response; the response itself is
                     // signed over this Noise session and goes through admission.

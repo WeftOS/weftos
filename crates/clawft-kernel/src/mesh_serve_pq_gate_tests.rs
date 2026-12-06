@@ -261,3 +261,16 @@ async fn a_leaf_class_peer_takes_no_pin_slot() {
     assert!(registry.pq_pins().is_empty());
     assert!(!registry.contains(&node_id(1)));
 }
+
+#[test]
+fn a_second_node_registry_install_is_refused_and_keeps_the_first() {
+    let runtime = crate::mesh_runtime::MeshRuntime::new("a".repeat(32));
+    let first = NodeRegistry::new();
+    let id = node_id(1);
+    first.register_admitted(ed(1).verifying_key().to_bytes(), Some("first".into()), 8).unwrap();
+    runtime.set_node_registry(first).expect("first install");
+
+    // Boot turns this Err into a boot error rather than dropping it.
+    assert!(runtime.set_node_registry(NodeRegistry::new()).is_err());
+    assert!(runtime.node_registry().unwrap().contains(&id), "the first registry stays");
+}
