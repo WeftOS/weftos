@@ -152,14 +152,44 @@ pub enum IdentityError {
 /// keypair if `<runtime_dir>/node.key` does not exist yet, and the node's
 /// ML-DSA-65 key `<runtime_dir>/node.mldsa65` the same way (ADR-133).
 ///
-/// A key file that exists but cannot be loaded is an error: neither key is
-/// ever silently regenerated, because peers pin both.
+/// A key file that exists but cannot be loaded is an error: it is never
+/// replaced. The one case that does generate a new key is a missing
+/// `node.mldsa65` beside an existing `node.key` (an ML-DSA key introduced by
+/// this version, or a lost file). That is reported as
+/// [`PqKeyOrigin::Regenerated`] and logged at `error!`: peers that pinned
+/// the node's earlier ML-DSA key refuse it until their pin is removed.
 ///
 /// `runtime_dir` is the daemon's runtime directory — typically
 /// `.weftos/runtime/`. Created if absent. The file is created with
 /// mode 0600 atomically (shared implementation:
 /// [`clawft_kernel::load_or_generate_node_key`]).
 pub fn load_or_generate(runtime_dir: &Path) -> Result<DaemonIdentity, IdentityError> {
+    load_or_generate_with_origin(runtime_dir).map(|(identity, _)| identity)
+}
+
+/// How the node's ML-DSA-65 key came to be on this boot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PqKeyOrigin {
+    /// Read from an existing `node.mldsa65`.
+    Loaded,
+    /// Generated together with a first `node.key`.
+    FirstBoot,
+    /// Generated beside a `node.key` that already existed: the node's
+    /// post-quantum identity changed. Peers that pinned the old key refuse
+    /// this node (`pq_key_mismatch`) until an operator removes the node's
+    /// entry from their `node-pq-pins.json`, or `node.mldsa65` is restored
+    /// from backup.
+    Regenerated,
+}
+
+/// [`load_or_generate`], also reporting where the ML-DSA key came from. A
+/// [`PqKeyOrigin::Regenerated`] key is logged at `error!` with the recovery
+/// steps.
+pub fn load_or_generate_with_origin(
+    runtime_dir: &Path,
+) -> Result<(DaemonIdentity, PqKeyOrigin), IdentityError> {
+    let node_key_preexisted = runtime_dir.join(clawft_kernel::node_key::NODE_KEY_FILE).exists();
     let signing_key =
         clawft_kernel::load_or_generate_node_key(runtime_dir).map_err(|e| match e {
             clawft_kernel::NodeKeyError::Io(e) => IdentityError::Io(e),
@@ -173,9 +203,23 @@ pub fn load_or_generate(runtime_dir: &Path) -> Result<DaemonIdentity, IdentityEr
                 ))
             }
         })?;
-    let (ml, _created) = clawft_kernel::node_pq::load_or_generate_node_pq_key(runtime_dir)
+    let (ml, created) = clawft_kernel::node_pq::load_or_generate_node_pq_key(runtime_dir)
         .map_err(|e| IdentityError::PqKey(e.to_string()))?;
-    Ok(DaemonIdentity::local(signing_key).with_ml_dsa65(Arc::new(ml)))
+    let origin = match (created, node_key_preexisted) {
+        (false, _) => PqKeyOrigin::Loaded,
+        (true, false) => PqKeyOrigin::FirstBoot,
+        (true, true) => PqKeyOrigin::Regenerated,
+    };
+    if origin == PqKeyOrigin::Regenerated {
+        tracing::error!(
+            runtime_dir = %runtime_dir.display(),
+            "node.key exists but node.mldsa65 did not: generated a NEW ML-DSA-65 key for this node. \
+             Peers that pinned its earlier ML-DSA key will refuse it (pq_key_mismatch). Restore \
+             node.mldsa65 from backup, or have each peer remove this node's entry from \
+             node-pq-pins.json (ADR-133 section 3)"
+        );
+    }
+    Ok((DaemonIdentity::local(signing_key).with_ml_dsa65(Arc::new(ml)), origin))
 }
 
 #[cfg(test)]
@@ -242,6 +286,26 @@ mod tests {
         assert_eq!(
             first.ml_dsa65_key().unwrap().verifying_key(),
             second.ml_dsa65_key().unwrap().verifying_key(),
+        );
+    }
+
+    #[test]
+    fn a_missing_ml_dsa_key_beside_an_existing_node_key_is_reported_as_regenerated() {
+        let dir = TempDir::new().unwrap();
+        let (first, origin) = load_or_generate_with_origin(dir.path()).unwrap();
+        assert_eq!(origin, PqKeyOrigin::FirstBoot);
+        let (again, origin) = load_or_generate_with_origin(dir.path()).unwrap();
+        assert_eq!(origin, PqKeyOrigin::Loaded);
+        assert_eq!(first.node_id, again.node_id);
+
+        // Lose node.mldsa65: same node id, new ML-DSA key, reported loudly.
+        fs::remove_file(dir.path().join(clawft_kernel::node_pq::NODE_PQ_KEY_FILE)).unwrap();
+        let (after, origin) = load_or_generate_with_origin(dir.path()).unwrap();
+        assert_eq!(origin, PqKeyOrigin::Regenerated);
+        assert_eq!(first.node_id, after.node_id);
+        assert_ne!(
+            first.ml_dsa65_key().unwrap().verifying_key(),
+            after.ml_dsa65_key().unwrap().verifying_key(),
         );
     }
 
