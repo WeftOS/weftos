@@ -1,7 +1,8 @@
-//! ADR-133 admission caps through `admit_first_frame` with a real
-//! `CryptoGate`: a full pin store, open membership, leaf peers.
+//! ADR-133 through the shipped path: `admit_first_frame` with a real
+//! `CryptoGate`, under `enforce` and `observe`, over a file-backed pin store;
+//! plus the admission caps (a full store, open membership, leaf peers).
 
-use std::sync::Arc;
+use std::sync::{Arc, Barrier};
 
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -95,6 +96,88 @@ async fn admit(
     admit_first_frame(&Session, ChannelKind::Noise, gate, frame, Some(registry))
         .await
         .map(|(active, _)| active)
+}
+
+fn file_registry(dir: &std::path::Path) -> NodeRegistry {
+    NodeRegistry::with_pq_pins(PqPins::load(dir.join(NODE_PQ_PINS_FILE)).unwrap())
+}
+
+#[tokio::test]
+async fn enforce_pins_the_first_dual_hello_then_closes_a_changed_key_and_a_downgrade() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = file_registry(dir.path());
+    let gate = enforce();
+    let id = node_id(1);
+
+    let active = admit(&gate, &registry, dual(1, 1)).await.expect("first dual hello admitted");
+    assert!(active.admitted);
+    assert_eq!(active.bound.as_deref(), Some(id.as_str()));
+    assert_eq!(registry.get(&id).unwrap().ml_dsa65.as_ref(), Some(ml(1).verifying_key()));
+
+    // A different ML-DSA key for the pinned node closes the connection.
+    let err = admit(&gate, &registry, dual(1, 2)).await.err().expect("mismatch refused");
+    assert_eq!(err.code, "pq_key_mismatch");
+    // So does a classical hello from it.
+    let err = admit(&gate, &registry, classical(1)).await.err().expect("downgrade refused");
+    assert_eq!(err.code, "pq_downgrade");
+    // The pinned key still gets in, and the pin survived the attempts.
+    admit(&gate, &registry, dual(1, 1)).await.expect("the pinned key is admitted");
+    let reloaded = file_registry(dir.path());
+    assert_eq!(reloaded.pq_pins().get(&id).unwrap().ml_dsa65, *ml(1).verifying_key());
+}
+
+#[tokio::test]
+async fn observe_pins_and_registers_nothing_and_serves_a_mismatch_as_legacy() {
+    let registry = NodeRegistry::new();
+    let observe = gate(MeshAdmissionMode::Observe, Arc::new(Members));
+
+    let active = admit(&observe, &registry, dual(1, 1)).await.unwrap();
+    assert!(!active.admitted, "key possession is not membership");
+    assert!(registry.pq_pins().is_empty());
+    assert!(!registry.contains(&node_id(1)));
+
+    // A node pinned earlier (under enforce): observe serves a changed key
+    // as an unverified legacy peer, with no bound identity.
+    let enforcing = enforce();
+    admit(&enforcing, &registry, dual(2, 1)).await.unwrap();
+    let active = admit(&observe, &registry, dual(2, 2)).await.expect("observe never closes");
+    assert!(!active.admitted);
+    assert_eq!(active.bound, None);
+    assert_eq!(active.class, PeerClass::Legacy);
+    let active = admit(&observe, &registry, classical(2)).await.expect("observe never closes");
+    assert_eq!((active.admitted, active.bound), (false, None));
+    assert_eq!(registry.pq_pins().get(&node_id(2)).unwrap().ml_dsa65, *ml(1).verifying_key());
+}
+
+#[test]
+fn racing_hellos_with_different_keys_for_one_node_leave_exactly_one_pin() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = file_registry(dir.path());
+    let gate = enforce();
+    const NODES: u8 = 20;
+    for e in 1..=NODES {
+        let barrier = Barrier::new(2);
+        let outcomes: Vec<Result<Active, Refusal>> = std::thread::scope(|s| {
+            let racers: Vec<_> = [1u8, 2]
+                .into_iter()
+                .map(|m| {
+                    let (registry, gate, barrier) = (&registry, &gate, &barrier);
+                    let frame = dual(e, m);
+                    s.spawn(move || {
+                        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+                        barrier.wait();
+                        rt.block_on(admit(gate, registry, frame))
+                    })
+                })
+                .collect();
+            racers.into_iter().map(|r| r.join().unwrap()).collect()
+        });
+        assert_eq!(outcomes.iter().filter(|o| o.is_ok()).count(), 1, "node {e}: exactly one hello wins");
+        let loser = outcomes.iter().find_map(|o| o.as_ref().err()).unwrap();
+        assert_eq!(loser.code, "pq_key_mismatch", "node {e}");
+    }
+    assert_eq!(registry.pq_pins().len(), usize::from(NODES), "one pin per node");
+    assert_eq!(file_registry(dir.path()).pq_pins().len(), usize::from(NODES), "and on disk");
 }
 
 /// A pin file holding `MAX_PINS` distinct peers (one shared ML-DSA key; the
