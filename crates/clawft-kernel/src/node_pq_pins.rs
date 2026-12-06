@@ -297,7 +297,9 @@ impl PqPins {
     /// # Errors
     ///
     /// [`PinError::Mismatch`] / [`PinError::Ed25519Mismatch`] when a
-    /// different pin exists (or is reserved); [`PinError::Full`] at
+    /// different pin exists (or is reserved); [`PinError::Pending`] when the
+    /// same pin is reserved by a write still in flight (retry once it
+    /// settles); [`PinError::Full`] at
     /// [`MAX_PINS`]; [`PinError::Persist`] when the store could not be
     /// written (the reservation is rolled back).
     pub fn pin(
@@ -351,9 +353,17 @@ impl PqPins {
     ) -> Result<Reserved, PinError> {
         let node_id = binding.node_id();
         let mut slots = self.lock();
-        if let Some(pin) = slots.get(&node_id).and_then(Slot::current) {
-            return compare(pin, binding.ed25519(), Some(binding.ml_dsa65()))
-                .map(|()| Reserved::Done(PinOutcome::AlreadyPinned));
+        if let Some(slot) = slots.get(&node_id)
+            && let Some(pin) = slot.current()
+        {
+            compare(pin, binding.ed25519(), Some(binding.ml_dsa65()))?;
+            // Same key as a write still in flight: it is not durable yet and
+            // may roll back, so this hello must not be admitted on its strength.
+            return if slot.reserved.is_some() {
+                Err(PinError::Pending)
+            } else {
+                Ok(Reserved::Done(PinOutcome::AlreadyPinned))
+            };
         }
         if slots.len() >= MAX_PINS {
             self.inner.full_refusals.fetch_add(1, Ordering::Relaxed);

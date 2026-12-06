@@ -50,10 +50,14 @@ fn a_reservation_refuses_a_rival_while_the_write_is_in_flight() {
         Err(PinError::Mismatch)
     );
     assert_eq!(pins.pin(&rival, PinSource::Admission, T0), Err(PinError::Mismatch));
+    // The same key is not admitted on the strength of a write that may still
+    // roll back: it is told to retry.
+    assert_eq!(pins.pin(&first, PinSource::Admission, T0), Err(PinError::Pending));
     assert!(!dir.path().join(NODE_PQ_PINS_FILE).exists(), "nothing written yet");
 
     drop(writer);
     assert_eq!(racer.join().unwrap(), Ok(PinOutcome::Pinned));
+    assert_eq!(pins.pin(&first, PinSource::Admission, T0), Ok(PinOutcome::AlreadyPinned));
     let reloaded = PqPins::load(dir.path().join(NODE_PQ_PINS_FILE)).unwrap();
     assert_eq!(reloaded.get(&id).unwrap().ml_dsa65, *first.ml_dsa65());
 }
