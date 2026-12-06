@@ -44,7 +44,13 @@ pub struct RevocationList {
     audit: std::sync::OnceLock<AuditSink>,
     /// Bumped on every subject change (see `generation`).
     generation: std::sync::atomic::AtomicU64,
+    /// Called with the host id after a host is newly revoked.
+    on_host_revoked: std::sync::OnceLock<HostRevokedHook>,
 }
+
+/// A callback run when a host is newly revoked
+/// ([`RevocationList::on_host_revoked`]).
+pub type HostRevokedHook = Box<dyn Fn(&str) + Send + Sync>;
 
 struct RevocationInner {
     hosts: Vec<RevokedHost>,
@@ -63,6 +69,7 @@ impl RevocationList {
             }),
             audit: std::sync::OnceLock::new(),
             generation: std::sync::atomic::AtomicU64::new(0),
+            on_host_revoked: std::sync::OnceLock::new(),
         }
     }
 
@@ -99,7 +106,21 @@ impl RevocationList {
             }),
             audit: std::sync::OnceLock::new(),
             generation: std::sync::atomic::AtomicU64::new(0),
+            on_host_revoked: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Run `hook` with the host id each time a host is newly revoked (after
+    /// the ban is recorded and the list lock is released). One hook per
+    /// list; a second call returns the hook back unused.
+    ///
+    /// The kernel uses this to drop a revoked node from the node registry
+    /// ([`crate::node_registry::NodeRegistry::follow_revocations`]).
+    pub fn on_host_revoked(
+        &self,
+        hook: impl Fn(&str) + Send + Sync + 'static,
+    ) -> Result<(), HostRevokedHook> {
+        self.on_host_revoked.set(Box::new(hook))
     }
 
     /// Revoke a host. Adds to the ban list and persists to disk.
@@ -121,7 +142,11 @@ impl RevocationList {
         };
         inner.hosts.push(entry);
         Self::save_inner(&inner);
+        drop(inner);
         info!(host_id, reason, "host revoked");
+        if let Some(hook) = self.on_host_revoked.get() {
+            hook(host_id);
+        }
         true
     }
 

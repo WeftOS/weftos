@@ -314,26 +314,48 @@ fn check_pq_pin(
 /// Label of a node registry entry created by mesh admission.
 const ADMITTED_PEER_LABEL: &str = "mesh peer";
 
-/// Most node registry entries mesh admission creates. Admission registers
-/// only admitted members, so this is a backstop, not the membership limit.
+/// Most node registry entries mesh admission creates, enforced atomically
+/// by [`NodeRegistry::register_admitted`](crate::node_registry::NodeRegistry::register_admitted).
+/// Admission registers only admitted members, so this is a backstop, not the
+/// membership limit.
 const MAX_ADMITTED_REGISTRATIONS: usize = 4096;
 
 /// After the gate admitted a verified hello as a member (`grant.admitted`:
 /// an enforcing gate said Admit): pin its ML-DSA key if it is the first one
 /// seen for the node (also the upgrade path for a node first seen
 /// Ed25519-only), then register a node-class peer so its keys resolve for
-/// signed envelopes (ADR-063 amendment 2, ADR-133). Key possession alone
-/// (`off` / `observe`) pins and registers nothing.
+/// signed envelopes (ADR-063 amendment 2, ADR-133).
 ///
-/// A pin that changed since [`check_pq_pin`] refuses the connection; a pin
-/// store that is full or cannot be written admits without a pin.
+/// Pinned and registered only when admission is a membership decision:
+///
+/// - `off` / `observe`: key possession is not membership (`grant.admitted`
+///   is false).
+/// - Open membership ([`AdmissionGate::open_membership`]): the verdict
+///   source permits every valid hello, so a stranger could fill the stores.
+///   Such a peer is admitted as before, with no pin and no registry entry;
+///   its dual envelopes are refused (`PqKeyMissing`) until the operator
+///   configures a real membership decision.
+/// - Leaf-class peers (Ed25519-only edge identities, ADR-063 amendment 5)
+///   do not use up daemon pin slots.
+///
+/// Fail closed: a pin that changed since [`check_pq_pin`], a full pin store
+/// ([`PinError::Full`](crate::node_pq_pins::PinError::Full), counted by
+/// [`PqPins::full_refusals`](crate::node_pq_pins::PqPins::full_refusals)) and a pin
+/// that cannot be written all refuse the connection. Admitting the peer
+/// unpinned would let a later hello pin a different key.
 async fn record_admitted(
+    gate: &dyn AdmissionGate,
     registry: Option<&crate::node_registry::NodeRegistry>,
     hello: &VerifiedHello,
     grant: &crate::mesh_admit::Grant,
 ) -> Result<(), Refusal> {
-    use crate::node_pq_pins::{PinError, PinOutcome, PinSource};
+    use crate::node_pq_pins::{PinOutcome, PinSource};
     let Some(registry) = registry.filter(|_| grant.admitted) else { return Ok(()) };
+    if gate.open_membership() || grant.class != PeerClass::Node {
+        tracing::debug!(node = %hello.node_id, class = ?grant.class, open = gate.open_membership(),
+            "admitted peer neither pinned nor registered");
+        return Ok(());
+    }
     if let Some(binding) = hello.pq.as_ref() {
         // The store reserves under its lock and writes off the runtime.
         match registry.pq_pins().pin_async(binding, PinSource::Admission, crate::node_pq::unix_now_ms()).await {
@@ -342,18 +364,20 @@ async fn record_admitted(
                     "pinned the peer's ML-DSA-65 key (first admission)");
             }
             Ok(PinOutcome::AlreadyPinned) => {}
-            Err(e @ (PinError::Persist(_) | PinError::Full)) => {
-                tracing::warn!(node = %hello.node_id, error = %e,
-                    "peer's ML-DSA-65 key not pinned; admitted for this session only");
+            Err(e) => {
+                tracing::warn!(node = %hello.node_id, error = %e, refused = registry.pq_pins().full_refusals(),
+                    "peer's ML-DSA-65 key not pinned; connection refused");
+                return Err(Refusal { code: e.code(), detail: e.to_string() });
             }
-            Err(e) => return Err(Refusal { code: e.code(), detail: e.to_string() }),
         }
     }
-    if grant.class == PeerClass::Node
-        && !registry.contains(&hello.node_id)
-        && registry.len() < MAX_ADMITTED_REGISTRATIONS
-    {
-        registry.register(hello.pubkey, Some(ADMITTED_PEER_LABEL.to_owned()));
+    if let Err(e) = registry.register_admitted(
+        hello.pubkey,
+        Some(ADMITTED_PEER_LABEL.to_owned()),
+        MAX_ADMITTED_REGISTRATIONS,
+    ) {
+        // Admitted, but its envelopes will not resolve to an author.
+        tracing::warn!(node = %hello.node_id, error = %e, "admitted peer not registered");
     }
     Ok(())
 }
@@ -392,7 +416,7 @@ async fn admit_first_frame(
             Ok(v) => {
                 let ctx = AdmitContext { class: v.class(), channel: kind };
                 let decision = match gate.admit(&v, &ctx).await {
-                    Admission::Admit(g) => match record_admitted(registry, &v, &g).await {
+                    Admission::Admit(g) => match record_admitted(gate, registry, &v, &g).await {
                         Ok(()) => Admission::Admit(g),
                         Err(r) => Admission::Refuse(r),
                     },
@@ -1368,6 +1392,10 @@ mod serve_tests;
 #[cfg(test)]
 #[path = "mesh_serve_pq_tests.rs"]
 mod pq_tests;
+
+#[cfg(test)]
+#[path = "mesh_serve_pq_gate_tests.rs"]
+mod pq_gate_tests;
 
 #[cfg(test)]
 #[path = "mesh_nested_dial_tests.rs"]

@@ -561,6 +561,14 @@ pub trait AdmissionGate: Send + Sync + 'static {
         false
     }
 
+    /// True when this gate's `Admit` is not a membership decision: it
+    /// enforces, but its verdict source permits every valid hello
+    /// (`admission_open_membership`). A peer admitted that way is neither
+    /// pinned nor registered (ADR-133 section 3).
+    fn open_membership(&self) -> bool {
+        false
+    }
+
     /// A hello verified; decide.
     async fn admit(&self, hello: &VerifiedHello, ctx: &AdmitContext) -> Admission;
 

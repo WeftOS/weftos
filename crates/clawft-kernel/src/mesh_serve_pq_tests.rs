@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::mesh_admit::Grant;
+use crate::mesh_admit::{AllowAll, Grant};
 use crate::node_pq::{MlDsa65SigningKey, NodeEnvelopeSigner, unix_now_ms};
 use crate::node_pq_pins::{PinSource, PqPins};
 use crate::node_registry::NodeRegistry;
@@ -100,11 +100,11 @@ async fn only_an_admitted_member_is_pinned_and_registered() {
     let v = dual_hello(&ed(1), &ml(1)).verify(Some(&channel()), now_s()).unwrap();
 
     // observe / off / AllowAll: key possession is not membership.
-    record_admitted(Some(&registry), &v, &Grant::open(PeerClass::Node)).await.unwrap();
+    record_admitted(&AllowAll, Some(&registry), &v, &Grant::open(PeerClass::Node)).await.unwrap();
     assert!(registry.pq_pins().is_empty());
     assert!(!registry.contains(&v.node_id));
 
-    record_admitted(Some(&registry), &v, &member()).await.unwrap();
+    record_admitted(&AllowAll, Some(&registry), &v, &member()).await.unwrap();
     assert_eq!(registry.pq_pins().len(), 1);
     let node = registry.get(&v.node_id).expect("registered");
     assert_eq!(node.ml_dsa65.as_ref(), Some(ml(1).verifying_key()));
@@ -114,12 +114,12 @@ async fn only_an_admitted_member_is_pinned_and_registered() {
 async fn ed25519_only_member_registers_then_upgrades_to_dual() {
     let registry = NodeRegistry::new();
     let classical = classical_hello(&ed(2)).verify(Some(&channel()), now_s()).unwrap();
-    record_admitted(Some(&registry), &classical, &member()).await.unwrap();
+    record_admitted(&AllowAll, Some(&registry), &classical, &member()).await.unwrap();
     assert!(registry.get(&classical.node_id).unwrap().ml_dsa65.is_none());
 
     let dual = dual_hello(&ed(2), &ml(2)).verify(Some(&channel()), now_s()).unwrap();
     let dual = check_pq_pin(Some(registry.pq_pins()), dual).expect("unpinned: accepted");
-    record_admitted(Some(&registry), &dual, &member()).await.unwrap();
+    record_admitted(&AllowAll, Some(&registry), &dual, &member()).await.unwrap();
     assert_eq!(registry.get(&dual.node_id).unwrap().ml_dsa65.as_ref(), Some(ml(2).verifying_key()));
 }
 
@@ -136,7 +136,7 @@ async fn remote_daemon_dual_envelope_verifies_through_the_registry() {
     let (remote_ed, remote_ml) = (ed(9), Arc::new(ml(9)));
     let v = dual_hello(&remote_ed, &remote_ml).verify(Some(&channel()), now_s()).unwrap();
     let v = check_pq_pin(Some(registry.pq_pins()), v).unwrap();
-    record_admitted(Some(&registry), &v, &member()).await.unwrap();
+    record_admitted(&AllowAll, Some(&registry), &v, &member()).await.unwrap();
 
     let keys = registry.author_keys(&v.node_id).expect("remote daemon resolves");
     assert_eq!(keys.ml_dsa65.as_ref(), Some(remote_ml.verifying_key()));

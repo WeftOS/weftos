@@ -28,6 +28,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -188,6 +189,8 @@ struct Inner {
     /// Serializes file writes. Taken only off the async runtime, and never
     /// while `slots` is held.
     writer: Mutex<()>,
+    /// New pins refused because the store was at [`MAX_PINS`].
+    full_refusals: AtomicU64,
 }
 
 /// The node id → pinned keys store. Cheap to clone (shared state).
@@ -234,6 +237,7 @@ impl PqPins {
                 path: Some(path),
                 slots: Mutex::new(slots),
                 writer: Mutex::new(()),
+                full_refusals: AtomicU64::new(0),
             }),
         })
     }
@@ -250,6 +254,11 @@ impl PqPins {
     /// Number of pins, reserved ones and the local one included.
     pub fn len(&self) -> usize {
         self.lock().len()
+    }
+
+    /// How many new pins were refused because the store was full.
+    pub fn full_refusals(&self) -> u64 {
+        self.inner.full_refusals.load(Ordering::Relaxed)
     }
 
     /// Whether the store holds no pins.
@@ -347,6 +356,7 @@ impl PqPins {
                 .map(|()| Reserved::Done(PinOutcome::AlreadyPinned));
         }
         if slots.len() >= MAX_PINS {
+            self.inner.full_refusals.fetch_add(1, Ordering::Relaxed);
             return Err(PinError::Full);
         }
         let pin = PqPin {

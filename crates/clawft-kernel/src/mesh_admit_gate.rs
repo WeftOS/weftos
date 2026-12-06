@@ -308,6 +308,10 @@ impl AdmissionGate for CryptoGate {
         self.mode == MeshAdmissionMode::Enforce && self.revocations.is_revoked(node_id)
     }
 
+    fn open_membership(&self) -> bool {
+        self.mode == MeshAdmissionMode::Enforce && self.verdicts.is_open()
+    }
+
     async fn admit(&self, hello: &VerifiedHello, ctx: &AdmitContext) -> Admission {
         if self.mode == MeshAdmissionMode::Off {
             return Admission::Admit(Grant::open(ctx.class));

@@ -288,3 +288,63 @@ fn node_pq_key_is_generated_once_and_reloaded() {
     assert_eq!(k1.verifying_key(), k2.verifying_key());
     assert!(dir.path().join(NODE_PQ_KEY_FILE).exists());
 }
+
+// ── bounded registration and revocation ──────────────────────────
+
+#[test]
+fn admitted_registrations_never_overshoot_the_cap_under_contention() {
+    const MAX: usize = 8;
+    let registry = NodeRegistry::new();
+    // An entry made another way does not count against the cap.
+    registry.register(ed(200).verifying_key().to_bytes(), None);
+    let accepted: usize = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..4u8)
+            .map(|t| {
+                let registry = &registry;
+                s.spawn(move || {
+                    (0..10u8)
+                        .filter(|i| {
+                            let pk = ed(t * 10 + i + 1).verifying_key().to_bytes();
+                            registry.register_admitted(pk, None, MAX).is_ok()
+                        })
+                        .count()
+                })
+            })
+            .collect();
+        workers.into_iter().map(|w| w.join().unwrap()).sum()
+    });
+    assert_eq!(accepted, MAX, "exactly the cap, never more");
+    assert_eq!(registry.len(), MAX + 1);
+    // An already registered node is returned, not counted twice or refused.
+    let known = ed(200).verifying_key().to_bytes();
+    assert!(registry.register_admitted(known, None, MAX).is_ok());
+}
+
+#[test]
+fn a_revoked_node_no_longer_resolves_to_any_key() {
+    use clawft_substrate::signed::weftos_substrate_envelope::{KeyRegistry as _, VerifyError};
+    use crate::revocation::RevocationList;
+    let dir = tempfile::tempdir().unwrap();
+    let list = RevocationList::new(dir.path().join("revoked.json"));
+    let registry = NodeRegistry::with_pq_pins(PqPins::in_memory());
+    registry.follow_revocations(&list).unwrap_or_else(|_| panic!("first hook installs"));
+
+    let (peer_ed, peer_ml) = (ed(6), Arc::new(ml(6)));
+    let peer = binding(&peer_ed, &peer_ml, b"s");
+    registry.pq_pins().pin(&peer, PinSource::Admission, T0).unwrap();
+    registry.register_admitted(*peer.ed25519(), None, 10).unwrap();
+    let id = peer.node_id();
+    let signer = NodeEnvelopeSigner::new(peer_ed, peer_ml);
+    let env = signer.seal_replace("demo/x", b"1", unix_now_ms()).unwrap();
+    assert!(registry.author_keys(&id).unwrap().ml_dsa65.is_some());
+    env.verify(&registry).expect("verifies before the revocation");
+
+    assert!(list.revoke_host(&id, "banned"));
+    assert!(registry.get(&id).is_none(), "registry entry dropped");
+    assert!(registry.author_keys(&id).is_none(), "neither key resolves");
+    assert!(matches!(env.verify(&registry), Err(VerifyError::UnknownAuthor)));
+    // The pin stays, so an un-revoked node cannot re-pin another key.
+    assert!(registry.pq_pins().get(&id).is_some());
+    // The admitted-set slot is free again.
+    assert!(registry.register_admitted(*peer.ed25519(), None, 1).is_ok());
+}

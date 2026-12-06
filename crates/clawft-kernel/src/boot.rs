@@ -661,6 +661,11 @@ impl<P: Platform> Kernel<P> {
         let revocation_list = Arc::new(crate::revocation::RevocationList::load(
             runtime_paths.revoked_hosts(),
         ));
+        // ADR-133: a revoked host stops being a trusted envelope author.
+        #[cfg(feature = "native")]
+        if node_registry.follow_revocations(&revocation_list).is_err() {
+            warn!("revocation list already has a host-revoked hook: revoked hosts stay in the node registry");
+        }
 
         // Collapsed-mode verdict source for mesh admission; bound to the
         // governance gate once that exists (step 9, below the mesh block).

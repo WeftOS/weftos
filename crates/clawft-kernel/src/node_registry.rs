@@ -141,6 +141,17 @@ pub struct NodeRegistry {
     grants: Arc<DashMap<(String, String), DerivedWriteGrant>>,
     /// Pinned ML-DSA-65 keys (persisted when the store has a path).
     pq: Arc<PqPins>,
+    /// Ids of the entries mesh admission created, so its cap counts only
+    /// them and the check-and-insert is one atomic step.
+    admitted: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+}
+
+/// [`NodeRegistry::register_admitted`] was at its cap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("node registry holds {max} admitted nodes")]
+pub struct AdmittedRegistryFull {
+    /// The cap that was reached.
+    pub max: usize,
 }
 
 /// Failure modes for [`NodeRegistry::issue_derived_grant`].
@@ -192,6 +203,57 @@ impl NodeRegistry {
     pub fn register_local(&self, binding: &VerifiedPqBinding, label: Option<String>) -> RegisteredNode {
         self.pq.pin_local(binding, crate::node_pq::unix_now_ms());
         self.register(*binding.ed25519(), label)
+    }
+
+    /// Register a node that mesh admission admitted, unless the registry
+    /// already holds it. The cap check and the insert are one step under a
+    /// lock, so concurrent admissions cannot overshoot `max`. Entries made
+    /// any other way do not count against `max`.
+    ///
+    /// # Errors
+    ///
+    /// [`AdmittedRegistryFull`] when `max` admitted nodes are registered.
+    pub fn register_admitted(
+        &self,
+        pubkey: [u8; 32],
+        label: Option<String>,
+        max: usize,
+    ) -> Result<RegisteredNode, AdmittedRegistryFull> {
+        let mut admitted = self.admitted.lock().expect("admitted-node set lock poisoned");
+        let node_id = node_id_from_pubkey(&pubkey);
+        if let Some(existing) = self.get(&node_id) {
+            return Ok(existing);
+        }
+        if admitted.len() >= max {
+            return Err(AdmittedRegistryFull { max });
+        }
+        admitted.insert(node_id);
+        Ok(self.register(pubkey, label))
+    }
+
+    /// Drop `node_id` from the registry, so neither its Ed25519 key nor its
+    /// ML-DSA-65 key resolves any more. Its pin stays in the pin store: an
+    /// un-revoked node must not get a fresh trust-on-first-use. Returns
+    /// whether it was registered.
+    pub fn forget(&self, node_id: &str) -> bool {
+        self.admitted.lock().expect("admitted-node set lock poisoned").remove(node_id);
+        self.inner.remove(node_id).is_some()
+    }
+
+    /// Drop every host `list` revokes from now on ([`NodeRegistry::forget`]).
+    /// A node banned from the mesh is no longer a trusted envelope author.
+    ///
+    /// # Errors
+    ///
+    /// The hook back, when `list` already has one installed.
+    pub fn follow_revocations(
+        &self,
+        list: &crate::revocation::RevocationList,
+    ) -> Result<(), crate::revocation::HostRevokedHook> {
+        let registry = self.clone();
+        list.on_host_revoked(move |host_id| {
+            registry.forget(host_id);
+        })
     }
 
     /// `node` with its pinned ML-DSA-65 key filled in.
