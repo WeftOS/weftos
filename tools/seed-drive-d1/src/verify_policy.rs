@@ -101,10 +101,10 @@ impl VerifyPolicy {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     const GOOD: &str = "73ef3184be114bbe9340c30fb01320a92791e1d6774154ea08755437f95b9eaf";
-    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(()); // the tests below edit the process environment
+    pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(()); // the tests below edit the process environment
     fn sd() -> PathBuf { PathBuf::from("/nonexistent-state-dir") }
 
     #[test]

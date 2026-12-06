@@ -32,12 +32,21 @@ fn ext_base() -> Option<String> {
 }
 
 /// Run `f` with the mock client pointed at `base` (and a dummy bearer token, never a real one).
+/// The round trips publish unsigned synthetic seeds, so they run with the lab escape (`SEEDDRIVE_VERIFY=off`), holding
+/// the verifier tests' env lock so those tests never see it (they set and clear the same variables).
 fn with_base<T>(base: &str, f: impl FnOnce() -> T) -> T {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _e = crate::verify_policy::tests::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _ = ext_locked();
     std::env::set_var("WEFT_GCS_BASE", base);
     std::env::set_var("GCS_TOKEN", std::env::var("WEFT_GCS_TOKEN").unwrap_or_else(|_| "d2rt-loopback".into()));
-    f()
+    let (mode, pin) = (std::env::var_os("SEEDDRIVE_VERIFY"), std::env::var_os("SEEDDRIVE_VERIFY_PIN"));
+    std::env::set_var("SEEDDRIVE_VERIFY", "off");
+    std::env::remove_var("SEEDDRIVE_VERIFY_PIN");
+    let r = f();
+    match mode { Some(v) => std::env::set_var("SEEDDRIVE_VERIFY", v), None => std::env::remove_var("SEEDDRIVE_VERIFY") }
+    if let Some(v) = pin { std::env::set_var("SEEDDRIVE_VERIFY_PIN", v) }
+    r
 }
 
 fn workdir(name: &str) -> PathBuf {

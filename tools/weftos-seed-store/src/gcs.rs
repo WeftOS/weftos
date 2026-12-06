@@ -22,6 +22,23 @@ pub static RETRIES: AtomicU64 = AtomicU64::new(0);
 pub static PRECOND: AtomicU64 = AtomicU64::new(0);
 
 pub const HOST: &str = "storage.googleapis.com";
+/// The JSON/XML API base every object and list request goes to. Defaults to `https://storage.googleapis.com`;
+/// set `WEFT_GCS_BASE` (e.g. `http://127.0.0.1:19480` for a loopback fake or an S3/GCS-compatible test endpoint)
+/// to point the store elsewhere. A trailing `/` is ignored. Pre-signed V4 URLs (`sign_get`/`sign_put`) are
+/// always minted for the real GCS host, since only GCS accepts those signatures.
+pub const DEFAULT_BASE: &str = "https://storage.googleapis.com";
+
+/// Read on every request (not cached), so a process or test can repoint it; the cost is one env lookup.
+pub fn base() -> String {
+    base_from(std::env::var("WEFT_GCS_BASE").ok().as_deref())
+}
+
+fn base_from(v: Option<&str>) -> String {
+    match v.map(str::trim) {
+        Some(b) if !b.is_empty() => b.trim_end_matches('/').to_string(),
+        _ => DEFAULT_BASE.to_string(),
+    }
+}
 pub const HEAD_KEY: &str = "head/master";
 
 pub enum Auth {
@@ -110,7 +127,7 @@ impl Gcs {
             let k = self.full(key);
             return m.get(&k).cloned().ok_or_else(|| format!("no signed URL for {k}").into());
         }
-        Ok(format!("https://{HOST}/{}/{}", self.bucket, self.full(key)))
+        Ok(format!("{}/{}/{}", base(), self.bucket, self.full(key)))
     }
 
     fn call(&self, method: &str, key: &str, range: Option<(u64, u64)>, if_gen: Option<i64>, body: Option<&[u8]>) -> Res<(u16, ureq::Response)> {
@@ -178,7 +195,8 @@ impl Gcs {
             GETS.fetch_add(1, Relaxed);
             CALLS.fetch_add(1, Relaxed);
             let url = format!(
-                "https://{HOST}/storage/v1/b/{}/o?prefix={}&fields=items(name,size,generation,timeCreated),nextPageToken{}",
+                "{}/storage/v1/b/{}/o?prefix={}&fields=items(name,size,generation,timeCreated),nextPageToken{}",
+                base(),
                 self.bucket,
                 enc(&self.full(prefix)),
                 if page.is_empty() { String::new() } else { format!("&pageToken={}", enc(&page)) }
@@ -353,4 +371,23 @@ fn sign_url(g: &Gcs, email: &str, method: &str, key: &str, ttl: u64, create_only
     let v: serde_json::Value = r.into_json()?;
     let sig = b64.decode(v["signedBlob"].as_str().ok_or("no signedBlob")?)?;
     Ok(format!("https://{HOST}{uri}?{q}&X-Goog-Signature={}", hex(&sig)))
+}
+
+#[cfg(test)]
+mod base_tests {
+    use super::*;
+
+    #[test]
+    fn default_base_is_real_gcs() {
+        assert_eq!(base_from(None), "https://storage.googleapis.com");
+        assert_eq!(base_from(Some("")), DEFAULT_BASE);
+        assert_eq!(base_from(Some("   ")), DEFAULT_BASE);
+        assert_eq!(format!("https://{HOST}"), DEFAULT_BASE);
+    }
+
+    #[test]
+    fn override_base_trims_trailing_slash() {
+        assert_eq!(base_from(Some("http://127.0.0.1:19480/")), "http://127.0.0.1:19480");
+        assert_eq!(base_from(Some("http://127.0.0.1:19480")), "http://127.0.0.1:19480");
+    }
 }
