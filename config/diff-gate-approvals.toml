@@ -2478,3 +2478,84 @@ pattern     = "*"
 blob        = "a20f81ab0236590b824ee88ea9977d6f8bad12b2"
 reason      = "ADR-063: dual envelope suite renamed to ed25519+ml-dsa-65.v3 (owner 2026-12-05)"
 approved_by = "owner"
+# Owner rows for w2/leaf-envelope-robustness @ e9cffa4cb (cards e965610d, 24e03d8e). Blobs verified against HEAD.
+
+[[approval]]
+rule        = "net"
+path        = "crates/clawft-edge-pad-idf/src/mesh.rs"
+pattern     = "*"
+blob        = "9443a5ccaff04091d4b13d07b8956b0c308da501"
+reason      = "e965610d/24e03d8e: leaf verifies WLR1 refusals and drops the refused journal head; no signing before clock sync; Replace-only substrate journal"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_leaf.rs"
+pattern     = "*"
+blob        = "8295a1ea17eee9c7eb9b8028df7e68c053858161"
+reason      = "e965610d: leaf ingest refusal and stuck-frame modules"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_leaf/refusal.rs"
+pattern     = "*"
+blob        = "7c4a3cee787c03742a37b014326fde41df8b7952"
+reason      = "e965610d: terminal refusal classification (forever-for-this-frame reasons only)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_leaf/stuck.rs"
+pattern     = "*"
+blob        = "f53b25a14601b35905ced18e6545541d63bd0f9a"
+reason      = "e965610d: one leaf.frame.stuck chain event per (leaf, seq), budgeted"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_runtime.rs"
+pattern     = "*"
+blob        = "bdb8e99b422a82546bc7978dbb84ce69da6dbd3d"
+reason      = "24e03d8e: reset_leaf_floor clears the author's seq mark; daemon clock settle window"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_serve.rs"
+pattern     = "*"
+blob        = "67e2b8a4c70ce8927c5fa76413af269395ea2456"
+reason      = "e965610d: WLR1 refusal send after floor commit; leaf.frame.refused chained once"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/substrate_service/signed.rs"
+pattern     = "*"
+blob        = "ed95c5b82888b3016c908e26ca914a1e5d31482e"
+reason      = "24e03d8e: SignedWriteGate::reset_author"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/substrate_signed.rs"
+pattern     = "*"
+blob        = "52d129619b632ca3af75bc1e21d608badb5395e3"
+reason      = "e965610d: denial dedup after budget grant"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/substrate_signed/dedup.rs"
+pattern     = "*"
+blob        = "1c7287a6745f95f00b3fb3889fe743c76847433d"
+reason      = "e965610d: bounded per-(author, envelope id) denial dedup"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/leaf_floor_rpc.rs"
+pattern     = "*"
+blob        = "93767a2b15bcb19aa50bde48a32bf42153dd15bb"
+reason      = "24e03d8e: leaf.reset_floor resets the envelope seq mark and reports it"
+approved_by = "owner"
