@@ -79,6 +79,18 @@ fn run(a: A) -> Res<()> {
             }
         }
         C::Up { root, state, bucket, auth, store_prefix, quiet_ms, poll_s, machine, plain_fsync, join_only, offline } => {
+            // RUP-8 prototype: SEEDDRIVE_SPARSE=apps/,docs/ materialises only those path prefixes. Join-only, and the state is
+            // marked so no daemon ever runs on it: the watcher would read every unplaced path as a deletion and seal it.
+            let sparse = crate::coldjoin::sparse_prefixes();
+            if !sparse.is_empty() && !join_only {
+                return Err("SEEDDRIVE_SPARSE is a join-only prototype: pass --join-only".into());
+            }
+            if state.join("SPARSE").exists() {
+                return Err(format!("{} holds a sparse join (prototype): not usable by the daemon; join into a fresh state", state.display()).into());
+            }
+            if !sparse.is_empty() {
+                std::fs::create_dir_all(&state)?;
+            }
             let g = if offline { None } else { Some(Gcs::new(&bucket, &auth)?.with_prefix(&store_prefix)) };
             let mut d = Drive::open(&root, &state, &machine, !plain_fsync)?;
             if d.ix.layer.is_empty() && g.is_none() {
@@ -87,6 +99,9 @@ fn run(a: A) -> Res<()> {
                 d.log("offline_baseline", json!({"layer": l}));
             } else if d.ix.layer.is_empty() {
                 let j = d.cold_join(g.as_ref().unwrap())?;
+                if !sparse.is_empty() {
+                    std::fs::write(state.join("SPARSE"), sparse.join(","))?;
+                }
                 d.log("materialised", j);
                 if join_only {
                     return Ok(());

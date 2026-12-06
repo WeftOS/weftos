@@ -123,7 +123,8 @@ pub fn cold_join_fast(g: &Gcs, cache: &Path, out: &Path, threads: usize, placers
     // what to place: every non-ignored entry; blobs not in the cache are fetched
     let t = Instant::now();
     std::fs::create_dir_all(out)?;
-    let entries: Vec<(&String, &Ent)> = tree.iter().filter(|(p, _)| !git_ignored(p)).collect();
+    let sparse = sparse_prefixes();
+    let entries: Vec<(&String, &Ent)> = tree.iter().filter(|(p, _)| !git_ignored(p) && in_sparse(&sparse, p)).collect();
     let mut dirs: BTreeSet<PathBuf> = BTreeSet::new();
     for (p, _) in &entries {
         if let Some(d) = out.join(p.as_str()).parent() {
@@ -285,4 +286,28 @@ pub fn cold_join_fast(g: &Gcs, cache: &Path, out: &Path, threads: usize, placers
         "fetch_place_ms": fetch_place_ms, "fetch_busy_ms_sum": fetch_busy_ms.load(Relaxed), "place_busy_ms_sum": place_busy_ms.load(Relaxed), "hash_ms_sum": hash_us.load(Relaxed) / 1000, "cas_write_ms_sum": cas_us.load(Relaxed) / 1000, "clone_ms_sum": clone_us.load(Relaxed) / 1000,
         "cache_ms": cache_ms, "threads": threads, "placers": placers, "total_ms": ms(t0),
     }))
+}
+
+/// RUP-8 prototype: `SEEDDRIVE_SPARSE=apps/,README.md` limits a join-only cold join to those path prefixes (empty = all).
+pub fn sparse_prefixes() -> Vec<String> {
+    std::env::var("SEEDDRIVE_SPARSE").unwrap_or_default().split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
+}
+
+pub fn in_sparse(sp: &[String], p: &str) -> bool {
+    sp.is_empty() || sp.iter().any(|s| p == s.trim_end_matches('/') || (s.ends_with('/') && p.starts_with(s.as_str())) || p.starts_with(&format!("{s}/")))
+}
+
+#[cfg(test)]
+mod sparse_tests {
+    #[test]
+    fn prefixes() {
+        let sp = vec!["apps/".to_string(), "README.md".to_string(), "docs".to_string()];
+        assert!(super::in_sparse(&sp, "apps/x/y.ts"));
+        assert!(super::in_sparse(&sp, "README.md"));
+        assert!(super::in_sparse(&sp, "docs/a.md"));
+        assert!(!super::in_sparse(&sp, "appsx/y"));
+        assert!(!super::in_sparse(&sp, "docsy"));
+        assert!(!super::in_sparse(&sp, "README.md.bak"));
+        assert!(super::in_sparse(&[], "anything"));
+    }
 }
