@@ -8,6 +8,9 @@ use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod refusal;
+pub use refusal::{PublishRefusal, RefusalReason, REFUSAL_MAGIC};
+
 const CERT_DOMAIN: &[u8] = b"weftos/leaf-cert/v1\0";
 const PUBLISH_DOMAIN: &[u8] = b"weftos/leaf-publish/v1\0";
 const ACK_DOMAIN: &[u8] = b"weftos/leaf-ack/v1\0";
@@ -56,6 +59,9 @@ pub enum LinkError {
     InvalidScope,
     JournalFull,
     WrongAckOrder,
+    /// The leaf's wall clock is before its certificate was issued, so it
+    /// has not been synchronized; it must not stamp a substrate envelope.
+    ClockNotSynced,
 }
 
 /// Issued by a user or project key. The parent's public key must be pinned
@@ -146,6 +152,23 @@ impl LeafCertificate {
     }
 
     pub fn leaf_id(&self) -> String { node_id(&self.leaf_pubkey) }
+
+    /// `wall_ms` (milliseconds since the Unix epoch) when the clock is
+    /// plausibly synchronized, for stamping a substrate envelope.
+    ///
+    /// An unsynchronized ESP32 clock starts at the epoch, so any reading
+    /// before this certificate's `issued_at` proves the clock was never
+    /// set. A parent refuses an envelope stamped that way (ADR-063 skew and
+    /// backlog bounds), and it would be dropped, so the leaf must not sign
+    /// one.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkError::ClockNotSynced`] when `wall_ms` is before `issued_at`.
+    pub fn synced_wall_ms(&self, wall_ms: u64) -> Result<u64, LinkError> {
+        if wall_ms / 1000 < self.issued_at { return Err(LinkError::ClockNotSynced); }
+        Ok(wall_ms)
+    }
 }
 
 /// One journal entry. The leaf signs it before placing it in durable storage.
@@ -298,10 +321,16 @@ impl ParentAdvertisement {
 pub struct OfflineJournal {
     pub next_seq: u64,
     pub pending: Vec<SignedPublish>,
+    /// Entries dropped on a verified [`PublishRefusal`]. Absent from (and
+    /// zero for) journals stored before refusals existed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub refused: u64,
 }
 
+fn is_zero(n: &u64) -> bool { *n == 0 }
+
 impl Default for OfflineJournal {
-    fn default() -> Self { Self { next_seq: 1, pending: Vec::new() } }
+    fn default() -> Self { Self { next_seq: 1, pending: Vec::new(), refused: 0 } }
 }
 
 impl OfflineJournal {

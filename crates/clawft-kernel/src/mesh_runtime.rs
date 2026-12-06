@@ -232,6 +232,11 @@ pub struct MeshRuntime {
     /// Bound on chained leaf-write denials whose identity is unproven or
     /// that are verified replays.
     leaf_write_denials: crate::substrate_signed::DenialBudgets,
+    /// Which wedged leaf frames are chained as `leaf.frame.stuck`.
+    leaf_stuck: crate::mesh_leaf::stuck::StuckFrames,
+    /// When this runtime was built, at daemon boot: a leaf stamp is not
+    /// refused for good as too old until the clock has settled.
+    booted: std::time::Instant,
     /// Leaf-listener connections that have not yet sent the first frame that
     /// names them (card e821c460): their identity is unknown until then, so a
     /// floor reset refuses while any exist.
@@ -314,6 +319,37 @@ impl MeshRuntime {
     /// The installed leaf substrate store, if any.
     pub fn leaf_substrate(&self) -> Option<&crate::substrate_service::SubstrateService> {
         self.leaf_substrate.get()
+    }
+
+    /// Reset a reflashed leaf's replay state (cards e821c460, 24e03d8e):
+    /// its durable replay floor ([`LeafIngress::reset_floor`], with the
+    /// same refusals), then its signed-write seq high-water mark and
+    /// remembered envelope ids in the leaf substrate store, so both the
+    /// frame seq and the envelope seq may restart at 1.
+    ///
+    /// Returns the forgotten envelope high-water mark, `None` when the
+    /// leaf had none (or no leaf substrate is installed). The floor reset
+    /// requires a re-issued certificate, so every frame, and every
+    /// envelope it carried, from before the reset still fails.
+    ///
+    /// The caller holds [`LeafIngress::lock`] and has refused a connected
+    /// leaf, as for [`LeafIngress::reset_floor`].
+    ///
+    /// # Errors
+    ///
+    /// As [`LeafIngress::reset_floor`]; [`LeafError::Artifact`] when no
+    /// leaf ingress is installed. The high-water mark is reset only after
+    /// the floor was removed.
+    ///
+    /// [`LeafIngress::lock`]: crate::mesh_leaf::LeafIngress::lock
+    /// [`LeafIngress::reset_floor`]: crate::mesh_leaf::LeafIngress::reset_floor
+    /// [`LeafError::Artifact`]: crate::mesh_leaf::LeafError::Artifact
+    pub fn reset_leaf_floor(&self, id: &str) -> Result<Option<u64>, crate::mesh_leaf::LeafError> {
+        let ingress = self.leaf_ingress().ok_or_else(|| {
+            crate::mesh_leaf::LeafError::Artifact("this runtime has no leaf ingress".into())
+        })?;
+        ingress.reset_floor(id)?;
+        Ok(self.leaf_substrate().and_then(|substrate| substrate.reset_signed_author(id)))
     }
 
     /// The `substrate.write.denied` sink for leaf writes: chained when a
@@ -437,6 +473,8 @@ impl MeshRuntime {
             leaf_ingress: std::sync::OnceLock::new(),
             leaf_substrate: std::sync::OnceLock::new(),
             leaf_write_denials: crate::substrate_signed::DenialBudgets::default(),
+            leaf_stuck: crate::mesh_leaf::stuck::StuckFrames::default(),
+            booted: std::time::Instant::now(),
             leaf_pending: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             leaf_bind_specs: std::sync::OnceLock::new(),
             leaf_bound: std::sync::Mutex::new(Vec::new()),
@@ -471,6 +509,8 @@ impl MeshRuntime {
             leaf_ingress: std::sync::OnceLock::new(),
             leaf_substrate: std::sync::OnceLock::new(),
             leaf_write_denials: crate::substrate_signed::DenialBudgets::default(),
+            leaf_stuck: crate::mesh_leaf::stuck::StuckFrames::default(),
+            booted: std::time::Instant::now(),
             leaf_pending: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             leaf_bind_specs: std::sync::OnceLock::new(),
             leaf_bound: std::sync::Mutex::new(Vec::new()),
@@ -669,6 +709,43 @@ impl MeshRuntime {
     #[cfg(feature = "exochain")]
     pub fn set_chain_manager(&self, cm: Arc<crate::chain::ChainManager>) {
         let _ = self.chain_manager.set(cm);
+    }
+
+    /// Whether this daemon trusts its wall clock to refuse a leaf stamp
+    /// for good as too old: not within the first ten minutes after boot.
+    pub(crate) fn daemon_clock(&self) -> crate::mesh_leaf::refusal::DaemonClock {
+        crate::mesh_leaf::refusal::DaemonClock::after(self.booted.elapsed())
+    }
+
+    /// Test hook: pretend this runtime booted `uptime` ago.
+    #[cfg(test)]
+    pub(crate) fn set_uptime(&mut self, uptime: std::time::Duration) {
+        self.booted = std::time::Instant::now()
+            .checked_sub(uptime)
+            .expect("the monotonic clock has run longer than the test uptime");
+    }
+
+    /// Log and chain a leaf frame left at the head of its journal by a
+    /// non-terminal refusal (`reason`, a stable code), at most once per
+    /// (leaf, seq) per hour and within a budget.
+    pub(crate) fn note_stuck_leaf_frame(&self, frame: &weftos_leaf_types::link::SignedPublish, reason: &'static str) {
+        if let Some(payload) = self.leaf_stuck.note(frame, reason) {
+            tracing::warn!(node = %frame.cert.leaf_id(), seq = frame.seq, reason,
+                "leaf frame stuck: not committed, the leaf keeps and retries it");
+            self.chain_mesh_event(crate::mesh_leaf::refusal::STUCK_EVENT, payload);
+        }
+    }
+
+    /// Append one `mesh` chain event of `kind` (ADR-022 audit), when a
+    /// chain manager is installed; without one (or without the `exochain`
+    /// feature) the event is dropped. The caller already logged it.
+    pub(crate) fn chain_mesh_event(&self, kind: &str, payload: serde_json::Value) {
+        #[cfg(feature = "exochain")]
+        if let Some(cm) = self.chain_manager.get() {
+            cm.append("mesh", kind, Some(payload));
+        }
+        #[cfg(not(feature = "exochain"))]
+        let _ = (kind, payload);
     }
 
     /// Register a peer connection using an already-established channel.

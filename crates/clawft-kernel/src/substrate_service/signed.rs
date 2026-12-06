@@ -127,6 +127,17 @@ impl SubstrateService {
             .map_err(SignedPublishError::Denied)
     }
 
+    /// Forget `author`'s signed-write seq high-water mark and remembered
+    /// envelope ids, so its seq may restart at 1. Returns the forgotten
+    /// mark, `None` when the author had no history.
+    ///
+    /// See [`clawft_substrate::SignedWriteGate::reset_author`]; the leaf
+    /// replay-floor reset calls it through
+    /// [`MeshRuntime::reset_leaf_floor`](crate::mesh_runtime::MeshRuntime::reset_leaf_floor).
+    pub fn reset_signed_author(&self, author: &str) -> Option<u64> {
+        self.inner.signed.reset_author(author)
+    }
+
     /// Entry point for leaf publishes in the Ed25519-only edge form.
     ///
     /// ADR-063 E4 seam: the compact ESP32 wire form decodes to an

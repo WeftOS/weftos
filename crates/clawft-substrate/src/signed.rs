@@ -18,7 +18,10 @@
 //!    other is refused ([`DenialReason::StaleSeq`]). Ids are remembered
 //!    per author within the [`ReplayConfig`] bounds.
 //! 4. `ts_ms` is within [`ReplayConfig::max_clock_skew`] of the caller's
-//!    `now_ms`.
+//!    `now_ms`. An edge envelope (from a constrained edge identity, whose
+//!    seq step 3 found fresh) may instead lie up to
+//!    [`ReplayConfig::max_edge_backlog`] in the past: its node journals
+//!    writes while offline and delivers them late.
 //! 5. The value bytes parse as JSON into a [`StateDelta`], which is folded
 //!    in exactly as [`Substrate::apply`] does.
 //!
@@ -40,7 +43,7 @@ pub use replay::ReplayConfig;
 pub use weftos_substrate_envelope;
 
 use policy::check_write_policy;
-use replay::{ReplayGuard, SeqStatus};
+use replay::{ReplayGuard, SeqStatus, SkewRule};
 
 use std::fmt;
 
@@ -165,6 +168,12 @@ impl Substrate {
         self.signed.set_replay_config(config);
     }
 
+    /// Forget `author`'s seq high-water mark and remembered envelope ids;
+    /// see [`SignedWriteGate::reset_author`].
+    pub fn reset_signed_author(&self, author: &str) -> Option<u64> {
+        self.signed.reset_author(author)
+    }
+
     /// Builder form of [`Substrate::set_replay_config`].
     #[must_use]
     pub fn with_replay_config(self, config: ReplayConfig) -> Self {
@@ -211,6 +220,20 @@ impl SignedWriteGate {
     /// oldest ids; high-water marks are kept.
     pub fn set_replay_config(&self, config: ReplayConfig) {
         self.replay.lock().set_config(config);
+    }
+
+    /// Forget `author`'s seq high-water mark and remembered envelope ids,
+    /// so its next envelope may carry any seq, starting again at 1.
+    /// Returns the forgotten high-water mark, or `None` when the author had
+    /// no history.
+    ///
+    /// For an author whose counter restarted, such as a reflashed edge node
+    /// whose leaf replay floor was reset on re-enrollment. Only call it
+    /// where something else still refuses the author's old envelopes: for
+    /// a leaf, its re-issued certificate makes every frame carrying one
+    /// fail before it reaches this gate. Other authors are untouched.
+    pub fn reset_author(&self, author: &str) -> Option<u64> {
+        self.replay.lock().forget_author(author)
     }
 
     /// Run every check on `envelope` and, when all pass, hand its delta to
@@ -266,7 +289,15 @@ impl SignedWriteGate {
         if replay.check_seq(author, stamp.seq, &id).map_err(deny)? == SeqStatus::AlreadyApplied {
             return Ok(Admitted::AlreadyApplied);
         }
-        replay.check_clock(stamp.ts_ms, ctx.now_ms).map_err(deny)?;
+        // Verification passed, so an edge envelope is from a constrained
+        // edge identity, and its seq is fresh here.
+        let rule = match envelope {
+            SignedEnvelope::Edge(_) => SkewRule::EdgeBacklog,
+            SignedEnvelope::Dual(_) => SkewRule::Symmetric,
+        };
+        replay
+            .check_clock(stamp.ts_ms, ctx.now_ms, rule)
+            .map_err(deny)?;
         let written = apply(delta.map_err(deny)?);
         replay.record(id, author, stamp.seq);
         Ok(Admitted::Applied(written))

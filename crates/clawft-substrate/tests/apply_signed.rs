@@ -244,8 +244,8 @@ fn another_authors_flood_does_not_evict_a_remembered_id() {
 fn ts_outside_the_skew_bound_is_refused() {
     let fx = Fixture::new();
     let skew = u64::try_from(ReplayConfig::DEFAULT_MAX_CLOCK_SKEW.as_millis()).expect("fits");
-    let path = own(EDGE, "x");
-    let env = fx.edge(EDGE, 1, DeltaRef::replace(&path, b"1"));
+    let path = own(DAEMON, "x");
+    let env = fx.dual(DAEMON, 1, DeltaRef::replace(&path, b"1"));
     for now_ms in [NOW + skew + 1, NOW - skew - 1] {
         let before = fx.substrate.snapshot();
         let denial = fx.apply_at(&env, now_ms).expect_err("skewed");
@@ -266,8 +266,8 @@ fn skew_bound_is_configurable() {
         max_clock_skew: Duration::from_millis(10),
         ..ReplayConfig::default()
     });
-    let path = own(EDGE, "x");
-    let env = fx.edge(EDGE, 1, DeltaRef::replace(&path, b"1"));
+    let path = own(DAEMON, "x");
+    let env = fx.dual(DAEMON, 1, DeltaRef::replace(&path, b"1"));
     let denial = fx.apply_at(&env, NOW + 11).expect_err("skewed");
     assert_eq!(
         denial.reason(),
@@ -276,6 +276,48 @@ fn skew_bound_is_configurable() {
             now_ms: NOW + 11
         }
     );
+}
+
+#[test]
+fn edge_backlog_is_accepted_up_to_its_bound_when_seq_is_fresh() {
+    let fx = Fixture::new();
+    let backlog = u64::try_from(ReplayConfig::DEFAULT_MAX_EDGE_BACKLOG.as_millis()).expect("fits");
+    let skew = u64::try_from(ReplayConfig::DEFAULT_MAX_CLOCK_SKEW.as_millis()).expect("fits");
+    let path = own(EDGE, "x");
+    // Stamped NOW and delivered an hour later: a journaled edge write.
+    let late = fx.edge(EDGE, 1, DeltaRef::replace(&path, b"1"));
+    assert_eq!(fx.apply_at(&late, NOW + 3_600_000), Ok(ApplyOutcome::Applied));
+    // Past the backlog bound it is refused, and a future stamp keeps the skew bound.
+    let too_old = fx.edge(EDGE, 2, DeltaRef::replace(&path, b"2"));
+    let denial = fx.apply_at(&too_old, NOW + backlog + 1).expect_err("too old");
+    assert!(matches!(denial.reason(), DenialReason::ClockSkew { .. }), "{denial}");
+    let denial = fx.apply_at(&too_old, NOW - skew - 1).expect_err("future");
+    assert!(matches!(denial.reason(), DenialReason::ClockSkew { .. }), "{denial}");
+    // A backlog stamp never rescues a stale seq.
+    let stale = fx.edge(EDGE, 1, DeltaRef::replace(&path, b"3"));
+    let denial = fx.apply_at(&stale, NOW + 3_600_000).expect_err("stale");
+    assert!(matches!(denial.reason(), DenialReason::StaleSeq { .. }), "{denial}");
+}
+
+#[test]
+fn reset_author_lets_a_restarted_counter_through() {
+    let fx = Fixture::new();
+    let path = own(EDGE, "x");
+    for seq in 1..=3 {
+        let env = fx.edge(EDGE, seq, DeltaRef::replace(&path, b"1"));
+        assert_eq!(fx.apply(&env), Ok(ApplyOutcome::Applied));
+    }
+    let daemon_path = own(DAEMON, "x");
+    let daemon = fx.dual(DAEMON, 4, DeltaRef::replace(&daemon_path, b"1"));
+    assert_eq!(fx.apply(&daemon), Ok(ApplyOutcome::Applied));
+    // A reflashed node restarts at seq 1 with new content.
+    let restarted = fx.edge(EDGE, 1, DeltaRef::replace(&path, b"2"));
+    fx.assert_denied(&restarted, DenialReason::StaleSeq { seq: 1, high_water: 3 });
+
+    assert_eq!(fx.substrate.reset_signed_author(EDGE), Some(3));
+    assert_eq!(fx.apply(&restarted), Ok(ApplyOutcome::Applied));
+    assert_eq!(fx.substrate.reset_signed_author(STRANGER), None);
+    assert_eq!(fx.apply(&daemon), Ok(ApplyOutcome::AlreadyApplied), "others keep theirs");
 }
 
 #[test]
