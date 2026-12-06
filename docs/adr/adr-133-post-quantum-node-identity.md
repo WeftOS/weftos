@@ -1,8 +1,9 @@
 # ADR-133: Post-quantum node identity: a bound ML-DSA-65 key per node, pinned at admission
 
 **Date**: 2026-12-05
-**Status**: Proposed
-**Deciders**: owner (pending)
+**Updated**: 2026-12-06 (owner decision; review fixes: admission caps, epoch, daemon sealing)
+**Status**: Accepted (option A, owner 2026-12-06)
+**Deciders**: owner (accepted option A on 2026-12-06: keep the 32-hex Ed25519 node id and bind the ML-DSA-65 key to it; the hybrid id, option B, stays a later migration)
 **Depends-On**: ADR-025 (Ed25519 node identity), ADR-028 (dual signing), ADR-063 (signed substrate envelopes, amendments 2, 4 and 5), ADR-103 D11 (node id hash), ADR-129 (`weftos-pq-sign`)
 **Board card**: 97fedea2 (pq-identity-binding). Finding F1 of `docs/research/pq-exposure-audit-2026-12.md`; touches F6 (rotation) and F14 (id truncation). Prior decision history is UNKNOWN: the decision store was unavailable when consulted on 2026-12-05.
 
@@ -88,11 +89,39 @@ the pairing request id and the peer node id.
   pins `(E, M)` for that node id and registers the node in the node
   registry. Key possession alone (`off` / `observe`, where a verified key is
   not membership) pins and registers nothing, so a stranger cannot fill the
-  store; the store also has a hard cap. Pins persist in
-  `<runtime>/node-pq-pins.json` (written through a temporary file and a
-  rename). A pin file that cannot be read refuses boot rather than starting
-  empty, because an empty store would reopen trust on first use for every
-  peer.
+  store. Pins persist in `<runtime>/node-pq-pins.json`: a whole-file JSON
+  rewrite through a temporary file (`create_new`, mode 0600), a sync, a
+  rename and a sync of the parent directory. A pin file that cannot be read,
+  or holds more than the cap, refuses boot rather than starting empty,
+  because an empty store would reopen trust on first use for every peer.
+  Pins from a file written before epochs existed load as epoch 0.
+- **Open membership.** A gate whose verdict source permits every valid hello
+  (`AdmissionGate::open_membership`: `enforce` with open verdicts) is not
+  making a membership decision, so such a peer is admitted as before but is
+  **not pinned and not registered**. Its dual envelopes stay refused
+  (`PqKeyMissing`) until the operator configures a real membership decision.
+  This is the policy that keeps "a stranger cannot fill the store" true; a
+  separate budget for strangers was rejected because any budget they can fill
+  can be filled.
+- **Caps fail closed.** Under `enforce`, a dual hello from a member is refused
+  (`pq_pins_full` at 4096 pins, `pq_pin_unwritten` when the pin cannot be
+  made durable, `pq_pin_pending` when another hello for the same node is
+  mid-write). Admitting the peer unpinned would let a later hello pin a
+  different key. A refused peer is not registered. Pins are reserved under
+  the store's lock, written outside it (on the blocking pool for async
+  callers) and committed or rolled back once the write settles, so a slow
+  disk never stalls readers and two racing hellos cannot both pin. The cost
+  is a full-file rewrite per new pin (about 2.7 KB per pin, up to roughly
+  11 MB at the cap); pins are rare (first admission only), so this is
+  accepted over a log-structured file.
+- **Leaf-class peers** (`CAP_LEAF`, Ed25519-only edge identities, ADR-063
+  amendment 5) take no pin slot and no registry entry.
+- **Registry bound and revocation.** Admitted registrations are capped
+  (4096) so they cannot grow without limit. When a host is revoked
+  (`RevocationList::revoke_host`), `NodeRegistry::follow_revocations` removes
+  its registry entry, so its keys stop resolving. The pin is retained on
+  purpose: it is the memory of which key that node id is bound to, and
+  dropping it would let the revoked id be re-pinned to a new key.
 - After a pin, for that node id:
   - the same `M` is accepted;
   - a different `M` without a valid rotation record is refused
@@ -102,8 +131,7 @@ the pairing request id and the peer node id.
   Both refusals reach the gate as failed hellos, so `enforce` closes the
   connection and `observe` / `off` serve the peer as an unverified legacy
   peer with no bound identity. The check runs before the gate; the pin is
-  written only after the gate admits, under the store's lock, so two racing
-  hellos cannot both pin.
+  written only after the gate admits, so a refused peer leaves no pin.
 - The node registry's `KeyRegistry` returns the pinned key, so a dual
   envelope from an admitted daemon verifies through the registry
   (`PqStatus::Verified`). This is what ADR-063 E5 consumes.
@@ -121,20 +149,36 @@ A node changes its ML-DSA key only with a rotation record:
 
 ```text
 msg    = "weftos/node-pq-rotation/v1\0" || E || len(M_old) || M_old
-         || len(M_new) || M_new || ts_ms u64 BE
+         || len(M_new) || M_new || epoch u64 BE
 by_old = DualSignature::sign_bound(msg, ctx = "weftos/node-pq-rotation/v1", E_sk, M_old_sk)
 by_new = binding(E, M_new, S = msg)
 ```
 
 `by_old` shows the current pinned keys authorised the change; `by_new` shows
 possession of the new key. The registry applies a record only when `E` is the
-pinned Ed25519 key, `M_old` is the pinned ML-DSA key and `ts_ms` is later than
-the pin. A forged record (either signature failing, or an `M_old` that is not
-the pin) is refused and the pin is unchanged. A CRQC that has recovered
-`E_sk` still cannot forge `by_old`, because it also needs `M_old_sk`.
-Ed25519 key rotation (`key_rotation.rs`, WEFT-107) stays a separate,
-classical mechanism (audit F6); folding the PQ cutover into it is follow-up
-work.
+pinned Ed25519 key, `M_old` is the pinned ML-DSA key and `epoch` is exactly
+the pin's epoch plus one. A forged record (either signature failing, or an
+`M_old` that is not the pin) is refused and the pin is unchanged. A CRQC that
+has recovered `E_sk` still cannot forge `by_old`, because it also needs
+`M_old_sk`.
+
+**The epoch is signed and monotonic.** A pin starts at epoch 0 (and a pin file
+written before epochs existed loads as epoch 0); every applied rotation
+raises it by one. An equal or lower epoch (a replay of an old record) and a
+skipped epoch are refused (`pq_rotation_epoch`), and `u64::MAX` cannot be used
+to jump the counter. Skips are refused because the records form a chain, each
+signed by the key the previous one installed. The earlier draft used a
+millisecond timestamp compared with a local clock; that let a replayed record
+pass after a clock step and let a wrong clock block a real one. `pinned_at_ms`
+remains in the pin file as local, informational data and decides nothing.
+
+**Not yet on the wire.** The record format, its verification and the store
+logic (`PqPins::rotate`) are built and tested. Nothing carries a rotation
+record between nodes yet: a hello cannot present one, so today a changed key
+is refused until an operator edits `node-pq-pins.json`. Carrying the record in
+the hello is card a88e4126. Ed25519 key rotation (`key_rotation.rs`, WEFT-107)
+stays a separate, classical mechanism (audit F6); folding the PQ cutover into
+it is follow-up work.
 
 ### 5. Ed25519-only peers: upgrade and tolerance
 
@@ -166,15 +210,16 @@ dashboards. The options:
 | C. Truncated hybrid, 32 hex | `SHA-256("weftos/node-id/v2\0" ‖ E ‖ M)[..16]` | unchanged | yes, 128-bit | no length change, but a v2 id looks like a v1 id, so every check must try both derivations or ask the registry |
 | D. Tagged | `"q" ‖ hex(SHA-256(...))` | unchanged | yes | as B, plus a non-hex character that breaks every "32 lowercase hex" check |
 
-**Recommendation: A now, B for identities created after a mesh-wide switch.**
+**Decision (owner, 2026-12-06): option A, as built. B for identities created
+after a mesh-wide switch stays a later migration.**
 B is the only option that removes trust on first use *and* the 128-bit
 truncation (audit F14) without making ids ambiguous. The length is the
 version tag: ids compare as exact lowercase strings; a 64-hex id is always
 checked as `SHA-256(tag ‖ E ‖ M)` and a 32-hex id always as
 `SHA-256(E)[..16]` plus its pinned binding. Old ids stay valid forever, and
 nothing is re-keyed. The switch needs a v2 envelope signing-bytes rule and a
-minimum mesh version, so it is the owner's call and is **not implemented**:
-node ids are exactly as they were.
+minimum mesh version, so it is a separate migration and is **not
+implemented**: node ids are exactly as they were.
 
 ## Consequences
 
@@ -187,7 +232,14 @@ node ids are exactly as they were.
   pinned node's ML-DSA key: that needs the old ML-DSA secret.
 - The daemon seals unsigned local `substrate.publish` calls as dual
   envelopes under its own node keys, so its own RPC writes go through
-  `publish_signed` with no Ed25519-only fallback (ADR-063 amendment 5).
+  `publish_signed` with no Ed25519-only fallback (ADR-063 amendment 5). The
+  seal is an allow-list, not a blanket: the daemon is the mesh bootstrap
+  identity, so an unsigned local call must not be able to write the mesh's
+  authority records through it. It refuses non-canonical paths, anything under
+  `substrate/<mesh-id>/` or `substrate/<daemon-id>/` that `ownership` treats as
+  mesh-owned (the ACL and cluster records), and any first path segment outside
+  `sensor`, `ui` and `health`. A caller that needs another path sends a signed
+  envelope or `node_id` plus `node_signature`.
 - Mixed meshes keep working: old nodes ignore the new hello fields.
 
 ### Negative
@@ -199,7 +251,15 @@ node ids are exactly as they were.
   dual signature, both base64).
 - A node that loses `node.mldsa65` without a rotation record is refused by
   every peer that pinned it until an operator removes its entry from
-  `node-pq-pins.json`. This is deliberate.
+  `node-pq-pins.json`. This is deliberate. Because boot would otherwise mint
+  a new key silently when only `node.mldsa65` is missing beside an existing
+  `node.key`, the daemon logs that case at error level with the recovery
+  steps.
+- Under `enforce` a full or unwritable pin store closes member connections
+  rather than admitting them unpinned: an availability cost taken to keep the
+  pin guarantee.
+- A node that holds an ML-DSA key and cannot sign with it (the OS RNG failed)
+  fails the dial; it does not fall back to a classical hello.
 
 ### Neutral
 
@@ -209,21 +269,29 @@ node ids are exactly as they were.
   daemon's own code, not boundary crossings; `Kernel::node_signer` is the
   seam to move them to sealed envelopes later.
 
-## Implementation status (2026-12-05)
+## Implementation status (2026-12-06)
 
 Built on `w2/pq-identity-binding` (card 97fedea2):
 
 - `clawft_kernel::node_pq`: the node key file, the binding, rotation records
-  and the node envelope signer; `node_pq_pins`: the persisted pin store.
+  (with the signed epoch) and the node envelope signer; `node_pq_pins`: the
+  persisted pin store (reserve, write outside the lock, commit or roll back).
 - Boot: the daemon loads `node.mldsa65` with `node.key`; the kernel holds
   it (`Kernel::node_signer`), signs its hellos with it, and the node registry
-  returns it for the local node.
+  returns it for the local node. A second node-registry install is a boot
+  error.
 - `AdmitHello` optional `ml_dsa65` / `pq_binding`; pin, mismatch and
-  downgrade checks in `mesh_serve::admit_first_frame`.
+  downgrade checks in `mesh_serve::admit_first_frame`, tested through a real
+  `CryptoGate` under `enforce` and `observe`, including a two-thread race.
+- Admission caps fail closed under `enforce`; open membership and leaf-class
+  peers are neither pinned nor registered; revocation removes registry
+  entries.
 - `substrate.publish` without an envelope or `node_id` is sealed by the
-  daemon as a dual envelope and applied through `publish_signed`.
+  daemon as a dual envelope and applied through `publish_signed`, limited to
+  the `sensor`, `ui` and `health` subtrees.
 
-Not built: pairing pins (`PairPayload`, `report.mesh_identity`,
-`workload-peers.json`), `mesh.json`, project and user certificates, the
-machine mesh service's ML-DSA key, a project kernel's node ML-DSA key,
-carrying rotation records in the hello, and the hybrid id (option B).
+Not built: carrying rotation records in the hello (card a88e4126; rotation
+is record format and store logic only, not yet on the wire), pairing pins
+(`PairPayload`, `report.mesh_identity`, `workload-peers.json`), `mesh.json`,
+project and user certificates, the machine mesh service's ML-DSA key, a
+project kernel's node ML-DSA key, and the hybrid id (option B).
