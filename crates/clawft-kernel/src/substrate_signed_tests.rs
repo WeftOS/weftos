@@ -455,6 +455,64 @@ fn verified_replay_denials_are_budgeted() {
 }
 
 #[test]
+fn a_repeated_verified_denial_is_chained_once_per_window() {
+    let fx = Fixture::new();
+    let window = std::time::Duration::from_millis(200);
+    let dedup = DenialDedup::new(std::num::NonZeroUsize::new(16).expect("16 > 0"), window);
+    let budgets = DenialBudgets::with_dedup(RefusalBudget::default(), RefusalBudget::default(), dedup);
+    let me = fx.edge(1);
+    let foreign = fx.edge(2).path("x");
+    // A leaf retrying the head of its journal sends the same envelope.
+    let wire = me.edge_wire(&foreign, b"1", 1);
+    for _ in 0..5 {
+        let reason = denied_reason(fx.publish_under(&fx, &budgets, &wire));
+        assert_eq!(reason, DenialReason::Verify(VerifyError::PathNotOwned));
+    }
+    let events = fx.denial_events();
+    assert_eq!(events.len(), 1, "one per (author, envelope id): {events:?}");
+    assert!(events[0].get("repeats").is_none());
+
+    // Another envelope is its own pair.
+    denied_reason(fx.publish_under(&fx, &budgets, &me.edge_wire(&foreign, b"2", 2)));
+    assert_eq!(fx.denial_events().len(), 2);
+
+    std::thread::sleep(window + std::time::Duration::from_millis(50));
+    denied_reason(fx.publish_under(&fx, &budgets, &wire));
+    let events = fx.denial_events();
+    assert_eq!(events.len(), 3, "{events:?}");
+    assert_eq!(events[2]["repeats"], 4, "the suppressed repeats ride on the next one");
+}
+
+#[test]
+fn a_budget_suppressed_denial_is_not_deduplicated() {
+    let fx = Fixture::new();
+    let window = std::time::Duration::from_millis(200);
+    let budgets = DenialBudgets::new(RefusalBudget::default(), RefusalBudget::new(1, window));
+    let node = fx.edge(1);
+    let path = node.path("x");
+    assert!(matches!(
+        fx.publish_under(&fx, &budgets, &node.edge_wire(&path, b"1", 5)),
+        Ok(Admitted::Applied(_))
+    ));
+    // The first stale envelope takes the replay budget; the second is
+    // suppressed by it, so it was never chained.
+    let first = node.edge_wire(&path, b"2", 4);
+    let second = node.edge_wire(&path, b"3", 4);
+    denied_reason(fx.publish_under(&fx, &budgets, &first));
+    denied_reason(fx.publish_under(&fx, &budgets, &second));
+    assert_eq!(fx.denial_events().len(), 1);
+
+    // Next budget window: the suppressed one is chained when it comes back,
+    // not skipped as a repeat of a chain event that never happened.
+    std::thread::sleep(window + std::time::Duration::from_millis(50));
+    denied_reason(fx.publish_under(&fx, &budgets, &second));
+    let events = fx.denial_events();
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events[1]["suppressed"], 1);
+    assert!(events[1].get("repeats").is_none(), "it was never chained before");
+}
+
+#[test]
 fn wire_signature_must_match_suite() {
     let fx = Fixture::new();
     let node = fx.edge(1);

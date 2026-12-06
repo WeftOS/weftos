@@ -12,9 +12,11 @@ use std::path::{Path, PathBuf};
 use ed25519_dalek::SigningKey;
 use clawft_types::project::cert::{key_id, ProjectCert};
 use serde::{Deserialize, Serialize};
-use weftos_leaf_types::link::{LeafCertificate, ParentAdvertisement, PublishAck, SignedPublish};
+use weftos_leaf_types::link::{LeafCertificate, ParentAdvertisement, PublishAck, RefusalReason, SignedPublish};
 
 pub mod envelope;
+pub mod refusal;
+pub mod stuck;
 
 pub const MAX_LEAF_FRAME: usize = 32 * 1024;
 pub const MAX_LEAF_PAYLOAD: usize = 16 * 1024;
@@ -157,6 +159,11 @@ struct Floor {
     /// (card e821c460). Absent on floors written before this binding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cert: Option<String>,
+    /// Set when this frame was refused for good instead of delivered
+    /// (card e965610d): the [`RefusalReason`] code its refusal carried, so
+    /// a resend gets the same refusal rather than an ACK.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    refused: Option<u8>,
 }
 
 /// Identity of one issued certificate: its signature covers every field, so
@@ -166,8 +173,18 @@ fn cert_digest(cert: &LeafCertificate) -> String {
     hex::encode(Sha256::digest(&cert.sig))
 }
 
+/// How a frame that passed [`LeafIngress::prepare`] stands against the
+/// replay floor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Prepare { New, Duplicate }
+pub enum Prepare {
+    /// The next frame: deliver it, then commit or refuse it.
+    New,
+    /// The committed frame again: ACK it, never deliver it twice.
+    Duplicate,
+    /// The committed frame again, which was refused for good: send the
+    /// same signed refusal ([`LeafIngress::refusal`]), never an ACK.
+    Refused(RefusalReason),
+}
 
 type ScopeAuthority = std::sync::Arc<dyn Fn(&str, &[u8; 32], Option<&ProjectCert>) -> bool + Send + Sync>;
 
@@ -291,7 +308,8 @@ impl LeafIngress {
             None if frame.seq == 1 => Ok(Prepare::New),
             None => Err(LeafError::Sequence { expected: 1, got: frame.seq }),
             Some(floor) if frame.seq == floor.seq => {
-                if frame.digest() == floor.digest { Ok(Prepare::Duplicate) } else { Err(LeafError::Equivocation) }
+                if frame.digest() != floor.digest { return Err(LeafError::Equivocation); }
+                Ok(floor.refused.map_or(Prepare::Duplicate, |code| Prepare::Refused(RefusalReason::from_code(code))))
             }
             Some(floor) if frame.seq == floor.seq.saturating_add(1) => Ok(Prepare::New),
             Some(floor) => Err(LeafError::Sequence { expected: floor.seq.saturating_add(1), got: frame.seq }),
@@ -302,11 +320,17 @@ impl LeafIngress {
     /// before sending an ACK. A crash between delivery and commit can replay
     /// once; downstream operations must be idempotent by `(leaf_id, seq)`.
     pub fn commit(&self, frame: &SignedPublish) -> Result<(), LeafError> {
+        self.write_floor(frame, None)
+    }
+
+    /// Durably move the floor to `frame`, recording `refused` when it is
+    /// consumed by a terminal refusal instead of a delivery.
+    fn write_floor(&self, frame: &SignedPublish, refused: Option<RefusalReason>) -> Result<(), LeafError> {
         let id = frame.cert.leaf_id();
         let path = self.floor_path(&id);
         let tmp = self.floors.join(format!(".{id}.{:016x}.tmp", rand::random::<u64>()));
-        let bytes = serde_json::to_vec(&Floor { seq: frame.seq, digest: frame.digest(), cert: Some(cert_digest(&frame.cert)) })
-            .map_err(|e| LeafError::Artifact(e.to_string()))?;
+        let floor = Floor { seq: frame.seq, digest: frame.digest(), cert: Some(cert_digest(&frame.cert)), refused: refused.map(RefusalReason::code) };
+        let bytes = serde_json::to_vec(&floor).map_err(|e| LeafError::Artifact(e.to_string()))?;
         let mut opts = OpenOptions::new(); opts.write(true).create_new(true);
         #[cfg(unix)] {
             use std::os::unix::fs::OpenOptionsExt;

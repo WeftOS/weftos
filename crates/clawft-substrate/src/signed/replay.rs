@@ -30,6 +30,13 @@ pub struct ReplayConfig {
     pub seen_per_author: NonZeroUsize,
     /// How far `ts_ms` may lie from the caller's `now_ms`, either way.
     pub max_clock_skew: Duration,
+    /// How far in the past an edge envelope's `ts_ms` may lie when its seq
+    /// is above the author's high-water mark: a constrained edge node
+    /// journals writes while its parent is unreachable and delivers them
+    /// late. Never less than [`max_clock_skew`](Self::max_clock_skew);
+    /// future stamps keep the symmetric skew bound. Dual (daemon)
+    /// envelopes do not get it.
+    pub max_edge_backlog: Duration,
 }
 
 impl ReplayConfig {
@@ -44,12 +51,17 @@ impl ReplayConfig {
     /// bound SNTP-synced edge nodes stay well inside.
     pub const DEFAULT_MAX_CLOCK_SKEW: Duration = Duration::from_secs(300);
 
+    /// Default [`max_edge_backlog`](Self::max_edge_backlog): 24 hours of
+    /// offline journal (ADR-063, 2026-12-05 implementation status).
+    pub const DEFAULT_MAX_EDGE_BACKLOG: Duration = Duration::from_secs(24 * 60 * 60);
+
     /// The defaults above.
     pub const fn new() -> Self {
         Self {
             seen_capacity: Self::DEFAULT_SEEN_CAPACITY,
             seen_per_author: Self::DEFAULT_SEEN_PER_AUTHOR,
             max_clock_skew: Self::DEFAULT_MAX_CLOCK_SKEW,
+            max_edge_backlog: Self::DEFAULT_MAX_EDGE_BACKLOG,
         }
     }
 }
@@ -58,6 +70,24 @@ impl Default for ReplayConfig {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Which clock bound a stamp is checked against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SkewRule {
+    /// `ts_ms` within [`ReplayConfig::max_clock_skew`] either way.
+    Symmetric,
+    /// A fresh edge envelope: up to [`ReplayConfig::max_edge_backlog`] in
+    /// the past, [`ReplayConfig::max_clock_skew`] in the future.
+    ///
+    /// WLF1-only. The in-memory seq high-water mark is lost on a daemon
+    /// restart, so a day-old envelope is safe to accept only because the
+    /// leaf's durable replay floor refuses a resent frame across restarts.
+    /// Edge envelopes reach the store only through the certified-leaf WLF1
+    /// path: the RPC `substrate.publish` resolves authors through the node
+    /// registry, which grants the daemon class only, so an edge envelope
+    /// sent there fails with `NotEdgeIdentity`.
+    EdgeBacklog,
 }
 
 /// Where an envelope's seq stands against its author's history.
@@ -110,12 +140,41 @@ impl ReplayGuard {
         self.trim_total();
     }
 
-    pub(super) fn check_clock(&self, ts_ms: u64, now_ms: u64) -> Result<(), DenialReason> {
-        let bound = u64::try_from(self.config.max_clock_skew.as_millis()).unwrap_or(u64::MAX);
+    /// Check `ts_ms` against the caller's clock under `rule`. Call only
+    /// for a seq above the author's high-water mark: the backlog allowance
+    /// relies on it.
+    pub(super) fn check_clock(
+        &self,
+        ts_ms: u64,
+        now_ms: u64,
+        rule: SkewRule,
+    ) -> Result<(), DenialReason> {
+        let millis = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+        let skew = millis(self.config.max_clock_skew);
+        let past = match rule {
+            SkewRule::Symmetric => skew,
+            SkewRule::EdgeBacklog => skew.max(millis(self.config.max_edge_backlog)),
+        };
+        let bound = if ts_ms > now_ms { skew } else { past };
         if ts_ms.abs_diff(now_ms) > bound {
             return Err(DenialReason::ClockSkew { ts_ms, now_ms });
         }
         Ok(())
+    }
+
+    /// Forget `author`'s high-water mark and remembered ids, so its seq may
+    /// restart at 1. Returns the forgotten mark, `None` when the author had
+    /// no history.
+    pub(crate) fn forget_author(&mut self, author: &str) -> Option<u64> {
+        let history = self.authors.remove(author)?;
+        let forgotten = history.seen.len();
+        debug_assert!(
+            forgotten <= self.seen_total,
+            "author {author} holds {forgotten} ids, more than the total {}",
+            self.seen_total
+        );
+        self.seen_total = self.seen_total.saturating_sub(forgotten);
+        Some(history.high_water)
     }
 
     /// Check `seq` against `author`'s high-water mark. At or below it, the
@@ -239,6 +298,58 @@ mod tests {
         assert!(seen.contains(&id(2)) && seen.contains(&id(3)));
         assert_eq!(seen.trim_to(NonZeroUsize::MIN), 1);
         assert!(!seen.contains(&id(2)) && seen.contains(&id(3)));
+    }
+
+    #[test]
+    fn edge_backlog_extends_only_the_past_bound() {
+        let guard = ReplayGuard::new(ReplayConfig::new());
+        let now = 100 * 24 * 60 * 60 * 1000;
+        let skew = 5 * 60 * 1000;
+        let day = 24 * 60 * 60 * 1000;
+        let check = |ts, rule| guard.check_clock(ts, now, rule);
+        // Within the skew bound, both rules accept either way.
+        for rule in [SkewRule::Symmetric, SkewRule::EdgeBacklog] {
+            assert_eq!(check(now - skew, rule), Ok(()));
+            assert_eq!(check(now + skew, rule), Ok(()));
+            assert!(check(now + skew + 1, rule).is_err(), "future stamps keep the skew bound");
+        }
+        // An hour-old backlog entry: an edge envelope only.
+        assert!(check(now - 60 * 60 * 1000, SkewRule::Symmetric).is_err());
+        assert_eq!(check(now - 60 * 60 * 1000, SkewRule::EdgeBacklog), Ok(()));
+        // The backlog bound itself, and a pre-SNTP stamp near the epoch.
+        assert_eq!(check(now - day, SkewRule::EdgeBacklog), Ok(()));
+        assert_eq!(
+            check(now - day - 1, SkewRule::EdgeBacklog),
+            Err(DenialReason::ClockSkew { ts_ms: now - day - 1, now_ms: now })
+        );
+        assert!(check(0, SkewRule::EdgeBacklog).is_err());
+    }
+
+    #[test]
+    fn backlog_never_narrows_the_skew_bound() {
+        let guard = ReplayGuard::new(ReplayConfig {
+            max_edge_backlog: Duration::ZERO,
+            ..ReplayConfig::new()
+        });
+        assert_eq!(guard.check_clock(1_000, 1_000 + 300_000, SkewRule::EdgeBacklog), Ok(()));
+    }
+
+    #[test]
+    fn forgetting_an_author_resets_its_mark_and_ids_only() {
+        let mut guard = ReplayGuard::new(ReplayConfig::new());
+        for seq in 1..=3 {
+            guard.record(id(seq), "leaf", u64::from(seq));
+        }
+        guard.record(id(9), "other", 7);
+        assert_eq!(guard.seen_total, 4);
+        assert!(guard.check_seq("leaf", 1, &id(50)).is_err(), "stale before the reset");
+
+        assert_eq!(guard.forget_author("leaf"), Some(3));
+        assert_eq!(guard.seen_total, 1, "only the other author's id remains");
+        assert_eq!(guard.check_seq("leaf", 1, &id(50)), Ok(SeqStatus::Fresh));
+        assert_eq!(guard.check_seq("leaf", 1, &id(1)), Ok(SeqStatus::Fresh), "its ids are forgotten too");
+        assert_eq!(guard.check_seq("other", 7, &id(9)), Ok(SeqStatus::AlreadyApplied));
+        assert_eq!(guard.forget_author("leaf"), None, "nothing left to forget");
     }
 
     #[test]
