@@ -1735,3 +1735,154 @@ decision = "mathew-2026-12-05-adr063"
 date     = "2026-12-05"
 sha256   = "d34b3abb1b6f0657f0b3deeb98db11213792c5c2e037c96505ad9f2c31f6ba0f"
 note     = "sensitive-crate crates/weftos-pq-sign/src/lib.rs"
+# Draft owner-ledger entries: 10 leaf-robust rows (merged 3aad30972) + 15 pq-identity rows. Hashes from scripts/diff-gate.sh --ledger-hash. Append to config/diff-gate-owner-ledger.toml when the pq-identity rows are in the approvals file.
+
+[[entry]]
+decision = "mathew-2026-12-06-leaf-robust"
+date     = "2026-12-06"
+sha256   = "384389246deb6f18d4b5ab1fb3e7ad61eb476a3d27fa8d26edde3271bc62df1a"
+note     = "net crates/clawft-edge-pad-idf/src/mesh.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-leaf-robust"
+date     = "2026-12-06"
+sha256   = "1d0d4de3afefa8e633de79574e181e69dec843fe36a7475da0996f3c4a241ee8"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_leaf.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-leaf-robust"
+date     = "2026-12-06"
+sha256   = "d4ba7181313b259d221c117719f466bea8a6e47ef49107b489603f27fc988353"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_leaf/refusal.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-leaf-robust"
+date     = "2026-12-06"
+sha256   = "2b72b65b460302bb25d0bace3e62dfa0ec7733183c18233bd2fa3b0934eb2282"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_leaf/stuck.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-leaf-robust"
+date     = "2026-12-06"
+sha256   = "07b57efd818172252ed9541d3bbac73d237a3af090909037679a0c3b51e0c64a"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_runtime.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-leaf-robust"
+date     = "2026-12-06"
+sha256   = "57922e41ae354630195a4582fde70effe033a6aada1e8d59d5b5bfee7cee2995"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_serve.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-leaf-robust"
+date     = "2026-12-06"
+sha256   = "c88ad621f93b4671e4c0e73a3ec5636d1a855aa2a84029e7705844aa45414392"
+note     = "sensitive-crate crates/clawft-kernel/src/substrate_service/signed.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-leaf-robust"
+date     = "2026-12-06"
+sha256   = "23068e9f16d86b86f09790bff33ea575307d4e8e0bc43c3f96763f6df14b2e3e"
+note     = "sensitive-crate crates/clawft-kernel/src/substrate_signed.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-leaf-robust"
+date     = "2026-12-06"
+sha256   = "31e7e87987fa56232612e58bfd57f24778a1d399280469b653a8bd7a38829ce3"
+note     = "sensitive-crate crates/clawft-kernel/src/substrate_signed/dedup.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-leaf-robust"
+date     = "2026-12-06"
+sha256   = "ec59d7683c75ef12f17c1094316102c6402a2b3b585ed6c4932284eeca6d0259"
+note     = "sensitive-crate crates/clawft-weave/src/leaf_floor_rpc.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-pq-identity"
+date     = "2026-12-06"
+sha256   = "65cdfe02d8fddb97ca048e391707a24d2b283d1b0e0b50523c4b2a4c097a3898"
+note     = "sensitive-crate crates/clawft-kernel/src/boot.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-pq-identity"
+date     = "2026-12-06"
+sha256   = "9cdc55259dca891ef5b8ceb7d89f797f1796fb38005d85ee9e1593c8160068e2"
+note     = "sensitive-crate crates/clawft-kernel/src/lib.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-pq-identity"
+date     = "2026-12-06"
+sha256   = "f5e9fbcd1189dc0844c16df8901a92aeee80ce00432bb2a1a3564a872c340843"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_admit.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-pq-identity"
+date     = "2026-12-06"
+sha256   = "043668d5b639f195cd76ebf17989c518307e6cb4ad45250cf1a0fab81b46707a"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_admit_gate.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-pq-identity"
+date     = "2026-12-06"
+sha256   = "49841080accd663f2d308031509741749081dfe14ed092baf310b5b867067fca"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_runtime.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-pq-identity"
+date     = "2026-12-06"
+sha256   = "e6b760932ffc87dcb275a6f5751f7b831bb9ef2f7390c092871c5d189e1e54dd"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_serve.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-pq-identity"
+date     = "2026-12-06"
+sha256   = "133b74f1604a2270cc756aa5edab8d54d127714f89a997795216a9ead34566fa"
+note     = "sensitive-crate crates/clawft-kernel/src/node_pq.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-pq-identity"
+date     = "2026-12-06"
+sha256   = "adbc00ea7a2dfa9687f81123bf4ba44e0e8fa736670f2ee8e4ac54665493f120"
+note     = "sensitive-crate crates/clawft-kernel/src/node_pq_pins.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-pq-identity"
+date     = "2026-12-06"
+sha256   = "959cc102590513171b9afca43c2e114991b268108f45f59ac2a63d4a1a92be09"
+note     = "sensitive-crate crates/clawft-kernel/src/node_pq_pins_file.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-pq-identity"
+date     = "2026-12-06"
+sha256   = "6a3346624fcbd05705ea92b9f6781a0ce09b74af3e3592e81f75d761c21dbf10"
+note     = "sensitive-crate crates/clawft-kernel/src/node_registry.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-pq-identity"
+date     = "2026-12-06"
+sha256   = "fb7a66ae3780b1b5f955545b8f4b9595f0b8aa4fbbb953395c411e2636ddae84"
+note     = "sensitive-crate crates/clawft-kernel/src/revocation.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-pq-identity"
+date     = "2026-12-06"
+sha256   = "dbea6ec44f9b7cf0e90fdca6ab293b53f51cdd38b1d11814d39366671b1ef345"
+note     = "sensitive-crate crates/clawft-kernel/src/substrate_signed.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-pq-identity"
+date     = "2026-12-06"
+sha256   = "710697242f208f0dfd5124b8f991cb82be01821deb141a8c50a4db86282c4643"
+note     = "sensitive-crate crates/clawft-mesh-service/src/main_loop.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-pq-identity"
+date     = "2026-12-06"
+sha256   = "5d8972351098a60dc6570cf1c0a45f50b6ac0406b10b5c05e594c173b5150a47"
+note     = "sensitive-crate crates/clawft-weave/src/daemon.rs"
+
+[[entry]]
+decision = "mathew-2026-12-06-pq-identity"
+date     = "2026-12-06"
+sha256   = "6c255b86944c9d31cd4b80c6f401cfeea579258820d0eecc5ecece8b29bec955"
+note     = "sensitive-crate crates/clawft-weave/src/node_identity.rs"

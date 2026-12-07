@@ -2559,3 +2559,124 @@ pattern     = "*"
 blob        = "93767a2b15bcb19aa50bde48a32bf42153dd15bb"
 reason      = "24e03d8e: leaf.reset_floor resets the envelope seq mark and reports it"
 approved_by = "owner"
+# Owner rows for w2/pq-identity-binding @ 2523b9705 (card 97fedea2, ADR-133 accepted option A). Blobs read from HEAD after merging target-0.8.5 3aad30972. All rule=sensitive-crate.
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/boot.rs"
+pattern     = "*"
+blob        = "4e87fe77b2c6ab7c5ecc5380b2c9d85652396575"
+reason      = "97fedea2/ADR-133: boot registers the node with its own key pair and installs the node registry once"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/lib.rs"
+pattern     = "*"
+blob        = "54d14fd728b243a62103989ddf276f2f7b125281"
+reason      = "97fedea2/ADR-133: module declarations for the pin file and pin tests"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_admit.rs"
+pattern     = "*"
+blob        = "e5578f08cd67a4372d841099a4062a7f10a9d0f9"
+reason      = "97fedea2/ADR-133: hello carries the ML-DSA key and binding; a dial fails rather than falling back to a classical hello"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_admit_gate.rs"
+pattern     = "*"
+blob        = "e546b67f416cf779e8ea762b2413c9f4fa3f5b8e"
+reason      = "97fedea2/ADR-133: admission gate carries the ML-DSA verdict"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_runtime.rs"
+pattern     = "*"
+blob        = "fd37fe282b10baacebcff87ca5f71952f56c95d8"
+reason      = "97fedea2/ADR-133: node registry slot on the mesh runtime"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_serve.rs"
+pattern     = "*"
+blob        = "2b0348502e118dec964a3afa2321690d96888b9f"
+reason      = "97fedea2/ADR-133: admit_first_frame pins and registers the ML-DSA key; fails closed under enforce; open-membership and leaf peers not pinned"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/node_pq.rs"
+pattern     = "*"
+blob        = "f6eed27f1972b4de22132ed91216c3fe93238a58"
+reason      = "97fedea2/ADR-133: node binding, key verification and rotation record with a signed epoch"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/node_pq_pins.rs"
+pattern     = "*"
+blob        = "e24fa9e4d6c3dc50b50dcadaa200ef58fef8a503"
+reason      = "97fedea2/ADR-133: pin store: atomic reservation, persistence outside the lock, MAX_PINS"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/node_pq_pins_file.rs"
+pattern     = "*"
+blob        = "158949837a8f7d7b500bd9533d864e70ccc6f17c"
+reason      = "97fedea2/ADR-133: pin file read and write: create_new 0600, fsync of file and parent directory"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/node_registry.rs"
+pattern     = "*"
+blob        = "2e6dc7afa7aa74b6782b8552f48ab53d1d8d13a7"
+reason      = "97fedea2/ADR-133: registry maps node id to ML-DSA key; capped; follows revocations"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/revocation.rs"
+pattern     = "*"
+blob        = "caf7abb9ea155b0a9a725afaabaed8494f1f0cf2"
+reason      = "97fedea2/ADR-133: revocation removes the registry entry"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/substrate_signed.rs"
+pattern     = "*"
+blob        = "de11f971666401feb8a7246e017b01223e0da83d"
+reason      = "97fedea2/ADR-133: dual-envelope verification resolves the node ML-DSA key from the registry"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-mesh-service/src/main_loop.rs"
+pattern     = "*"
+blob        = "e197ba9489f8c07d6d79a75790eea9f5c4630d52"
+reason      = "97fedea2/ADR-133: mesh service dial and accept use the ML-DSA hello"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/daemon.rs"
+pattern     = "*"
+blob        = "4cbdb1bd19ce9d7d55a9e3307a92aed3faf96f72"
+reason      = "97fedea2/ADR-133: publish_as_daemon seals only sensor/ui/health and refuses mesh-owned paths; node identity wiring"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/node_identity.rs"
+pattern     = "*"
+blob        = "a153b6461662797f04287c6a71a3975387151143"
+reason      = "97fedea2/ADR-133: node.mldsa65 key generate and load; a regenerated key is logged at error"
+approved_by = "owner"
