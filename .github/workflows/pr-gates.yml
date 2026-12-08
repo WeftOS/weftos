@@ -860,33 +860,33 @@ jobs:
             echo "::notice::clawft-ui directory not found, skipping UI checks"
           fi
 
+      # clawft-ui is an npm project (package-lock.json; no pnpm-lock.yaml, and
+      # `test:unit` uses node --experimental-strip-types, which needs Node 22).
       - name: Setup Node.js
         if: steps.check-ui.outputs.exists == 'true'
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
-
-      - name: Install pnpm
-        if: steps.check-ui.outputs.exists == 'true'
-        uses: pnpm/action-setup@v4
-        with:
-          version: 9
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: clawft-ui/package-lock.json
 
       - name: Install dependencies
         if: steps.check-ui.outputs.exists == 'true'
-        run: cd clawft-ui && pnpm install --frozen-lockfile
+        run: cd clawft-ui && npm ci --no-audit --no-fund
 
       - name: Lint
         if: steps.check-ui.outputs.exists == 'true'
-        run: cd clawft-ui && pnpm lint
+        run: cd clawft-ui && npm run lint
 
+      # `tsc -b` type-checks both project references (tsconfig.app.json and
+      # tsconfig.node.json, both noEmit).
       - name: Type check
         if: steps.check-ui.outputs.exists == 'true'
-        run: cd clawft-ui && pnpm type-check
+        run: cd clawft-ui && npx tsc -b
 
       - name: Test
         if: steps.check-ui.outputs.exists == 'true'
-        run: cd clawft-ui && pnpm test --run
+        run: cd clawft-ui && npm run test:unit
 
   # -------------------------------------------------------------------
   # Cargo Audit: fail on new RustSec advisories.
