@@ -13,12 +13,11 @@ export interface PlaygroundCtx {
   active: boolean;
 }
 
-const Ctx = createContext<PlaygroundCtx | null>(null);
-
-export const PlaygroundProvider = Ctx.Provider;
+/** The playground context object; mount it with `<PlaygroundContext.Provider>`. */
+export const PlaygroundContext = createContext<PlaygroundCtx | null>(null);
 
 export function usePlayground(): PlaygroundCtx {
-  const v = useContext(Ctx);
+  const v = useContext(PlaygroundContext);
   if (!v) throw new Error("usePlayground outside provider");
   return v;
 }

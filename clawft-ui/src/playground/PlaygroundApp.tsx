@@ -5,7 +5,7 @@ import { CallView } from "./CallView";
 import { HealthPanel } from "./HealthPanel";
 import { McpPanel } from "./McpPanel";
 import { RestPanel } from "./RestPanel";
-import { PlaygroundProvider, type PlaygroundCtx } from "./context.tsx";
+import { PlaygroundContext, type PlaygroundCtx } from "./context.tsx";
 import { callApi, remaining, takeFragmentToken, type CallRecord, type CallSpec, type FetchLike } from "./core.ts";
 
 type Status = "none" | "checking" | "active" | "rejected" | "revoked";
@@ -114,7 +114,7 @@ export function PlaygroundApp() {
   const ctx: PlaygroundCtx = { call, token, masked, origin, active };
 
   return (
-    <PlaygroundProvider value={ctx}>
+    <PlaygroundContext.Provider value={ctx}>
       <div className="mx-auto max-w-6xl px-4 py-6">
         <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -232,7 +232,7 @@ export function PlaygroundApp() {
               </div>
             ) : null}
 
-            <nav className="mb-4 flex gap-1 border-b border-gray-700" role="tablist" aria-label="Playground sections">
+            <div className="mb-4 flex gap-1 border-b border-gray-700" role="tablist" aria-label="Playground sections">
               {TABS.map((t) => (
                 <button
                   key={t.id}
@@ -247,7 +247,7 @@ export function PlaygroundApp() {
                   {t.label}
                 </button>
               ))}
-            </nav>
+            </div>
 
             {status === "checking" ? <p className="text-sm text-gray-400">Checking token…</p> : null}
             {status !== "checking" && tab === "health" ? <HealthPanel /> : null}
@@ -256,6 +256,6 @@ export function PlaygroundApp() {
           </>
         )}
       </div>
-    </PlaygroundProvider>
+    </PlaygroundContext.Provider>
   );
 }

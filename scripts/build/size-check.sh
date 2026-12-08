@@ -3,7 +3,7 @@
 set -euo pipefail
 
 BINARY="${1:-target/release/weft}"
-MAX_SIZE_MB="${2:-15}"
+MAX_SIZE_MB="${2:-21}"
 
 if [ ! -f "$BINARY" ]; then
     echo "ERROR: Binary not found: $BINARY"

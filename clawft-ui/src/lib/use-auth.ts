@@ -35,7 +35,7 @@
  * but they now delegate to the same storage that this hook owns.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 
 const STORAGE_KEY = "clawft-token";
 const LOGOUT_FLAG = "clawft-logged-out";
@@ -151,7 +151,7 @@ export async function revokeServerToken(token: string): Promise<void> {
 export interface UseAuthValue {
   /** The current bearer token, or null if not authenticated. */
   token: string | null;
-  /** True after the URL bootstrap pass has run at least once. */
+  /** True once the URL bootstrap pass has run (it runs while the hook initialises, so always true). */
   ready: boolean;
   /** Replace the token (e.g. pasted from `weft token issue`). */
   setToken: (token: string) => void;
@@ -171,18 +171,12 @@ export interface UseAuthValue {
  * token on first navigation).
  */
 export function useAuth(): UseAuthValue {
-  const [token, setTokenState] = useState<string | null>(() => readStoredToken());
-  const [ready, setReady] = useState(false);
-
-  useEffect(() => {
-    const consumed = consumeUrlToken();
-    if (consumed) {
-      setTokenState(consumed);
-    } else {
-      setTokenState(readStoredToken());
-    }
-    setReady(true);
-  }, []);
+  // The URL bootstrap runs in the initializer, not in an effect: it only
+  // touches storage and the address bar, and it is idempotent (the fragment
+  // is gone after the first read, so a repeat call falls back to storage).
+  const [token, setTokenState] = useState<string | null>(
+    () => consumeUrlToken() ?? readStoredToken(),
+  );
 
   const setToken = useCallback((next: string) => {
     writeStoredToken(next);
@@ -201,5 +195,5 @@ export function useAuth(): UseAuthValue {
     setTokenState(null);
   }, []);
 
-  return { token, ready, setToken, logout };
+  return { token, ready: true, setToken, logout };
 }

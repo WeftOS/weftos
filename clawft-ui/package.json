@@ -48,9 +48,5 @@
     "workerDirectory": [
       "public"
     ]
-  },
-  "overrides": {
-    "brace-expansion": "5.0.12",
-    "minimatch": "^9.0.5"
   }
 }

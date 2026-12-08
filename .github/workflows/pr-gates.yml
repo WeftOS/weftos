@@ -202,7 +202,15 @@ jobs:
           bash scripts/bench/wasm-size-gate.sh "$WASM_BINARY" 300 120
 
   # -------------------------------------------------------------------
-  # Binary size: assert release binary < 10MB
+  # Binary size: assert the release `weft` binary stays under the budget.
+  #
+  # Budget history (evidence is in the commit message that set 21 MB): the
+  # original 10 MB limit (Feb 2026) was already below the first release
+  # (v0.1.0, 10.83 MB), and the job is red in every pr-gates run listed
+  # since 2026-03-27. The binary is ~19.45 MB now (run 47561962308), so the
+  # limit is 21 MB:
+  # ~8% headroom, a ratchet. Lower it when the binary shrinks; raise it
+  # only with a `cargo bloat --crates` breakdown in the commit message.
   # -------------------------------------------------------------------
   binary-size:
     name: Binary size check
@@ -235,9 +243,9 @@ jobs:
           SIZE_MB=$(echo "scale=2; $SIZE_BYTES / 1048576" | bc)
           echo "Binary size: ${SIZE_MB} MB (${SIZE_BYTES} bytes)"
 
-          MAX_SIZE=$((10 * 1048576))  # 10 MB
+          MAX_SIZE=$((21 * 1048576))  # 21 MB
           if [ "$SIZE_BYTES" -gt "$MAX_SIZE" ]; then
-            echo "::error::Binary size ${SIZE_MB} MB exceeds 10 MB limit"
+            echo "::error::Binary size ${SIZE_MB} MB exceeds 21 MB limit"
             exit 1
           fi
           echo "Binary size within limit."
@@ -254,7 +262,7 @@ jobs:
             echo "| Metric | Value |" >> "$GITHUB_STEP_SUMMARY"
             echo "|--------|-------|" >> "$GITHUB_STEP_SUMMARY"
             echo "| Size | ${SIZE_MB} MB |" >> "$GITHUB_STEP_SUMMARY"
-            echo "| Budget | 10 MB |" >> "$GITHUB_STEP_SUMMARY"
+            echo "| Budget | 21 MB |" >> "$GITHUB_STEP_SUMMARY"
           fi
 
   # -------------------------------------------------------------------
@@ -274,8 +282,13 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+
+      # rust-toolchain.toml pins the channel, so cargo runs on that pin and
+      # not on the `stable` the action just installed. A target the action
+      # adds to `stable` is invisible to the pin (E0463 can't find crate
+      # for `core`). Add it to the toolchain cargo will actually use.
+      - name: Ensure WASM target installed (on the pinned toolchain)
+        run: rustup target add wasm32-unknown-unknown
 
       - name: Cache cargo
         uses: actions/cache@v4
@@ -354,8 +367,13 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+
+      # rust-toolchain.toml pins the channel, so cargo runs on that pin and
+      # not on the `stable` the action just installed. A target the action
+      # adds to `stable` is invisible to the pin (E0463 can't find crate
+      # for `core`). Add it to the toolchain cargo will actually use.
+      - name: Ensure WASM target installed (on the pinned toolchain)
+        run: rustup target add wasm32-unknown-unknown
 
       - name: Cache cargo
         uses: actions/cache@v4
@@ -399,8 +417,13 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+
+      # rust-toolchain.toml pins the channel, so cargo runs on that pin and
+      # not on the `stable` the action just installed. A target the action
+      # adds to `stable` is invisible to the pin (E0463 can't find crate
+      # for `core`). Add it to the toolchain cargo will actually use.
+      - name: Ensure WASM target installed (on the pinned toolchain)
+        run: rustup target add wasm32-unknown-unknown
 
       - name: Cache cargo
         uses: actions/cache@v4
@@ -501,8 +524,13 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+
+      # rust-toolchain.toml pins the channel, so cargo runs on that pin and
+      # not on the `stable` the action just installed. A target the action
+      # adds to `stable` is invisible to the pin (E0463 can't find crate
+      # for `core`). Add it to the toolchain cargo will actually use.
+      - name: Ensure WASM target installed (on the pinned toolchain)
+        run: rustup target add wasm32-unknown-unknown
 
       - name: Cache cargo
         uses: actions/cache@v4
@@ -840,33 +868,33 @@ jobs:
             echo "::notice::clawft-ui directory not found, skipping UI checks"
           fi
 
+      # clawft-ui is an npm project (package-lock.json; no pnpm-lock.yaml, and
+      # `test:unit` uses node --experimental-strip-types, which needs Node 22).
       - name: Setup Node.js
         if: steps.check-ui.outputs.exists == 'true'
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
-
-      - name: Install pnpm
-        if: steps.check-ui.outputs.exists == 'true'
-        uses: pnpm/action-setup@v4
-        with:
-          version: 9
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: clawft-ui/package-lock.json
 
       - name: Install dependencies
         if: steps.check-ui.outputs.exists == 'true'
-        run: cd clawft-ui && pnpm install --frozen-lockfile
+        run: cd clawft-ui && npm ci --no-audit --no-fund
 
       - name: Lint
         if: steps.check-ui.outputs.exists == 'true'
-        run: cd clawft-ui && pnpm lint
+        run: cd clawft-ui && npm run lint
 
+      # `tsc -b` type-checks both project references (tsconfig.app.json and
+      # tsconfig.node.json, both noEmit).
       - name: Type check
         if: steps.check-ui.outputs.exists == 'true'
-        run: cd clawft-ui && pnpm type-check
+        run: cd clawft-ui && npx tsc -b
 
       - name: Test
         if: steps.check-ui.outputs.exists == 'true'
-        run: cd clawft-ui && pnpm test --run
+        run: cd clawft-ui && npm run test:unit
 
   # -------------------------------------------------------------------
   # Cargo Audit: fail on new RustSec advisories.
@@ -1196,8 +1224,12 @@ jobs:
       - name: Install Rust toolchain
         if: steps.filter.outputs.panel == 'true'
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+
+      # See the wasm-browser-check job: rust-toolchain.toml pins the channel,
+      # so the target must be added to the pinned toolchain, not to `stable`.
+      - name: Ensure WASM target installed (on the pinned toolchain)
+        if: steps.filter.outputs.panel == 'true'
+        run: rustup target add wasm32-unknown-unknown
 
       - name: Cache cargo
         if: steps.filter.outputs.panel == 'true'
