@@ -220,6 +220,11 @@ egui_demo_lib = "0.34"
 # ── Wasm-only dependencies (compiled for `wasm32-unknown-unknown`) ──
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+# uuid v4 (accesskit via egui, clawft-types) has no RNG source on
+# wasm32-unknown-unknown without `js`; clawft-types only enables it behind its
+# own `browser` feature, which this crate does not turn on. Same fix as the
+# kernel's wasm32 target table.
+uuid = { workspace = true, features = ["js"] }
 # WEFT-577: drop `default_fonts` on the panel path. epaint's default pack
 # embeds Ubuntu + Hack + NotoEmoji + emoji-icon (~1.4 MB). The webview
 # installs Latin-subset TTFs from `assets/fonts/` (~125 KB) in `app.rs`.
