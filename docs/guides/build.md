@@ -557,7 +557,7 @@ Two workflows are defined in `.github/workflows/`:
 | Profile | `debug` (default) | `release` |
 | Feature flags | All (for testing) | Only what's needed |
 | Compile time | Fast (incremental) | Slow (LTO, single codegen unit) |
-| Binary size | Large (~50-100 MB) | Small (<15 MB native, <300 KB WASM) |
+| Binary size | Large (~50-100 MB) | Small (<21 MB native, <300 KB WASM) |
 | Debug symbols | Included | Stripped |
 | Panic behavior | Unwind (backtrace) | Abort (smaller binary) |
 | Test command | `cargo test --workspace` | `cargo test --workspace --release` |
@@ -642,7 +642,7 @@ bash scripts/bench/run-all.sh target/release/weft
 
 | Artifact | Budget |
 |----------|--------|
-| Native release binary | < 15 MB |
+| Native release binary | < 21 MB |
 | Docker image | < 20 MB |
 | WASM uncompressed | < 300 KB |
 | WASM gzipped | < 120 KB |
