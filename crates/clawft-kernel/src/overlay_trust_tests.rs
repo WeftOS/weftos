@@ -307,12 +307,12 @@ fn a_replicated_applied_event_is_refused_whatever_its_source() {
             "governance.overlay.applied",
             Some(serde_json::json!({"parent_version": u64::MAX, "user_pin": true, "overlay_hash": "ff"})),
         );
-        assert!(matches!(r.cm.append_signed(ev), Err(AppendSignedError::ReservedSource { .. })));
+        assert!(matches!(crate::chain_replica::testing::replicate(&r.cm, ev), Err(AppendSignedError::ReservedSource { .. })));
     }
     let h = crate::overlay_trust::chain_history(&r.cm);
     assert_eq!(h.max_parent_version, Some(5));
     assert!(!h.user_pin_used);
     // Other governance events still replicate.
     let ok = peer.append("governance", "governance.permit", None);
-    assert!(!matches!(r.cm.append_signed(ok), Err(AppendSignedError::ReservedSource { .. })));
+    assert!(!matches!(crate::chain_replica::testing::replicate(&r.cm, ok), Err(AppendSignedError::ReservedSource { .. })));
 }

@@ -528,7 +528,7 @@ fn replicated_forged_token_events_are_refused_and_inert() {
     let (local_secret, local_info) = local_auth.issue("mine", None, None, &owner()).unwrap();
     for ev in [forged_issue, forged_revoke] {
         assert!(matches!(
-            local.append_signed(ev),
+            crate::chain_replica::testing::replicate(&local, ev),
             Err(AppendSignedError::ReservedSource { .. })
         ));
     }

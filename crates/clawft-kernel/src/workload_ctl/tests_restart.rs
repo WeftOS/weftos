@@ -670,7 +670,7 @@ async fn a_peer_cannot_put_a_journal_generation_on_the_chain_and_foreign_events_
     let other = ChainManager::new(0, 1000);
     let ev = other.append("workload.host", crate::chain::EVENT_KIND_WORKLOAD_JOURNAL, Some(serde_json::json!({"node": "x", "generation": 999})));
     let mine = ChainManager::new(0, 1000);
-    assert!(matches!(mine.append_signed(ev), Err(crate::chain::AppendSignedError::ReservedSource { .. })));
+    assert!(matches!(crate::chain_replica::testing::replicate(&mine, ev), Err(crate::chain::AppendSignedError::ReservedSource { .. })));
 
     // An event for another node id on this node's chain is not this node's generation.
     let rig = Rig::new();
