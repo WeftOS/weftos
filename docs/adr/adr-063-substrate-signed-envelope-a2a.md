@@ -255,7 +255,7 @@ cross-node dual-signed envelopes and re-sealing (the unit ADR-064 reconciles).
 ## Implementation status (2026-12-05)
 
 E1–E4 landed on `target-0.8.5` (merge `8db77d027`, suite rename `53ad9bae2`).
-E5 is not built.
+E5 is built on `w2/e5-relay` (section below).
 
 - **E1** `crates/weftos-substrate-envelope`: v1 signing bytes, BLAKE3
   `EnvelopeId`, `EdgeEnvelope` (Ed25519, `no_std`), `DualEnvelope` (std),
@@ -364,6 +364,65 @@ Open, each on a board card:
   and remembered ids. A reflashed leaf's envelopes, which restart at seq 1
   with the journal, are then accepted. Frames from before the reset still
   fail on the old certificate.
+
+### E5: cross-node envelopes and relay seals (card 80c91c83)
+
+Built on `w2/e5-relay`, on top of ADR-133 (pinned node ML-DSA-65 keys).
+
+- **Transport.** Control topic `mesh.substrate.envelope`
+  (`clawft_kernel::mesh_substrate_sync`). `{"t":"env"}` carries the sender's
+  own dual envelope; `{"t":"relay"}` carries a relay seal. Accepted only on a
+  connection admission verified as a full node (`peer_not_admitted`
+  otherwise, and no answer to an unverified peer). The write goes through
+  `SubstrateService::publish_signed` with the node registry (pinned keys),
+  the store's write policy, the local clock and the runtime's own peer
+  `DenialBudgets`; gate denials are chained as `substrate.write.denied`. The
+  answer carries a stable `code` (and `verify_code`).
+- **Direct envelopes** must be dual (`pq_required` for an Ed25519-only one)
+  and authored by the sending node (`author_not_peer`).
+- **Relay seal** (`weftos_substrate_envelope::RelayEnvelope`). Seal bytes
+  `weftos.substrate.relay.v1`: relay id, relay seq and ts, inner suite, inner
+  author, inner id and, for an edge inner, the author's Ed25519 key. Signed
+  with the bound v3 dual suite under context `weftos/substrate-relay/v1`
+  (never valid as an envelope signature). The receiver checks: the relay is
+  the sending node (`relay_not_peer`) and not the inner author
+  (`relay_self`); the seal id; the relay is a registered daemon
+  (`relay_not_daemon`) with a pinned ML-DSA-65 key; the seal signature
+  (`relay_seal_failed`). Then the inner envelope as itself
+  (`relay_inner_failed`): a dual inner under its author's pinned keys; an edge
+  inner under the key the seal carries, accepted only when it derives to the
+  author id (`SHA-256(key)[..16]`) and the author is not a registered node
+  (`relayed_key_mismatch`). So a relay cannot forge or alter an author's
+  write: it can only vouch that an edge author is a constrained edge identity.
+  Path policy applies to the inner author and path.
+- **Replay.** Both the relay's seq (one counter with its own envelopes) and
+  the inner author's seq are checked against their high-water marks under
+  the one replay lock. A seal already applied, or a fresh seal around an inner
+  envelope already applied (a second relay of it), is a no-op; a lower relay
+  seq is `relay_stale_seq`; a lower inner seq is `stale_seq`, whichever node
+  relays it.
+- **Clock.** The seal stamp and the inner stamp both get the symmetric
+  5-minute bound (`relay_clock_skew`, `clock_skew`).
+
+Ambiguities, decided fail-closed (owner decisions):
+
+1. *Forwarding a daemon's own dual envelope without a seal.* The decision text
+   says a relay need not be trusted, so a bare forward could verify. E5
+   requires the sender to be the author; anything else needs a seal.
+2. *Edge backlog across nodes.* The 24 h edge backlog is WLF1-only; this node
+   holds no replay floor for another node's leaves. A relayed edge write older
+   than 5 minutes is refused, so an offline leaf's journal replicates
+   cross-node only while fresh.
+3. *Which relay may vouch for an edge author.* Any admitted, pinned daemon may
+   relay any self-certifying edge id; nothing ties a leaf to its parent here.
+4. *Relayed daemon envelopes are symmetric too*, so anti-entropy catch-up of
+   older daemon writes (ADR-064) is refused until a rule exists.
+5. Replay state stays in memory: after a restart, a relay could replay a
+   genuine envelope still inside the 5-minute window.
+
+Not built: deciding which writes replicate to which peers (ADR-064), calling
+`send_envelope` / `send_relay` from the leaf ingest path, chaining the
+pre-gate refusals (`pq_required`, `author_not_peer`, `relay_not_peer`).
 
 ## Alternatives considered
 

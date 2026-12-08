@@ -27,6 +27,12 @@
 //! The path-ownership helpers in [`ownership`] are the single
 //! implementation the RPC gate and `apply_signed` share (amendment 6).
 //!
+//! `RelayEnvelope` (feature `std`) is the relay seal (ADR-063 E5): a
+//! daemon that forwards another author's envelope across a node boundary
+//! dual-signs a seal that binds the inner envelope's id, author and suite.
+//! The relay vouches for faithful relay; the inner envelope keeps its own
+//! signature, so the relay cannot forge the author.
+//!
 //! [`compact`] is the wire form an edge publisher sends: magic, version,
 //! the signing bytes verbatim and the signature, with no public key
 //! (amendment 2). It encodes and decodes with no allocator.
@@ -57,6 +63,8 @@ pub mod ownership;
 mod dual;
 #[cfg(feature = "std")]
 mod registry;
+#[cfg(feature = "std")]
+mod relay;
 
 pub use edge::EdgeEnvelope;
 pub use fields::{
@@ -69,6 +77,10 @@ pub use id::{EnvelopeId, ParseEnvelopeIdError};
 pub use dual::{DualEnvelope, DualSignError, PQ_CONTEXT};
 #[cfg(feature = "std")]
 pub use registry::{AuthorKeys, IdentityClass, KeyRegistry};
+#[cfg(feature = "std")]
+pub use relay::{
+    RELAY_CONTEXT, RELAY_TAG, RelayEnvelope, RelaySealError, RelayVerifyError, RelayedEnvelope,
+};
 
 /// The Ed25519 crate whose key and signature types appear in this API.
 pub use ed25519_dalek;
@@ -109,6 +121,32 @@ pub enum VerifyError {
     PqDowngrade,
     /// The ML-DSA-65 half is malformed or did not verify.
     BadPostQuantumSignature,
+    /// A relayed edge envelope carries an Ed25519 key that does not derive
+    /// to its author id, or whose author is registered as a daemon (which
+    /// never signs the classical edge form).
+    RelayedKeyMismatch,
+}
+
+impl VerifyError {
+    /// A stable, machine-readable name for the error, for audit records
+    /// and peer refusals. Never changes once shipped.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::IdMismatch => "id_mismatch",
+            Self::UnknownAuthor => "unknown_author",
+            Self::NotEdgeIdentity => "not_edge_identity",
+            Self::BadSignature => "bad_signature",
+            Self::PathNotOwned => "path_not_owned",
+            Self::PqKeyMissing => "pq_key_missing",
+            Self::PqLegacySuite => "pq_legacy_suite",
+            Self::PqHalfMissing => "pq_half_missing",
+            Self::PqNotChecked => "pq_not_checked",
+            Self::PqDowngrade => "pq_downgrade",
+            Self::BadPostQuantumSignature => "bad_pq_signature",
+            Self::RelayedKeyMismatch => "relayed_key_mismatch",
+        }
+    }
 }
 
 impl fmt::Display for VerifyError {
@@ -125,6 +163,9 @@ impl fmt::Display for VerifyError {
             Self::PqNotChecked => "ml-dsa-65 half was not checked",
             Self::PqDowngrade => "signature refused as a downgrade",
             Self::BadPostQuantumSignature => "ml-dsa-65 signature did not verify",
+            Self::RelayedKeyMismatch => {
+                "relayed edge key does not derive to its author, or the author is a daemon"
+            }
         };
         f.write_str(msg)
     }

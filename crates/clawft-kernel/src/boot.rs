@@ -2597,6 +2597,9 @@ impl<P: Platform> Kernel<P> {
         if let Some(mr) = mesh_runtime.as_ref() {
             // A fresh runtime has no store installed yet.
             let _ = mr.set_leaf_substrate(substrate_service.clone());
+            // ADR-063 E5: dual envelopes and relay seals from admitted
+            // peer daemons land in the same store through the same gate.
+            crate::mesh_substrate_sync::SubstrateSync::install(mr);
         }
 
         Ok(Self {

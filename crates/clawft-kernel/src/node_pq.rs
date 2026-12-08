@@ -12,7 +12,8 @@
 //! and ML-DSA keys sign and the new ML-DSA key proves possession of.
 //!
 //! [`NodeEnvelopeSigner`] seals substrate envelopes as this node, dual
-//! signed (ADR-063 amendment 5).
+//! signed (ADR-063 amendment 5), and relay seals around other authors'
+//! envelopes (E5).
 //!
 //! The node id is unchanged: `SHA-256(ed25519)[..16]`. The hybrid id is a
 //! proposal in ADR-133 and is not implemented.
@@ -23,8 +24,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use clawft_substrate::signed::weftos_substrate_envelope::{
-    DeltaRef, DualEnvelope, DualSignError, EnvelopeFields, FieldError, Stamp, ed25519_dalek,
-    weftos_pq_sign,
+    DeltaRef, DualEnvelope, DualSignError, EnvelopeFields, FieldError, RelayEnvelope,
+    RelaySealError, RelayedEnvelope, Stamp, ed25519_dalek, weftos_pq_sign,
 };
 
 pub use weftos_pq_sign::{
@@ -380,6 +381,25 @@ impl NodeEnvelopeSigner {
         )
         .map_err(SealError::Fields)?;
         Ok(DualEnvelope::sign(fields, &self.ed, &self.ml)?)
+    }
+
+    /// Seal `inner`, another author's envelope, as this node relaying it
+    /// across a node boundary (ADR-063 E5). The seal takes this node's next
+    /// stamp, from the same counter as [`seal_replace`](Self::seal_replace).
+    /// It vouches for faithful relay (and, for an edge inner, that its
+    /// author is a constrained edge identity enrolled here); the inner
+    /// envelope's own signature still proves authorship.
+    ///
+    /// # Errors
+    ///
+    /// [`RelaySealError::SelfRelay`] when this node authored `inner` (send
+    /// it directly), [`RelaySealError::Sign`] when ML-DSA-65 signing fails.
+    pub fn seal_relay<'a>(
+        &'a self,
+        inner: RelayedEnvelope<'a>,
+        now_ms: u64,
+    ) -> Result<RelayEnvelope<'a>, RelaySealError> {
+        RelayEnvelope::seal(&self.node_id, self.next_stamp(now_ms), inner, &self.ed, &self.ml)
     }
 }
 

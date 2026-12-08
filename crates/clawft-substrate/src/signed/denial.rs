@@ -3,7 +3,9 @@
 use std::fmt;
 
 use parking_lot::Mutex;
-use weftos_substrate_envelope::{EnvelopeFields, EnvelopeId, VerifyError};
+use weftos_substrate_envelope::{EnvelopeId, RelayVerifyError, VerifyError};
+
+use super::SignedEnvelope;
 
 /// ExoChain event kind for a refused signed write (ADR-022).
 pub const WRITE_DENIED_EVENT: &str = "substrate.write.denied";
@@ -44,6 +46,22 @@ pub enum DenialReason {
     /// The delta's operation has no [`StateDelta`](crate::StateDelta)
     /// equivalent.
     UnsupportedOp,
+    /// A relay seal or its inner envelope failed verification (ADR-063 E5).
+    Relay(RelayVerifyError),
+    /// A relay seal's own seq is not above the relay's high-water mark.
+    RelayStaleSeq {
+        /// The seal's seq.
+        seq: u64,
+        /// The highest seq applied from this relay.
+        high_water: u64,
+    },
+    /// A relay seal's `ts_ms` lies outside the skew bound.
+    RelayClockSkew {
+        /// The seal's timestamp.
+        ts_ms: u64,
+        /// The caller's clock.
+        now_ms: u64,
+    },
 }
 
 impl DenialReason {
@@ -60,6 +78,20 @@ impl DenialReason {
             Self::StaleSeq { .. } => "stale_seq",
             Self::MalformedValue => "malformed_value",
             Self::UnsupportedOp => "unsupported_op",
+            Self::Relay(err) => err.code(),
+            Self::RelayStaleSeq { .. } => "relay_stale_seq",
+            Self::RelayClockSkew { .. } => "relay_clock_skew",
+        }
+    }
+
+    /// The stable code of the underlying [`VerifyError`], for a refusal
+    /// that has one.
+    #[must_use]
+    pub fn verify_code(&self) -> Option<&'static str> {
+        match self {
+            Self::Verify(err) => Some(err.code()),
+            Self::Relay(err) => err.verify_error().map(VerifyError::code),
+            _ => None,
         }
     }
 }
@@ -82,6 +114,19 @@ impl fmt::Display for DenialReason {
             }
             Self::MalformedValue => f.write_str("value bytes are not valid json"),
             Self::UnsupportedOp => f.write_str("delta operation is not supported"),
+            Self::Relay(err) => write!(f, "relay verification failed: {err}"),
+            Self::RelayStaleSeq { seq, high_water } => {
+                write!(
+                    f,
+                    "relay seq {seq} is not above high-water mark {high_water}"
+                )
+            }
+            Self::RelayClockSkew { ts_ms, now_ms } => {
+                write!(
+                    f,
+                    "relay ts_ms {ts_ms} is outside the skew bound of now {now_ms}"
+                )
+            }
         }
     }
 }
@@ -89,27 +134,36 @@ impl fmt::Display for DenialReason {
 /// A refused signed write, for the audit trail.
 ///
 /// Carries no key or signature material. When verification failed, the id
-/// and author are as claimed by the envelope, not proven.
+/// and author are as claimed by the envelope, not proven. For a relayed
+/// envelope, the id, author and path are the inner envelope's and
+/// [`relay`](Self::relay) names the seal.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct WriteDenied {
     reason: DenialReason,
     envelope_id: EnvelopeId,
     author: String,
     path: String,
+    relay: Option<(String, EnvelopeId)>,
 }
 
 impl WriteDenied {
-    pub(super) fn new(
-        reason: DenialReason,
-        envelope_id: EnvelopeId,
-        fields: &EnvelopeFields<'_>,
-    ) -> Self {
+    pub(super) fn for_envelope(reason: DenialReason, envelope: &SignedEnvelope<'_>) -> Self {
+        let fields = envelope.fields();
         Self {
             reason,
-            envelope_id,
+            envelope_id: envelope.id(),
             author: fields.author().to_owned(),
             path: fields.delta().path().to_owned(),
+            relay: envelope
+                .relay()
+                .map(|seal| (seal.relay().to_owned(), seal.id())),
         }
+    }
+
+    /// The relay's node id and seal id, when the envelope was relayed
+    /// (claimed, not proven, when the seal failed verification).
+    pub fn relay(&self) -> Option<(&str, EnvelopeId)> {
+        self.relay.as_ref().map(|(id, seal)| (id.as_str(), *seal))
     }
 
     /// Why the write was refused.
@@ -139,9 +193,16 @@ impl WriteDenied {
     /// ([`VerifyError::PathNotOwned`]) was checked after its signature
     /// verified, so its identity is proven.
     #[must_use]
+    ///
+    /// For a relayed envelope, both the seal and the inner envelope must
+    /// have verified: a refusal of the seal, or of an inner envelope other
+    /// than for its path, is unproven.
     pub fn identity_proven(&self) -> bool {
         match self.reason {
-            DenialReason::Verify(err) => err == VerifyError::PathNotOwned,
+            DenialReason::Verify(err) | DenialReason::Relay(RelayVerifyError::Inner(err)) => {
+                err == VerifyError::PathNotOwned
+            }
+            DenialReason::Relay(_) => false,
             _ => true,
         }
     }
@@ -151,14 +212,22 @@ impl WriteDenied {
     /// claimed. Never key material, signatures or value bytes.
     #[must_use]
     pub fn chain_payload(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut payload = serde_json::json!({
             "envelope_id": self.envelope_id.to_string(),
             "author": self.author,
             "path": self.path,
             "reason": self.reason.to_string(),
             "code": self.reason.code(),
             "identity": if self.identity_proven() { "verified" } else { "claimed" },
-        })
+        });
+        if let Some(code) = self.reason.verify_code() {
+            payload["verify_code"] = code.into();
+        }
+        if let Some((relay, seal)) = &self.relay {
+            payload["relay"] = relay.as_str().into();
+            payload["relay_envelope_id"] = seal.to_string().into();
+        }
+        payload
     }
 }
 
@@ -176,6 +245,7 @@ impl std::error::Error for WriteDenied {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match &self.reason {
             DenialReason::Verify(err) => Some(err),
+            DenialReason::Relay(err) => Some(err),
             _ => None,
         }
     }

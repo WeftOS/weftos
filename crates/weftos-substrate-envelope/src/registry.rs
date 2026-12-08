@@ -55,4 +55,33 @@ impl AuthorKeys {
 pub trait KeyRegistry {
     /// The registered keys and class of `author`, if registered.
     fn author_keys(&self, author: &str) -> Option<AuthorKeys>;
+
+    /// The keys to check a relayed edge envelope by `author` with, given
+    /// the Ed25519 `key` the relay seal carries (ADR-063 E5).
+    ///
+    /// An edge identity enrolled at another node is in no local registry,
+    /// so its key travels in the relay's dual-signed seal. It is trusted
+    /// only if it is self-certifying: the implementation must check that
+    /// `key` derives to `author` (the node-id derivation) and that
+    /// `author` is not a registered daemon, and then return it as an
+    /// [`IdentityClass::ConstrainedEdge`] identity.
+    ///
+    /// # Errors
+    ///
+    /// The default refuses every relayed edge envelope
+    /// ([`VerifyError::UnknownAuthor`]): a registry that cannot derive ids
+    /// fails closed. Implementations return
+    /// [`VerifyError::RelayedKeyMismatch`] for a key that does not derive
+    /// to `author` or an `author` registered as a daemon.
+    ///
+    /// [`VerifyError::UnknownAuthor`]: crate::VerifyError::UnknownAuthor
+    /// [`VerifyError::RelayedKeyMismatch`]: crate::VerifyError::RelayedKeyMismatch
+    fn relayed_edge_keys(
+        &self,
+        author: &str,
+        key: &ed25519_dalek::VerifyingKey,
+    ) -> Result<AuthorKeys, crate::VerifyError> {
+        let _ = (author, key);
+        Err(crate::VerifyError::UnknownAuthor)
+    }
 }

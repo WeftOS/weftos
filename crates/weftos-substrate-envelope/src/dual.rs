@@ -127,7 +127,7 @@ impl<'a> DualEnvelope<'a> {
 }
 
 /// The [`VerifyError`] for a refused post-quantum check.
-fn verify_error(reason: RejectReason) -> VerifyError {
+pub(crate) fn verify_error(reason: RejectReason) -> VerifyError {
     match reason {
         RejectReason::Ed25519 => VerifyError::BadSignature,
         RejectReason::MlDsa65 => VerifyError::BadPostQuantumSignature,
@@ -146,6 +146,12 @@ fn verify_error(reason: RejectReason) -> VerifyError {
 /// Carries the `weftos-pq-sign` error as its source; never key material.
 #[derive(Debug)]
 pub struct DualSignError(weftos_pq_sign::Error);
+
+impl DualSignError {
+    pub(crate) fn from_pq(err: weftos_pq_sign::Error) -> Self {
+        Self(err)
+    }
+}
 
 impl fmt::Display for DualSignError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
