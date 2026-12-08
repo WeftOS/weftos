@@ -481,6 +481,10 @@ pub mod mesh_leaf_bind;
 pub mod mesh_sensor;
 #[cfg(feature = "mesh")]
 pub mod mesh_serve;
+/// Signed substrate envelopes and relay seals between admitted daemons
+/// over the mesh (ADR-063 E5).
+#[cfg(all(feature = "native", feature = "mesh"))]
+pub mod mesh_substrate_sync;
 #[cfg(feature = "mesh")]
 pub mod mesh_service;
 #[cfg(feature = "mesh")]

@@ -54,8 +54,13 @@ pub const INFER_TOPIC: &str = "mesh.infer";
 /// (see [`crate::mesh_liveness`]). Handled like [`FACTS_TOPIC`].
 pub const PING_TOPIC: &str = "mesh.ping";
 
+/// Control topic carrying signed substrate envelopes and relay seals
+/// between admitted daemons (ADR-063 E5). Handled like [`FACTS_TOPIC`];
+/// see [`crate::mesh_substrate_sync`].
+pub const SUBSTRATE_SYNC_TOPIC: &str = "mesh.substrate.envelope";
+
 /// Control topics the runtime consumes instead of routing locally.
-const CONTROL_TOPICS: [&str; 7] = [
+const CONTROL_TOPICS: [&str; 8] = [
     FACTS_TOPIC,
     REVOKE_TOPIC,
     COG_BINDING_TOPIC,
@@ -63,6 +68,7 @@ const CONTROL_TOPICS: [&str; 7] = [
     COG_SYNC_TOPIC,
     INFER_TOPIC,
     PING_TOPIC,
+    SUBSTRATE_SYNC_TOPIC,
 ];
 
 /// Receiver of a runtime control topic (one of `CONTROL_TOPICS`).
@@ -235,6 +241,8 @@ pub struct MeshRuntime {
     /// Bound on chained leaf-write denials whose identity is unproven or
     /// that are verified replays.
     leaf_write_denials: crate::substrate_signed::DenialBudgets,
+    /// The same bound for signed writes from peer daemons (ADR-063 E5).
+    peer_write_denials: crate::substrate_signed::DenialBudgets,
     /// Which wedged leaf frames are chained as `leaf.frame.stuck`.
     leaf_stuck: crate::mesh_leaf::stuck::StuckFrames,
     /// When this runtime was built, at daemon boot: a leaf stamp is not
@@ -391,6 +399,22 @@ impl MeshRuntime {
         crate::substrate_signed::ChainDenialSink::new(&self.leaf_write_denials)
     }
 
+    /// The `substrate.write.denied` sink for signed writes from peer
+    /// daemons (ADR-063 E5), with its own [`DenialBudgets`]: chained when a
+    /// chain manager is installed, logged otherwise.
+    ///
+    /// [`DenialBudgets`]: crate::substrate_signed::DenialBudgets
+    pub(crate) fn peer_denial_sink(&self) -> crate::substrate_signed::ChainDenialSink<'_> {
+        #[cfg(feature = "exochain")]
+        if let Some(cm) = self.chain_manager.get() {
+            return crate::substrate_signed::ChainDenialSink::with_chain(
+                cm,
+                &self.peer_write_denials,
+            );
+        }
+        crate::substrate_signed::ChainDenialSink::new(&self.peer_write_denials)
+    }
+
     /// Count a leaf-listener connection whose first frame has not arrived.
     /// Dropping the guard (first frame accepted, or the connection ends)
     /// removes it.
@@ -500,6 +524,7 @@ impl MeshRuntime {
             leaf_substrate: std::sync::OnceLock::new(),
             node_registry: std::sync::OnceLock::new(),
             leaf_write_denials: crate::substrate_signed::DenialBudgets::default(),
+            peer_write_denials: crate::substrate_signed::DenialBudgets::default(),
             leaf_stuck: crate::mesh_leaf::stuck::StuckFrames::default(),
             booted: std::time::Instant::now(),
             leaf_pending: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -540,6 +565,7 @@ impl MeshRuntime {
             leaf_substrate: std::sync::OnceLock::new(),
             node_registry: std::sync::OnceLock::new(),
             leaf_write_denials: crate::substrate_signed::DenialBudgets::default(),
+            peer_write_denials: crate::substrate_signed::DenialBudgets::default(),
             leaf_stuck: crate::mesh_leaf::stuck::StuckFrames::default(),
             booted: std::time::Instant::now(),
             leaf_pending: Arc::new(std::sync::atomic::AtomicUsize::new(0)),

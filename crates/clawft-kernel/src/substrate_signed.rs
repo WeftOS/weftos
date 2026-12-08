@@ -33,9 +33,12 @@ use crate::node_registry::NodeRegistry;
 use crate::refusal_budget::RefusalBudget;
 
 mod dedup;
-pub use dedup::DenialDedup;
-#[cfg(feature = "mesh")]
+mod relay_wire;
+mod sync_refusal;
 pub(crate) use dedup::KeyedDedup;
+pub use dedup::DenialDedup;
+pub use relay_wire::{RelayWire, RelayWireError};
+pub use sync_refusal::SyncRefused;
 
 /// The envelope crate whose types [`EnvelopeWire`] converts from.
 pub use clawft_substrate::signed::weftos_substrate_envelope;
@@ -72,6 +75,26 @@ impl KeyRegistry for NodeRegistry {
             None => keys,
         })
     }
+
+    /// Accept the Ed25519 key a relay seal carries for an edge author
+    /// enrolled at another node (ADR-063 E5) only when it is
+    /// self-certifying: the key derives to `author` under the node-id rule
+    /// (`SHA-256(key)[..16]`, the leaf id rule too), and `author` is not a
+    /// node registered here (a daemon never signs the classical edge
+    /// form, amendment 5).
+    fn relayed_edge_keys(
+        &self,
+        author: &str,
+        key: &VerifyingKey,
+    ) -> Result<AuthorKeys, envelope::VerifyError> {
+        if self.contains(author) {
+            return Err(envelope::VerifyError::RelayedKeyMismatch);
+        }
+        if crate::node_id::node_id_from_pubkey(key.as_bytes()) != author {
+            return Err(envelope::VerifyError::RelayedKeyMismatch);
+        }
+        Ok(AuthorKeys::new(*key, IdentityClass::ConstrainedEdge))
+    }
 }
 
 /// The [`RefusalBudget`]s a [`ChainDenialSink`] draws from.
@@ -82,7 +105,8 @@ impl KeyRegistry for NodeRegistry {
 /// - `unproven`: the signature never verified, so the id and author are
 ///   only claimed and the sender may be anyone.
 /// - `replay`: a verified envelope refused for its seq ([`StaleSeq`]) or
-///   timestamp ([`ClockSkew`]). Anyone holding a copy of a signed envelope
+///   timestamp ([`ClockSkew`]), or a verified relay seal refused for its
+///   own seq or timestamp. Anyone holding a copy of a signed envelope
 ///   can send it again, so a verified identity says nothing about the
 ///   sender here either.
 ///
@@ -94,11 +118,23 @@ impl KeyRegistry for NodeRegistry {
 ///
 /// [`StaleSeq`]: clawft_substrate::DenialReason::StaleSeq
 /// [`ClockSkew`]: clawft_substrate::DenialReason::ClockSkew
-#[derive(Debug, Default)]
+///
+/// Refusals of a peer daemon's write before the gate (ADR-063 E5, see
+/// [`ChainDenialSink::sync_refused`]) are deduplicated per (peer, code)
+/// by a [`KeyedDedup`] of the same kind, and those from an unverified
+/// connection are chained under `unproven` too.
+#[derive(Debug)]
 pub struct DenialBudgets {
     unproven: RefusalBudget,
     replay: RefusalBudget,
     repeats: DenialDedup,
+    sync_repeats: KeyedDedup<(String, &'static str)>,
+}
+
+impl Default for DenialBudgets {
+    fn default() -> Self {
+        Self::new(RefusalBudget::default(), RefusalBudget::default())
+    }
 }
 
 impl DenialBudgets {
@@ -114,6 +150,7 @@ impl DenialBudgets {
             unproven,
             replay,
             repeats,
+            sync_repeats: KeyedDedup::new(dedup::DEFAULT_CAPACITY, dedup::DEFAULT_WINDOW),
         }
     }
 
@@ -123,7 +160,10 @@ impl DenialBudgets {
             return Some(&self.unproven);
         }
         match denial.reason() {
-            DenialReason::StaleSeq { .. } | DenialReason::ClockSkew { .. } => Some(&self.replay),
+            DenialReason::StaleSeq { .. }
+            | DenialReason::ClockSkew { .. }
+            | DenialReason::RelayStaleSeq { .. }
+            | DenialReason::RelayClockSkew { .. } => Some(&self.replay),
             _ => None,
         }
     }

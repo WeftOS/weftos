@@ -25,6 +25,19 @@
 //! 5. The value bytes parse as JSON into a [`StateDelta`], which is folded
 //!    in exactly as [`Substrate::apply`] does.
 //!
+//! A relayed envelope ([`SignedEnvelope::Relay`], ADR-063 E5) is checked
+//! twice over. Step 1 verifies the relay's dual seal (post-quantum
+//! required, the relay a registered daemon) and then the inner envelope as
+//! itself, so the relay can neither forge nor alter the author's write.
+//! Steps 2 to 5 apply to the inner author and delta. Before step 3 the
+//! relay's own seq is checked against the relay's high-water mark (a seal
+//! already applied is a no-op, a lower one is
+//! [`DenialReason::RelayStaleSeq`]) and the seal's stamp against the
+//! symmetric skew bound. The inner stamp of a relayed envelope, edge or
+//! dual, also gets only the symmetric bound: the edge backlog allowance is
+//! for the certified-leaf path, whose durable replay floor this node does
+//! not hold for another node's leaves.
+//!
 //! Every refusal is returned as a [`WriteDenied`] and reported to the
 //! caller's [`DenialSink`], which the kernel turns into a
 //! `substrate.write.denied` ExoChain event (ADR-022).
@@ -51,7 +64,7 @@ use parking_lot::Mutex;
 
 use weftos_substrate_envelope::{
     DeltaOp, DeltaRef, DualEnvelope, EdgeEnvelope, EnvelopeFields, EnvelopeId, KeyRegistry,
-    VerifyError,
+    RelayEnvelope,
 };
 
 use crate::delta::StateDelta;
@@ -66,29 +79,44 @@ pub enum SignedEnvelope<'a> {
     Edge(EdgeEnvelope<'a>),
     /// Ed25519 + ML-DSA-65; the form every daemon authors.
     Dual(DualEnvelope<'a>),
+    /// Another author's envelope under a relay's dual seal (ADR-063 E5).
+    /// The fields, id and write are the inner envelope's.
+    Relay(Box<RelayEnvelope<'a>>),
 }
 
 impl<'a> SignedEnvelope<'a> {
-    /// The signed fields.
+    /// The signed fields of the write: for a relay, the inner envelope's.
     pub fn fields(&self) -> &EnvelopeFields<'a> {
         match self {
             Self::Edge(env) => env.fields(),
             Self::Dual(env) => env.fields(),
+            Self::Relay(env) => env.inner().fields(),
         }
     }
 
-    /// The carried id (checked against the fields by verification).
+    /// The carried id of the write (checked against the fields by
+    /// verification): for a relay, the inner envelope's.
     pub fn id(&self) -> EnvelopeId {
         match self {
             Self::Edge(env) => env.id(),
             Self::Dual(env) => env.id(),
+            Self::Relay(env) => env.inner().id(),
         }
     }
 
-    fn verify(&self, registry: &dyn KeyRegistry) -> Result<(), VerifyError> {
+    /// The relay seal, when this envelope was relayed.
+    pub fn relay(&self) -> Option<&RelayEnvelope<'a>> {
         match self {
-            Self::Edge(env) => env.verify(registry),
-            Self::Dual(env) => env.verify(registry),
+            Self::Relay(env) => Some(env),
+            Self::Edge(_) | Self::Dual(_) => None,
+        }
+    }
+
+    fn verify(&self, registry: &dyn KeyRegistry) -> Result<(), DenialReason> {
+        match self {
+            Self::Edge(env) => env.verify(registry).map_err(DenialReason::Verify),
+            Self::Dual(env) => env.verify(registry).map_err(DenialReason::Verify),
+            Self::Relay(env) => env.verify(registry).map_err(DenialReason::Relay),
         }
     }
 }
@@ -102,6 +130,12 @@ impl<'a> From<EdgeEnvelope<'a>> for SignedEnvelope<'a> {
 impl<'a> From<DualEnvelope<'a>> for SignedEnvelope<'a> {
     fn from(env: DualEnvelope<'a>) -> Self {
         Self::Dual(env)
+    }
+}
+
+impl<'a> From<RelayEnvelope<'a>> for SignedEnvelope<'a> {
+    fn from(env: RelayEnvelope<'a>) -> Self {
+        Self::Relay(Box::new(env))
     }
 }
 
@@ -272,34 +306,61 @@ impl SignedWriteGate {
     ) -> Result<Admitted<T>, WriteDenied> {
         let fields = envelope.fields();
         let id = envelope.id();
-        let deny = |reason| WriteDenied::new(reason, id, fields);
+        let deny = |reason| WriteDenied::for_envelope(reason, envelope);
         let author = fields.author();
         let stamp = fields.stamp();
 
-        envelope
-            .verify(ctx.registry)
-            .map_err(|err| deny(DenialReason::Verify(err)))?;
+        envelope.verify(ctx.registry).map_err(deny)?;
         check_write_policy(author, fields.delta().path(), ctx.policy).map_err(deny)?;
         // Parse outside the lock: values can be large (PCM windows).
         let delta = to_state_delta(fields.delta());
 
         let mut replay = self.replay.lock();
+        let seal = envelope.relay();
+        if let Some(seal) = seal {
+            let relay_stamp = seal.stamp();
+            match replay.check_seq(seal.relay(), relay_stamp.seq, &seal.id()) {
+                Ok(SeqStatus::AlreadyApplied) => return Ok(Admitted::AlreadyApplied),
+                Ok(SeqStatus::Fresh) => {}
+                Err(DenialReason::StaleSeq { seq, high_water }) => {
+                    return Err(deny(DenialReason::RelayStaleSeq { seq, high_water }));
+                }
+                Err(other) => return Err(deny(other)),
+            }
+            replay
+                .check_clock(relay_stamp.ts_ms, ctx.now_ms, SkewRule::Symmetric)
+                .map_err(|reason| match reason {
+                    DenialReason::ClockSkew { ts_ms, now_ms } => {
+                        deny(DenialReason::RelayClockSkew { ts_ms, now_ms })
+                    }
+                    other => deny(other),
+                })?;
+        }
         // A redelivery is a no-op even when its stamp has since left the
         // skew bound, so the seq check (which finds it) comes first.
         if replay.check_seq(author, stamp.seq, &id).map_err(deny)? == SeqStatus::AlreadyApplied {
+            // A fresh seal around an envelope already applied (another
+            // relay got here first): the seal is remembered, nothing is
+            // written.
+            if let Some(seal) = seal {
+                replay.record(seal.id(), seal.relay(), seal.stamp().seq);
+            }
             return Ok(Admitted::AlreadyApplied);
         }
-        // Verification passed, so an edge envelope is from a constrained
-        // edge identity, and its seq is fresh here.
+        // Verification passed, so a direct edge envelope is from a
+        // constrained edge identity, and its seq is fresh here.
         let rule = match envelope {
             SignedEnvelope::Edge(_) => SkewRule::EdgeBacklog,
-            SignedEnvelope::Dual(_) => SkewRule::Symmetric,
+            SignedEnvelope::Dual(_) | SignedEnvelope::Relay(_) => SkewRule::Symmetric,
         };
         replay
             .check_clock(stamp.ts_ms, ctx.now_ms, rule)
             .map_err(deny)?;
         let written = apply(delta.map_err(deny)?);
         replay.record(id, author, stamp.seq);
+        if let Some(seal) = seal {
+            replay.record(seal.id(), seal.relay(), seal.stamp().seq);
+        }
         Ok(Admitted::Applied(written))
     }
 }
