@@ -274,8 +274,13 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+
+      # rust-toolchain.toml pins the channel, so cargo runs on that pin and
+      # not on the `stable` the action just installed. A target the action
+      # adds to `stable` is invisible to the pin (E0463 can't find crate
+      # for `core`). Add it to the toolchain cargo will actually use.
+      - name: Ensure WASM target installed (on the pinned toolchain)
+        run: rustup target add wasm32-unknown-unknown
 
       - name: Cache cargo
         uses: actions/cache@v4
@@ -354,8 +359,13 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+
+      # rust-toolchain.toml pins the channel, so cargo runs on that pin and
+      # not on the `stable` the action just installed. A target the action
+      # adds to `stable` is invisible to the pin (E0463 can't find crate
+      # for `core`). Add it to the toolchain cargo will actually use.
+      - name: Ensure WASM target installed (on the pinned toolchain)
+        run: rustup target add wasm32-unknown-unknown
 
       - name: Cache cargo
         uses: actions/cache@v4
@@ -399,8 +409,13 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+
+      # rust-toolchain.toml pins the channel, so cargo runs on that pin and
+      # not on the `stable` the action just installed. A target the action
+      # adds to `stable` is invisible to the pin (E0463 can't find crate
+      # for `core`). Add it to the toolchain cargo will actually use.
+      - name: Ensure WASM target installed (on the pinned toolchain)
+        run: rustup target add wasm32-unknown-unknown
 
       - name: Cache cargo
         uses: actions/cache@v4
@@ -501,8 +516,13 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+
+      # rust-toolchain.toml pins the channel, so cargo runs on that pin and
+      # not on the `stable` the action just installed. A target the action
+      # adds to `stable` is invisible to the pin (E0463 can't find crate
+      # for `core`). Add it to the toolchain cargo will actually use.
+      - name: Ensure WASM target installed (on the pinned toolchain)
+        run: rustup target add wasm32-unknown-unknown
 
       - name: Cache cargo
         uses: actions/cache@v4
@@ -1204,8 +1224,12 @@ jobs:
       - name: Install Rust toolchain
         if: steps.filter.outputs.panel == 'true'
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+
+      # See the wasm-browser-check job: rust-toolchain.toml pins the channel,
+      # so the target must be added to the pinned toolchain, not to `stable`.
+      - name: Ensure WASM target installed (on the pinned toolchain)
+        if: steps.filter.outputs.panel == 'true'
+        run: rustup target add wasm32-unknown-unknown
 
       - name: Cache cargo
         if: steps.filter.outputs.panel == 'true'
