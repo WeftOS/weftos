@@ -189,8 +189,13 @@ uuid = { workspace = true }
 # --no-default-features` so mesh stays off; uuid still requires `js` (or an
 # equivalent RNG feature) on this target. Feature unification lifts `js` into
 # the shared uuid graph for this build without enabling mesh.
+#
+# The same holds for getrandom 0.2, which chacha20poly1305 (secret_seal.rs)
+# and the RustCrypto stack reach through rand_core: without the `js` feature
+# it hits compile_error! on this target. The workspace entry enables `js`.
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 uuid = { workspace = true, features = ["js"] }
+getrandom = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 # mesh-placement-09: rlimits / signals for the native workload adapter.
