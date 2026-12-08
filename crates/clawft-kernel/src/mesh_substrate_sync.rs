@@ -22,6 +22,16 @@
 //! [`DenialBudgets`](crate::substrate_signed::DenialBudgets), so every gate
 //! denial is chained as `substrate.write.denied` within its budget.
 //!
+//! Before any decoding or signature work, each admitted peer is held to a
+//! frame budget, an in-flight queue and a refusal budget ([`SyncLimits`]):
+//! over-limit frames are refused (`rate_limited`, `in_flight_limit`), and a
+//! peer that used up its refusal budget is cut off (`peer_throttled`) for
+//! the rest of the window. Admitted frames are verified by one worker per
+//! peer on the blocking pool, in arrival order, so ML-DSA-65 work never
+//! runs on the async runtime. A refusal made before the gate is chained as
+//! `substrate.write.denied` once per (peer, code) per window
+//! ([`ChainDenialSink::sync_refused`](crate::substrate_signed::ChainDenialSink::sync_refused)).
+//!
 //! The receiver answers a verified peer with `{"t": "result", "id",
 //! "outcome"}` or `{"t": "refused", "id"?, "code", "verify_code"?}`, using
 //! the stable codes of [`SyncRefusal::code`]. It never answers an answer,
@@ -34,9 +44,9 @@ use std::sync::{Arc, Weak};
 
 use serde::Deserialize as _;
 use serde_json::{Value, json};
-use tracing::debug;
+use tokio::sync::mpsc;
+use tracing::warn;
 
-use clawft_substrate::DenialReason;
 use clawft_substrate::signed::weftos_substrate_envelope::{
     DualEnvelope, EnvelopeId, RelayEnvelope,
 };
@@ -48,111 +58,63 @@ use crate::mesh_delivery::PeerCtx;
 use crate::mesh_runtime::{MeshRuntime, PeerControlSink, SUBSTRATE_SYNC_TOPIC};
 use crate::substrate_service::SignedPublishError;
 use crate::substrate_signed::{
-    Admitted, EnvelopeWire, RelayWire, SignedApplyContext, SignedEnvelope,
+    Admitted, EnvelopeWire, RelayWire, SignedApplyContext, SignedEnvelope, SyncRefused,
 };
 
-/// Why an inbound substrate sync frame wrote nothing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum SyncRefusal {
-    /// The connection is not an admitted full node (unverified, or a leaf).
-    PeerNotAdmitted,
-    /// The frame does not decode.
-    Malformed,
-    /// An Ed25519-only (classical) envelope was sent directly across a node
-    /// boundary.
-    PqRequired,
-    /// A direct envelope's author is not the sending node.
-    AuthorNotPeer,
-    /// A relay seal's relay is not the sending node.
-    RelayNotPeer,
-    /// This node has no substrate store installed.
-    NoStore,
-    /// This node has no node registry installed.
-    NoRegistry,
-    /// This node's write policy (mesh id or bootstrap) is not set.
-    NoWritePolicy,
-    /// The store takes `replace` deltas only.
-    UnsupportedOp,
-    /// The signed-write gate refused it (and chained the denial).
-    Denied(DenialReason),
+mod guard;
+mod outcome;
+pub use guard::SyncLimits;
+use guard::{Guards, Job, PeerGuard, QueueFull};
+pub use outcome::{SyncOutcome, SyncRefusal};
+
+/// The written envelope's id, author and path, for the chained refusal.
+struct Subject {
+    id: EnvelopeId,
+    author: String,
+    path: String,
 }
 
-impl SyncRefusal {
-    /// A stable, machine-readable name for the refusal. A gate denial uses
-    /// its [`DenialReason::code`].
-    #[must_use]
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::PeerNotAdmitted => "peer_not_admitted",
-            Self::Malformed => "malformed",
-            Self::PqRequired => "pq_required",
-            Self::AuthorNotPeer => "author_not_peer",
-            Self::RelayNotPeer => "relay_not_peer",
-            Self::NoStore => "no_store",
-            Self::NoRegistry => "no_registry",
-            Self::NoWritePolicy => "no_write_policy",
-            Self::UnsupportedOp => "unsupported_op",
-            Self::Denied(reason) => reason.code(),
-        }
-    }
-
-    /// The stable code of the underlying verification error, if any.
-    #[must_use]
-    pub fn verify_code(self) -> Option<&'static str> {
-        match self {
-            Self::Denied(reason) => reason.verify_code(),
-            _ => None,
+impl Subject {
+    fn of(env: &SignedEnvelope<'_>) -> Self {
+        let fields = env.fields();
+        Self {
+            id: env.id(),
+            author: fields.author().to_owned(),
+            path: fields.delta().path().to_owned(),
         }
     }
 }
 
-/// What one inbound `env` or `relay` frame did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SyncOutcome {
-    /// The write landed. Carries the written envelope's id (the inner one
-    /// for a relay).
-    Applied(EnvelopeId),
-    /// An envelope with this id was already applied; nothing was written.
-    AlreadyApplied(EnvelopeId),
-    /// Nothing was written. The id is the written envelope's, when the
-    /// frame decoded far enough to name one.
-    Refused(Option<EnvelopeId>, SyncRefusal),
-}
-
-impl SyncOutcome {
-    /// The answer sent back to the peer.
-    #[must_use]
-    pub fn reply(&self) -> Value {
-        match self {
-            Self::Applied(id) => json!({"t": "result", "id": id.to_string(), "outcome": "applied"}),
-            Self::AlreadyApplied(id) => {
-                json!({"t": "result", "id": id.to_string(), "outcome": "already_applied"})
-            }
-            Self::Refused(id, refusal) => {
-                let mut reply = json!({"t": "refused", "code": refusal.code()});
-                if let Some(id) = id {
-                    reply["id"] = id.to_string().into();
-                }
-                if let Some(code) = refusal.verify_code() {
-                    reply["verify_code"] = code.into();
-                }
-                reply
-            }
-        }
-    }
+/// What the cheap checks decided for a frame.
+enum Screen {
+    /// Not a write (an answer, or an unknown kind).
+    Ignore,
+    /// Refused before decoding.
+    Refused(SyncRefusal),
+    /// Within the peer's limits: decode and verify it.
+    Admit(Arc<PeerGuard>),
 }
 
 /// The [`SUBSTRATE_SYNC_TOPIC`] sink of one [`MeshRuntime`].
 pub struct SubstrateSync {
     rt: Weak<MeshRuntime>,
+    me: Weak<SubstrateSync>,
+    guards: Guards,
 }
 
 impl SubstrateSync {
-    /// Build the sink without installing it (tests call [`receive`](Self::receive)).
+    /// Build the sink with the default [`SyncLimits`] without installing
+    /// it (tests call [`receive`](Self::receive)).
     pub fn new(rt: &Arc<MeshRuntime>) -> Arc<Self> {
-        Arc::new(Self {
+        Self::with_limits(rt, SyncLimits::default())
+    }
+
+    /// Build the sink with `limits` without installing it.
+    pub fn with_limits(rt: &Arc<MeshRuntime>, limits: SyncLimits) -> Arc<Self> {
+        Arc::new_cyclic(|me| Self {
             rt: Arc::downgrade(rt),
+            me: me.clone(),
+            guards: Guards::new(limits),
         })
     }
 
@@ -164,64 +126,188 @@ impl SubstrateSync {
         sink
     }
 
-    /// Handle one frame from `ctx` at `now_ms`. `None` for a frame that is
-    /// not a write (an answer, or an unknown kind): nothing is done or
-    /// answered.
+    /// Handle one frame from `ctx` at `now_ms`, verifying on the calling
+    /// thread. `None` for a frame that is not a write (an answer, or an
+    /// unknown kind): nothing is done or answered.
+    ///
+    /// The per-peer limits apply as on the mesh path; only the queue and
+    /// its worker are skipped.
     pub fn receive(&self, ctx: &PeerCtx, payload: &Value, now_ms: u64) -> Option<SyncOutcome> {
-        let kind = payload.get("t").and_then(Value::as_str)?;
-        if kind != "env" && kind != "relay" {
-            return None;
+        match self.screen(ctx, payload) {
+            Screen::Ignore => None,
+            Screen::Refused(refusal) => {
+                Some(self.settle(ctx, SyncOutcome::Refused(None, refusal), None))
+            }
+            Screen::Admit(_) => Some(self.verify(ctx, payload, now_ms)),
         }
-        let refused = |r| Some(SyncOutcome::Refused(None, r));
+    }
+
+    /// The checks that cost nothing: frame kind, admission, the peer's
+    /// cut-off and frame budget. No decoding, no signature work.
+    fn screen(&self, ctx: &PeerCtx, payload: &Value) -> Screen {
+        match payload.get("t").and_then(Value::as_str) {
+            Some("env" | "relay") => {}
+            _ => return Screen::Ignore,
+        }
         if !ctx.node_verified || ctx.class != PeerClass::Node {
-            return refused(SyncRefusal::PeerNotAdmitted);
+            return Screen::Refused(SyncRefusal::PeerNotAdmitted);
         }
+        let guard = self.guards.peer(&ctx.peer_id);
+        if guard.refusals.exhausted() {
+            return Screen::Refused(SyncRefusal::PeerThrottled);
+        }
+        if guard.frames.take().is_none() {
+            return Screen::Refused(SyncRefusal::RateLimited);
+        }
+        Screen::Admit(guard)
+    }
+
+    /// Decode, verify and apply an admitted frame, then settle it.
+    fn verify(&self, ctx: &PeerCtx, payload: &Value, now_ms: u64) -> SyncOutcome {
+        let (outcome, subject) = self.process(ctx, payload, now_ms);
+        self.settle(ctx, outcome, subject.as_ref())
+    }
+
+    fn process(
+        &self,
+        ctx: &PeerCtx,
+        payload: &Value,
+        now_ms: u64,
+    ) -> (SyncOutcome, Option<Subject>) {
+        let malformed = (SyncOutcome::Refused(None, SyncRefusal::Malformed), None);
         let Some(rt) = self.rt.upgrade() else {
-            return refused(SyncRefusal::NoStore);
+            return (SyncOutcome::Refused(None, SyncRefusal::NoStore), None);
         };
-        let outcome = if kind == "env" {
-            let Ok(wire) = payload
-                .get("envelope")
-                .map_or(Err(SyncRefusal::Malformed), |v| {
-                    EnvelopeWire::deserialize(v).map_err(|_| SyncRefusal::Malformed)
-                })
-            else {
-                return refused(SyncRefusal::Malformed);
+        let opened = if payload.get("t").and_then(Value::as_str) == Some("env") {
+            let Some(Ok(wire)) = payload.get("envelope").map(EnvelopeWire::deserialize) else {
+                return malformed;
             };
-            wire.open(|env| direct(&rt, ctx, env, now_ms))
-                .unwrap_or(SyncOutcome::Refused(None, SyncRefusal::Malformed))
+            wire.open(|env| (direct(&rt, ctx, env, now_ms), Subject::of(env)))
+                .ok()
         } else {
-            let Ok(wire) = payload
-                .get("relay")
-                .map_or(Err(SyncRefusal::Malformed), |v| {
-                    RelayWire::deserialize(v).map_err(|_| SyncRefusal::Malformed)
-                })
-            else {
-                return refused(SyncRefusal::Malformed);
+            let Some(Ok(wire)) = payload.get("relay").map(RelayWire::deserialize) else {
+                return malformed;
             };
-            wire.open(|env| relayed(&rt, ctx, env, now_ms))
-                .unwrap_or(SyncOutcome::Refused(None, SyncRefusal::Malformed))
+            wire.open(|env| (relayed(&rt, ctx, env, now_ms), Subject::of(env)))
+                .ok()
         };
-        Some(outcome)
+        match opened {
+            Some((outcome, subject)) => (outcome, Some(subject)),
+            None => malformed,
+        }
+    }
+
+    /// Chain a refusal made before the gate (once per (peer, code) per
+    /// window) and charge any refusal the peer caused to its refusal
+    /// budget.
+    fn settle(
+        &self,
+        ctx: &PeerCtx,
+        outcome: SyncOutcome,
+        subject: Option<&Subject>,
+    ) -> SyncOutcome {
+        let SyncOutcome::Refused(_, refusal) = outcome else {
+            return outcome;
+        };
+        if refusal.charged() && ctx.node_verified && ctx.class == PeerClass::Node {
+            // Over budget is the point: the peer is cut off by `screen`.
+            let _ = self.guards.peer(&ctx.peer_id).refusals.take();
+        }
+        if refusal.before_gate()
+            && let Some(rt) = self.rt.upgrade()
+        {
+            rt.peer_denial_sink().sync_refused(&SyncRefused {
+                peer: &ctx.peer_id,
+                peer_verified: ctx.node_verified,
+                code: refusal.code(),
+                envelope: subject.map(|s| (s.id, s.author.as_str(), s.path.as_str())),
+            });
+        }
+        outcome
     }
 }
 
 impl PeerControlSink for SubstrateSync {
+    /// Screen the frame here; queue an admitted one for the peer's worker,
+    /// which verifies it on the blocking pool and sends the answer. Frames
+    /// from one peer are verified and applied in arrival order.
+    ///
+    /// Without a Tokio runtime (never on the mesh path) the frame is
+    /// verified here.
     fn on_peer_control(&self, ctx: &PeerCtx, _conn: u64, payload: &Value) -> Vec<Value> {
-        let Some(outcome) = self.receive(ctx, payload, crate::node_pq::unix_now_ms()) else {
-            return Vec::new();
+        let now_ms = crate::node_pq::unix_now_ms();
+        let answer = |outcome: SyncOutcome| {
+            if ctx.node_verified {
+                vec![outcome.reply()]
+            } else {
+                Vec::new()
+            }
         };
-        if let SyncOutcome::Refused(id, refusal) = outcome {
-            // Gate denials are already logged and chained, within budget,
-            // by the denial sink; this line is debug so a peer cannot
-            // flood the log.
-            debug!(peer = %ctx.peer_id, id = ?id.map(|i| i.to_string()),
-                code = refusal.code(), "substrate sync frame refused");
+        let guard = match self.screen(ctx, payload) {
+            Screen::Ignore => return Vec::new(),
+            Screen::Refused(refusal) => {
+                return answer(self.settle(ctx, SyncOutcome::Refused(None, refusal), None));
+            }
+            Screen::Admit(guard) => guard,
+        };
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return answer(self.verify(ctx, payload, now_ms));
+        };
+        let job = Job {
+            ctx: ctx.clone(),
+            payload: payload.clone(),
+            now_ms,
+        };
+        let me = self.me.clone();
+        match guard.enqueue(job, self.guards.limits.in_flight, |rx| {
+            handle.spawn(drain(me, rx));
+        }) {
+            Ok(()) => Vec::new(),
+            Err(QueueFull) => answer(self.settle(
+                ctx,
+                SyncOutcome::Refused(None, SyncRefusal::InFlightLimit),
+                None,
+            )),
         }
-        if !ctx.node_verified {
-            return Vec::new();
+    }
+}
+
+/// One peer's worker: verify each queued frame on the blocking pool, in
+/// order, and send its answer. Ends when the sink is dropped.
+async fn drain(sync: Weak<SubstrateSync>, mut rx: mpsc::Receiver<Job>) {
+    while let Some(job) = rx.recv().await {
+        let Some(this) = sync.upgrade() else {
+            return;
+        };
+        let peer = job.ctx.peer_id.clone();
+        let verified = job.ctx.node_verified;
+        let worker = Arc::clone(&this);
+        let outcome = match tokio::task::spawn_blocking(move || {
+            worker.verify(&job.ctx, &job.payload, job.now_ms)
+        })
+        .await
+        {
+            Ok(outcome) => outcome,
+            Err(e) => {
+                warn!(peer = %peer, error = %e, "substrate sync verification task failed");
+                continue;
+            }
+        };
+        let Some(rt) = this.rt.upgrade() else {
+            return;
+        };
+        drop(this);
+        if !verified {
+            continue;
         }
-        vec![outcome.reply()]
+        let message = KernelMessage::new(
+            0,
+            MessageTarget::Topic(SUBSTRATE_SYNC_TOPIC.to_string()),
+            MessagePayload::Json(outcome.reply()),
+        );
+        if let Err(e) = rt.route_to_remote(&peer, message).await {
+            warn!(peer = %peer, error = %e, "substrate sync answer failed");
+        }
     }
 }
 
@@ -329,3 +415,7 @@ async fn send(rt: &MeshRuntime, peer: &str, payload: Value) -> KernelResult<()> 
 #[cfg(all(test, feature = "exochain"))]
 #[path = "mesh_substrate_sync_tests.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "exochain"))]
+#[path = "mesh_substrate_sync_limits_tests.rs"]
+mod limits_tests;

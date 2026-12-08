@@ -51,6 +51,15 @@ impl RefusalBudget {
         }
     }
 
+    /// True when this window's allowance is used up, without taking from
+    /// it. A poisoned lock reads as exhausted (fail closed).
+    pub fn exhausted(&self) -> bool {
+        let Ok(s) = self.state.lock() else {
+            return true;
+        };
+        s.start.elapsed() < self.window && s.used >= self.per_window
+    }
+
     /// `Some(suppressed since the last chained one)` if this refusal may be
     /// chained now, else `None` (counted as suppressed).
     pub fn take(&self) -> Option<u64> {

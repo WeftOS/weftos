@@ -4,11 +4,11 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use clawft_substrate::WRITE_DENIED_EVENT;
 use clawft_substrate::signed::weftos_substrate_envelope::{
     DeltaRef, EdgeEnvelope, EnvelopeFields, EnvelopeSuite, RelayVerifyError, RelayedEnvelope,
     Stamp, VerifyError,
 };
+use clawft_substrate::{DenialReason, WRITE_DENIED_EVENT};
 use ed25519_dalek::SigningKey;
 
 use super::*;
@@ -20,10 +20,10 @@ use crate::substrate_service::SubstrateService;
 use crate::substrate_signed::WRITE_DENIED_SOURCE;
 
 /// A daemon with its node keys.
-struct Daemon {
+pub(super) struct Daemon {
     ed: SigningKey,
     ml: Arc<MlDsa65SigningKey>,
-    signer: NodeEnvelopeSigner,
+    pub(super) signer: NodeEnvelopeSigner,
 }
 
 impl Daemon {
@@ -34,15 +34,15 @@ impl Daemon {
         Self { ed, ml, signer }
     }
 
-    fn id(&self) -> &str {
+    pub(super) fn id(&self) -> &str {
         self.signer.node_id()
     }
 
-    fn path(&self, suffix: &str) -> String {
+    pub(super) fn path(&self, suffix: &str) -> String {
         format!("substrate/{}/{suffix}", self.id())
     }
 
-    fn ctx(&self) -> PeerCtx {
+    pub(super) fn ctx(&self) -> PeerCtx {
         PeerCtx {
             node_verified: true,
             class: PeerClass::Node,
@@ -96,19 +96,19 @@ impl Leaf {
 
 /// Receiver `b` with peers `a` and `c` admitted and pinned, `d` admitted
 /// classical-only, and leaf `l` enrolled at `a`.
-struct Rig {
-    rt: Arc<MeshRuntime>,
+pub(super) struct Rig {
+    pub(super) rt: Arc<MeshRuntime>,
     store: SubstrateService,
-    chain: Arc<ChainManager>,
-    sync: Arc<SubstrateSync>,
-    a: Daemon,
-    c: Daemon,
+    pub(super) chain: Arc<ChainManager>,
+    pub(super) sync: Arc<SubstrateSync>,
+    pub(super) a: Daemon,
+    pub(super) c: Daemon,
     d: Daemon,
     l: Leaf,
 }
 
 impl Rig {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let b = Daemon::new(0xb0);
         let a = Daemon::new(0xa1);
         let c = Daemon::new(0xc3);
@@ -121,10 +121,16 @@ impl Rig {
         let rt = Arc::new(MeshRuntime::new(b.id().to_owned()));
         let chain = Arc::new(ChainManager::new(0, 1000));
         rt.set_chain_manager(Arc::clone(&chain));
-        assert!(rt.set_node_registry(registry).is_ok(), "registry is set once");
+        assert!(
+            rt.set_node_registry(registry).is_ok(),
+            "registry is set once"
+        );
         let store = SubstrateService::new();
         store.set_mesh_bootstrap(b.id().to_owned());
-        assert!(rt.set_leaf_substrate(store.clone()).is_ok(), "store is set once");
+        assert!(
+            rt.set_leaf_substrate(store.clone()).is_ok(),
+            "store is set once"
+        );
         let sync = SubstrateSync::install(&rt);
         Self {
             rt,
@@ -138,20 +144,20 @@ impl Rig {
         }
     }
 
-    fn receive(&self, from: &Daemon, payload: &Value) -> SyncOutcome {
+    pub(super) fn receive(&self, from: &Daemon, payload: &Value) -> SyncOutcome {
         self.sync
             .receive(&from.ctx(), payload, unix_now_ms())
             .expect("a write frame")
     }
 
-    fn read(&self, author: &str, path: &str) -> Option<Value> {
+    pub(super) fn read(&self, author: &str, path: &str) -> Option<Value> {
         self.store
             .read(Some(&format!("node:{author}")), path)
             .ok()?
             .value
     }
 
-    fn denial_codes(&self) -> Vec<(String, Option<String>)> {
+    pub(super) fn denial_codes(&self) -> Vec<(String, Option<String>)> {
         self.chain
             .tail(0)
             .into_iter()
@@ -165,15 +171,15 @@ impl Rig {
     }
 }
 
-fn env_payload(env: &DualEnvelope<'_>) -> Value {
+pub(super) fn env_payload(env: &DualEnvelope<'_>) -> Value {
     json!({"t": "env", "envelope": EnvelopeWire::from_dual(env)})
 }
 
-fn relay_payload(seal: &RelayEnvelope<'_>) -> Value {
+pub(super) fn relay_payload(seal: &RelayEnvelope<'_>) -> Value {
     json!({"t": "relay", "relay": RelayWire::from_relay(seal).expect("wire")})
 }
 
-fn refusal(outcome: SyncOutcome) -> SyncRefusal {
+pub(super) fn refusal(outcome: SyncOutcome) -> SyncRefusal {
     match outcome {
         SyncOutcome::Refused(_, refusal) => refusal,
         other => panic!("expected a refusal, got {other:?}"),
@@ -231,9 +237,13 @@ fn forged_author_is_refused() {
         ("verify_failed", Some("bad_signature"))
     );
     assert_eq!(rig.read(rig.c.id(), &path), None);
+    // The refusal before the gate is chained too, as claimed.
     assert_eq!(
         rig.denial_codes(),
-        vec![("verify_failed".into(), Some("bad_signature".into()))]
+        vec![
+            ("author_not_peer".into(), None),
+            ("verify_failed".into(), Some("bad_signature".into()))
+        ]
     );
 }
 
@@ -544,10 +554,11 @@ async fn an_envelope_sent_over_the_mesh_lands_on_the_peer() {
         .handle_incoming_tallied(&frame, back_tx, Some(&rig.a.ctx()), None)
         .await
         .expect("handled");
-    assert_eq!(rig.read(rig.a.id(), &path), Some(json!(true)));
+    // Verified off the runtime by a's worker; the answer follows the write.
     let reply: Value = serde_json::from_slice(&back_rx.recv().await.expect("reply")).expect("json");
     assert_eq!(
         reply["message"]["payload"]["Json"]["outcome"],
         json!("applied")
     );
+    assert_eq!(rig.read(rig.a.id(), &path), Some(json!(true)));
 }

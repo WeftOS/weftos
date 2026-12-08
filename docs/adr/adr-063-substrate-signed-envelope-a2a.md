@@ -403,6 +403,21 @@ Built on `w2/e5-relay`, on top of ADR-133 (pinned node ML-DSA-65 keys).
   relays it.
 - **Clock.** The seal stamp and the inner stamp both get the symmetric
   5-minute bound (`relay_clock_skew`, `clock_skew`).
+- **Peer limits, before any decoding or ML-DSA-65 work.** Each admitted
+  peer has a frame budget (default 64 a second, `rate_limited`), an
+  in-flight queue (default 32, `in_flight_limit`) and a refusal budget
+  charged with each frame it gets refused (default 32 a minute). A peer that
+  uses up its refusal budget is cut off (`peer_throttled`) until the window
+  ends. Admitted frames are verified by one worker per peer on the blocking
+  pool, in arrival order, so seq semantics are unchanged and signature work
+  never runs on the async runtime.
+- **Refusals before the gate** (`peer_not_admitted`, `rate_limited`,
+  `in_flight_limit`, `peer_throttled`, `malformed`, `pq_required`,
+  `author_not_peer`, `relay_not_peer`) are chained as `substrate.write.denied`
+  with `"stage": "sync"` and `"identity": "claimed"`, once per (peer, code)
+  per hour through the same dedup kind as gate denials; repeats ride on the
+  next event. From an unverified connection they also draw on the
+  `unproven` budget.
 
 Ambiguities, decided fail-closed (owner decisions):
 
@@ -421,8 +436,7 @@ Ambiguities, decided fail-closed (owner decisions):
    genuine envelope still inside the 5-minute window.
 
 Not built: deciding which writes replicate to which peers (ADR-064), calling
-`send_envelope` / `send_relay` from the leaf ingest path, chaining the
-pre-gate refusals (`pq_required`, `author_not_peer`, `relay_not_peer`).
+`send_envelope` / `send_relay` from the leaf ingest path.
 
 ## Alternatives considered
 
