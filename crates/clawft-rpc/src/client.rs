@@ -443,7 +443,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp runtime dir");
         let sock = dir.path().join(crate::SOCKET_NAME);
 
-        let server = create_listener(&sock).expect("create first pipe instance");
+        let mut server = create_listener(&sock).expect("create first pipe instance");
         let sock_for_client = sock.clone();
 
         let client_task = tokio::spawn(async move {

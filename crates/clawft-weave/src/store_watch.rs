@@ -39,6 +39,23 @@ fn file_id(_md: &std::fs::Metadata) -> Option<u64> {
     None
 }
 
+/// Open the log for reading, without ever parking in `open`.
+///
+/// `poll` looks at the path with `metadata` first, but the path can be swapped for a FIFO between
+/// that look and this open. A plain `open` of a FIFO with no writer blocks until one shows up, and
+/// the tail thread would never clear the service's flag again. A non-blocking open returns at
+/// once; `poll` then sees from the handle's own metadata that it is not a file.
+fn open_log(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    options.open(path)
+}
+
 /// Reads the complete lines appended to a file since the last poll.
 pub struct LogTail {
     path: PathBuf,
@@ -91,7 +108,7 @@ impl LogTail {
                 return Err(e);
             }
         }
-        let mut file = match std::fs::File::open(&self.path) {
+        let mut file = match open_log(&self.path) {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 self.present = false;

@@ -330,9 +330,20 @@ mod tests {
 
     const ID: &str = "01JB8Z3Q0V6X9KQ4M2N7T5R1WD";
 
+    /// A short temp root: the supervisor-status tests bind a unix socket under it, and a
+    /// socket path is capped near 100 bytes. Off unix there is no socket and no `/tmp`.
+    fn short_tempdir() -> tempfile::TempDir {
+        let mut b = tempfile::Builder::new();
+        b.prefix("dch");
+        #[cfg(unix)]
+        let t = b.tempdir_in("/tmp");
+        #[cfg(not(unix))]
+        let t = b.tempdir();
+        t.unwrap()
+    }
+
     fn setup() -> (tempfile::TempDir, DoctorEnv) {
-        // Short path: the supervisor-status tests bind a unix socket here.
-        let t = tempfile::Builder::new().prefix("dch").tempdir_in("/tmp").unwrap();
+        let t = short_tempdir();
         let env = test_env(t.path());
         std::fs::create_dir_all(user_runtime_root(&env.home).join(ID)).unwrap();
         (t, env)
@@ -376,7 +387,16 @@ mod tests {
         let ps = format!("4242 /u/weaver kernel start --foreground --profile project --project {ID}\n");
         let (env, procs) = with_ps(env, &ps);
         assert_eq!(ids(&check(&env, &procs)), [format!("child:{ID}:orphan")]);
-        // A live user daemon that confirms the child: healthy.
+    }
+
+    /// A live user daemon that confirms the child: healthy.
+    #[cfg(unix)]
+    #[test]
+    fn a_live_user_daemon_that_confirms_the_child_leaves_only_the_summary() {
+        let (_t, env) = setup();
+        let dir = user_runtime_root(&env.home).join(ID);
+        std::fs::write(dir.join("kernel.pid"), "4242").unwrap();
+        let ps = format!("4242 /u/weaver kernel start --foreground --profile project --project {ID}\n");
         let root = user_runtime_root(&env.home);
         std::fs::write(root.join("kernel.pid"), "100").unwrap();
         let ps2 = format!("100 /u/weaver kernel start --foreground --profile user\n{ps}");
@@ -388,6 +408,8 @@ mod tests {
     }
 
     /// A one-connection-at-a-time fake user daemon answering `project.status`.
+    /// Unix only: the daemon socket is a unix socket, and `supervisor_view` is a stub elsewhere.
+    #[cfg(unix)]
     fn serve_status(run_root: &std::path::Path, reply: serde_json::Value) {
         use std::io::{BufRead, BufReader, Write};
         let l = std::os::unix::net::UnixListener::bind(run_root.join("kernel.sock")).unwrap();
@@ -414,7 +436,15 @@ mod tests {
         // The user daemon is in the table but does not answer: unconfirmed.
         let (env, procs) = with_ps(env, &ps);
         assert_eq!(ids(&check(&env, &procs)), ["children:unconfirmed"]);
-        // It answers and does not list the child (or lists another pid).
+    }
+
+    /// The daemon answers and does not list the child (or lists another pid).
+    #[cfg(unix)]
+    #[test]
+    fn a_daemon_that_does_not_list_the_child_leaves_it_unsupervised() {
+        let (_t, env) = setup();
+        let root = user_runtime_root(&env.home);
+        let (env, procs) = live_user_daemon(&env, &root);
         serve_status(&root, serde_json::json!({"ok": true, "result": {"children": [
             {"project_id": ID, "state": "running", "pid": 999}], "unverifiable": []}}));
         assert_eq!(ids(&check(&env, &procs)), [format!("child:{ID}:unsupervised")]);
@@ -439,6 +469,7 @@ mod tests {
         assert!(check(&env, &procs).is_empty());
     }
 
+    #[cfg(unix)]
     fn live_user_daemon(env: &DoctorEnv, root: &std::path::Path) -> (DoctorEnv, ProcTable) {
         std::fs::write(root.join(ID).join("kernel.pid"), "4242").unwrap();
         std::fs::write(root.join("kernel.pid"), "100").unwrap();
@@ -449,6 +480,7 @@ mod tests {
         with_ps(env.clone(), &ps)
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_starting_or_idle_stopping_child_is_not_unsupervised() {
         let (_t, env) = setup();
@@ -460,6 +492,7 @@ mod tests {
         assert!(check(&env, &procs).is_empty(), "{:?}", ids(&check(&env, &procs)));
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_adopted_child_that_never_registered_is_reported() {
         let (_t, env) = setup();
@@ -478,6 +511,7 @@ mod tests {
         assert_eq!(ids(&check(&env, &procs)), ["children"]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_child_on_an_older_build_than_the_daemon_is_reported() {
         let (_t, env) = setup();
@@ -494,12 +528,13 @@ mod tests {
 
     #[test]
     fn a_runtime_dir_override_is_the_run_root_and_the_real_home_is_not_dialled() {
-        let t = tempfile::Builder::new().prefix("dch").tempdir_in("/tmp").unwrap();
+        let t = short_tempdir();
         let mut env = test_env(t.path());
         // The home's own run root holds a decoy user daemon that would
         // report a healthy child; an isolated run must never ask it.
         let home_root = user_runtime_root(&env.home);
         std::fs::create_dir_all(home_root.join(ID)).unwrap();
+        #[cfg(unix)]
         serve_status(&home_root, serde_json::json!({"ok": true, "result": {"children": [
             {"project_id": ID, "state": "running", "pid": 4242}], "unverifiable": []}}));
         let rt = t.path().join("rt");
