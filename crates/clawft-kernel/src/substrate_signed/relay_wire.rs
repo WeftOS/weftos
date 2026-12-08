@@ -113,7 +113,7 @@ impl RelayWire {
         };
         let seal = RelayEnvelope::from_parts(&self.relay, stamp, inner, id, self.signature.clone())
             .map_err(|_| RelayWireError::Relay)?;
-        Ok(use_envelope(&SignedEnvelope::Relay(seal)))
+        Ok(use_envelope(&SignedEnvelope::Relay(Box::new(seal))))
     }
 }
 

@@ -143,7 +143,8 @@ pub struct WriteDenied {
     envelope_id: EnvelopeId,
     author: String,
     path: String,
-    relay: Option<(String, EnvelopeId)>,
+    /// Boxed: most denials are not relayed.
+    relay: Option<Box<(String, EnvelopeId)>>,
 }
 
 impl WriteDenied {
@@ -156,14 +157,14 @@ impl WriteDenied {
             path: fields.delta().path().to_owned(),
             relay: envelope
                 .relay()
-                .map(|seal| (seal.relay().to_owned(), seal.id())),
+                .map(|seal| Box::new((seal.relay().to_owned(), seal.id()))),
         }
     }
 
     /// The relay's node id and seal id, when the envelope was relayed
     /// (claimed, not proven, when the seal failed verification).
     pub fn relay(&self) -> Option<(&str, EnvelopeId)> {
-        self.relay.as_ref().map(|(id, seal)| (id.as_str(), *seal))
+        self.relay.as_deref().map(|(id, seal)| (id.as_str(), *seal))
     }
 
     /// Why the write was refused.
@@ -223,7 +224,7 @@ impl WriteDenied {
         if let Some(code) = self.reason.verify_code() {
             payload["verify_code"] = code.into();
         }
-        if let Some((relay, seal)) = &self.relay {
+        if let Some((relay, seal)) = self.relay.as_deref() {
             payload["relay"] = relay.as_str().into();
             payload["relay_envelope_id"] = seal.to_string().into();
         }

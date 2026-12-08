@@ -81,7 +81,7 @@ pub enum SignedEnvelope<'a> {
     Dual(DualEnvelope<'a>),
     /// Another author's envelope under a relay's dual seal (ADR-063 E5).
     /// The fields, id and write are the inner envelope's.
-    Relay(RelayEnvelope<'a>),
+    Relay(Box<RelayEnvelope<'a>>),
 }
 
 impl<'a> SignedEnvelope<'a> {
@@ -135,7 +135,7 @@ impl<'a> From<DualEnvelope<'a>> for SignedEnvelope<'a> {
 
 impl<'a> From<RelayEnvelope<'a>> for SignedEnvelope<'a> {
     fn from(env: RelayEnvelope<'a>) -> Self {
-        Self::Relay(env)
+        Self::Relay(Box::new(env))
     }
 }
 
