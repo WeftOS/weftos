@@ -1,16 +1,35 @@
-//! Mesh liveness and round-trip time: a ping/pong between verified peers.
+//! Mesh liveness and round-trip time: a ping/pong between connected peers.
 //!
-//! Each node pings every verified peer on the [`PING_TOPIC`] control topic
-//! every [`LivenessConfig::interval`]. A pong only counts when it arrives on
-//! the verified connection of the peer that was pinged and echoes a nonce
-//! this node actually sent and has not yet seen answered. A counted pong
-//! feeds the heartbeat tracker ([`MeshRuntime::record_heartbeat`], which
-//! drives `Alive`/`Recovered` and cluster `last_heartbeat`) and a smoothed
-//! RTT. A pong may carry the responder's [`LoadSample`] (fleet P3); old peers
-//! send none. Unverified peers are never pinged, and their pings and pongs
-//! are ignored. Everything here is in memory; nothing is persisted.
+//! Each node pings every connected peer on the [`PING_TOPIC`] control topic
+//! every [`LivenessConfig::interval`]. A pong only counts when it echoes a
+//! nonce this node actually sent to that peer and has not yet seen answered.
+//!
+//! **Verified peers.** The pong must arrive on the peer's verified
+//! connection. A counted pong feeds the heartbeat tracker
+//! ([`MeshRuntime::record_heartbeat`], which drives `Alive`/`Recovered` and
+//! cluster `last_heartbeat`) and a smoothed RTT. A pong may carry the
+//! responder's [`LoadSample`] (fleet P3); old peers send none.
+//!
+//! **Unverified peers** (every peer under `admission = observe`, the
+//! default). A counted pong feeds the heartbeat tracker and nothing else: no
+//! [`PeerLiveness`] entry, no RTT, no load. This keeps a connected peer from
+//! being shown as unreachable; it is not evidence of who the peer is. An
+//! unverified id is a claim: another unverified connection that claims the
+//! same id takes the id's route under `observe` (ADR-103), so it receives
+//! that id's pings, sees the nonce, and can keep the heartbeat alive. The
+//! heartbeat tracker entry such a pong creates is dropped on the first round
+//! after the id is no longer connected, so claimed ids cannot grow the
+//! tracker without bound. A ping from an
+//! unverified peer is answered without this node's load. A pong never counts
+//! across the line: an unverified connection cannot answer a ping that was
+//! sent to a verified peer, and the cluster gives an `Unverified` entry no
+//! liveness credit under `enforce`. Builds before this change neither ping
+//! unverified peers nor answer them, so this only helps between two nodes
+//! that both have it.
+//!
+//! Everything here is in memory; nothing is persisted.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -56,9 +75,14 @@ const MAX_OUTSTANDING_PER_PEER: usize = 4;
 #[derive(Default)]
 struct State {
     seq: u64,
-    /// (peer, nonce) -> when the ping was sent.
-    outstanding: HashMap<(String, u64), Instant>,
+    /// (peer, nonce) -> when the ping was sent, and whether the peer was
+    /// verified then (the pong must come from a connection of the same kind).
+    outstanding: HashMap<(String, u64), (Instant, bool)>,
     peers: HashMap<String, PeerLiveness>,
+    /// Unverified ids whose pong fed the heartbeat tracker. An id leaves the
+    /// set, and the tracker, on the first round after it is no longer
+    /// connected, so claimed ids cannot grow the tracker without bound.
+    fed_unverified: HashSet<String>,
 }
 
 /// The liveness service for one [`MeshRuntime`].
@@ -91,52 +115,85 @@ impl Liveness {
         });
     }
 
-    /// One round: expire stale pings, then ping every verified peer.
+    /// One round: expire stale pings, then ping every connected peer.
     pub async fn tick(&self) {
         let Some(rt) = self.rt.upgrade() else { return };
-        let targets: Vec<String> =
-            rt.peer_details().into_iter().filter(|p| p.verified).map(|p| p.node_id).collect();
-        let pings: Vec<(String, u64)> = {
+        let targets: Vec<(String, bool)> =
+            rt.peer_details().into_iter().map(|p| (p.node_id, p.verified)).collect();
+        let (pings, gone): (Vec<(String, u64)>, Vec<String>) = {
             let mut st = self.state.lock().unwrap();
             let timeout = self.cfg.timeout;
             let expired: Vec<(String, u64)> =
-                st.outstanding.iter().filter(|(_, at)| at.elapsed() > timeout).map(|(k, _)| k.clone()).collect();
+                st.outstanding.iter().filter(|(_, (at, _))| at.elapsed() > timeout).map(|(k, _)| k.clone()).collect();
             for k in expired {
-                st.outstanding.remove(&k);
-                if let Some(p) = st.peers.get_mut(&k.0) {
+                // Only a ping sent to a verified peer counts as that peer's miss.
+                let sent_verified = st.outstanding.remove(&k).is_some_and(|(_, v)| v);
+                if sent_verified && let Some(p) = st.peers.get_mut(&k.0) {
                     p.missed = p.missed.saturating_add(1);
                 }
             }
             // Forget peers that are no longer connected.
-            st.peers.retain(|id, _| targets.contains(id));
+            st.peers.retain(|id, _| targets.iter().any(|(t, verified)| t == id && *verified));
+            // Unverified ids this service fed a heartbeat for: stop tracking
+            // one that is verified now, and forget one that is gone.
+            let mut gone = Vec::new();
+            st.fed_unverified.retain(|id| match targets.iter().find(|(t, _)| t == id) {
+                Some((_, verified)) => !*verified,
+                None => {
+                    gone.push(id.clone());
+                    false
+                }
+            });
             let mut out = Vec::new();
-            for peer in &targets {
+            for (peer, verified) in &targets {
                 let inflight = st.outstanding.keys().filter(|(p, _)| p == peer).count();
                 if inflight >= MAX_OUTSTANDING_PER_PEER {
                     continue;
                 }
                 st.seq += 1;
                 let n = st.seq;
-                st.outstanding.insert((peer.clone(), n), Instant::now());
+                st.outstanding.insert((peer.clone(), n), (Instant::now(), *verified));
                 out.push((peer.clone(), n));
             }
-            out
+            (out, gone)
         };
+        for id in &gone {
+            rt.forget_heartbeat(id);
+        }
         for (peer, n) in pings {
             let _ = rt.route_to_remote(&peer, control(json!({"t": "ping", "n": n}))).await;
         }
     }
 
-    /// The liveness view of `peer`, if a pong from it has been counted.
+    /// The liveness view of `peer`, if a pong from it has been counted on a
+    /// verified connection. Unverified peers never have one.
     pub fn peer(&self, peer: &str) -> Option<PeerLiveness> {
         self.state.lock().unwrap().peers.get(peer).cloned()
     }
 
-    /// Count a pong from a verified `peer` for nonce `n`. Returns true when it counted.
-    fn on_pong(&self, peer: &str, n: u64, load: Option<LoadSample>) -> bool {
+    /// Count a pong from `peer` for nonce `n`, arriving on a connection that
+    /// is `verified` or not. Returns true when it counted. It counts only for
+    /// a ping this node sent to `peer` while `peer` was of that same kind; a
+    /// pong of the other kind leaves the ping outstanding. An unverified pong
+    /// feeds the heartbeat and nothing else.
+    fn on_pong(&self, peer: &str, n: u64, verified: bool, load: Option<LoadSample>) -> bool {
         let rtt_ms = {
             let mut st = self.state.lock().unwrap();
-            let Some(sent) = st.outstanding.remove(&(peer.to_string(), n)) else { return false };
+            let key = (peer.to_string(), n);
+            match st.outstanding.get(&key) {
+                Some((_, sent_verified)) if *sent_verified == verified => {}
+                _ => return false,
+            }
+            let Some((sent, _)) = st.outstanding.remove(&key) else { return false };
+            if !verified {
+                st.fed_unverified.insert(peer.to_string());
+                drop(st);
+                if let Some(rt) = self.rt.upgrade() {
+                    rt.record_heartbeat(peer);
+                }
+                tracing::trace!(peer, "mesh pong (unverified peer: heartbeat only)");
+                return true;
+            }
             let sample = sent.elapsed().as_secs_f64() * 1000.0;
             let e = st.peers.entry(peer.to_string()).or_insert(PeerLiveness {
                 last_seen: SystemTime::now(),
@@ -160,22 +217,22 @@ impl Liveness {
 
 impl PeerControlSink for Liveness {
     fn on_peer_control(&self, ctx: &PeerCtx, _conn: u64, payload: &Value) -> Vec<Value> {
-        // Only a verified peer takes part: unverified ids are claims.
-        if !ctx.node_verified {
-            return Vec::new();
-        }
+        // An unverified id is a claim: such a peer gets a bare pong (not this
+        // node's load), and its own pong feeds the heartbeat only.
+        let verified = ctx.node_verified;
         let Some(n) = payload.get("n").and_then(Value::as_u64) else { return Vec::new() };
         match payload.get("t").and_then(Value::as_str) {
             Some("ping") => {
                 let mut pong = json!({"t": "pong", "n": n});
-                if let Some(l) = LoadSample::local() {
+                if verified && let Some(l) = LoadSample::local() {
                     pong["load"] = l.to_json();
                 }
                 vec![pong]
             }
             Some("pong") => {
-                let load = payload.get("load").and_then(LoadSample::from_json);
-                self.on_pong(&ctx.peer_id, n, load);
+                let load =
+                    if verified { payload.get("load").and_then(LoadSample::from_json) } else { None };
+                self.on_pong(&ctx.peer_id, n, verified, load);
                 Vec::new()
             }
             _ => Vec::new(),

@@ -1447,6 +1447,23 @@ impl MeshRuntime {
         }
     }
 
+    /// Drop `node_id` from the heartbeat tracker; no event is emitted.
+    ///
+    /// Liveness calls this for an unverified id it fed a heartbeat for once
+    /// that id is no longer connected, so claimed ids cannot grow the tracker
+    /// without bound.
+    pub(crate) fn forget_heartbeat(&self, node_id: &str) {
+        if let Some(ref disc) = self.discovery {
+            disc.heartbeat.lock().unwrap().remove_peer(node_id);
+        }
+    }
+
+    /// Number of ids the heartbeat tracker holds.
+    #[cfg(test)]
+    pub(crate) fn heartbeat_tracked(&self) -> usize {
+        self.discovery.as_ref().map_or(0, |d| d.heartbeat.lock().unwrap().peer_count())
+    }
+
     // ── Time synchronization ──────────────────────────────────────
 
     /// Get the current mesh-synchronized time in microseconds since epoch.
