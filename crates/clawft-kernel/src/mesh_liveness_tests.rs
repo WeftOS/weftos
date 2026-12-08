@@ -227,6 +227,39 @@ async fn under_enforce_an_unverified_pong_gives_no_cluster_credit() {
     let after = membership.get_peer("claim").unwrap();
     assert_eq!(after.state, NodeState::Unverified);
     assert_eq!(after.last_heartbeat, before.last_heartbeat, "no liveness credit under enforce");
+    // The unverified-peer reaper still applies: the pong did not refresh the
+    // entry, so it is older than a TTL shorter than the time elapsed since
+    // the join (the production TTL is UNVERIFIED_TTL, 3600 s).
+    assert_eq!(membership.expire_unverified(Duration::from_millis(100)), 1);
+    assert!(membership.get_peer("claim").is_none(), "an unanswered-for-credit claim is still dropped");
+}
+
+/// Claimed ids that connect, answer one ping and leave must not accumulate
+/// in the heartbeat tracker, and a pong never makes any of them verified or
+/// licensed.
+#[tokio::test]
+async fn churning_unverified_ids_do_not_grow_the_tracker_or_gain_trust() {
+    let (rt, _rx, _rx2) = rig();
+    let lv = Liveness::new(&rt, LivenessConfig::default());
+    lv.tick().await;
+    let baseline = rt.heartbeat_tracked();
+    let tally = RouteTally::default();
+    for i in 0..25 {
+        let id = format!("claim-{i}");
+        let (tx, mut crx) = tokio::sync::mpsc::channel(16);
+        rt.register_authenticated_as(id.clone(), tx, false, PeerClass::Legacy, &tally);
+        lv.tick().await;
+        let n = ping_nonce(&crx.try_recv().unwrap()).unwrap();
+        assert!(lv.on_pong(&id, n, false, None));
+        assert!(!rt.peer_licensed(&id), "{id}: a pong does not license a peer");
+        assert!(rt.peer_details().iter().any(|d| d.node_id == id && !d.verified));
+        rt.disconnect_peer(&id);
+    }
+    lv.tick().await;
+    assert_eq!(rt.heartbeat_tracked(), baseline, "tracker is back to its baseline");
+    let st = lv.state.lock().unwrap();
+    assert!(st.fed_unverified.is_empty());
+    assert!(st.peers.keys().all(|k| k == "p1"), "only the verified peer has a liveness record");
 }
 
 #[tokio::test]
