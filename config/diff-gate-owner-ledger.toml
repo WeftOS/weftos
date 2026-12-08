@@ -1886,3 +1886,177 @@ decision = "mathew-2026-12-06-pq-identity"
 date     = "2026-12-06"
 sha256   = "6c255b86944c9d31cd4b80c6f401cfeea579258820d0eecc5ecece8b29bec955"
 note     = "sensitive-crate crates/clawft-weave/src/node_identity.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "713b0be27312b95461d1f7b7b1b504fb353739f843634319531c6eaa6acf39e6"
+note     = "sensitive-crate crates/clawft-kernel/src/chain_replica.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "1af12e76d1c22cf96d65dfa2d003239e7c53df145b5fe4c5189dd953871d97c4"
+note     = "sensitive-crate crates/clawft-weave/src/protocol.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "1200656dbf40414c14490c7c41bafd7dae5af73a712e77310b22353ec2fa6f79"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_liveness.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "72d2c6e7b6380a8e5b4924869160a4e126216a34caca39d465f5203ea3facf67"
+note     = "sensitive-crate crates/clawft-kernel/src/refusal_budget.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "2cf21166f34f670dc490b76a2b45c3c3b50ac7d72d6194aa9c86a6e708ba1466"
+note     = "sensitive-crate crates/clawft-kernel/src/substrate_signed/sync_refusal.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "5589f9c52010341a0523908312dfa291b233df426939a8c951c827569c61615f"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "4dc13999b02a6c7f898d565be180c9db6dfe7b04f0e59c46d9c07c7af7d9b741"
+note     = "sensitive-crate crates/clawft-kernel/src/substrate_signed/relay_wire.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "8dcfdda26e7df37ff933dd49d05344c9efb0c41a63aeaa14155d1286dc0bd6ca"
+note     = "sensitive-crate crates/clawft-kernel/src/boot.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "7ef74f7b5fdbc3ddeef4a31f36c828b25b258b6e82db15f7292bc9964e2402ca"
+note     = "sensitive-crate crates/clawft-kernel/src/chain.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "b97f7611334ff2c44436c4305c0964e9ceffb78ccc8f0114ae88a6c85b1dbf95"
+note     = "sensitive-crate crates/clawft-kernel/src/node_pq.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "66e62045a32bbf7c2ddef2881ee23c2ca53d14f1295e9de2a50608edc3f1710a"
+note     = "sensitive-crate crates/clawft-kernel/src/substrate_signed.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "575746a6e0748a12eb6dc1c7e80316ab0efaa1762d131ea8ee082458b60978ab"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_substrate_sync/guard.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "b3846092e73a6ca6711a93d46c2f2078e250ab73833a6ef50ddb44a31677fefb"
+note     = "sensitive-crate crates/clawft-weave/src/commands/kernel_cmd.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "fe31031e64ef4d7124358ed24d7be9005def38b4b96c356c6e430054281db5bb"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_noise.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "e04f9eada3e1892984301bc039bd77c3f4dd6f65df7dd781cf0442d671fce20b"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_serve.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "ffc88370933876dddce4d582800c237d5dbaeec68c347ff6863d8e457e26c012"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_substrate_sync/outcome.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "d1af970a9c8c5fcf7a72354a6e84b14006d2abb9eacde84ef2bb41f55f9e6901"
+note     = "sensitive-crate crates/clawft-mesh-service/src/main_loop.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "2eb49386986e4b2aa00ca37ce5ef4c897dbde8632e3016b49b7f9da828abffe3"
+note     = "sensitive-crate crates/clawft-mesh-service/src/config.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "585dea7613ab6f5f38322429840020c933ee0f03cf7bfda288901f2cc6f9aef7"
+note     = "sensitive-crate crates/clawft-weave/src/daemon.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "6401b3efd5dd4b6380cb66d8c9f33e0c35e7a96d98a2297e38234d90eb4d3252"
+note     = "sensitive-crate crates/clawft-mesh-service/src/state.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "20999c868c8f0b105aee109e4e7b9229cee947be292bf0b89735c86696c1435a"
+note     = "sensitive-crate crates/clawft-kernel/src/workload_ctl/tests_restart.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "e73d9f18d5fb601b63416fd015d1ed344cfd6b5fc08f9c52b7d764b1bd18a452"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_chain.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "2bafe2a67e4aba998a067855471463e890efef6b65da971b8fa7a925403fd2cd"
+note     = "sensitive-crate crates/clawft-mesh-service/src/health.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "513255c7e80ff0000de1618eb848b4304beb0805bdf46aa0ce8102101eb5606d"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_substrate_sync.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "d8f7b6eb71c5cfc24630ae5e822b5c74847b898ea9fb75db87e5284625b729eb"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_quic.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "8c280e1175544876df732c82ac1aa82281923fb2e845a6bbde6fe83aad1b70ac"
+note     = "sensitive-crate crates/clawft-weave/src/store_watch.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "545eb5842d00cd34cdbf87d1406d9ac3bc9ee492f9d8035e214750f9387309e9"
+note     = "sensitive-crate crates/clawft-kernel/src/lib.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "82a0ec84b6b01e568a6d427b7159bf517bb4c914f79dcd8b74c3c0124abc2c31"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_runtime.rs"
+
+[[entry]]
+decision = "mathew-2026-12-07-085-merge"
+date     = "2026-12-07"
+sha256   = "d6bce09b7bc30a31ee0c5e09fd02ce5d0702284d02d08b0e4c9cc3fbc7c94d19"
+note     = "ci-workflow .github/workflows/wasm-build.yml"

@@ -2680,3 +2680,235 @@ pattern     = "*"
 blob        = "a153b6461662797f04287c6a71a3975387151143"
 reason      = "97fedea2/ADR-133: node.mldsa65 key generate and load; a regenerated key is logged at error"
 approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/chain_replica.rs"
+pattern     = "*"
+blob        = "ae30354c44518a6f517a6e3ed25c55b3b6b8e152"
+reason      = "464631e6: chain replica append verifies the signed proof through a key-lookup trait"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/protocol.rs"
+pattern     = "*"
+blob        = "62c1d5c2582d382472439db6bca77d95aad5ffbf"
+reason      = "464631e6: protocol types for the transport security status"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_liveness.rs"
+pattern     = "*"
+blob        = "9a90c01b712fe5d36674bee37bbf6d712e031cac"
+reason      = "mesh-liveness: unverified peers are pinged, pong feeds heartbeat only"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/refusal_budget.rs"
+pattern     = "*"
+blob        = "3d1f46fc5b9fadef25a9f6878479ca557426696f"
+reason      = "80c91c83/ADR-063 E5: refusal budget exhausted() for peer cut-off"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/substrate_signed/sync_refusal.rs"
+pattern     = "*"
+blob        = "8687cb708543699c3172fa7ffcdc5615df952132"
+reason      = "80c91c83/ADR-063 E5: chained pre-gate sync refusals, deduped per peer and code"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh.rs"
+pattern     = "*"
+blob        = "42a8cb2afeb07ef6fb536d342c3a02bf7287717a"
+reason      = "464631e6: transport security setting on MeshConfig"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/substrate_signed/relay_wire.rs"
+pattern     = "*"
+blob        = "b113255efa788cbf4500ef21bfcd2959c031a40a"
+reason      = "80c91c83/ADR-063 E5: relay seal wire format"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/boot.rs"
+pattern     = "*"
+blob        = "558e44df9effe5601624ab73d78f23383f21b9e4"
+reason      = "464631e6/80c91c83: boot wires Noise default, key-lookup for chain verify and E5 sync"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/chain.rs"
+pattern     = "*"
+blob        = "9437ef949290736af36c312f2cf5c65c50a936bd"
+reason      = "464631e6: append_signed verifies the signed proof"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/node_pq.rs"
+pattern     = "*"
+blob        = "857fefc9baef813f40cd49e35a94ae9e95c30038"
+reason      = "80c91c83/ADR-063 E5 + 97fedea2: node ML-DSA keys used for dual envelopes and relay re-sealing"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/substrate_signed.rs"
+pattern     = "*"
+blob        = "db6e160db3eda0394b877866ea2cf80e29d76f05"
+reason      = "80c91c83/ADR-063 E5: denial budgets and relay seal handling"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_substrate_sync/guard.rs"
+pattern     = "*"
+blob        = "bc1758cc3afeabd68781a13a9d513ac8a838650e"
+reason      = "80c91c83/ADR-063 E5: sync guard, frame and refusal budgets before any decoding"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/kernel_cmd.rs"
+pattern     = "*"
+blob        = "4f036e9a9c0fa1dea16fe38163632673d718bfeb"
+reason      = "464631e6: kernel command exposes the transport security flag"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_noise.rs"
+pattern     = "*"
+blob        = "9ba8b1b9e26b497ee2dc5966fc52b2271f9b90f8"
+reason      = "464631e6: Noise on by default, plaintext only with allow_plaintext"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_serve.rs"
+pattern     = "*"
+blob        = "672bcfb5e5d3470c87660af932405aa6ecebfaf6"
+reason      = "464631e6/97fedea2: serve path requires Noise by default and checks node pins"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_substrate_sync/outcome.rs"
+pattern     = "*"
+blob        = "3575bf5ff5ae26194a0a21cdcc7a82f60820a7ce"
+reason      = "80c91c83/ADR-063 E5: sync outcome and refusal-code mapping"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-mesh-service/src/main_loop.rs"
+pattern     = "*"
+blob        = "f061cd41cc50b5c86b66fa097b977dc213a8d6d6"
+reason      = "464631e6: main loop passes the transport security setting"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-mesh-service/src/config.rs"
+pattern     = "*"
+blob        = "878054f7e0b8447bdfad16bf8d5c6c426174e985"
+reason      = "464631e6: mesh-service config adds allow_plaintext opt-out"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/daemon.rs"
+pattern     = "*"
+blob        = "2a207935e5a5b97985aadd7dd6cfd12db970a7a3"
+reason      = "464631e6/97fedea2: daemon passes Noise default and refuses mesh-owned paths for daemon publish"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-mesh-service/src/state.rs"
+pattern     = "*"
+blob        = "8bf9ade940868c820c9e608afdd6d50170bd4377"
+reason      = "464631e6: state carries the transport security setting"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_ctl/tests_restart.rs"
+pattern     = "*"
+blob        = "67fc799af52d23d5b9490e00778944c76ffdb272"
+reason      = "464631e6: restart test uses the new mesh config field"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_chain.rs"
+pattern     = "*"
+blob        = "72029540615b2e6e4dd73e29427ebfc7ad9b0fa6"
+reason      = "464631e6: mesh chain sync uses the verified append path"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-mesh-service/src/health.rs"
+pattern     = "*"
+blob        = "d316405dff3ed86cf69ace4e671fe97acb7a18eb"
+reason      = "464631e6: health reports transport security"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_substrate_sync.rs"
+pattern     = "*"
+blob        = "f70e774c16b210ae73d361e38862a726fb16367d"
+reason      = "80c91c83/ADR-063 E5: cross-node dual-envelope sync handler; frames queued per peer and verified on spawn_blocking"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_quic.rs"
+pattern     = "*"
+blob        = "70f8e4e91468ef600d1ee841b15707af0ac44580"
+reason      = "464631e6: QUIC requires Noise"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_watch.rs"
+pattern     = "*"
+blob        = "112b3b13960cbd02ac0df0df2828fc31f09a688d"
+reason      = "CI fix: store watch open_log uses O_NONBLOCK so a FIFO cannot hang the open"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/lib.rs"
+pattern     = "*"
+blob        = "ab89318edb4451b2bd84e6e853b6a4cd6ca54712"
+reason      = "80c91c83/464631e6: module declarations"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_runtime.rs"
+pattern     = "*"
+blob        = "7c33c53fd2790359c087c989cdc2a3ee292868b1"
+reason      = "464631e6/80c91c83/mesh-liveness: Noise default, unverified peers pinged, E5 sync frames routed"
+approved_by = "owner"
+
+[[approval]]
+rule        = "ci-workflow"
+path        = ".github/workflows/wasm-build.yml"
+pattern     = "*"
+blob        = "168db406d23526895f7054ed2d64baadd9793643"
+reason      = "ci-infra: wasm-build workflow fixes"
+approved_by = "owner"
