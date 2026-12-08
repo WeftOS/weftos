@@ -10,8 +10,11 @@ use crate::store_rt::{ActivitySink, ChainAudit, RegistryGate};
 
 pub(super) const PROJ: &str = "01JBXK2M3N4P5Q6R7S8T9V0W1X";
 pub(super) const OWN: u32 = 501;
-pub(super) const FOLLOWER_UID: u32 = 1001;
-pub(super) const WRITER_UID: u32 = 1002;
+/// Fixture uids for the two principals. Not low numbers: the daemon-routing tests use the real euid
+/// as the daemon's own uid, and a CI runner user is 1000 or 1001
+/// (see `the_fixture_uids_are_not_the_uid_the_tests_run_as`).
+pub(super) const FOLLOWER_UID: u32 = 40101;
+pub(super) const WRITER_UID: u32 = 40102;
 
 pub(super) fn rig() -> (tempfile::TempDir, StoreService) {
     let d = tempfile::tempdir().unwrap();
@@ -257,6 +260,18 @@ fn the_map_file_is_checked() {
 #[cfg(unix)]
 fn euid() -> u32 {
     nix::unistd::geteuid().as_raw()
+}
+
+/// `FOLLOWER_UID` and `WRITER_UID` are fixture uids for tests that pass the daemon's uid explicitly
+/// (`OWN`), but the daemon-routing tests build their map with the real euid as the daemon's own
+/// uid, and `PrincipalMap::parse` refuses a map that names it. A runner whose user has one of
+/// these uids (GitHub's `runner` is 1001) failed those tests with a confusing map error.
+#[cfg(unix)]
+#[test]
+fn the_fixture_uids_are_not_the_uid_the_tests_run_as() {
+    for (name, uid) in [("FOLLOWER_UID", FOLLOWER_UID), ("WRITER_UID", WRITER_UID)] {
+        assert_ne!(euid(), uid, "{name} is this process's real uid; pick fixture uids a runner user cannot have");
+    }
 }
 
 #[cfg(unix)]
