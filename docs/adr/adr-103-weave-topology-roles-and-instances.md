@@ -1,7 +1,7 @@
 # ADR-103: The Weave topology: roles, project kernels, instances and environments
 
 - **Status**: Accepted — partially implemented (2026-09-30; decisions D1–D14 set by the owner 2026-09-30; Phases 0–3 implemented and deployed; Phase 4, the leaf track and the cog-boundary audit still open)
-- **Updated**: 2026-12-04. Status audit; see Implementation status (2026-12-04).
+- **Updated**: 2026-12-07. Mesh security defaults (card 464631e6) and the admission-default owner decision; see Implementation status (2026-12-07, card 464631e6). Earlier: 2026-12-04, status audit; see Implementation status (2026-12-04).
 - **Updated**: 2026-11-16. Leaf replay floor recovery (card e821c460): a reflashed leaf restarts its sequence at 1 and is refused against the durable floor. `weaver leaf reset-floor --leaf-id <id>` (RPC `leaf.reset_floor`, user-level Admin outside a project, A17-style allow-list entry) removes that one floor, needs `--confirm` (the pad was reflashed), refuses while the leaf is connected or a leaf connection has not yet identified itself, refuses unless the enrolled certificate differs from the one that committed the floor (re-issue with `weaver leaf provision --leaf-seed` and `weaver leaf enroll --replace`: same key and leaf id, new serial, so frames recorded before the reset cannot be replayed on the plaintext leaf link), records `leaf.floor.reset` (source `leaf`: who, leaf, old floor, time) on the chain and makes the chain durable on disk before removing the floor, and replay protection runs from the new floor. Floors now carry the committing certificate's digest; an older floor without it is refused until one more frame is committed. Firmware-side options (a flash region the merged image does not overwrite, or an epoch bump on reprovision) remain a follow-up. Earlier: 2026-11-13. D8 overlay rules may name a principal (A18): optional `principal` on `[[deny]]` and `[[require_approval]]`, matched against the request's `agent_id`; omitted means everyone, so existing overlays and hashes are unchanged (owner decision 2026-11-13, Tapestry R16 asker). Earlier: 2026-11-10. D12 allow-list amended (A17): `chain.append`, `chain.checkpoint`, `chain.get` and `chain.get_range` are user-level Admin methods outside a project (Tapestry R8 journal). Earlier: 2026-10-06. Phase 4 Wasmtime project-kernel driver (D9) integrated behind the off-by-default `wasmtime-project` feature of `clawft-weave`: guest and runner build, 123 + 150 crate tests and the signing-parent lifecycle fixture pass; not yet run under a real user daemon (`docs/research/daemon-topology/adr103-wasm-project-slice.md`). Earlier: 2026-10-02. Follow-ups merged: A10 bullets, A11 (bind-address defaults), A12 (the two `mesh-local` protocols), A13 (user-key rotation), A14 (anchor reset, child peers, token project scope), A15 (service-stamped delivery origin, mesh-local protocol 2), A16 (licence records through the service). Phase 3 implemented (integrate/p3: packages K0, L, J, K1, S, U, H, X); A9 records what Phase 3 changed or left open, and the known limits are listed under Phases. Phase 2 implemented (integrate/p2: packages A–I and the integration commit, end-to-end test `crates/clawft-weave/tests/project_kernel_e2e.rs`); A7 records the contracts, what was built and the known limits. Phase 1 implemented and reviewed (integrate/p1, `docs/research/daemon-topology/phase-1-review.md`); A8 records what Phase 1 changed or deferred relative to the decisions. Earlier: 2026-09-30. Phase 0 implemented (integrate/p0, Fable phase review `docs/research/daemon-topology/phase-0-review.md`). D11 implemented. Amendments A1–A6 below record what Phase 0 added beyond the original text.
 - **Date**: 2026-09-30
 - **Deciders**: Owner / platform
@@ -226,3 +226,32 @@ Known limits of the Phase 3 machine service (S): under `enforce`, admission depe
 - Mesh admission (`kernel.mesh.admission = "enforce"` with a pinned `genesis_hash`) is built
   but not switched on: the MacBook and aepod-xpc daemons ran in the default `observe` mode with
   no pin when checked on 2026-11-16, so no peer is admitted as verified.
+
+## Implementation status (2026-12-07, card 464631e6)
+
+Branch `w2/sec-transport`, not yet merged. Status unchanged.
+
+- Mesh transport defaults hardened: Noise is on by default with an explicit
+  `allow_plaintext` opt-out (ADR-024 note of the same date), QUIC never carries plaintext
+  (ADR-026), and replicated chain events need a signed head (ADR-089).
+- With Noise now the default, `admission = "enforce"` needs one change fewer: a pinned
+  `genesis_hash` (and, on builds without exochain, a governance gate or
+  `admission_open_membership`).
+
+### Owner decision needed: admission default (`observe` or `enforce`)
+
+The default stays `observe`; this lane did not change it. Reason: the code does not make
+`enforce` safe for a fresh boot. `enforce` without `kernel.mesh.genesis_hash` is a boot error
+(`crates/clawft-kernel/src/boot.rs`, "requires kernel.mesh.genesis_hash"), and a fresh node has
+no pin, so a default of `enforce` would fail every first boot that enables the mesh. A fresh
+single-node boot with the mesh off (the default `enabled = false`) never reads the setting.
+
+Recommendation (owner to confirm):
+
+1. Keep `observe` as the shipped default for 0.8.5.
+2. Add a third value, `auto`, and make it the default after 0.8.5: `enforce` when
+   `genesis_hash` is pinned, `observe` when it is not, with a boot warning in the unpinned case.
+   Every node that joins a real mesh has a pin, so it would enforce without a manual flip.
+3. Switch the owner's Mac and aepod-xpc to `enforce` now, per host (pin `genesis_hash`, set
+   `admission = "enforce"`): they ran `observe` with no pin on 2026-11-16, so no peer is
+   admitted as verified today.

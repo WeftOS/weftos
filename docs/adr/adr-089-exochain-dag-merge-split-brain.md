@@ -2,7 +2,7 @@
 
 **Date**: 2026-07-31  
 **Status**: Accepted — partially implemented  
-**Updated**: 2026-12-04  
+**Updated**: 2026-12-07 (replicated events need a signed head; see "Implementation status (2026-12-07, card 464631e6)"). Earlier: 2026-12-04  
 **Deciders**: 0.8 decision batch (WEFT-109)  
 **Depends-On**: ADR-022 (mandatory audit), ADR-033 (three-branch governance),
 ADR-040 (LWW-CRDT process table), ADR-041 (ChainAnchor), ADR-043 (BLAKE3),
@@ -114,3 +114,20 @@ Recovery:
 - Split-brain detection exists only as mesh admission: `kernel.mesh.genesis_hash` with
   `admission = "enforce"` (`crates/clawft-kernel/src/boot.rs:766-799`). It is opt-in; the
   MacBook and aepod-xpc daemons ran without it when last checked (2026-11-16).
+
+## Implementation status (2026-12-07, card 464631e6)
+
+Branch `w2/sec-transport`, not yet merged. Status unchanged.
+
+- `ChainManager::append_signed(event, proof, keys)` now verifies a `ReplicaProof` before the
+  linkage checks and refuses with the stable `AppendSignedError::Unverified { reason }`
+  (`ReplicaProofError`: `MissingProof`, `UnknownSigner`, `BadSignature`, `HeadMismatch`,
+  `NotLinked`). Local appends need no proof.
+- `MeshRuntime::handle_chain_sync_outcome` verifies the whole batch (proof, signer, linkage up
+  to the signed head) before applying any of it; a response without a proof, or a runtime with
+  no resolver (`MeshRuntime::set_chain_replication`), refuses every non-empty batch.
+  `build_chain_sync_response` returns `None` without a replica signer.
+- Still not wired between real nodes (no `FrameType::ChainSync` dispatch) and no DAG merge.
+  Whoever wires it must install a replica signer and a resolver backed by the node registry.
+- Split-brain detection through admission is unchanged; the `enforce` default is an owner
+  decision recorded in ADR-103 (2026-12-07 note).

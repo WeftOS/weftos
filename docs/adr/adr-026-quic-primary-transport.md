@@ -2,7 +2,7 @@
 
 **Date**: 2026-04-03
 **Status**: Accepted — partially implemented
-**Updated**: 2026-12-04. Status audited against the code; see "Implementation status (2026-12-04)" below.
+**Updated**: 2026-12-07. Plaintext over QUIC made unreachable; see "Implementation status (2026-12-07, card 464631e6)". Earlier: 2026-12-04, status audited against the code; see "Implementation status (2026-12-04)" below.
 **Deciders**: K5 Symposium Mesh Architecture Panel (D6, M4), Security Panel
 **Depends-On**: ADR-024 (Noise Protocol Encryption)
 
@@ -88,3 +88,19 @@ Default builds include zero networking code, preserving single-node zero-depende
 - quinn runs its own TLS with an ephemeral self-signed certificate and client-side verification skipped. Peer authentication rests on Noise, which is itself opt-in (see ADR-024).
 - Framing is `[4-byte len][1-byte FrameType][payload]` with a 16 MiB cap (`mesh.rs:58`). The type bytes differ from the table above; ADR-031 documents the real `FrameType` values (`mesh_framing.rs`, `0x01`-`0x13`).
 - No QUIC stream multiplexing or connection migration is used by the mesh protocol. BLE, LoRa and WebRTC are not implemented.
+
+## Implementation status (2026-12-07, card 464631e6)
+
+Branch `w2/sec-transport`, not yet merged. Status unchanged.
+
+- QUIC still skips TLS certificate verification, but plaintext cannot ride it: `QuicMeshStream`
+  reports `MeshStream::requires_noise`, `PassthroughChannel::new` refuses such a stream, and the
+  listener and seed dialer drop the connection before any frame moves
+  (`crates/clawft-kernel/src/mesh_quic.rs`, `mesh_noise.rs`, `mesh_serve.rs`).
+- `transport = "quic"` with `noise = false` fails boot (collapsed daemon) and mesh service
+  config validation, with or without `allow_plaintext`.
+- Choice recorded: Noise is required inside QUIC instead of binding the TLS certificate to the
+  node key. A dialer usually knows only an address, so a TLS pin would need the TOFU or registry
+  lookup that admission already does over Noise (signed hello bound to the handshake hash).
+  Peer identity therefore rests on Noise plus admission (ADR-103 K1), the same as TCP.
+- Unchanged: the default transport is still `tcp`, not QUIC.
