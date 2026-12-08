@@ -700,6 +700,14 @@ fn print_daemon_status(result: &protocol::KernelStatusResult, pid: Option<u32>) 
         }
     }
 
+    if let Some(sec) = result.mesh_security {
+        if sec.is_plaintext() {
+            println!("Mesh:       WARNING PLAINTEXT ({sec}): kernel.mesh.noise = false");
+        } else {
+            println!("Mesh:       {sec}");
+        }
+    }
+
     // Show cluster info if available (via separate RPC call)
     // This is best-effort; errors are silently ignored.
 }

@@ -265,6 +265,9 @@ pub struct MeshRuntime {
     /// activity is auditable via `weaver chain local`.
     #[cfg(feature = "exochain")]
     chain_manager: std::sync::OnceLock<Arc<crate::chain::ChainManager>>,
+    /// Transport protection of the main listener and seed dials, set at
+    /// boot (`None` for runtimes built outside boot).
+    transport_security: std::sync::OnceLock<clawft_types::config::MeshTransportSecurity>,
     /// Signer for outgoing chain sync responses and the resolver that
     /// verifies incoming ones (ADR-089). Unset: this node neither serves nor
     /// accepts replicated events.
@@ -495,6 +498,7 @@ impl MeshRuntime {
             chain_manager: std::sync::OnceLock::new(),
             #[cfg(feature = "exochain")]
             chain_replication: std::sync::OnceLock::new(),
+            transport_security: std::sync::OnceLock::new(),
             mesh_subscriptions: DashMap::new(),
             assessment_transport: std::sync::OnceLock::new(),
             peer_events: MeshPeerEventBus::new(),
@@ -537,6 +541,7 @@ impl MeshRuntime {
             chain_manager: std::sync::OnceLock::new(),
             #[cfg(feature = "exochain")]
             chain_replication: std::sync::OnceLock::new(),
+            transport_security: std::sync::OnceLock::new(),
             mesh_subscriptions: DashMap::new(),
             assessment_transport: std::sync::OnceLock::new(),
             peer_events: MeshPeerEventBus::new(),
@@ -718,6 +723,17 @@ impl MeshRuntime {
     #[cfg(feature = "exochain")]
     pub fn set_chain_manager(&self, cm: Arc<crate::chain::ChainManager>) {
         let _ = self.chain_manager.set(cm);
+    }
+
+    /// Record how the main listener and seed dials are protected (boot).
+    pub fn set_transport_security(&self, security: clawft_types::config::MeshTransportSecurity) {
+        let _ = self.transport_security.set(security);
+    }
+
+    /// How the main listener and seed dials are protected; `None` when the
+    /// runtime was not built by boot.
+    pub fn transport_security(&self) -> Option<clawft_types::config::MeshTransportSecurity> {
+        self.transport_security.get().copied()
     }
 
     /// Install the replica signer and the trusted-signer resolver used by

@@ -30,6 +30,7 @@ pub fn body(st: &ServiceState) -> String {
         "registered": st.registry.len(),
         "peers": st.router.runtime().map_or(0, |r| r.peer_count()),
         "admission": admission_str(st.policy.admission()),
+        "mesh_security": crate::state::mesh_security_str(&st.cfg),
         "journal": {"seq": seq, "read_only": read_only, "degraded": degraded},
     })
     .to_string()

@@ -1195,6 +1195,14 @@ noise = true
 seed_peers = ["quic://10.0.0.2:9489"]
 ```
 
+Noise is on by default (`noise = true`; ADR-024). A plaintext mesh needs two
+explicit keys, `noise = false` and `allow_plaintext = true`; `noise = false`
+alone fails boot. With the opt-out, boot logs a `PLAINTEXT MESH` error line and
+`weaver kernel status` prints `Mesh: WARNING PLAINTEXT`. Use it only for older
+nodes or the no_std edge-pad spike that cannot speak Noise; certified leaves
+(WLF1, on the leaf listener) are signed and never need it. QUIC never runs
+without Noise, opt-out or not (its TLS layer verifies no certificate).
+
 A seed sends no admission hello, so its node id is only what it claims. Without
 more, a dialled seed is bound to the first id it names (in an envelope or an
 assessment frame; a frame that names none is dropped) and can claim no id another

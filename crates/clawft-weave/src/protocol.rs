@@ -64,6 +64,10 @@ pub struct KernelStatusResult {
     /// several; `leaf_listeners` is the first of these.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub leaf_listener_list: Vec<LeafListeners>,
+    /// How the main mesh listener is protected (`noise`, or the plaintext
+    /// opt-out); absent when this process runs no mesh listener.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh_security: Option<clawft_types::config::MeshTransportSecurity>,
 }
 
 /// Bound addresses of the certified-leaf listeners (separate from the main

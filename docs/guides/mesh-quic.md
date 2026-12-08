@@ -20,7 +20,7 @@ skip-verify on the client).
 enabled = true
 transport = "quic"                 # "tcp" | "ws" | "quic"
 listen_addr = "0.0.0.0:9489"       # UDP bind for QUIC
-noise = true                       # Noise XX (recommended production)
+noise = true                       # Noise XX (default; required for QUIC)
 # noise_key_path = "/etc/weftos/mesh.key"
 seed_peers = ["quic://10.0.0.2:9489"]
 discovery = false
@@ -49,7 +49,7 @@ JSON equivalent (`~/.clawft/config.json`):
 | `enabled` | bool | `false` | Start mesh listener at boot (phase 5d). |
 | `transport` | string | `"tcp"` | `"tcp"`, `"ws"` / `"websocket"`, or `"quic"`. |
 | `listen_addr` | string | `127.0.0.1:9489` | Bind address. For QUIC this is a **UDP** port. |
-| `noise` | bool | `false` | Wrap every peer stream in Noise XX. |
+| `noise` | bool | `true` | Wrap every peer stream in Noise XX. Required for QUIC: `noise = false` with `transport = "quic"` fails boot. |
 | `noise_key_path` | string? | — | 32-byte Ed25519/X25519 private key file. |
 | `seed_peers` | string[] | `[]` | Peer URLs to dial after listen. Prefer `quic://` when `transport = "quic"`. |
 | `discovery` | bool | `false` | Kademlia DHT peer discovery. |
@@ -80,10 +80,12 @@ If `transport = "quic"` is set but the binary was built without the
 3. Listener binds UDP, mints a throwaway self-signed TLS cert for SNI
    `localhost`, ALPN `weftos-mesh`.
 4. Client dials with the same ALPN and **does not** verify the server
-   certificate (Noise authenticates the peer).
+   certificate (Noise plus admission authenticates the peer).
 5. Each accepted/connected session opens one bidirectional QUIC stream;
    frames are **4-byte big-endian length-prefixed** (same as TCP/WS).
-6. Optional Noise XX wraps that stream (`mesh_noise::NoiseChannel`).
+6. Noise XX wraps that stream (`mesh_noise::NoiseChannel`). It is
+   mandatory: a QUIC stream reports `requires_noise`, so a plaintext
+   `PassthroughChannel` over it is refused and the connection dropped.
 
 Higher layers (handshake, IPC, chain sync, assessment) are
 transport-agnostic via `MeshTransport` / `MeshStream`.

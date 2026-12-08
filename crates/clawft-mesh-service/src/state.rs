@@ -114,6 +114,12 @@ pub fn admission_str(m: MeshAdmissionMode) -> &'static str {
     }
 }
 
+/// `noise`, or the loud plaintext label of the `allow_plaintext` opt-out,
+/// for `status` and the health endpoint.
+pub fn mesh_security_str(cfg: &MeshServiceConfig) -> &'static str {
+    if cfg.noise { "noise" } else { "PLAINTEXT (allow_plaintext opt-out)" }
+}
+
 pub struct ServiceState {
     pub cfg: MeshServiceConfig,
     pub machine_key: SigningKey,
@@ -288,6 +294,7 @@ impl ServiceState {
             "listen": self.listen_addr.lock().expect("listen lock").clone().unwrap_or_else(|| self.cfg.listen.clone()),
             "socket": self.cfg.socket.display().to_string(),
             "admission": admission_str(self.policy.admission()),
+            "mesh_security": mesh_security_str(&self.cfg),
             "bind_policy": self.cfg.bind_policy.as_str(),
             "cluster_owner_uid": self.policy.owner_uid(),
             "reserved_topics": {

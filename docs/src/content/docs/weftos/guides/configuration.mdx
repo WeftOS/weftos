@@ -316,7 +316,8 @@ into the A2A router for cross-node message delivery.
 | `listen_addr` | string | `"0.0.0.0:9489"` | Address and port to bind the mesh listener |
 | `discovery` | bool | `false` | Enable Kademlia DHT peer discovery |
 | `seed_peers` | string[] | `[]` | Peer addresses to connect to on startup |
-| `noise` | bool | `false` | Enable Noise Protocol encryption (XX_25519_ChaChaPoly_SHA256) |
+| `noise` | bool | `true` | Noise Protocol encryption (XX_25519_ChaChaPoly_SHA256). `false` needs `allow_plaintext = true`. |
+| `allow_plaintext` | bool | `false` | Explicit opt-out that lets `noise = false` boot a plaintext mesh (loud boot warning, shown in `weaver kernel status`). Never allowed with QUIC. |
 | `noise_key_path` | string | (none) | Path to Ed25519 private key file for Noise. Ephemeral key generated if absent. |
 
 ```toml
@@ -329,7 +330,7 @@ discovery = true
 seed_peers = ["192.168.1.10:9489", "192.168.1.11:9489"]
 ```
 
-When `noise = true`, all peer connections perform a Noise XX handshake
+With `noise = true` (the default), all peer connections perform a Noise XX handshake
 before any data flows. Both the listener (responder) and seed peer
 connections (initiator) use the same keypair. Traffic is encrypted
 with ChaCha20-Poly1305 AEAD.
