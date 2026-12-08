@@ -4,7 +4,15 @@
 //! and identity remain Noise (`mesh_noise` / snow) per ADR-024 — quinn's
 //! TLS layer only satisfies the QUIC handshake. We mint an ephemeral
 //! self-signed certificate on listen and skip certificate verification
-//! on connect (the Noise XX/IK session authenticates peers).
+//! on connect, so TLS here authenticates nobody.
+//!
+//! That is safe only because plaintext cannot ride a QUIC stream:
+//! [`QuicMeshStream`] reports [`MeshStream::requires_noise`], so
+//! [`PassthroughChannel::new`](crate::mesh_noise::PassthroughChannel::new)
+//! refuses it and the mesh drops the connection before any frame moves,
+//! and `kernel.mesh.transport = "quic"` with `noise = false` fails boot.
+//! Peer identity comes from the Noise session plus admission (the signed
+//! hello bound to the Noise handshake hash, ADR-103).
 //!
 //! Addresses use the `quic://host:port` scheme (bare `host:port` is also
 //! accepted when this transport is selected via `[kernel.mesh] transport`).
@@ -289,6 +297,10 @@ impl MeshStream for QuicMeshStream {
     fn remote_addr(&self) -> Option<SocketAddr> {
         Some(self.remote)
     }
+
+    fn requires_noise(&self) -> bool {
+        true
+    }
 }
 
 // ── QuicTransportListener ──────────────────────────────────────────
@@ -484,6 +496,31 @@ mod tests {
         stream.send(&response.encode().unwrap()).await.unwrap();
 
         node_a.await.unwrap();
+    }
+
+    /// The QUIC client accepts any certificate, so a QUIC stream must never
+    /// carry plaintext: both ends refuse a passthrough channel over it.
+    #[tokio::test]
+    async fn quic_streams_refuse_plaintext() {
+        use crate::mesh_noise::PassthroughChannel;
+
+        let mut listener = QuicTransport.listen("127.0.0.1:0").await.unwrap();
+        let url = format!("quic://{}", listener.local_addr().unwrap());
+        let (accepted_tx, accepted_rx) = tokio::sync::oneshot::channel::<()>();
+        let dial = tokio::spawn(async move {
+            let mut stream = QuicTransport.connect(&url).await.unwrap();
+            assert!(stream.requires_noise());
+            // quinn only announces a stream to the peer once it carries data.
+            stream.send(b"x").await.unwrap();
+            // Keep the connection up until the listener has accepted it.
+            accepted_rx.await.unwrap();
+            assert!(PassthroughChannel::new(stream).is_err(), "dialer refuses plaintext");
+        });
+        let (stream, _) = listener.accept().await.unwrap();
+        assert!(stream.requires_noise());
+        assert!(PassthroughChannel::new(stream).is_err(), "listener refuses plaintext");
+        accepted_tx.send(()).unwrap();
+        dial.await.unwrap();
     }
 
     /// QUIC + Noise XX: application encryption on top of quinn TLS (AC: quinn + snow).

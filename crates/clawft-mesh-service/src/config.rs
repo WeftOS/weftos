@@ -245,6 +245,12 @@ impl MeshServiceConfig {
         for seed in &self.seed_peers {
             clawft_kernel::mesh_serve::parse_seed(seed).map_err(ConfigError::Invalid)?;
         }
+        if self.transport == "quic" && !self.noise {
+            return bad(
+                "transport = \"quic\" requires noise = true (QUIC's TLS layer does not verify \
+                 peers; Noise does)",
+            );
+        }
         if self.admission == MeshAdmissionMode::Enforce {
             if self.genesis_hash.is_none() {
                 return bad("admission = \"enforce\" requires genesis_hash");
@@ -326,6 +332,14 @@ mod tests {
         assert!(c.validate().is_err(), "no explicit cluster owner");
         c.cluster_owner_uid = Some(501);
         assert!(c.validate().is_err(), "noise still off");
+        c.noise = true;
+        assert!(c.validate().is_ok());
+    }
+
+    #[test]
+    fn quic_needs_noise() {
+        let mut c = MeshServiceConfig { transport: "quic".into(), noise: false, ..Default::default() };
+        assert!(c.validate().is_err(), "quic without noise");
         c.noise = true;
         assert!(c.validate().is_ok());
     }

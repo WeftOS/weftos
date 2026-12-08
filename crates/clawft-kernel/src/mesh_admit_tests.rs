@@ -349,7 +349,7 @@ impl Client {
             let ch = NoiseChannel::initiate(stream, &cfg).await.unwrap();
             Self { ch: Box::new(ch), static_pub: kp.public }
         } else {
-            Self { ch: Box::new(PassthroughChannel::new(stream)), static_pub: vec![] }
+            Self { ch: Box::new(PassthroughChannel::new(stream).unwrap()), static_pub: vec![] }
         }
     }
 

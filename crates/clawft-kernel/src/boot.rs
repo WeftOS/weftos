@@ -711,6 +711,16 @@ impl<P: Platform> Kernel<P> {
                 let transport_display = mesh_config.transport.clone();
                 let listen_display = mesh_config.listen_addr.clone();
                 let noise_enabled = mesh_config.noise;
+                // QUIC's TLS layer verifies no certificate; Noise is its only
+                // authentication and encryption, so there is no plaintext
+                // QUIC (ADR-026).
+                if mesh_config.transport == "quic" && !noise_enabled {
+                    return Err(KernelError::Boot(
+                        "kernel.mesh.transport = \"quic\" requires kernel.mesh.noise = true \
+                         (QUIC's TLS layer does not verify peers; Noise does)"
+                            .into(),
+                    ));
+                }
 
                 // Generate or load Noise keypair.
                 let noise_config = if noise_enabled {
@@ -3075,6 +3085,28 @@ mod tests {
             ),
             "mesh should be unhealthy after shutdown stop"
         );
+    }
+
+    /// ADR-026: QUIC verifies no TLS certificate, so QUIC without Noise is
+    /// refused at boot, before anything binds.
+    #[cfg(all(feature = "native", feature = "mesh"))]
+    #[tokio::test]
+    async fn boot_refuses_quic_without_noise() {
+        use clawft_types::config::MeshConfig;
+
+        let mut kconfig = test_kernel_config();
+        kconfig.mesh = Some(MeshConfig {
+            enabled: true,
+            transport: "quic".into(),
+            listen_addr: "127.0.0.1:0".into(),
+            noise: false,
+            ..MeshConfig::default()
+        });
+        let err = Kernel::boot(test_config(), kconfig, Arc::new(NativePlatform::new()))
+            .await
+            .err()
+            .expect("quic without noise must not boot");
+        assert!(err.to_string().contains("requires kernel.mesh.noise = true"), "{err}");
     }
 
     /// ADR-103 D2: enabled mesh + unbindable listener fails boot, naming the address.
