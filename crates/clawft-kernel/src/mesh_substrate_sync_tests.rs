@@ -121,10 +121,10 @@ impl Rig {
         let rt = Arc::new(MeshRuntime::new(b.id().to_owned()));
         let chain = Arc::new(ChainManager::new(0, 1000));
         rt.set_chain_manager(Arc::clone(&chain));
-        rt.set_node_registry(registry).ok().expect("registry");
+        assert!(rt.set_node_registry(registry).is_ok(), "registry is set once");
         let store = SubstrateService::new();
         store.set_mesh_bootstrap(b.id().to_owned());
-        rt.set_leaf_substrate(store.clone()).ok().expect("store");
+        assert!(rt.set_leaf_substrate(store.clone()).is_ok(), "store is set once");
         let sync = SubstrateSync::install(&rt);
         Self {
             rt,
