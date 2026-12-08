@@ -1,26 +1,26 @@
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
+
+function subscribeOnline(onChange: () => void): () => void {
+  window.addEventListener("offline", onChange);
+  window.addEventListener("online", onChange);
+  return () => {
+    window.removeEventListener("offline", onChange);
+    window.removeEventListener("online", onChange);
+  };
+}
+
+const isOffline = () => !navigator.onLine;
+// No browser to ask (tests, prerender): assume online.
+const isOfflineOnServer = () => false;
 
 /**
  * WEFT-573: non-blocking offline banner when the app is running from the
  * service-worker cached shell (or the browser reports `navigator.onLine === false`).
  */
 export function OfflineBanner() {
-  const [offline, setOffline] = useState(() =>
-    typeof navigator !== "undefined" ? !navigator.onLine : false,
-  );
-
-  useEffect(() => {
-    const goOffline = () => setOffline(true);
-    const goOnline = () => setOffline(false);
-    window.addEventListener("offline", goOffline);
-    window.addEventListener("online", goOnline);
-    // Re-check on mount in case the event fired before listeners attached.
-    setOffline(!navigator.onLine);
-    return () => {
-      window.removeEventListener("offline", goOffline);
-      window.removeEventListener("online", goOnline);
-    };
-  }, []);
+  // useSyncExternalStore re-reads `navigator.onLine` after subscribing, so an
+  // event that fired before the listeners attached is not missed.
+  const offline = useSyncExternalStore(subscribeOnline, isOffline, isOfflineOnServer);
 
   if (!offline) return null;
 
