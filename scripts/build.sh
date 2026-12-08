@@ -1672,6 +1672,9 @@ CARGO_AUDIT_IGNORES=(
     --ignore RUSTSEC-2023-0071   # rsa Marvin timing: no fix; jsonwebtoken rust_crypto only verifies RS256 with public keys
     --ignore RUSTSEC-2026-0387   # crypto-bigint 0.5 timing via jsonwebtoken rust_crypto -> p256/p384; ECDSA never runs (Teams JWT accepts RS256 only)
     --ignore RUSTSEC-2026-0374   # basic-toml unmaintained via askama_derive <- uniffi_bindgen (build-time, trusted input)
+    # 2026-12-07 triage (docs/security/cargo-audit-residual.md); re-check by 2027-01-15
+    --ignore RUSTSEC-2026-0620   # curve25519-dalek 4.1.3 AVX-512 backend bug (fix only in 5.x); 4.x selects AVX-512 on nightly only, we build stable 1.95, and ed25519-dalek 2.2 needs ^4
+    --ignore RUSTSEC-2026-0543   # chrono unmaintained notice (no vulnerability, no patched release); migration tracked in the residual doc
     # spin 0.9.8 yanked via multer→axum; no non-yanked path without multer bump —
     # skip yanked check for 0.8.0 cut (still report via separate note)
     --no-yanked
