@@ -870,9 +870,8 @@ jobs:
 
   # -------------------------------------------------------------------
   # Cargo Audit: fail on new RustSec advisories.
-  # The ignore-list mirrors CARGO_AUDIT_IGNORES in scripts/build.sh and
-  # tracks the same WEFT-551/552/553 followups. When those land, drop
-  # the matching IDs here too. See:
+  # The ignore list lives only in CARGO_AUDIT_IGNORES in scripts/build.sh
+  # (this job runs `scripts/build.sh audit`). See:
   #   .planning/reviews/0.7.0-release-gate/audit-findings/cargo-audit-cold-run-2026-04-28.md
   # -------------------------------------------------------------------
   cargo-audit:
@@ -897,16 +896,9 @@ jobs:
         run: cargo install --locked cargo-audit --version ^0.22
 
       - name: Run cargo audit
-        run: |
-          # Ignores tracked as 0.8.x followups (must stay in sync with
-          # CARGO_AUDIT_IGNORES in scripts/build.sh):
-          #   WEFT-551 DONE — wasmtime 33 → 45.0.3 (19 IDs cleared)
-          #   WEFT-552 DONE — rustls-webpki via ruvector-core 2.3 (3 IDs cleared)
-          #   WEFT-553 partial — serial/instant/rustls-pemfile/rand cleared;
-          #     residual: paste (2024-0436), bincode (2025-0141)
-          cargo audit --deny warnings \
-            --ignore RUSTSEC-2024-0436 \
-            --ignore RUSTSEC-2025-0141
+        # One ignore list: CARGO_AUDIT_IGNORES in scripts/build.sh (rationale in
+        # docs/security/cargo-audit-residual.md). Do not duplicate it here.
+        run: scripts/build.sh audit
 
   # -------------------------------------------------------------------
   # npm Audit (WEFT-598): fail on critical/high in product npm lockfiles.

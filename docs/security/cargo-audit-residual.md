@@ -90,3 +90,49 @@ wayland-scanner 0.31.10 -> 0.31.11 (moves its quick-xml 0.39.4 to 0.41.0).
   or ship in a host binary. The `clawft-edge-pad-idf` lock is stale against its Cargo.toml
   (a bare `cargo update` adds 7 packages) and needs the `esp` toolchain, so it is left for
   the firmware owner.
+
+## 2026-12-07: PR Gates run 47561962308 triage
+
+The workflow's `cargo audit` step carried its own two-entry ignore list while
+`scripts/build.sh` held the full list, so documented residuals (quick-xml, rsa, crypto-bigint,
+basic-toml, unsafe-libyaml, lexical-core) failed CI and the yanked `pin-project-lite` failed
+because the workflow lacked `--no-yanked`. The job now runs `scripts/build.sh audit`, so there
+is one list. Every ID in the run was triaged:
+
+Fixed by lockfile bumps (no ignore, no Cargo.toml change):
+
+- wasmtime and wasmtime-wasi 48.0.8 -> 48.0.11 (still 48.x; cranelift, pulley, wiggle with it):
+  RUSTSEC-2026-0566..0573, -0587, -0633..0643, -0646..0648. Includes the Cranelift
+  critical advisories -0634 and -0637 (9.8).
+- lettre 0.11.23 -> 0.11.25: RUSTSEC-2026-0560..0565 (SMTP injection, STARTTLS reply
+  injection, panics). lettre sits behind `clawft-channels` feature `email`, which no build
+  enables (`cargo tree -i lettre` is empty), so nothing shipped was exposed.
+- url 2.5.8 -> 2.5.9 (RUSTSEC-2026-0592, stack overflow in `Url::origin()` on nested
+  `blob:` URLs) and serde_json 1.0.154 -> 1.0.157 (RUSTSEC-2026-0649, -0650).
+- snow 0.10.0 -> 0.10.3 (RUSTSEC-2026-0626, Noise `HandshakeState` rollback leaves the
+  `CipherState` advanced: unauthenticated DoS during the mesh handshake and a limited
+  public-key disclosure for `XX`). Reached through `clawft-kernel` feature `mesh`
+  (default), `mesh_noise.rs`. This is a real exposure; the bump is the fix. snow 0.10.2+
+  moves to the RustCrypto 0.11 generation, so the lock gains 25 package entries
+  (aes-gcm 0.11, chacha20poly1305 0.11, sha2 0.11, curve25519-dalek 5.1.0, p256 0.14,
+  crypto-bigint 0.7.12 and helpers).
+- pin-project-lite 0.2.17 (yanked) -> 0.2.19.
+
+New ignores in `CARGO_AUDIT_IGNORES`, re-check by 2027-01-15:
+
+- **RUSTSEC-2026-0620, curve25519-dalek 4.1.3** (scalar multiplication wrong on the AVX-512
+  backend; fixed only in >= 5.1.0). In 4.0.0-4.1.3 that backend is compiled only on nightly,
+  and only runs on a CPU with avx512ifma and avx512vl. `rust-toolchain.toml` pins stable 1.95,
+  and no `target-cpu` or `curve25519_dalek_backend` flag appears in the repo. The nightly
+  `fuzz-nightly.yml` builds `clawft-core` fuzz targets only and ships nothing. The 4.x copy is
+  pulled by `ed25519-dalek` 2.2 (signing and verification across the kernel, mesh, CLI and
+  channels), which accepts only `^4`; snow's own copy is already 5.1.0. Revisit when
+  ed25519-dalek 3 is stable, or if a nightly or `-C target-cpu=native` build is ever shipped.
+- **RUSTSEC-2026-0543, chrono 0.4.45** (unmaintained notice, no vulnerability, no patched
+  release). Used in about 20 crates. The migration (jiff or time) is a separate sized card;
+  the notice is ignored until it moves. Revisit when chrono ships a maintenance statement
+  or the migration card is scheduled.
+
+Existing ignores that now also appear in the workflow (unchanged, still justified above):
+RUSTSEC-2026-0194/-0195 (quick-xml), -2023-0071 (rsa), -2026-0387 (crypto-bigint 0.5),
+-2026-0374 (basic-toml), -2024-0449 (unsafe-libyaml), -2023-0086 (lexical-core), -2026-0221.
