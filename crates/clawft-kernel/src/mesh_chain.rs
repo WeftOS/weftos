@@ -32,6 +32,11 @@ pub struct ChainSyncResponse {
     pub tip_sequence: u64,
     /// Tip hash on the responding node.
     pub tip_hash: String,
+    /// Signed head covering `events` (ADR-089). Receivers refuse a
+    /// non-empty batch without one.
+    #[cfg(feature = "exochain")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<crate::chain_replica::ReplicaProof>,
 }
 
 /// Bridge event anchoring a remote chain's head in the local chain.
@@ -241,6 +246,8 @@ mod tests {
             has_more: true,
             tip_sequence: 99,
             tip_hash: "tip_hash_val".into(),
+            #[cfg(feature = "exochain")]
+            proof: None,
         };
         let json = serde_json::to_string(&resp).unwrap();
         let decoded: ChainSyncResponse = serde_json::from_str(&json).unwrap();

@@ -952,11 +952,24 @@ pub struct MeshConfig {
     #[serde(default)]
     pub seed_peers: Vec<String>,
 
-    /// Enable Noise Protocol encryption on mesh connections.
-    /// When true, all peer connections use Noise XX handshake
-    /// (Noise_XX_25519_ChaChaPoly_SHA256). Default: false.
-    #[serde(default)]
+    /// Noise Protocol encryption on mesh connections (ADR-024): every peer
+    /// connection runs a Noise XX handshake
+    /// (Noise_XX_25519_ChaChaPoly_SHA256). Default: true.
+    ///
+    /// `false` is a plaintext mesh, accepted only together with
+    /// [`allow_plaintext`](Self::allow_plaintext); without it boot fails.
+    /// QUIC never runs without Noise.
+    #[serde(default = "super::default_true")]
     pub noise: bool,
+
+    /// Explicit opt-out that lets `noise = false` boot: the main mesh
+    /// listener and seed dials then carry plaintext frames, for older nodes
+    /// and the no_std edge-pad spike that cannot speak Noise. Boot logs a
+    /// loud warning and `weaver kernel status` shows the plaintext mesh.
+    /// Certified leaves (WLF1 on the leaf listener) are signed and never
+    /// need this. Default: false.
+    #[serde(default)]
+    pub allow_plaintext: bool,
 
     /// Path to Ed25519 private key for Noise handshake.
     /// If absent, a ephemeral key is generated at boot.
@@ -1055,6 +1068,66 @@ pub struct MeshConfig {
     pub leaf_discovery_any: bool,
 }
 
+/// How the main mesh listener and seed dials are protected, decided by
+/// [`MeshConfig::transport_security`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MeshTransportSecurity {
+    /// Noise XX on every connection (the default).
+    Noise,
+    /// Plaintext, by the explicit `noise = false` + `allow_plaintext = true`
+    /// opt-out.
+    PlaintextOptOut,
+}
+
+impl MeshTransportSecurity {
+    /// Is this the plaintext opt-out?
+    pub fn is_plaintext(self) -> bool {
+        matches!(self, Self::PlaintextOptOut)
+    }
+}
+
+impl std::fmt::Display for MeshTransportSecurity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Noise => "noise",
+            Self::PlaintextOptOut => "plaintext (allow_plaintext opt-out)",
+        })
+    }
+}
+
+impl MeshConfig {
+    /// The transport protection this config asks for, or why it may not
+    /// boot. Fails closed:
+    ///
+    /// - `noise = true` (default): [`MeshTransportSecurity::Noise`].
+    /// - `noise = false` with `transport = "quic"`: refused; QUIC's TLS
+    ///   layer verifies no certificate (ADR-026).
+    /// - `noise = false` without `allow_plaintext = true`: refused.
+    /// - `noise = false` with `allow_plaintext = true`:
+    ///   [`MeshTransportSecurity::PlaintextOptOut`].
+    ///
+    /// # Errors
+    /// A message naming the keys to set, for the two refused cases.
+    pub fn transport_security(&self) -> Result<MeshTransportSecurity, String> {
+        if self.noise {
+            return Ok(MeshTransportSecurity::Noise);
+        }
+        if self.transport == "quic" {
+            return Err("kernel.mesh.transport = \"quic\" requires kernel.mesh.noise = true \
+                 (QUIC's TLS layer does not verify peers; Noise does)"
+                .into());
+        }
+        if !self.allow_plaintext {
+            return Err("kernel.mesh.noise = false makes the mesh plaintext; set \
+                 kernel.mesh.allow_plaintext = true to accept that explicitly, or remove \
+                 noise = false (Noise is the default)"
+                .into());
+        }
+        Ok(MeshTransportSecurity::PlaintextOptOut)
+    }
+}
+
 /// How the daemon relates to the machine mesh service (`kernel.mesh.service`).
 ///
 /// - `auto` (default): use the service when its socket answers and verifies,
@@ -1118,7 +1191,8 @@ impl Default for MeshConfig {
             listen_addr: default_mesh_listen_addr(),
             discovery: false,
             seed_peers: vec![],
-            noise: false,
+            noise: true,
+            allow_plaintext: false,
             noise_key_path: None,
             admission: MeshAdmissionMode::default(),
             genesis_hash: None,
@@ -1849,6 +1923,33 @@ mod tests {
         assert_eq!(none.listen_addr, "127.0.0.1:9489", "an absent key is loopback");
         let set: super::MeshConfig = serde_json::from_str(r#"{"listen": "0.0.0.0:9489"}"#).unwrap();
         assert_eq!(set.listen_addr, "0.0.0.0:9489", "explicit config is unchanged");
+    }
+
+    #[test]
+    fn mesh_noise_is_on_unless_configured() {
+        assert!(super::MeshConfig::default().noise, "the default mesh is Noise-encrypted");
+        let none: super::MeshConfig = serde_json::from_str("{}").unwrap();
+        assert!(none.noise, "an absent key means Noise on");
+        let toml_none: super::MeshConfig = toml::from_str("enabled = true").unwrap();
+        assert!(toml_none.noise, "an absent TOML key means Noise on");
+    }
+
+    #[test]
+    fn plaintext_needs_the_explicit_opt_out() {
+        use super::MeshTransportSecurity as Sec;
+        let on = super::MeshConfig::default();
+        assert_eq!(on.transport_security(), Ok(Sec::Noise));
+        let off: super::MeshConfig = toml::from_str("noise = false").unwrap();
+        let err = off.transport_security().unwrap_err();
+        assert!(err.contains("allow_plaintext"), "{err}");
+        let opted: super::MeshConfig = toml::from_str("noise = false\nallow_plaintext = true").unwrap();
+        assert_eq!(opted.transport_security(), Ok(Sec::PlaintextOptOut));
+        assert!(opted.transport_security().unwrap().is_plaintext());
+        let quic: super::MeshConfig =
+            toml::from_str("transport = \"quic\"\nnoise = false\nallow_plaintext = true").unwrap();
+        assert!(quic.transport_security().unwrap_err().contains("quic"), "no plaintext QUIC, opt-out or not");
+        let noisy: super::MeshConfig = toml::from_str("allow_plaintext = true").unwrap();
+        assert_eq!(noisy.transport_security(), Ok(Sec::Noise), "the opt-out alone changes nothing");
     }
 
     #[test]

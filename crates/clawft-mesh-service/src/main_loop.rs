@@ -304,6 +304,14 @@ async fn start_inner(
              every host that can reach this port can attempt to join"
         );
     }
+    if !cfg.noise {
+        tracing::error!(
+            listen = %cfg.listen,
+            "PLAINTEXT MESH: noise = false with allow_plaintext = true. Mesh frames on this \
+             listener and to seed peers are unencrypted and unauthenticated by the transport. \
+             Remove noise = false to restore Noise."
+        );
+    }
     let noise = noise_config(&cfg);
     let transport = transport_for(&cfg.transport, None);
     let listener = transport

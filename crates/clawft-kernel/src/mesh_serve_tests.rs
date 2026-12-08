@@ -511,7 +511,7 @@ async fn dialled_connection_binds_to_the_first_id_and_cannot_claim_a_routed_one(
     dialer.add_peer("victim".into(), victim_tx.clone());
     let handles = connect_seeds_with(&dialer, std::slice::from_ref(&addr), "tcp", None, None, quick());
     let (stream, _) = l.accept().await.unwrap();
-    let mut seed = PassthroughChannel::new(stream);
+    let mut seed = PassthroughChannel::new(stream).unwrap();
     for (src, topic) in [("victim", "t.1"), ("a", "t.2"), ("b", "t.3"), ("a", "t.4")] {
         seed.send_encrypted(&frame(src, topic)).await.unwrap();
     }
@@ -555,7 +555,7 @@ async fn a_dialled_connection_binds_on_an_assessment_frame_and_drops_unattributa
     let (dialer, drec) = runtime("dialer");
     let handles = connect_seeds_with(&dialer, std::slice::from_ref(&addr), "tcp", None, None, quick());
     let (stream, _) = l.accept().await.unwrap();
-    let mut seed = PassthroughChannel::new(stream);
+    let mut seed = PassthroughChannel::new(stream).unwrap();
     // Garbage first (names no id), then an assessment frame naming "a"
     // (binds), then an envelope for "b" (not the bound id), then one for "a".
     seed.send_encrypted(b"\x00\x01 not a frame").await.unwrap();
@@ -597,7 +597,7 @@ async fn a_pinned_seed_may_only_speak_for_its_own_id() {
     let entry = format!("{addr}#seed-id");
     let handles = connect_seeds_with(&dialer, &[entry], "tcp", None, None, quick());
     let (stream, _) = l.accept().await.unwrap();
-    let mut seed = PassthroughChannel::new(stream);
+    let mut seed = PassthroughChannel::new(stream).unwrap();
     // The very first frame is for an offline id the seed wants to impersonate.
     for (src, topic) in [("offline-victim", "t.1"), ("seed-id", "t.2"), ("other", "t.3"), ("seed-id", "t.4")] {
         seed.send_encrypted(&frame(src, topic)).await.unwrap();
@@ -618,7 +618,7 @@ async fn a_pinned_seed_that_keeps_speaking_for_other_ids_is_cut_off() {
     let (dialer, _drec) = runtime("dialer");
     let handles = connect_seeds_with(&dialer, &[format!("{addr}#seed-id")], "tcp", None, None, quick());
     let (stream, _) = l.accept().await.unwrap();
-    let mut seed = PassthroughChannel::new(stream);
+    let mut seed = PassthroughChannel::new(stream).unwrap();
     for i in 0..MAX_ID_MISMATCHES {
         seed.send_encrypted(&frame("someone-else", &format!("t.{i}"))).await.unwrap();
     }

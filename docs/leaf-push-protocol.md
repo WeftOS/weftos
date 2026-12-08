@@ -38,10 +38,11 @@ Helpers: `push_topic(pubkey_hex)` / `announce_topic(pubkey_hex)` in
 ## 3. Transport
 
 - **Mesh transport** — plaintext TCP to the daemon's `[kernel.mesh]`
-  `listen_addr` (default `0.0.0.0:9489`) when `noise = false`. Noise-
-  encrypted once leaf peers are provisioned with their own keys; for
-  bring-up the config ships `noise = false` so leaf firmware can be
-  brought up without the handshake first.
+  `listen_addr`. The main mesh listener runs Noise by default, so a
+  plaintext leaf on it needs the explicit opt-out `noise = false` plus
+  `allow_plaintext = true` (boot logs a `PLAINTEXT MESH` warning and
+  `weaver kernel status` shows it). Certified leaves (ESP32 firmware,
+  WLF1) use the separate signed leaf listener instead and need no opt-out.
 - **Framing** — `[4-byte big-endian length][payload]`.
 - **Payload** (`noise = false`) — a UTF-8 JSON `MeshIpcEnvelope`:
   `{ source_node, dest_node, message, hop_count, envelope_id }`.

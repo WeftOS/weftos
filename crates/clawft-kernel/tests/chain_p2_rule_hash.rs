@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use clawft_kernel::chain::ChainManager;
+use clawft_kernel::chain_replica::ReplicaSigner;
 use clawft_kernel::chain_rule_hash::RuleHashCell;
 use clawft_kernel::chain_subscribe::{ChainFilter, ChainItem, SubscribeError};
 
@@ -166,12 +167,17 @@ async fn append_signed_accepts_a_stamped_event_and_rejects_a_stripped_one() {
     let dst = Arc::new(ChainManager::load_from_file(&p, 0).unwrap());
 
     let ev = src.append("s", "k", None);
+    let signer = ReplicaSigner::new("src", ed25519_dalek::SigningKey::from_bytes(&[1u8; 32]), None);
+    let pinned = signer.keys();
+    let keys = move |id: &str| (id == "src").then(|| pinned.clone());
     let mut stripped = ev.clone();
     stripped.rule_hash = None;
-    assert!(dst.append_signed(stripped).is_err());
+    // Even signed as itself, a stripped event no longer recomputes.
+    let stripped_proof = signer.sign_event(&stripped).unwrap();
+    assert!(dst.append_signed(stripped, &stripped_proof, &keys).is_err());
 
     let mut sub = dst.subscribe(ChainFilter::default()).unwrap();
-    dst.append_signed(ev.clone()).unwrap();
+    dst.append_signed(ev.clone(), &signer.sign_event(&ev).unwrap(), &keys).unwrap();
     match sub.next().await.unwrap() {
         ChainItem::Event(e) => assert_eq!(e.rule_hash, Some([4u8; 32])),
         other => panic!("{other:?}"),

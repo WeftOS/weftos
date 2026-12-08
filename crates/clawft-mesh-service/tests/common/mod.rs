@@ -53,6 +53,9 @@ pub fn config_in(root: &Path, euid: u32) -> MeshServiceConfig {
         probe_facts: false,
         admin_uids: vec![euid],
         build_sha: "test-sha".into(),
+        // The fixtures dial the listener in plaintext.
+        noise: false,
+        allow_plaintext: true,
         ..MeshServiceConfig::default()
     }
 }

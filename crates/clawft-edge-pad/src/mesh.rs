@@ -1,7 +1,8 @@
 //! Mesh transport client — **Phase E** vector ingest + input publish.
 //!
 //! Two embassy tasks ride on the existing `[kernel.mesh]` plaintext-TCP
-//! transport (`noise = false` for the spike):
+//! transport (`noise = false` plus the explicit `allow_plaintext = true`
+//! opt-out for the spike):
 //!
 //! 1. **Display ingest** — `mesh_task` connects, subscribes to
 //!    `mesh.leaf.<pk>.push`, and feeds every received [`SceneEnvelope`]

@@ -87,6 +87,9 @@ impl Svc {
             admin_uids: vec![euid],
             genesis_hash: Some(GENESIS),
             build_sha: "e2e-service".into(),
+            // Some scenarios dial the listener as a plaintext peer.
+            noise: false,
+            allow_plaintext: true,
             ..MeshServiceConfig::default()
         };
         let mut cfg = cfg;

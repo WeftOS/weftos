@@ -2,7 +2,7 @@
 
 **Date**: 2026-04-03
 **Status**: Accepted — partially implemented
-**Updated**: 2026-12-04. Status audited against the code; see "Implementation status (2026-12-04)" below.
+**Updated**: 2026-12-07. Noise on by default with an explicit plaintext opt-out; see "Implementation status (2026-12-07, card 464631e6)". Earlier: 2026-12-04, status audited against the code; see "Implementation status (2026-12-04)" below.
 **Deciders**: K5 Symposium Security Panel (D3), Mesh Architecture Panel (M3)
 **Depends-On**: ADR-025 (Ed25519 Node Identity)
 
@@ -66,3 +66,22 @@ Browser nodes run WASM-compiled `snow` for Noise handshakes over WebSocket, sinc
 - Noise is off by default (`kernel.mesh.noise`, default `false`, `crates/clawft-types/src/config/kernel.rs:959`). Without it, peers get a plaintext `PassthroughChannel`. `admission = "enforce"` refuses plaintext peers.
 - The Noise static key is random per boot, or read from `noise_key_path`. It is not derived from the node's Ed25519 identity. Identity is bound by the signed `AdmitHello` over the handshake hash instead (`mesh_admit.rs`, P3-K1).
 - The hybrid ML-KEM-768 upgrade is a stub (`mesh_noise.rs:516-520`). No browser or WASM Noise path exists.
+
+## Implementation status (2026-12-07, card 464631e6)
+
+Branch `w2/sec-transport`, not yet merged to `target-0.8.5`. Status stays "Accepted — partially implemented".
+
+- Noise is on by default: `kernel.mesh.noise` and the mesh service's `noise` default to `true`
+  (`crates/clawft-types/src/config/kernel.rs`, `crates/clawft-mesh-service/src/config.rs`).
+- A plaintext mesh is an explicit opt-out: `noise = false` boots only with
+  `allow_plaintext = true` (`MeshConfig::transport_security`); `noise = false` alone fails boot.
+  The opt-out logs a `PLAINTEXT MESH` error at boot, adds a warn boot event, and shows in
+  `kernel.status` (`mesh_security`, printed by `weaver kernel status`) and in the mesh service
+  status and health bodies.
+- Certified leaves (WLF1, `clawft-edge-pad-idf`) use the separate signed leaf listener and are
+  unaffected. Plaintext peers of the main port (older nodes, the no_std `clawft-edge-pad` spike)
+  need the opt-out.
+- Unchanged and still open: XX only (IK never runs), the Noise static key is per boot unless
+  `noise_key_path` is set, the ML-KEM-768 upgrade is a stub. The side listeners of
+  `workload_host_serve` and `cog_ingest_serve` keep their own `noise` flag, which already
+  defaulted to on.

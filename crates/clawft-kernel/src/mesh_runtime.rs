@@ -268,6 +268,14 @@ pub struct MeshRuntime {
     /// activity is auditable via `weaver chain local`.
     #[cfg(feature = "exochain")]
     chain_manager: std::sync::OnceLock<Arc<crate::chain::ChainManager>>,
+    /// Transport protection of the main listener and seed dials, set at
+    /// boot (`None` for runtimes built outside boot).
+    transport_security: std::sync::OnceLock<clawft_types::config::MeshTransportSecurity>,
+    /// Signer for outgoing chain sync responses and the resolver that
+    /// verifies incoming ones (ADR-089). Unset: this node neither serves nor
+    /// accepts replicated events.
+    #[cfg(feature = "exochain")]
+    chain_replication: std::sync::OnceLock<ChainReplication>,
     /// Peer topic subscription registry: topic → set of peer node IDs.
     ///
     /// Populated when a peer sends a `mesh.subscribe` control envelope.
@@ -507,6 +515,9 @@ impl MeshRuntime {
             clock: std::sync::Mutex::new(MeshClockSync::new(ClockSource::Local)),
             #[cfg(feature = "exochain")]
             chain_manager: std::sync::OnceLock::new(),
+            #[cfg(feature = "exochain")]
+            chain_replication: std::sync::OnceLock::new(),
+            transport_security: std::sync::OnceLock::new(),
             mesh_subscriptions: DashMap::new(),
             assessment_transport: std::sync::OnceLock::new(),
             peer_events: MeshPeerEventBus::new(),
@@ -548,6 +559,9 @@ impl MeshRuntime {
             clock: std::sync::Mutex::new(MeshClockSync::new(ClockSource::Local)),
             #[cfg(feature = "exochain")]
             chain_manager: std::sync::OnceLock::new(),
+            #[cfg(feature = "exochain")]
+            chain_replication: std::sync::OnceLock::new(),
+            transport_security: std::sync::OnceLock::new(),
             mesh_subscriptions: DashMap::new(),
             assessment_transport: std::sync::OnceLock::new(),
             peer_events: MeshPeerEventBus::new(),
@@ -729,6 +743,28 @@ impl MeshRuntime {
     #[cfg(feature = "exochain")]
     pub fn set_chain_manager(&self, cm: Arc<crate::chain::ChainManager>) {
         let _ = self.chain_manager.set(cm);
+    }
+
+    /// Record how the main listener and seed dials are protected (boot).
+    pub fn set_transport_security(&self, security: clawft_types::config::MeshTransportSecurity) {
+        let _ = self.transport_security.set(security);
+    }
+
+    /// How the main listener and seed dials are protected; `None` when the
+    /// runtime was not built by boot.
+    pub fn transport_security(&self) -> Option<clawft_types::config::MeshTransportSecurity> {
+        self.transport_security.get().copied()
+    }
+
+    /// Install the replica signer and the trusted-signer resolver used by
+    /// chain sync. A second call is ignored and returns `false`.
+    #[cfg(feature = "exochain")]
+    pub fn set_chain_replication(
+        &self,
+        signer: crate::chain_replica::ReplicaSigner,
+        keys: Arc<dyn crate::chain_replica::ReplicaKeyResolver>,
+    ) -> bool {
+        self.chain_replication.set(ChainReplication { signer, keys }).is_ok()
     }
 
     /// Whether this daemon trusts its wall clock to refuse a leaf stamp
@@ -1574,9 +1610,13 @@ impl MeshRuntime {
         serde_json::to_vec(&req).unwrap_or_default()
     }
 
-    /// Build a chain sync **response** from the local chain (server side).
+    /// Build a chain sync **response** from the local chain (server side),
+    /// with a [`ReplicaProof`](crate::chain_replica::ReplicaProof) over the
+    /// last event it carries.
     ///
-    /// Returns `None` when no chain manager is attached.
+    /// Returns `None` when no chain manager or no replica signer
+    /// ([`Self::set_chain_replication`]) is attached, or when signing fails:
+    /// an unsigned response would be refused by every receiver.
     #[cfg(feature = "exochain")]
     pub fn build_chain_sync_response(
         &self,
@@ -1584,11 +1624,22 @@ impl MeshRuntime {
         max_events: u32,
     ) -> Option<ChainSyncResponse> {
         let cm = self.chain_manager.get()?;
+        let replication = self.chain_replication.get()?;
         let mut events = cm.tail_from(after_sequence);
         let has_more = events.len() > max_events as usize;
         if has_more {
             events.truncate(max_events as usize);
         }
+        let proof = match events.last() {
+            None => None,
+            Some(head) => match replication.signer.sign_event(head) {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    warn!(error = %e, "chain sync: cannot sign the replica head");
+                    return None;
+                }
+            },
+        };
         let json_events: Vec<serde_json::Value> = events
             .iter()
             .filter_map(|e| serde_json::to_value(e).ok())
@@ -1603,11 +1654,19 @@ impl MeshRuntime {
                 .iter()
                 .map(|b| format!("{b:02x}"))
                 .collect(),
+            proof,
         })
     }
 
     /// Handle an incoming chain sync response by replaying remote events
-    /// into the local [`ChainManager`] via [`ChainManager::append_signed`].
+    /// into the local [`ChainManager`] (the checks of
+    /// [`ChainManager::append_signed`]).
+    ///
+    /// A non-empty batch must carry a replica proof whose signer the
+    /// resolver from [`Self::set_chain_replication`] trusts and whose head
+    /// every event links up to; otherwise the whole batch is refused with an
+    /// error and nothing is applied. No resolver installed means every
+    /// non-empty batch is refused.
     ///
     /// Returns the number of events **newly applied** (idempotent skips
     /// are not counted). When no chain manager is attached, returns the
@@ -1634,15 +1693,36 @@ impl MeshRuntime {
         #[cfg(feature = "exochain")]
         {
             if let Some(cm) = self.chain_manager.get() {
+                let events: Vec<crate::chain::ChainEvent> = resp
+                    .events
+                    .iter()
+                    .map(|value| serde_json::from_value(value.clone()))
+                    .collect::<Result<_, _>>()
+                    .map_err(|e| KernelError::Mesh(format!("chain sync event decode: {e}")))?;
+                if !events.is_empty() {
+                    let refused = |reason: crate::chain_replica::ReplicaProofError| {
+                        warn!(%reason, batch = events.len(), "chain sync refused an unverified batch");
+                        KernelError::Mesh(format!("chain sync refused: {reason}"))
+                    };
+                    let proof = resp
+                        .proof
+                        .as_ref()
+                        .ok_or(crate::chain_replica::ReplicaProofError::MissingProof)
+                        .map_err(refused)?;
+                    let keys = self
+                        .chain_replication
+                        .get()
+                        .map(|r| &*r.keys)
+                        .ok_or(crate::chain_replica::ReplicaProofError::UnknownSigner)
+                        .map_err(refused)?;
+                    proof.verify_batch(&events, keys).map_err(refused)?;
+                }
                 let mut applied = 0usize;
                 let mut stopped = None;
-                for value in &resp.events {
-                    let event: crate::chain::ChainEvent = serde_json::from_value(value.clone())
-                        .map_err(|e| {
-                            KernelError::Mesh(format!("chain sync event decode: {e}"))
-                        })?;
+                for event in events {
                     let seq = event.sequence;
-                    match cm.append_signed(event) {
+                    // Covered by the batch proof verified above.
+                    match cm.append_replica_verified(event) {
                         Ok(_) => applied += 1,
                         Err(crate::chain::AppendSignedError::AlreadyPresent { .. }) => {}
                         Err(crate::chain::AppendSignedError::ReservedSource { event_source }) => {
@@ -1699,6 +1779,13 @@ impl MeshRuntime {
     fn chain_tip_meta(&self, _from_seq: u64) -> (String, u32) {
         (String::new(), 0)
     }
+}
+
+/// The replica signer and trusted-signer resolver of one runtime.
+#[cfg(feature = "exochain")]
+struct ChainReplication {
+    signer: crate::chain_replica::ReplicaSigner,
+    keys: Arc<dyn crate::chain_replica::ReplicaKeyResolver>,
 }
 
 /// Where chain replication stopped at an authority-bearing event.
@@ -2339,6 +2426,8 @@ mod tests {
             has_more: false,
             tip_sequence: 100,
             tip_hash: "abc".into(),
+            #[cfg(feature = "exochain")]
+            proof: None,
         };
         let data = serde_json::to_vec(&resp).unwrap();
 
@@ -2378,8 +2467,10 @@ mod tests {
 
         let source_rt = MeshRuntime::new("source".into());
         source_rt.set_chain_manager(source_cm.clone());
+        trust_test_signer(&source_rt);
         let sink_rt = MeshRuntime::new("sink".into());
         sink_rt.set_chain_manager(sink_cm.clone());
+        trust_test_signer(&sink_rt);
 
         let after = sink_cm.head_sequence();
         let resp = source_rt
@@ -2416,8 +2507,10 @@ mod tests {
         let sink = Arc::new(ChainManager::from_events(vec![genesis], 1000).unwrap());
         let src_rt = MeshRuntime::new("s".into());
         src_rt.set_chain_manager(src.clone());
+        trust_test_signer(&src_rt);
         let sink_rt = MeshRuntime::new("k".into());
         sink_rt.set_chain_manager(sink.clone());
+        trust_test_signer(&sink_rt);
         let resp = src_rt.build_chain_sync_response(sink.head_sequence(), 256).unwrap();
         let data = serde_json::to_vec(&resp).unwrap();
         let out = sink_rt.handle_chain_sync_outcome(&data).unwrap();
@@ -2428,6 +2521,91 @@ mod tests {
         );
         assert!(sink.tail(0).iter().all(|e| e.source != "auth.token"));
         assert_eq!(sink_rt.handle_chain_sync_response(&data).unwrap(), 0);
+    }
+
+    /// Sign with, and trust, the crate's fixed test replica signer.
+    #[cfg(feature = "exochain")]
+    fn trust_test_signer(rt: &MeshRuntime) {
+        use crate::chain_replica::testing;
+        assert!(rt.set_chain_replication(testing::signer(), Arc::new(testing::resolver())));
+    }
+
+    /// A signed batch from an untrusted signer, or with an event that does
+    /// not link to the signed head, is refused whole.
+    #[cfg(feature = "exochain")]
+    #[test]
+    fn chain_sync_refuses_untrusted_or_broken_batches() {
+        use crate::chain::ChainManager;
+        use crate::chain_replica::{ReplicaSigner, testing};
+
+        let src = Arc::new(ChainManager::new(0, 1000));
+        src.append("mesh", "peer.join", None);
+        src.append("mesh", "peer.join", None);
+        let genesis = src.tail(0)[0].clone();
+        let sink = Arc::new(ChainManager::from_events(vec![genesis], 1000).unwrap());
+        let sink_rt = MeshRuntime::new("k".into());
+        sink_rt.set_chain_manager(sink.clone());
+        trust_test_signer(&sink_rt);
+
+        // Signed by a node the sink does not trust.
+        let rogue_rt = MeshRuntime::new("rogue".into());
+        rogue_rt.set_chain_manager(src.clone());
+        let rogue = ReplicaSigner::new("rogue", ed25519_dalek::SigningKey::from_bytes(&[3u8; 32]), None);
+        assert!(rogue_rt.set_chain_replication(rogue, Arc::new(testing::resolver())));
+        let resp = rogue_rt.build_chain_sync_response(0, 256).unwrap();
+        assert!(sink_rt.handle_chain_sync_outcome(&serde_json::to_vec(&resp).unwrap()).is_err());
+
+        // Trusted signer, but the first event's payload was swapped in transit.
+        let src_rt = MeshRuntime::new("s".into());
+        src_rt.set_chain_manager(src.clone());
+        trust_test_signer(&src_rt);
+        let mut resp = src_rt.build_chain_sync_response(0, 256).unwrap();
+        resp.events[0]["payload"] = serde_json::json!({"id": "evil"});
+        assert!(sink_rt.handle_chain_sync_outcome(&serde_json::to_vec(&resp).unwrap()).is_err());
+        assert_eq!(sink.len(), 1, "nothing was applied");
+
+        // The untouched response applies.
+        let resp = src_rt.build_chain_sync_response(0, 256).unwrap();
+        let out = sink_rt.handle_chain_sync_outcome(&serde_json::to_vec(&resp).unwrap()).unwrap();
+        assert_eq!(out.applied, 2);
+    }
+
+    /// A response without a signer to make the proof is not built at all.
+    #[cfg(feature = "exochain")]
+    #[test]
+    fn no_replica_signer_means_no_chain_sync_response() {
+        let rt = MeshRuntime::new("s".into());
+        rt.set_chain_manager(Arc::new(crate::chain::ChainManager::new(0, 1000)));
+        assert!(rt.build_chain_sync_response(0, 256).is_none());
+    }
+
+    /// A sync response that carries no replica proof is refused whole, even
+    /// when every event hashes and links: anyone who can reach the mesh port
+    /// can build such events from a shared genesis.
+    #[cfg(feature = "exochain")]
+    #[test]
+    fn unsigned_chain_sync_is_refused() {
+        use crate::chain::ChainManager;
+        use std::sync::Arc;
+
+        let forger = Arc::new(ChainManager::new(0, 1000));
+        forger.append("mesh", "peer.join", Some(serde_json::json!({"id": "evil"})));
+        let genesis = forger.tail(0)[0].clone();
+        let sink = Arc::new(ChainManager::from_events(vec![genesis], 1000).unwrap());
+        let sink_rt = MeshRuntime::new("sink".into());
+        sink_rt.set_chain_manager(sink.clone());
+
+        // The wire form an old (pre-proof) responder sends.
+        let resp = serde_json::json!({
+            "chain_id": 0,
+            "events": forger.tail_from(0),
+            "has_more": false,
+            "tip_sequence": forger.head_sequence(),
+            "tip_hash": "",
+        });
+        let data = serde_json::to_vec(&resp).unwrap();
+        assert!(sink_rt.handle_chain_sync_outcome(&data).is_err(), "unsigned events must be refused");
+        assert_eq!(sink.len(), 1, "nothing was applied");
     }
 
     // ── Test 23: inbound peer auto-registered, topic forwarded ───

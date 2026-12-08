@@ -225,6 +225,9 @@ pub mod chain_pq;
 pub mod chain_coverage;
 #[cfg(feature = "exochain")]
 pub mod chain_rule_hash;
+/// Signed heads that authenticate replicated chain events (ADR-089).
+#[cfg(feature = "exochain")]
+pub mod chain_replica;
 /// Project governance overlay, kernel side: load, merge, hash (ADR-103 D8).
 #[cfg(feature = "exochain")]
 pub mod governance_overlay;

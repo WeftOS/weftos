@@ -790,7 +790,26 @@ impl<P: Platform> Kernel<P> {
                 let transport_name_for_seeds = mesh_config.transport.clone();
                 let transport_display = mesh_config.transport.clone();
                 let listen_display = mesh_config.listen_addr.clone();
-                let noise_enabled = mesh_config.noise;
+                // Noise by default; plaintext only by the explicit
+                // allow_plaintext opt-out, never over QUIC (ADR-024/026).
+                let security = mesh_config.transport_security().map_err(KernelError::Boot)?;
+                if security.is_plaintext() {
+                    tracing::error!(
+                        listen = %mesh_config.listen_addr,
+                        "PLAINTEXT MESH: kernel.mesh.noise = false with allow_plaintext = true. \
+                         Mesh frames on this listener and to seed peers are unencrypted and \
+                         unauthenticated by the transport. Remove noise = false to restore Noise."
+                    );
+                    boot_log.push(BootEvent::warn(
+                        BootPhase::Network,
+                        format!(
+                            "PLAINTEXT MESH on {} (kernel.mesh.allow_plaintext opt-out)",
+                            mesh_config.listen_addr
+                        ),
+                    ));
+                }
+                runtime.set_transport_security(security);
+                let noise_enabled = !security.is_plaintext();
 
                 // Generate or load Noise keypair.
                 let noise_config = if noise_enabled {
@@ -3137,7 +3156,6 @@ mod tests {
             listen_addr: "127.0.0.1:0".into(),
             discovery: false,
             seed_peers: vec![],
-            noise: false,
             noise_key_path: None,
             ..MeshConfig::default()
         });
@@ -3166,6 +3184,60 @@ mod tests {
             ),
             "mesh should be unhealthy after shutdown stop"
         );
+    }
+
+    /// ADR-024: `noise = false` alone fails boot; with the explicit
+    /// `allow_plaintext` opt-out it boots and the runtime reports plaintext.
+    #[cfg(all(feature = "native", feature = "mesh"))]
+    #[tokio::test]
+    async fn plaintext_mesh_boots_only_with_the_explicit_opt_out() {
+        use clawft_types::config::{MeshConfig, MeshTransportSecurity};
+
+        let mesh = |allow_plaintext| MeshConfig {
+            enabled: true,
+            listen_addr: "127.0.0.1:0".into(),
+            noise: false,
+            allow_plaintext,
+            ..MeshConfig::default()
+        };
+        let mut kconfig = test_kernel_config();
+        kconfig.mesh = Some(mesh(false));
+        let err = Kernel::boot(test_config(), kconfig, Arc::new(NativePlatform::new()))
+            .await
+            .err()
+            .expect("noise = false without the opt-out must not boot");
+        assert!(err.to_string().contains("allow_plaintext"), "{err}");
+
+        let mut kconfig = test_kernel_config();
+        kconfig.mesh = Some(mesh(true));
+        let mut kernel = Kernel::boot(test_config(), kconfig, Arc::new(NativePlatform::new()))
+            .await
+            .expect("the opt-out boots");
+        let rt = kernel.a2a_router().mesh_runtime().expect("mesh runtime");
+        assert_eq!(rt.transport_security(), Some(MeshTransportSecurity::PlaintextOptOut));
+        kernel.shutdown().await.unwrap();
+    }
+
+    /// ADR-026: QUIC verifies no TLS certificate, so QUIC without Noise is
+    /// refused at boot, before anything binds.
+    #[cfg(all(feature = "native", feature = "mesh"))]
+    #[tokio::test]
+    async fn boot_refuses_quic_without_noise() {
+        use clawft_types::config::MeshConfig;
+
+        let mut kconfig = test_kernel_config();
+        kconfig.mesh = Some(MeshConfig {
+            enabled: true,
+            transport: "quic".into(),
+            listen_addr: "127.0.0.1:0".into(),
+            noise: false,
+            ..MeshConfig::default()
+        });
+        let err = Kernel::boot(test_config(), kconfig, Arc::new(NativePlatform::new()))
+            .await
+            .err()
+            .expect("quic without noise must not boot");
+        assert!(err.to_string().contains("requires kernel.mesh.noise = true"), "{err}");
     }
 
     /// ADR-103 D2: enabled mesh + unbindable listener fails boot, naming the address.

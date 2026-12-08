@@ -337,6 +337,13 @@ pub enum AppendSignedError {
         recomputed: [u8; 32],
         stored: [u8; 32],
     },
+    /// The replica proof is missing, names an untrusted signer, does not
+    /// verify, or does not cover the event. Nothing was applied.
+    #[error("replicated event seq {sequence} is not verified: {reason}")]
+    Unverified {
+        sequence: u64,
+        reason: crate::chain_replica::ReplicaProofError,
+    },
 }
 
 /// A checkpoint snapshot of the chain state.
@@ -1875,26 +1882,49 @@ impl ChainManager {
             .collect()
     }
 
-    /// Append a remote (pre-built) chain event after verifying hash linkage
-    /// (WEFT-105 / K6.4 chain replay).
+    /// Append one replicated chain event under a signed head (ADR-089,
+    /// WEFT-105 / K6.4 chain replay).
     ///
-    /// Unlike [`Self::append`], this does **not** re-hash or re-timestamp the
-    /// event — the remote node's event is accepted as-is when:
+    /// `proof` must be a [`ReplicaProof`](crate::chain_replica::ReplicaProof)
+    /// whose head is this event, signed by a node `keys` trusts (Ed25519,
+    /// plus ML-DSA-65 when `keys` pins one for the signer). Then, unlike
+    /// [`Self::append`], the event is taken as-is (no re-hash, no
+    /// re-timestamp) when:
     ///
-    /// 1. `event.chain_id` matches the local chain
-    /// 2. `event.sequence` equals the next expected sequence
-    /// 3. `event.prev_hash` equals the local tip hash
-    /// 4. `event.payload_hash` matches a recomputation of the payload
-    /// 5. `event.hash` matches a recomputation of the event commitment
+    /// 1. its source and kind are not reserved for local authority events
+    /// 2. `event.chain_id` matches the local chain
+    /// 3. `event.sequence` equals the next expected sequence
+    /// 4. `event.prev_hash` equals the local tip hash
+    /// 5. `event.payload_hash` and `event.hash` recompute
     ///
-    /// Idempotent: if an event with the same sequence **and** hash already
-    /// exists, returns [`AppendSignedError::AlreadyPresent`].
+    /// Local appends ([`Self::append`] and friends) need no proof.
     ///
-    /// Fork policy (ADR-089): same sequence with a different hash returns
-    /// [`AppendSignedError::Fork`] — tips are retained by rejecting silent
-    /// overwrite; higher-level merge commits are out of scope for linear
-    /// catch-up replay.
-    pub fn append_signed(&self, event: ChainEvent) -> Result<ChainEvent, AppendSignedError> {
+    /// # Errors
+    /// [`AppendSignedError::Unverified`] when the proof does not cover the
+    /// event or does not verify; otherwise as for the checks above.
+    /// Idempotent: the same sequence and hash again is
+    /// [`AppendSignedError::AlreadyPresent`]. Fork policy (ADR-089): same
+    /// sequence with a different hash is [`AppendSignedError::Fork`].
+    pub fn append_signed(
+        &self,
+        event: ChainEvent,
+        proof: &crate::chain_replica::ReplicaProof,
+        keys: &dyn crate::chain_replica::ReplicaKeyResolver,
+    ) -> Result<ChainEvent, AppendSignedError> {
+        if is_reserved_source(&event.source) || is_reserved_kind(&event.kind) {
+            return Err(AppendSignedError::ReservedSource { event_source: event.source.clone() });
+        }
+        proof
+            .verify_batch(std::slice::from_ref(&event), keys)
+            .map_err(|reason| AppendSignedError::Unverified { sequence: event.sequence, reason })?;
+        self.append_replica_verified(event)
+    }
+
+    /// The linkage checks of [`Self::append_signed`], for an event whose
+    /// replica proof the caller has already verified (a batch checked with
+    /// [`ReplicaProof::verify_batch`](crate::chain_replica::ReplicaProof::verify_batch)).
+    /// Never call this on an unverified event.
+    pub(crate) fn append_replica_verified(&self, event: ChainEvent) -> Result<ChainEvent, AppendSignedError> {
         // First, before any sequence/fork bookkeeping, so a forged authority
         // event is refused as such whatever the local chain looks like.
         if is_reserved_source(&event.source) || is_reserved_kind(&event.kind) {
@@ -3478,7 +3508,7 @@ mod tests {
         let sink = ChainManager::from_events(vec![genesis], 1000).unwrap();
 
         for ev in remote_events {
-            sink.append_signed(ev).unwrap();
+            crate::chain_replica::testing::replicate(&sink, ev).unwrap();
         }
         assert_eq!(sink.head_sequence(), source.head_sequence());
         assert_eq!(sink.head_hash(), source.head_hash());
@@ -3492,14 +3522,23 @@ mod tests {
 
         let genesis = source.tail(0)[0].clone();
         let sink = ChainManager::from_events(vec![genesis], 1000).unwrap();
-        sink.append_signed(e.clone()).unwrap();
-        let err = sink.append_signed(e.clone()).unwrap_err();
+        crate::chain_replica::testing::replicate(&sink, e.clone()).unwrap();
+        let err = crate::chain_replica::testing::replicate(&sink, e.clone()).unwrap_err();
         assert!(matches!(err, AppendSignedError::AlreadyPresent { .. }));
 
         let mut tampered = e;
         tampered.hash[0] ^= 0xFF;
-        // sequence already present with different hash → fork
-        let err = sink.append_signed(tampered).unwrap_err();
+        // A stored hash that does not recompute is not covered by any proof.
+        let err = crate::chain_replica::testing::replicate(&sink, tampered).unwrap_err();
+        assert!(matches!(
+            err,
+            AppendSignedError::Unverified { reason: crate::chain_replica::ReplicaProofError::NotLinked, .. }
+        ));
+
+        // A well-formed event at an occupied sequence is a fork.
+        let other = ChainManager::from_events(vec![source.tail(0)[0].clone()], 1000).unwrap();
+        let rival = other.append("test", "y", None);
+        let err = crate::chain_replica::testing::replicate(&sink, rival).unwrap_err();
         assert!(matches!(err, AppendSignedError::Fork { .. }));
     }
 
@@ -3512,7 +3551,7 @@ mod tests {
         let genesis = source.tail(0)[0].clone();
         let sink = ChainManager::from_events(vec![genesis], 1000).unwrap();
         // Skip event "a" (seq 1), try to append "b" (seq 2)
-        let err = sink.append_signed(e2).unwrap_err();
+        let err = crate::chain_replica::testing::replicate(&sink, e2).unwrap_err();
         assert!(matches!(err, AppendSignedError::Gap { expected: 1, got: 2 }));
     }
 

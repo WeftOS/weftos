@@ -693,7 +693,13 @@ async fn serve_connection(
                 return;
             }
         },
-        None => Box::new(PassthroughChannel::new(stream)),
+        None => match PassthroughChannel::new(stream) {
+            Ok(ch) => Box::new(ch),
+            Err(e) => {
+                tracing::error!(peer = %peer_addr, error = %e, "plaintext refused on this transport, dropping");
+                return;
+            }
+        },
     };
     let kind = if nc.is_some() { ChannelKind::Noise } else { ChannelKind::Passthrough };
     let (out_tx, out_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(256);
@@ -1323,7 +1329,13 @@ async fn dial_seed_once(
                 return;
             }
         },
-        None => Box::new(PassthroughChannel::new(stream)),
+        None => match PassthroughChannel::new(stream) {
+            Ok(ch) => Box::new(ch),
+            Err(e) => {
+                tracing::error!(peer = %addr, error = %e, "plaintext refused on this transport, not dialling");
+                return;
+            }
+        },
     };
     let kind = if nc.is_some() { ChannelKind::Noise } else { ChannelKind::Passthrough };
 

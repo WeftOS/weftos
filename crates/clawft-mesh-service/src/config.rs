@@ -64,6 +64,7 @@ struct FileConfig {
     listen: Option<String>,
     transport: Option<String>,
     noise: Option<bool>,
+    allow_plaintext: Option<bool>,
     discovery: Option<bool>,
     seed_peers: Option<Vec<String>>,
     bind_policy: Option<BindPolicy>,
@@ -98,7 +99,12 @@ pub struct MeshServiceConfig {
     /// exposing the service on the LAN (`0.0.0.0:9489`) is an explicit choice.
     pub listen: String,
     pub transport: String,
+    /// Noise XX on every mesh connection. Default `true`; `false` needs
+    /// `allow_plaintext` and is never allowed with QUIC.
     pub noise: bool,
+    /// Explicit opt-out that lets `noise = false` start a plaintext mesh
+    /// listener (logged loudly at start). Default `false`.
+    pub allow_plaintext: bool,
     pub discovery: bool,
     pub seed_peers: Vec<String>,
     pub bind_policy: BindPolicy,
@@ -135,7 +141,8 @@ impl Default for MeshServiceConfig {
             socket: PathBuf::from(DEFAULT_SOCKET),
             listen: format!("127.0.0.1:{DEFAULT_MESH_PORT}"),
             transport: "tcp".into(),
-            noise: false,
+            noise: true,
+            allow_plaintext: false,
             discovery: false,
             seed_peers: Vec::new(),
             bind_policy: BindPolicy::Tofu,
@@ -187,7 +194,8 @@ impl MeshServiceConfig {
             ($($field:ident),*) => {$(if let Some(v) = f.$field { self.$field = v; })*};
         }
         take!(
-            state_dir, socket, listen, transport, noise, discovery, seed_peers, bind_policy,
+            state_dir, socket, listen, transport, noise, allow_plaintext, discovery, seed_peers,
+            bind_policy,
             admission, admin_uids, cert_ttl_s, verdict_timeout_s, stale_grace_s, facts_ttl_s,
             probe_facts, max_connections_per_ip, first_frame_timeout_secs
         );
@@ -244,6 +252,18 @@ impl MeshServiceConfig {
         // seed to skip silently.
         for seed in &self.seed_peers {
             clawft_kernel::mesh_serve::parse_seed(seed).map_err(ConfigError::Invalid)?;
+        }
+        if self.transport == "quic" && !self.noise {
+            return bad(
+                "transport = \"quic\" requires noise = true (QUIC's TLS layer does not verify \
+                 peers; Noise does)",
+            );
+        }
+        if !self.noise && !self.allow_plaintext {
+            return bad(
+                "noise = false makes the mesh plaintext; set allow_plaintext = true to accept \
+                 that explicitly, or remove noise = false (Noise is the default)",
+            );
         }
         if self.admission == MeshAdmissionMode::Enforce {
             if self.genesis_hash.is_none() {
@@ -325,8 +345,29 @@ mod tests {
         c.genesis_hash = Some([1; 32]);
         assert!(c.validate().is_err(), "no explicit cluster owner");
         c.cluster_owner_uid = Some(501);
-        assert!(c.validate().is_err(), "noise still off");
+        c.noise = false;
+        c.allow_plaintext = true;
+        assert!(c.validate().is_err(), "noise off");
         c.noise = true;
+        assert!(c.validate().is_ok());
+    }
+
+    #[test]
+    fn quic_needs_noise() {
+        let mut c = MeshServiceConfig { transport: "quic".into(), noise: false, ..Default::default() };
+        c.allow_plaintext = true;
+        assert!(c.validate().is_err(), "quic without noise, opt-out or not");
+        c.noise = true;
+        assert!(c.validate().is_ok());
+    }
+
+    #[test]
+    fn plaintext_needs_the_explicit_opt_out() {
+        let mut c = MeshServiceConfig::default();
+        assert!(c.noise, "Noise is the default");
+        c.apply_toml("noise = false", "t").unwrap();
+        assert!(c.validate().unwrap_err().to_string().contains("allow_plaintext"));
+        c.apply_toml("allow_plaintext = true", "t").unwrap();
         assert!(c.validate().is_ok());
     }
 

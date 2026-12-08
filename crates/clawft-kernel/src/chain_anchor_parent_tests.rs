@@ -460,11 +460,11 @@ fn replicated_events_under_reserved_sources_are_refused() {
     for source in [ANCHOR_SOURCE, "user.projects"] {
         let ev = src.append(source, "x", None);
         assert!(matches!(
-            dst.append_signed(ev),
+            crate::chain_replica::testing::replicate(&dst, ev),
             Err(AppendSignedError::ReservedSource { .. })
         ));
     }
     let other = ChainManager::new(0, 100);
     let ok = other.append("kernel", "boot", None);
-    dst.append_signed(ok).unwrap();
+    crate::chain_replica::testing::replicate(&dst, ok).unwrap();
 }

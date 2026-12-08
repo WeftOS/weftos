@@ -89,6 +89,12 @@ included here.
 - **weftos-vault (new crate):** internal (`publish = false`); every vault is flagged DRAFT.
 
 ### Changed
+- **Mesh Noise is on by default (ADR-024).** `kernel.mesh.noise` and the mesh service's `noise` now
+  default to `true`. A config with `noise = false` fails to boot unless it also sets
+  `allow_plaintext = true`; that opt-out logs a `PLAINTEXT MESH` error at boot and shows in
+  `weaver kernel status` and the mesh service status. Upgrade note: plaintext peers on the main
+  mesh port (older nodes, the no_std edge-pad spike) need both keys. Certified leaves (WLF1) are
+  unaffected. QUIC refuses `noise = false` with or without the opt-out (ADR-026).
 - **Upgrade every daemon that writes a worktree bucket before any of them publishes.** An older
   daemon cannot read manifest schema 2 and voids the claim fence.
 - **ExoChain:** the first boot creates the ML-DSA-65 key and new checkpoints are dual-signed. Older
@@ -167,6 +173,10 @@ included here.
 - **clawft-service-whisper:** `wav::write_wav` panics on hostile header values (zero or overflowing rate, channels or length). Use the new `wav::try_write_wav`, which returns `wav::WavError`. Behaviour change: `write_wav` now also panics for a zero sample rate or a zero channel count, which it used to accept with a nonsensical header; valid input is unchanged.
 
 ### Fixed
+- **Mesh security (ADR-089, ADR-026):** replicated chain events now need a signed head
+  (`ReplicaProof`, Ed25519 plus ML-DSA-65 when pinned); unsigned, forged, truncated or wrong-key
+  batches are refused whole. A QUIC stream can no longer carry plaintext mesh frames (its TLS layer
+  verifies no certificate, so Noise is mandatory on it).
 - **Build and release:** the Windows msvc build, the aarch64-apple-darwin build on a macos-15 runner
   and the browser WASM build (wasm-bindgen-cli pinned to the lockfile, assets attached) are fixed,
   and the release-docker workflow no longer moves `:latest` for an rc tag.

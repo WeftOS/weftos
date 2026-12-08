@@ -85,6 +85,15 @@ pub trait MeshStream: Send + Sync + 'static {
 
     /// Get the remote address if available.
     fn remote_addr(&self) -> Option<SocketAddr>;
+
+    /// Whether this stream must never carry plaintext mesh frames, i.e.
+    /// may only be wrapped in a Noise session. `true` for QUIC, whose TLS
+    /// layer does not verify the peer certificate (ADR-026);
+    /// [`PassthroughChannel::new`](crate::mesh_noise::PassthroughChannel::new)
+    /// refuses such a stream.
+    fn requires_noise(&self) -> bool {
+        false
+    }
 }
 
 /// Listens for incoming mesh connections.

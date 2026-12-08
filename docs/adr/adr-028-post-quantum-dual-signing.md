@@ -2,7 +2,7 @@
 
 **Date**: 2026-04-03
 **Status**: Accepted — partially implemented
-**Updated**: 2026-12-04. Status audited against the code; see "Implementation status (2026-12-04)" below.
+**Updated**: 2026-12-07. Chain sync batches are dual-signed; see "Implementation status (2026-12-07, card 464631e6)". Earlier: 2026-12-04, status audited against the code; see "Implementation status (2026-12-04)" below.
 - **Updated**: 2026-10-30. **Finding: the ML-DSA-65 half is not post-quantum today.** In `weftos-rvf-crypto` 0.3.0 (`src/dual_sign.rs`), `MlDsa65Key` is an HMAC placeholder whose signing key equals its verify key (also noted at `crates/clawft-kernel/src/chain.rs:2766`). Anyone holding the "verify key" can forge the ML-DSA half. Ed25519 still gives classical authenticity. Fix tracked on the board (real FIPS 204 ML-DSA-65, for example via `pqcrypto-mldsa`, which ADR-128's T4 spike used).
 - **Updated**: 2026-10-30. **Fixed by [ADR-129](adr-129-upstream-rvf-and-real-ml-dsa.md)** (Proposed): real ML-DSA-65 in `crates/weftos-pq-sign`, a versioned suite tag on chain signatures, and legacy placeholder signatures accepted on Ed25519 only and never reported as post-quantum. The `pqcrypto-dilithium` and `weftos-rvf-crypto` `DualSignature` references below describe the old design.
 **Deciders**: K2 Symposium (D11), K5 Symposium Security Panel (D9, S5)
@@ -73,3 +73,17 @@ The `DualSignature` type from `weftos-rvf-crypto` (version 0.3) provides the sig
 - Real ML-DSA-65 comes from `crates/weftos-pq-sign`. Boot loads or creates a per-node ML-DSA-65 key next to the Ed25519 key (`crates/clawft-kernel/src/boot.rs:1225-1250`). Without that key the chain stays Ed25519-only.
 - Dual signing covers the RVF checkpoint/save segment (`chain.rs:2423-2449`, suite `Ed25519MlDsa65V2`) and `ChainManager::dual_sign` (`chain.rs:3019`). It is not per event: `ChainEvent` carries no signature fields (`chain.rs:181`).
 - The cross-node rule (both signatures MUST verify) is not enforced. Mesh chain sync (`mesh_chain.rs`) exchanges events as plain JSON and verifies no signatures.
+
+## Implementation status (2026-12-07, card 464631e6)
+
+Branch `w2/sec-transport`, not yet merged. Status unchanged.
+
+- Cross-node chain sync now carries a signature. `ChainSyncResponse.proof` is a `ReplicaProof`
+  (`crates/clawft-kernel/src/chain_replica.rs`): the sending node signs the batch head
+  `(chain_id, sequence, hash)`, with the bound v3 Ed25519 + ML-DSA-65 suite when it holds an
+  ML-DSA-65 key, else Ed25519 only. Every event in the batch must hash-link to that head.
+- The receiver resolves the signer through `ReplicaKeyResolver`. When the resolver pins an
+  ML-DSA-65 key for the signer, both halves must verify (`verify_pq_required`; an Ed25519-only
+  proof is refused as a downgrade). ADR-133's node registry and pins are meant to plug in there.
+- Still not per event: `ChainEvent` carries no signature, and the proof attests "a trusted node
+  says these events are on its chain", not who authored each event.

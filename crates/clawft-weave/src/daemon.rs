@@ -6523,6 +6523,10 @@ async fn dispatch(
                 leaf_listeners: None,
                 #[cfg(not(feature = "mesh"))]
                 leaf_listener_list: Vec::new(),
+                #[cfg(feature = "mesh")]
+                mesh_security: k.a2a_router().mesh_runtime().and_then(|rt| rt.transport_security()),
+                #[cfg(not(feature = "mesh"))]
+                mesh_security: None,
             };
             Response::success(serde_json::to_value(result).unwrap())
         }

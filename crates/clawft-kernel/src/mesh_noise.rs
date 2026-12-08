@@ -291,8 +291,18 @@ pub struct PassthroughChannel {
 
 impl PassthroughChannel {
     /// Wrap a raw stream with passthrough (no-op) encryption.
-    pub fn new(stream: Box<dyn MeshStream>) -> Self {
-        Self { stream }
+    ///
+    /// # Errors
+    /// [`MeshError::Handshake`] when the stream
+    /// [requires Noise](MeshStream::requires_noise) (QUIC): its transport
+    /// layer authenticates nobody, so plaintext over it is never allowed.
+    pub fn new(stream: Box<dyn MeshStream>) -> Result<Self, MeshError> {
+        if stream.requires_noise() {
+            return Err(MeshError::Handshake(
+                "this transport carries mesh frames only inside a Noise session".into(),
+            ));
+        }
+        Ok(Self { stream })
     }
 }
 
@@ -344,7 +354,7 @@ pub async fn create_encrypted_channel(
             };
             Ok(Box::new(channel))
         }
-        None => Ok(Box::new(PassthroughChannel::new(stream))),
+        None => Ok(Box::new(PassthroughChannel::new(stream)?)),
     }
 }
 
@@ -678,8 +688,8 @@ mod tests {
     #[tokio::test]
     async fn passthrough_send_recv() {
         let (a, b) = MockStream::pair();
-        let mut chan_a = PassthroughChannel::new(Box::new(a));
-        let mut chan_b = PassthroughChannel::new(Box::new(b));
+        let mut chan_a = PassthroughChannel::new(Box::new(a)).unwrap();
+        let mut chan_b = PassthroughChannel::new(Box::new(b)).unwrap();
 
         chan_a.send_encrypted(b"hello mesh").await.unwrap();
         let received = chan_b.recv_encrypted().await.unwrap();
@@ -689,8 +699,8 @@ mod tests {
     #[tokio::test]
     async fn passthrough_bidirectional() {
         let (a, b) = MockStream::pair();
-        let mut chan_a = PassthroughChannel::new(Box::new(a));
-        let mut chan_b = PassthroughChannel::new(Box::new(b));
+        let mut chan_a = PassthroughChannel::new(Box::new(a)).unwrap();
+        let mut chan_b = PassthroughChannel::new(Box::new(b)).unwrap();
 
         chan_a.send_encrypted(b"ping").await.unwrap();
         let msg = chan_b.recv_encrypted().await.unwrap();
@@ -704,7 +714,7 @@ mod tests {
     #[test]
     fn passthrough_no_remote_key() {
         let (a, _b) = MockStream::pair();
-        let chan = PassthroughChannel::new(Box::new(a));
+        let chan = PassthroughChannel::new(Box::new(a)).unwrap();
         assert!(chan.remote_static_key().is_none());
     }
 
@@ -772,7 +782,7 @@ mod tests {
     #[tokio::test]
     async fn passthrough_close() {
         let (a, _b) = MockStream::pair();
-        let mut chan = PassthroughChannel::new(Box::new(a));
+        let mut chan = PassthroughChannel::new(Box::new(a)).unwrap();
         chan.close().await.unwrap();
         // After close, send should fail
         let result = chan.send_encrypted(b"after close").await;
