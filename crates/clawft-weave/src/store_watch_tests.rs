@@ -231,6 +231,26 @@ fn a_live_tail_whose_path_becomes_a_fifo_clears_the_flag_instead_of_blocking_in_
     assert!(wait(false), "a FIFO is not a log file; the tail must not park in open with the flag still set");
 }
 
+/// The window `poll` cannot close with its `metadata` look: the path is a regular file when
+/// looked at and a FIFO by the time it is opened. Pins the open itself, which must return.
+#[cfg(unix)]
+#[test]
+fn opening_the_log_returns_at_once_when_the_path_is_a_fifo_with_no_writer() {
+    let d = tempfile::tempdir().unwrap();
+    let fifo = d.path().join("rustfs.log");
+    nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    // A thread of its own: if the open parks, the test must fail instead of hanging with it.
+    std::thread::spawn(move || {
+        let opened = open_log(&fifo).and_then(|f| f.metadata()).map(|md| md.is_file());
+        let _ = tx.send(opened);
+    });
+    let opened = rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("open_log parked on a FIFO with no writer; the tail thread would never clear its flag");
+    assert!(!opened.expect("a FIFO opens"), "a FIFO is not a log file");
+}
+
 #[test]
 fn the_rule_comes_from_the_environment_as_on_by_default_off_or_a_count_and_window() {
     assert_eq!(denial_rule_from(None).unwrap(), Some(DenialRule::default()));
