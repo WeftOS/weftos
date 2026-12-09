@@ -12209,6 +12209,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "weftos-dash-reporter"
+version = "0.8.5-rc.2"
+dependencies = [
+ "anyhow",
+ "clawft-types",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml 0.8.23",
+ "weftos-cogbus",
+]
+
+[[package]]
 name = "weftos-display-client"
 version = "0.1.0"
 dependencies = [

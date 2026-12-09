@@ -86,6 +86,8 @@ members = [
     "crates/weftos-fsutil",
     # ADR-106 phase 2: the Seed-side licence proxy (own binary, user and unit).
     "crates/weft-licence",
+    # 8G (vsrgrp) dashboard reporter: curated Prometheus block to vsgrp-cp /api/nodes/* (own binary, user unit).
+    "crates/weftos-dash-reporter",
     "crates/clawft-substrate",
     "crates/clawft-surface",
     "crates/clawft-canon",

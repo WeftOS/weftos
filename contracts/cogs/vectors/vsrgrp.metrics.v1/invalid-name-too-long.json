@@ -1,0 +1,1 @@
+{"schema": "vsrgrp.metrics.v1", "collected_at": "2026-11-25T22:08:50Z", "cadence_s": 15, "prometheus": "", "ours": {"config": "6,7", "resolved_as": "aip_index", "bus_ids": []}, "readings": {"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {"unit": "1", "samples": []}}, "errors": []}

@@ -1,0 +1,18 @@
+{
+  "schema": "vsrgrp.metrics.v1",
+  "collected_at": "2026-11-25T22:08:50Z",
+  "cadence_s": 15,
+  "prometheus": "http://127.0.0.1:9090",
+  "ours": {"config": "6,7", "resolved_as": "aip_index", "bus_ids": ["0000:cd:00.0", "0000:b4:00.0"]},
+  "readings": {
+    "card.util": {
+      "unit": "percent",
+      "samples": [
+        {"labels": {"bus_id": "0000:cd:00.0", "index": "6", "module_id": "5", "numa": "1", "socket": "1", "serial": "AO02011218"}, "t": 1795644530.123, "v": 0},
+        {"labels": {"bus_id": "0000:b4:00.0", "index": "7", "module_id": "7", "numa": "1", "socket": "1", "serial": "AO05030907"}, "t": 1795644530.123, "v": 13}
+      ]
+    },
+    "alerts.firing": {"unit": "1", "samples": []}
+  },
+  "errors": [{"name": "pcm.dram.reads", "message": "prometheus unreachable: timed out"}]
+}
