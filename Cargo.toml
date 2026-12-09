@@ -51,6 +51,8 @@ members = [
     # WEFT-523: LeWM sensor pipeline + CBOR/Ed25519 wire (mesh.sensor.v1.*).
     "crates/weftos-sensor-pipeline-wire",
     "crates/weftos-sensor-pipeline",
+    # Cross-source contradiction guard (ported from RuView C21; never grades).
+    "crates/weftos-fusion-guard",
     # WEFT-524 / WEFT-533: WorldModelService binary (3 topologies) + frame attestation host.
     "crates/clawft-worldmodel-service",
     # WEFT-525: cognitive work delegation.
@@ -438,6 +440,7 @@ weftos-worldmodel-impls = { version = "0.8.5-rc.2", path = "crates/weftos-worldm
 weftos-worldmodel = { version = "0.8.5-rc.2", path = "crates/weftos-worldmodel", default-features = false }
 weftos-sensor-pipeline-wire = { version = "0.8.5-rc.2", path = "crates/weftos-sensor-pipeline-wire" }
 weftos-sensor-pipeline = { version = "0.8.5-rc.2", path = "crates/weftos-sensor-pipeline" }
+weftos-fusion-guard = { version = "0.8.5-rc.2", path = "crates/weftos-fusion-guard" }
 clawft-delegation = { version = "0.8.5-rc.2", path = "crates/clawft-delegation" }
 clawft-graphify = { version = "0.8.5-rc.2", path = "crates/clawft-graphify", default-features = false }
 clawft-security = { version = "0.8.5-rc.2", path = "crates/clawft-security" }

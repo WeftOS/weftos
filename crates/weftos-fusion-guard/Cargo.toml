@@ -1,0 +1,23 @@
+[package]
+name = "weftos-fusion-guard"
+version.workspace = true
+publish = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Cross-source contradiction guard: leave-one-out reduced chi-square votes and a persistent-contradiction latch (ported from RuView C21). Never grades evidence."
+readme = "README.md"
+keywords = ["weftos", "sensor", "fusion", "contradiction", "latch"]
+categories = ["science"]
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[package.metadata.docs.rs]
+all-features = true

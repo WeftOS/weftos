@@ -268,6 +268,8 @@ pub mod display_rpc;
 #[cfg(feature = "mesh")]
 pub mod leaf_floor_rpc;
 pub mod dashboard_token;
+/// Per-source outbound tokens for RuView-bound sources (ported from RuView C21, dcb0ec87).
+pub mod ruview_source_token;
 pub mod dashboard_workspaces;
 // ADR-116 R1: the tailnet router inside the user daemon.
 pub mod router_cfg;

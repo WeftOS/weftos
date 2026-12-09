@@ -2306,6 +2306,7 @@ dependencies = [
  "serde_yaml",
  "sha2 0.10.9",
  "signal-hook-registry",
+ "subtle",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -12278,6 +12279,15 @@ name = "weftos-fsutil"
 version = "0.8.5-rc.2"
 
 [[package]]
+name = "weftos-fusion-guard"
+version = "0.8.5-rc.2"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "weftos-leaf-renderer"
 version = "0.1.0"
 dependencies = [
@@ -12393,6 +12403,7 @@ dependencies = [
  "rand 0.8.8",
  "serde",
  "thiserror 2.0.21",
+ "weftos-fusion-guard",
  "weftos-sensor-pipeline-wire",
  "weftos-worldmodel",
  "weftos-worldmodel-core",
