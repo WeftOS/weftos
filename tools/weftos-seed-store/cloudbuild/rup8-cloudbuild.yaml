@@ -1,0 +1,40 @@
+# RUP-8: publish the ruflo-ui worktree into the TEST chain gs://weavelogic-rupro-seed-test/rupro-ruflo-ui/ from Cloud Build.
+# Runs as rupro-seed-test (objectAdmin on the test bucket only); signs with the throwaway rupro-test keys from Secret Manager.
+# Stock rust image, importer built inside the step; nothing is pushed anywhere.
+serviceAccount: projects/weavelogic-internal/serviceAccounts/rupro-seed-test@weavelogic-internal.iam.gserviceaccount.com
+options:
+  logging: CLOUD_LOGGING_ONLY
+timeout: 1800s
+availableSecrets:
+  secretManager:
+    - versionName: projects/weavelogic-internal/secrets/rupro-seed-test-ed25519/versions/latest
+      env: ED_B64
+    - versionName: projects/weavelogic-internal/secrets/rupro-seed-test-mldsa65/versions/latest
+      env: ML_B64
+steps:
+  - id: build-and-import
+    name: rust:1-bookworm
+    entrypoint: bash
+    secretEnv: [ED_B64, ML_B64]
+    args:
+      - -ceu
+      - |
+        T0=$$(date +%s)
+        cd /workspace/weftos/tools/weftos-seed-store
+        cargo build --release --locked --bin seed-import 2>&1 | tail -3
+        T1=$$(date +%s); echo "build_s=$$((T1-T0))"
+        install -d -m 700 /tmp/k
+        printf %s "$$ED_B64" | base64 -d > /tmp/k/ed.key
+        printf %s "$$ML_B64" | base64 -d > /tmp/k/ml.wpqk
+        chmod 600 /tmp/k/*
+        unset ED_B64 ML_B64
+        cd /workspace/ruflo
+        git config --global --add safe.directory /workspace/ruflo   # the tarball keeps the BigMac uid
+        git init -q && git add -A -f
+        echo "files_staged=$$(git ls-files | wc -l)"
+        /workspace/weftos/tools/weftos-seed-store/target/release/seed-import \
+          --worktree /workspace/ruflo --state /workspace/state/ruflo-ui.json \
+          --bucket weavelogic-rupro-seed-test --store-prefix rupro-ruflo-ui/ --auth metadata \
+          --head-key /tmp/k/ed.key --mldsa-key /tmp/k/ml.wpqk --message "rup8 cloud build publish"
+        rm -rf /tmp/k
+        echo "import_s=$$(( $$(date +%s)-T1 ))"
