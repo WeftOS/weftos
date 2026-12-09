@@ -416,6 +416,9 @@ pub mod cogbus_ingest;
 #[cfg(all(feature = "placement", unix))]
 pub mod cogbus_mesh;
 pub mod cogbus_npu_facts;
+/// Hash receipts of chosen cogbus `(kind, schema)` readings on the chain (ADR-122 section 5 amendment, draft).
+#[cfg(all(feature = "placement", unix))]
+pub mod cogbus_receipts;
 /// cogbus governance: kernel rules plus `cogbus-policy.json` grants and denies (ADR-122 B3).
 #[cfg(all(feature = "placement", unix))]
 pub mod cogbus_policy;

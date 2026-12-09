@@ -3960,6 +3960,13 @@ pub async fn run(
         })
         .await;
 
+    // cogbus chain receipts (when on): drain the sink queues into the chain
+    // and make it durable, before the kernel saves it.
+    #[cfg(all(feature = "placement", unix))]
+    shutdown
+        .step("cogbus receipts", secs(3), crate::cogbus_receipts::shutdown(secs(2)))
+        .await;
+
     // Shut down kernel (services, then the chain checkpoint).
     shutdown
         .final_step("kernel", async {

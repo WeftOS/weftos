@@ -8,6 +8,12 @@
 //! the queue is full the reading is dropped for the sink and counted on the
 //! topic; the cog never waits.
 //!
+//! Sinks are keyed on `(kind, schema)`, not on kind alone (ADR-122 section 5
+//! amendment, draft 2026-12-01): one kind may carry a sink per schema, and a
+//! sink for schema S on kind K only gets readings of K-topics whose schema is
+//! S. Topics are still keyed on `(kind, source_id)` with one schema and one
+//! writer each; the sink key does not change the topic table.
+//!
 //! An internal publisher (the ingest compatibility listener) is not a cog. It
 //! writes as a broker-internal identity starting with `@`, which no instance
 //! id can (instance ids start with a letter or digit), and is held to the
@@ -52,7 +58,6 @@ pub struct Reading {
 }
 
 pub(super) struct SinkSlot {
-    pub(super) schema: String,
     tx: mpsc::Sender<SinkReading>,
 }
 
@@ -72,7 +77,9 @@ pub(super) struct Put<'a> {
 impl Broker {
     /// Add the built-in sink for `<kind>/*` with `schema` across every
     /// project, holding at most `cap` readings; the daemon drains the
-    /// receiver. One sink per kind.
+    /// receiver. One sink per `(kind, schema)`: a second sink on the same
+    /// kind is allowed when its schema differs, and each sees only the
+    /// topics of its own schema.
     pub fn add_sink(
         &self,
         kind: &str,
@@ -81,12 +88,12 @@ impl Broker {
     ) -> Result<mpsc::Receiver<SinkReading>, BusError> {
         check_decl(kind, schema)?;
         let mut g = self.lock();
-        if g.sinks.contains_key(kind) {
-            return Err(bad(ErrorCode::BadRequest, format!("{kind} already has a sink")));
+        let key = (kind.to_string(), schema.to_string());
+        if g.sinks.contains_key(&key) {
+            return Err(bad(ErrorCode::BadRequest, format!("{kind} with {schema} already has a sink")));
         }
         let (tx, rx) = mpsc::channel(cap.max(1));
-        let schema = schema.to_string();
-        g.sinks.insert(kind.to_string(), SinkSlot { schema, tx });
+        g.sinks.insert(key, SinkSlot { tx });
         Ok(rx)
     }
 
@@ -187,7 +194,8 @@ impl Broker {
                 t.drops += 1;
             }
         }
-        if let Some(s) = st.sinks.get(&kind).filter(|s| to_sink && s.schema == d.schema) {
+        let sink = if to_sink { st.sinks.get(&(kind, d.schema.clone())) } else { None };
+        if let Some(s) = sink {
             let sr = SinkReading {
                 project_id: project,
                 instance_id: instance.to_string(),
