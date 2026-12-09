@@ -71,7 +71,7 @@ ADR-123 has no file. The number is reserved by a card on the dashboard board; do
 | [ADR-061](adr-061-conversational-voice-agent-loop.md) | Conversational voice agent loop — full-duplex, dual-layer TTS | Accepted | Architecture | Voice-pipeline thread 2026-06-26..28 (`~/llm` voicelab) |
 | [ADR-062](adr-062-ecc-graph-walk-conversation.md) | ECC graph-walk conversation — responses as nodes built by walking the causal graph | Proposed — partially implemented | Architecture | ECC graph-walk design swarm 2026-06-29 |
 | [ADR-063](adr-063-substrate-signed-envelope-a2a.md) | Signed, content-addressed envelope for substrate A2A messaging | Accepted | Architecture / Security | Substrate A2A design |
-| [ADR-064](adr-064-substrate-anti-entropy-reconciliation.md) | Fail-closed anti-entropy reconciliation for cross-node substrate sync | Proposed | Architecture | Substrate sync design |
+| [ADR-064](adr-064-substrate-anti-entropy-reconciliation.md) | Fail-closed anti-entropy reconciliation for cross-node substrate sync | Accepted (owner, 2026-12-04); not implemented in this repository | Architecture | Substrate sync design |
 | [ADR-065](adr-065-channel-bridge-subkey-identity-loop-guard.md) | Per-source Ed25519 subkey identity and loop-guard for channel bridge mirroring | Proposed | Security | Channel bridge design |
 | [ADR-066](adr-066-capability-tokens-human-join-governance.md) | Capability tokens and human-join flow for board/channel access, gated by governance | Proposed | Security | Board/channel access design |
 | [ADR-067](adr-067-conversation-graph-view.md) | Conversation Graph View — timeline-scrubbed causal graph with classification-as-node-property in the egui GUI | Proposed — partially implemented | GUI | Conversation graph design |
