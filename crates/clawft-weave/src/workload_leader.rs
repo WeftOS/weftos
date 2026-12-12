@@ -46,7 +46,9 @@
 //! policy files (`workload_place_policy::parse`).
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use clawft_kernel::chain::ChainManager;
 use clawft_kernel::workload_ctl::WorkloadHostService;
@@ -58,7 +60,7 @@ use ed25519_dalek::SigningKey;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::shutdown_guard::Shutdown;
+use crate::shutdown_guard::{KERNEL_RESERVE, Shutdown};
 
 /// The operator's file, in the runtime directory.
 pub const FILE: &str = "tapestry-leaders.json";
@@ -73,6 +75,10 @@ const MAX_LEADERS: usize = 32;
 
 /// The adapter the daemon built, kept so shutdown can stop its leaders gracefully.
 static ADAPTER: OnceLock<Arc<LeaderRuntime>> = OnceLock::new();
+
+/// The largest `grace_secs` of any leader in `tapestry-leaders.json`, in seconds
+/// (0: none configured). Read once the daemon is shutting down, to size its budget.
+static CONFIGURED_GRACE_SECS: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -93,6 +99,8 @@ pub struct LeaderSetup {
     pub adapter: Arc<LeaderRuntime>,
     /// Validated `tapestry-leader` bodies to place at boot.
     pub leaders: Vec<Value>,
+    /// The longest `grace_secs` among them (zero when there are none).
+    pub max_grace: Duration,
 }
 
 /// One entry of `leaders`, split into the body a placement carries and the home
@@ -164,6 +172,7 @@ pub fn load(dir: &std::path::Path) -> Result<Option<LeaderSetup>, String> {
         .with_env_allow(f.env_allow)
         .with_daemon_uid(nix::unistd::geteuid().as_raw());
     let (mut leaders, mut principals, mut homes) = (Vec::new(), Vec::new(), Vec::new());
+    let mut max_grace_secs = 0;
     for entry in &f.leaders {
         let (body, home) = split_entry(entry).map_err(|e| format!("{FILE}: {e}"))?;
         let parsed = LeaderBody::parse(&body).map_err(|e| format!("{FILE}: {e}"))?;
@@ -173,6 +182,7 @@ pub fn load(dir: &std::path::Path) -> Result<Option<LeaderSetup>, String> {
                 parsed.principal
             ));
         }
+        max_grace_secs = max_grace_secs.max(parsed.grace_secs);
         if let Some(h) = home {
             homes.push((parsed.principal.clone(), h.clone()));
             cfg = cfg.with_home(parsed.principal.clone(), h);
@@ -183,7 +193,32 @@ pub fn load(dir: &std::path::Path) -> Result<Option<LeaderSetup>, String> {
     check_homes(&homes).map_err(|e| format!("{FILE}: {e}"))?;
     let adapter = Arc::new(LeaderRuntime::new(cfg));
     let _ = ADAPTER.set(adapter.clone());
-    Ok(Some(LeaderSetup { adapter, leaders }))
+    CONFIGURED_GRACE_SECS.fetch_max(max_grace_secs, Ordering::SeqCst);
+    Ok(Some(LeaderSetup {
+        adapter,
+        leaders,
+        max_grace: Duration::from_secs(max_grace_secs),
+    }))
+}
+
+/// The daemon's shutdown budget on this node: `base`, or the longest configured
+/// leader grace plus the kernel's reserve when that is more.
+///
+/// A leader writes its session-journal entry only on a graceful stop and gets its
+/// whole `grace_secs` to do it, but the leaders step may use only what the budget
+/// leaves above [`KERNEL_RESERVE`]. Without leaders configured the budget is
+/// `base` unchanged.
+#[must_use]
+pub fn shutdown_budget(base: Duration) -> Duration {
+    budget_for(base, Duration::from_secs(CONFIGURED_GRACE_SECS.load(Ordering::SeqCst)))
+}
+
+/// [`shutdown_budget`] for an explicit longest grace.
+fn budget_for(base: Duration, max_grace: Duration) -> Duration {
+    if max_grace.is_zero() {
+        return base;
+    }
+    base.max(max_grace + KERNEL_RESERVE)
 }
 
 /// The built-in permit, only on a node that has the adapter, and only for this

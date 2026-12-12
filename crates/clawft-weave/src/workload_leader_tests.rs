@@ -13,8 +13,8 @@ use clawft_kernel::workload_ctl::{LifecycleState, WorkloadHostService};
 use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
 
-use super::{FILE, load, permits, place_configured, stop_all};
-use crate::shutdown_guard::Shutdown;
+use super::{FILE, budget_for, load, permits, place_configured, shutdown_budget, stop_all};
+use crate::shutdown_guard::{KERNEL_RESERVE, SHUTDOWN_BUDGET, Shutdown};
 use crate::workload_host_serve::{HostParts, local_host};
 use crate::workload_place_rpc::tests::{anchors, exchange};
 
@@ -26,6 +26,26 @@ s = socket.socket(socket.AF_UNIX)
 s.bind(path)
 s.listen(8)
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+held = []
+while True:
+    c, _ = s.accept()
+    held.append(c)
+"#;
+
+/// A leader like [`LEADER`] whose graceful stop is slow: on SIGTERM it takes five
+/// seconds to write its session-journal entry, then exits.
+const SLOW_LEADER: &str = r#"#!/usr/bin/env python3
+import os, signal, socket, sys, time
+home = os.environ["TAPESTRY_HOME"]
+s = socket.socket(socket.AF_UNIX)
+s.bind(os.environ["TAPESTRY_LEADER_SOCKET"])
+s.listen(8)
+def on_term(*_):
+    time.sleep(5)
+    with open(os.path.join(home, "session-journal.txt"), "w") as f:
+        f.write("written")
+    os._exit(143)
+signal.signal(signal.SIGTERM, on_term)
 held = []
 while True:
     c, _ = s.accept()
@@ -52,9 +72,9 @@ macro_rules! require_python {
     };
 }
 
-fn write_binary(dir: &Path) -> PathBuf {
+fn write_binary(dir: &Path, script: &str) -> PathBuf {
     let p = dir.join("fake-tapestry");
-    std::fs::write(&p, LEADER).unwrap();
+    std::fs::write(&p, script).unwrap();
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
     p
 }
@@ -66,7 +86,11 @@ fn write_file(dir: &Path, v: &Value) {
 }
 
 fn leader_body(bin: &Path, principal: &str) -> Value {
-    json!({"binary": bin, "principal": principal, "grace_secs": 5, "startup_secs": 15})
+    leader_body_with(bin, principal, 5)
+}
+
+fn leader_body_with(bin: &Path, principal: &str, grace_secs: u64) -> Value {
+    json!({"binary": bin, "principal": principal, "grace_secs": grace_secs, "startup_secs": 15})
 }
 
 #[test]
@@ -80,7 +104,7 @@ fn no_file_means_no_leader_adapter_and_no_permit() {
 #[test]
 fn a_bad_file_is_refused_not_half_read() {
     let tmp = tempfile::tempdir().unwrap();
-    let bin = write_binary(tmp.path());
+    let bin = write_binary(tmp.path(), LEADER);
     let bad = [
         json!({"allowed_binaries": []}),
         json!({"allowed_binaries": ["relative/tapestry"]}),
@@ -115,7 +139,7 @@ fn a_bad_file_is_refused_not_half_read() {
 #[test]
 fn the_operators_home_and_env_allow_reach_the_adapter_and_not_the_placed_body() {
     let tmp = tempfile::tempdir().unwrap();
-    let bin = write_binary(tmp.path());
+    let bin = write_binary(tmp.path(), LEADER);
     write_file(
         tmp.path(),
         &json!({
@@ -140,7 +164,7 @@ fn the_operators_home_and_env_allow_reach_the_adapter_and_not_the_placed_body() 
 #[test]
 fn a_group_writable_file_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
-    let bin = write_binary(tmp.path());
+    let bin = write_binary(tmp.path(), LEADER);
     write_file(tmp.path(), &json!({"allowed_binaries": [bin]}));
     let p = tmp.path().join(FILE);
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o666)).unwrap();
@@ -158,14 +182,23 @@ struct Node {
     key: SigningKey,
     leaders: Vec<Value>,
     adapter: Arc<clawft_kernel::workload_runtime::LeaderRuntime>,
+    max_grace: Duration,
     _tmp: tempfile::TempDir,
 }
 
 /// The daemon's own host, built the way `workload_place_rpc::build` builds it.
 fn node(principals: &[&str]) -> Node {
+    node_with(LEADER, principals, 5)
+}
+
+/// A node whose leaders run `script` and are given `grace_secs`.
+fn node_with(script: &str, principals: &[&str], grace_secs: u64) -> Node {
     let tmp = tempfile::tempdir().unwrap();
-    let bin = write_binary(tmp.path());
-    let list: Vec<Value> = principals.iter().map(|p| leader_body(&bin, p)).collect();
+    let bin = write_binary(tmp.path(), script);
+    let list: Vec<Value> = principals
+        .iter()
+        .map(|p| leader_body_with(&bin, p, grace_secs))
+        .collect();
     write_file(
         tmp.path(),
         &json!({"allowed_binaries": [bin], "leaders": list}),
@@ -208,6 +241,7 @@ fn node(principals: &[&str]) -> Node {
         chain,
         key,
         leaders: setup.leaders,
+        max_grace: setup.max_grace,
         adapter: setup.adapter,
         _tmp: tmp,
     }
@@ -340,4 +374,61 @@ fn bodies_are_compared_as_leaders_not_as_text() {
         &json!({"binary": "/b/t", "principal": "a", "grace_secs": 21})
     ));
     assert!(!same_body(&json!("junk"), &a));
+}
+
+#[test]
+fn the_shutdown_budget_grows_with_the_longest_grace_and_is_otherwise_unchanged() {
+    let secs = Duration::from_secs;
+    // No leaders configured: exactly the daemon's own budget.
+    assert_eq!(budget_for(SHUTDOWN_BUDGET, Duration::ZERO), SHUTDOWN_BUDGET);
+    // The longest grace plus the kernel's reserve, when that is more.
+    assert_eq!(budget_for(SHUTDOWN_BUDGET, secs(20)), secs(20) + KERNEL_RESERVE);
+    assert_eq!(budget_for(SHUTDOWN_BUDGET, secs(30)), secs(33));
+    // Never lowered below the base.
+    assert_eq!(budget_for(SHUTDOWN_BUDGET, secs(1)), SHUTDOWN_BUDGET);
+}
+
+#[test]
+fn loading_a_leader_file_raises_the_daemons_shutdown_budget() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = write_binary(tmp.path(), LEADER);
+    write_file(
+        tmp.path(),
+        &json!({"allowed_binaries": [bin], "leaders": [
+            leader_body_with(&bin, "a", 11), leader_body_with(&bin, "b", 17)
+        ]}),
+    );
+    let setup = load(tmp.path()).unwrap().expect("the file exists");
+    assert_eq!(setup.max_grace, Duration::from_secs(17));
+    // The process-wide figure only ever grows, so other tests cannot lower it.
+    assert!(
+        shutdown_budget(SHUTDOWN_BUDGET) >= Duration::from_secs(17) + KERNEL_RESERVE,
+        "{:?}",
+        shutdown_budget(SHUTDOWN_BUDGET)
+    );
+}
+
+#[tokio::test]
+async fn a_leader_whose_journal_write_outlasts_the_old_window_still_writes_it() {
+    require_python!();
+    // Writing the entry takes 5 s: more than the 4 s the leaders step had left in
+    // the old 7 s budget, less than the 6 s grace.
+    let n = node_with(SLOW_LEADER, &["mathew"], 6);
+    assert_eq!(
+        place_configured(&n.svc, &n.key, &n.chain, &n.leaders).await,
+        vec![("mathew".to_string(), Ok(()))]
+    );
+    let entry = n
+        ._tmp
+        .path()
+        .join("leaders/leader-mathew/home/session-journal.txt");
+    let budget = budget_for(SHUTDOWN_BUDGET, n.max_grace);
+    assert_eq!(budget, Duration::from_secs(9));
+    let shutdown = Shutdown::unguarded(budget);
+    stop_all(&n.adapter, &shutdown).await;
+    assert_eq!(
+        std::fs::read_to_string(&entry).as_deref().ok(),
+        Some("written"),
+        "the leader was killed before it wrote its journal entry"
+    );
 }

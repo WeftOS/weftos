@@ -3804,6 +3804,9 @@ pub async fn run(
     } else {
         crate::shutdown_guard::SHUTDOWN_BUDGET
     };
+    // A leader gets its whole grace to write its journal entry on a graceful stop.
+    #[cfg(all(feature = "placement", unix))]
+    let shutdown_budget = crate::workload_leader::shutdown_budget(shutdown_budget);
     // Signals are also counted outside tokio, so a runtime too wedged to act
     // on SIGTERM still exits within the budget, and a SIGTERM during a stuck
     // shutdown ends it at once (card 1a919ae6).
