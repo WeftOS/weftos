@@ -21,6 +21,10 @@
 //! `refresh` and `renew` record nothing (`renew` rewrites only the lease object; the drive records no
 //! claim verbs either).
 //!
+//! A spec may carry `form: "project_only"`: the sandbox gets the one project tree and no root image
+//! (manifest schema 2, no `base`). Every refusal of that form is `spec`, no new code. The old
+//! base-plus-project form still opens and its reply carries a `warnings` entry saying it is deprecated.
+//!
 //! Every refusal with a stable class carries an [`ErrorCode`](crate::store_error::ErrorCode): the RPC's
 //! `error_kind`, and a `{code, message}` object in `data`. The message text is unchanged.
 
@@ -64,6 +68,13 @@ fn missing(what: &str) -> Fail {
 
 fn need<'a>(v: &'a Option<String>, what: &str) -> Result<&'a str, Fail> {
     v.as_deref().filter(|s| !s.is_empty()).ok_or_else(|| missing(what))
+}
+
+/// Said in the `open` reply of a base-plus-project view (the form before `project_only`).
+const DEPRECATED_BASE_PLUS_WORK: &str = "deprecated: a view with a read-only base at / plus a project tree exposes the root image to the sandbox; open it with \"form\": \"project_only\" instead";
+
+fn open_warnings(spec: &ViewSpec) -> Vec<&'static str> {
+    if spec.project_only() || spec.work.is_none() { Vec::new() } else { vec![DEPRECATED_BASE_PLUS_WORK] }
 }
 
 /// Counts instead of lists, at any depth, for the chain payload.
@@ -133,6 +144,7 @@ fn dispatch(svc: &StoreService, verb: &str, params: Value, guard: &Guard) -> Res
             let m = v.manifest();
             Ok(json!({
                 "root": m.root, "manifest": m.root.join("view.json"), "spec_hash": m.spec_hash, "read_only": spec.work.is_none(),
+                "form": spec.form, "warnings": open_warnings(&spec),
                 "lease": m.lease, "files": r.files, "bytes": r.bytes, "fetched": r.fetched,
                 "recovered": r.recovered, "took_over": r.took_over,
                 "skipped": r.skipped.iter().map(|(prefix, s)| json!({"prefix": prefix, "path": s.path, "why": s.why, "detail": s.detail})).collect::<Vec<_>>(),
@@ -143,7 +155,7 @@ fn dispatch(svc: &StoreService, verb: &str, params: Value, guard: &Guard) -> Res
             let s = v.status()?;
             let inc = |i: &weftos_store::drive::view::IncludeStatus| json!({"prefix": i.prefix, "at": i.at, "files": i.files, "bytes": i.bytes, "open_conflicts": i.open_conflicts});
             Ok(json!({
-                "root": s.root, "spec_hash": s.spec_hash, "read_only": s.read_only, "lease": s.lease, "lease_expired": s.lease_expired,
+                "root": s.root, "spec_hash": s.spec_hash, "read_only": s.read_only, "form": v.spec().form, "lease": s.lease, "lease_expired": s.lease_expired,
                 "includes": s.includes.iter().map(inc).collect::<Vec<_>>(), "work": s.work.as_ref().map(inc),
                 "pending": s.pending.iter().map(|(p, k)| json!({"path": p, "change": kind_text(k)})).collect::<Vec<_>>(),
                 "tampered": s.tampered, "manifest": v.manifest(),

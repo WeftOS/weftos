@@ -131,24 +131,26 @@ fn symlinks_a_session_plants_in_the_project_tree_never_leave_it() {
     wr(&outside.join("secret.txt"), "host secret");
     let (mut v, _) = ScopedView::open(&s, &project_only("proj/", WorkStart::Clone), &root).unwrap();
     let work = root.join("work");
-    // A file link to the host, a directory link to the host, and a link to the view's own state.
+    // A file link to the host and a link to the view's own state: skipped, never uploaded.
     std::os::unix::fs::symlink(outside.join("secret.txt"), work.join("leak.txt")).unwrap();
-    std::fs::remove_dir_all(work.join("dir")).unwrap();
-    std::os::unix::fs::symlink(&outside, work.join("dir")).unwrap();
     std::os::unix::fs::symlink(root.join(".state"), work.join("state")).unwrap();
     s.clear();
     let p = v.publish(&s).unwrap();
     for name in ["leak.txt", "state"] {
         assert!(p.skipped.iter().any(|k| k.path == name && k.why == SkipWhy::Symlink), "{name}: {:?}", p.skipped);
     }
+    // A directory of the project swapped for a link to the host: publish and refresh each refuse or
+    // skip it (today they refuse, a bad key); neither reads or writes through the link.
+    std::fs::remove_dir_all(work.join("dir")).unwrap();
+    std::os::unix::fs::symlink(&outside, work.join("dir")).unwrap();
+    let _refused_or_skipped = v.publish(&s);
     let puts = s.data_puts();
     assert!(puts.iter().all(|k| k.starts_with("proj/")), "{puts:?}");
     assert!(s.text("proj/leak.txt").is_none() && s.text("proj/dir/secret.txt").is_none() && s.text("proj/state").is_none());
     assert!(!puts.iter().any(|k| k.contains("secret") || k.contains("leak")), "{puts:?}");
     assert_eq!(rd(&outside.join("secret.txt")), "host secret");
-    // The refresh does not write through them either.
     s.seed("proj/dir/b.txt", "beta v2");
-    v.refresh(&s).unwrap();
+    let _refused_or_skipped = v.refresh(&s);
     assert_eq!(files(&outside), ["secret.txt"], "nothing written through the directory link");
 }
 

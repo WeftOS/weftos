@@ -460,3 +460,6 @@ fn live_view_verbs_open_edit_refresh_publish_status_close() {
         let _ = ops.delete(&bucket, &m.key);
     }
 }
+
+#[path = "store_view_project_only_tests.rs"]
+mod project_only;

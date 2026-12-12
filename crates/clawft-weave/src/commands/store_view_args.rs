@@ -4,7 +4,7 @@
 //! ```text
 //! weaver store view open    --name <store> --root <abs> (--spec <file.json> | --include P[=AT].. [--work P [--work-start clone|empty]]
 //!                           [--deny PAT].. [--mount-point DIR].. [--lease-ttl-ms N] [--device D]
-//!                           [--max-file BYTES] [--max-files N] [--max-total BYTES]) [--read-only]
+//!                           [--max-file BYTES] [--max-files N] [--max-total BYTES] [--project-only]) [--read-only]
 //! weaver store view status|refresh|renew --root <abs> [--name <store>]
 //! weaver store view publish --name <store> --root <abs>
 //! weaver store view resolve --name <store> --root <abs> --path <rel> --keep local|remote
@@ -19,9 +19,9 @@
 
 use serde_json::{Map, Value, json};
 
-const FLAGS: &[&str] = &["json", "read_only", "publish", "discard"];
+const FLAGS: &[&str] = &["json", "read_only", "publish", "discard", "project_only"];
 const REPEAT: &[&str] = &["include", "deny", "mount_point"];
-const SPEC_FLAGS: &[&str] = &["include", "work", "work_start", "deny", "mount_point", "lease_ttl_ms", "device", "max_file", "max_files", "max_total"];
+const SPEC_FLAGS: &[&str] = &["include", "work", "work_start", "deny", "mount_point", "lease_ttl_ms", "device", "max_file", "max_files", "max_total", "project_only"];
 
 /// `--key value` pairs to the daemon's params. `agent` and `host` come from the caller.
 pub fn view_params(rest: &[String], agent: &str, host: &str) -> anyhow::Result<Value> {
@@ -88,6 +88,9 @@ fn flag_spec(m: &mut Map<String, Value>, rep: &Map<String, Value>) -> anyhow::Re
         }
         (None, Some(_)) => anyhow::bail!("--work-start needs --work"),
         (None, None) => {}
+    }
+    if m.remove("project_only").is_some() {
+        spec.insert("form".into(), json!("project_only"));
     }
     spec.insert("deny".into(), json!(list("deny")));
     spec.insert("mount_points".into(), json!(list("mount_point")));
@@ -161,5 +164,18 @@ mod tests {
         assert!(view_params(&a(&["--include", "x", "--lease-ttl-ms", "soon"]), "a", "h").is_err());
         let p = view_params(&a(&["--root", "/r", "--discard"]), "a", "h").unwrap();
         assert_eq!((p["discard"].as_bool(), p.get("spec")), (Some(true), None));
+    }
+
+    #[test]
+    fn project_only_is_a_spec_flag_not_a_param_of_its_own() {
+        let p = view_params(&a(&["--name", "n", "--root", "/r", "--work", "projects/a/", "--project-only"]), "ag", "h").unwrap();
+        assert_eq!((p["spec"]["form"].as_str(), p["spec"]["work"]["prefix"].as_str(), p.get("project_only")), (Some("project_only"), Some("projects/a/"), None));
+        let p = view_params(&a(&["--root", "/r", "--include", "d", "--work", "w/"]), "ag", "h").unwrap();
+        assert!(p["spec"].get("form").is_none(), "no flag, no form key: the old form");
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("spec.json");
+        std::fs::write(&f, r#"{"work":{"prefix":"w/"}}"#).unwrap();
+        let e = view_params(&a(&["--spec", f.to_str().unwrap(), "--project-only"]), "ag", "h").unwrap_err().to_string();
+        assert!(e.contains("alternatives"), "{e}");
     }
 }
