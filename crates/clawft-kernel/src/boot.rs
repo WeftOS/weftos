@@ -817,7 +817,8 @@ impl<P: Platform> Kernel<P> {
                     }
                 };
 
-                let require_authenticated_seeds = crate::mesh_admit_gate::nested_peer_ceiling_active();
+                let require_authenticated_seeds =
+                    crate::mesh_admit_gate::nested_peer_ceiling_active() || mesh_config.authenticated_seeds;
                 if let (Some(identity), Some(noise)) = (dial_identity.as_ref(), noise_config.as_ref()) {
                     let noise_static = crate::mesh_noise::noise_static_public(&noise.local_private_key)
                         .ok_or_else(|| KernelError::Boot("cannot derive mesh Noise key".into()))?;
@@ -826,7 +827,7 @@ impl<P: Platform> Kernel<P> {
                         noise_static, require_authenticated_seeds,
                     });
                 } else if require_authenticated_seeds {
-                    return Err(KernelError::Boot("nested mesh requires reciprocal authenticated admission".into()));
+                    return Err(KernelError::Boot("authenticated seeds need kernel.mesh.noise and a pinned genesis_hash (nested meshes always do)".into()));
                 }
                 let rt = Arc::clone(&runtime);
                 let conn_limits = crate::mesh_limits::Limits {

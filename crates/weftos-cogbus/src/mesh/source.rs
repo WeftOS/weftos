@@ -316,7 +316,13 @@ impl MeshTopicHub {
             let offered: Vec<Advert> = topics
                 .iter()
                 .filter_map(|(topic, schema, class)| {
-                    let v = self.exposures.serve(&exposure_id(topic), &p.node_id).ok()?;
+                    let v = match self.exposures.serve(&exposure_id(topic), &p.node_id) {
+                        Ok(v) => v,
+                        Err(why) => {
+                            tracing::debug!(target: "cogbus", peer = %p.node_id, %topic, %why, "topic not offered to peer");
+                            return None;
+                        }
+                    };
                     let project = match &v.audience {
                         MeshAudience::Project(id) => Some(id.clone()),
                         _ => None,
@@ -325,7 +331,12 @@ impl MeshTopicHub {
                 })
                 .collect();
             let ttl_s = self.cfg.advert_ttl.as_secs().max(1);
-            self.send_data(&p.node_id, &TopicData::Advert { topics: offered, ttl_s }, &[]);
+            let n = offered.len();
+            if !self.send_data(&p.node_id, &TopicData::Advert { topics: offered, ttl_s }, &[]) {
+                tracing::debug!(target: "cogbus", peer = %p.node_id, "advert not sent: no route or full link");
+            } else if n > 0 {
+                tracing::debug!(target: "cogbus", peer = %p.node_id, topics = n, "advert sent");
+            }
         }
     }
 
