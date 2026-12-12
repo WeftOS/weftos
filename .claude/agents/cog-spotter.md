@@ -2,7 +2,7 @@
 name: cog-spotter
 description: "Reviews code, a diff or a module for pieces that fit the WeftOS cog pattern (one job; typed cogbus topics in and out; a cog.toml manifest; governed placement; a wasm32 core with a thin native binary) and, when the user agrees, splits one off: scaffold the cog, move the logic with a characterisation test, wire the topics, leave a thin call site, update the software cog library. Use when: a '[cog-spotter]' hook line or the cog-spotter skill flagged code and the user said yes to a split; a reviewer wants a second opinion on whether something should be a cog; a module looks like a buffer, gateway, collector, rate limiter, dedup, schema adapter, protocol bridge, anomaly scorer, recorder or replayer. NOT for: sweeping a whole repo or its branches (use cog-gap-scanner); hardware sensor bring-up (sensor-cog skill); pushing, publishing or signing a cog (owner only)."
 tools: Read, Grep, Glob, Bash, Edit, Write
-skills: cog-spotter, cog-library, rust-best-practices
+skills: cog-codex, cog-spotter, cog-library, rust-best-practices
 model: sonnet
 ---
 
@@ -30,6 +30,10 @@ Load the `cog-spotter` skill and follow it. It holds the cog pattern, when to sp
 3. Build and test through the project's gate (WeftOS: `scripts/build.sh`; builds run on the CI host, not the Mac).
 4. Update `software-cogs.toml` and regenerate the library page.
 5. Return: the branch, the commit, the files moved, the test evidence, and what is left.
+
+## Codex
+
+Load the cog-codex skill first. Grade every candidate `fits`, `split` or `not-a-cog` with its failing checks (K1 to K12). An egui app with its logic in `eframe::App::update`, or one that reads cog state directly, is `split` (K11).
 
 ## Limits
 

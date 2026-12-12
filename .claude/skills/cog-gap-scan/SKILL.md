@@ -29,12 +29,14 @@ minute.
 
 ## How to read the score
 
-Same engine as cog-spotter (`cog-spotter/scripts/cogscore.mjs`), 0 to 100: job keywords (up to 45), an input
+Same engine as cog-spotter (`cog-codex/scripts/cogscore.mjs`; the cog-codex skill must be installed beside this one), 0 to 100: job keywords (up to 45), an input
 side and an output side (20), a long-running loop (10), size 60 to 1500 lines (10), few crate-internal imports
 (15); minus tests, tooling scripts, the cog platform itself, and code with no stream on both sides.
 
 It is a keyword heuristic. **Read every top find before you report it.** Drop false positives, and say which you
 dropped and why. A find is worth reporting when you can state its one job and its topics in and out.
+
+The Codex column is the engine's first-pass grade, with the failing checks it could prove. Confirm the top finds against the cog-codex checklist before reporting them.
 
 ## Report
 

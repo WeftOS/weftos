@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const { parseLibrary } = await import(path.join(here, '../../cog-spotter/scripts/cogscore.mjs'));
+const { parseLibrary } = await import(path.join(here, '../../cog-codex/scripts/cogscore.mjs'));
 
 const src = process.argv[2] || path.join(here, '../software-cogs.toml');
 const text = fs.readFileSync(src, 'utf8');
@@ -40,20 +40,28 @@ out.push('Status: **exists** (a cog in this repo), **building** (a branch is mak
 out.push('elsewhere, not yet a cog), **idea** (no code). Topics are cogbus kinds (`<kind>/<source>`);');
 out.push('`external:` marks the one outside system a bridge or sink talks to.');
 out.push('');
+const codexCell = (c) => {
+  const checks = Array.isArray(c.codex_checks) ? c.codex_checks : [];
+  return c.codex ? `${c.codex}${checks.length ? ` (${checks.join(', ')})` : ''}` : '-';
+};
+out.push('**Direction** is the I/O role from the cog codex (section 8): ingress, egress, both, or none for a transform.');
+out.push('**Codex** is the grade against the cog codex checklist (ADR-134): fits, split or not-a-cog, with the failing checks.');
+out.push('');
 for (const [fam, title] of FAMILIES) {
   const rows = cogs.filter((c) => c.family === fam);
   if (!rows.length) continue;
   out.push(`## ${title}`);
   out.push('');
-  out.push('| Cog | Job | In | Out | Status | Where | Effort |');
-  out.push('|---|---|---|---|---|---|---|');
+  out.push('| Cog | Job | In | Out | Direction | Status | Codex | Where | Effort |');
+  out.push('|---|---|---|---|---|---|---|---|---|');
   for (const c of rows) {
-    out.push(`| \`${c.id}\` | ${esc(c.job)} | ${esc(list(c.inputs))} | ${esc(list(c.outputs))} | ${c.status} | ${esc(c.where || '-')} | ${c.effort || '-'} |`);
+    out.push(`| \`${c.id}\` | ${esc(c.job)} | ${esc(list(c.inputs))} | ${esc(list(c.outputs))} | ${c.direction || '-'} | ${c.status} | ${codexCell(c)} | ${esc(c.where || '-')} | ${c.effort || '-'} |`);
   }
   out.push('');
-  const noted = rows.filter((c) => c.notes || (c.links && c.links.length));
+  const noted = rows.filter((c) => c.notes || c.codex_note || (c.links && c.links.length));
   for (const c of noted) {
     const parts = [];
+    if (c.codex_note) parts.push(c.codex_note);
     if (c.notes) parts.push(c.notes);
     if (c.links && c.links.length) parts.push(`See: ${c.links.join('; ')}.`);
     out.push(`- **${c.id}**: ${parts.join(' ')}`);

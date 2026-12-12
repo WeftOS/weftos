@@ -22,12 +22,12 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const enginePaths = [
-  path.join(here, '../../cog-spotter/scripts/cogscore.mjs'),
-  path.join(process.env.HOME || '', '.claude/skills/cog-spotter/scripts/cogscore.mjs'),
+  path.join(here, '../../cog-codex/scripts/cogscore.mjs'),
+  path.join(process.env.HOME || '', '.claude/skills/cog-codex/scripts/cogscore.mjs'),
 ];
 const engine = enginePaths.find((p) => fs.existsSync(p));
 if (!engine) {
-  console.error('cog-gap-scan: needs the cog-spotter skill (scripts/cogscore.mjs) installed beside it');
+  console.error('cog-gap-scan: needs the cog-codex skill (scripts/cogscore.mjs) installed beside it');
   process.exit(2);
 }
 const { scoreSource, SOURCE_EXT, isSkippedPath, loadLibrary, matchLibrary, coveringCog, proposeName, effortOf } = await import(engine);
@@ -220,6 +220,8 @@ for (const repo of opt.repos) {
       effort: effortOf(f),
       loc: f.loc,
       signals: f.signals,
+      grade: f.grade,
+      checks: f.checks,
       covered_by: exists ? `${exists.id} (${exists.status})` : null,
       library: listed ? `${listed.id} (${listed.status})` : null,
       blob: f.blob,
@@ -233,10 +235,10 @@ finds.sort((x, y) => Number(!!x.covered_by) - Number(!!y.covered_by) || y.score 
 
 // ---------------------------------------------------------------- output
 const md = [];
-md.push('| # | Score | Proposed cog | Job | Path | Branch | Effort | LOC | Covered by | Nearest library entry |');
-md.push('|---|---|---|---|---|---|---|---|---|---|');
+md.push('| # | Score | Proposed cog | Job | Path | Branch | Effort | LOC | Codex | Covered by | Nearest library entry |');
+md.push('|---|---|---|---|---|---|---|---|---|---|---|');
 finds.slice(0, opt.top).forEach((f, i) => {
-  md.push(`| ${i + 1} | ${f.score} | \`${f.proposed}\` | ${f.job} | \`${f.repo}/${f.path}\` | ${f.where} | ${f.effort} | ${f.loc} | ${f.covered_by || 'none'} | ${f.library || 'not listed'} |`);
+  md.push(`| ${i + 1} | ${f.score} | \`${f.proposed}\` | ${f.job} | \`${f.repo}/${f.path}\` | ${f.where} | ${f.effort} | ${f.loc} | ${f.grade}${f.checks.length ? ` (${f.checks.join(',')})` : ''} | ${f.covered_by || 'none'} | ${f.library || 'not listed'} |`);
 });
 const branchOnly = finds.filter((f) => f.branchOnly);
 const bo = ['| Score | Proposed cog | Path | Branches | Covered by |', '|---|---|---|---|---|'];

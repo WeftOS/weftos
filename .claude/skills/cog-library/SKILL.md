@@ -27,6 +27,8 @@ Each `[[cog]]` has `id`, `family`, `job` (one sentence), `inputs`, `outputs` (to
 Status moves one way: `idea` (no code) to `candidate` (code exists somewhere, not a cog; `where` says where) to
 `building` (a branch is turning it into a cog) to `exists` (in `src/cogs/<id>`, or another named cogs repo).
 
+Every entry also carries `codex` (`fits`, `split` or `not-a-cog`, per the cog-codex skill) and `codex_checks` (the failing check ids, for example `["K6","K12"]`).
+
 ## Rules
 
 - Public repo: describe private-sourced candidates by what the code does, never whose it is. No client names,
@@ -40,6 +42,6 @@ node ~/.claude/skills/cog-library/scripts/render.mjs \
   ~/dev/weftos-cogs/docs/cogs/software-cogs.toml > ~/dev/weftos-cogs/docs/cogs/software-cog-library.md
 ```
 
-- Keep `scan` keys in step with the categories in `cog-spotter/scripts/cogscore.mjs`; the gap scanner uses them
+- Keep `scan` keys in step with the categories in `cog-codex/scripts/cogscore.mjs`; the gap scanner uses them
   to say "covered by".
 - Changes go on a branch in the cogs repo; no push without the owner's go.

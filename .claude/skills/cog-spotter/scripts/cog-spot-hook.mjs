@@ -66,7 +66,7 @@ try {
   const hit = cov || matchLibrary(r.category, lib)[0];
   const cover = hit ? ` Library: ${hit.id} (${hit.status}${hit.where ? `, ${hit.where}` : ''}).` : ' Not in the cog library yet.';
   const msg =
-    `[cog-spotter] ${path.basename(file)} looks cog-shaped (${r.job}, score ${r.score}).` +
+    `[cog-spotter] ${path.basename(file)} looks cog-shaped (${r.job}, score ${r.score}; codex first pass ${r.grade || "fits?"}${r.checks && r.checks.length ? " " + r.checks.join(",") : ""}).` +
     ` Proposed cog: ${proposeName(r)}.${cover}` +
     ' If it fits the cog pattern, say so to the user in one line and offer to split it off' +
     ' (cog-spotter skill). Do not interrupt the current task for it, and do not repeat the offer if declined.';

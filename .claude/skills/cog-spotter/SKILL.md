@@ -78,6 +78,10 @@ Read `references/split-playbook.md` and follow it. In short:
 Never split without a yes. Never push, publish or sign a cog release without the owner's explicit go.
 `weftos-cogs` is public: no client names, private paths or addresses in what you move there.
 
+## Codex
+
+The cog-codex skill defines the boundary (ADR-134). Before you offer a split, run its checklist K1 to K12 and state the grade: `fits`, `split` or `not-a-cog`. One case to call out: an egui app whose logic sits in `eframe::App::update`, or which reads cog state directly instead of subscribing to topics, fails K11. Say "needs splitting": the logic becomes a cog, and the GUI becomes a panel with `ui(&mut self, ui)` and its subscriptions. An I/O cog must declare `direction`, its edge and `secret_refs` (K12).
+
 ## Related
 
 - `cog-gap-scan`: sweep a repo and all its branches for cog-shaped code with no cog.

@@ -22,6 +22,7 @@ Three helpers, installed for every project (`~/.claude/skills`, `~/.claude/agent
 
 | Helper | Kind | Job |
 |---|---|---|
+| `cog-codex` | skill | Loads the cog codex ([cog-codex.md](cog-codex.md), ADR-134): the definition, boundary rules, panels, I/O cogs and the K1 to K12 checklist. Holds the shared scoring engine, which gives each find a first-pass grade. The other three helpers depend on it. |
 | `cog-spotter` | skill, agent, advisory hook | While work is under way, names code that fits the cog pattern in one line and offers to split it off (scaffold, move, wire topics, thin call site). |
 | `cog-gap-scan` | skill, agent (`cog-gap-scanner`) | Sweeps a repo across all branches for cog-shaped code with no cog and writes a ranked report. |
 | `cog-library` | skill | Looks up and edits the catalogue; renders the Markdown from the TOML. |
@@ -30,6 +31,8 @@ The hook is `~/.claude/skills/cog-spotter/scripts/cog-spot-hook.mjs` on PostTool
 never blocks; it speaks at most once per file and three times per session, only at score 80 or more, and stays
 quiet when a cog for that job and path already exists. Silence it with `COG_SPOTTER=off` or
 `touch ~/.cache/cog-spotter/off`.
+
+Each library entry carries `direction` (ingress, egress, both, none) and a codex grade (`fits`, `split`, `not-a-cog`, with the failing checks).
 
 ## Scans
 

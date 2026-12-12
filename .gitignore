@@ -7,6 +7,7 @@
 !.claude/skills/cog-spotter/
 !.claude/skills/cog-gap-scan/
 !.claude/skills/cog-library/
+!.claude/skills/cog-codex/
 !.claude/agents/
 .claude/agents/*
 !.claude/agents/ruv-researcher/
