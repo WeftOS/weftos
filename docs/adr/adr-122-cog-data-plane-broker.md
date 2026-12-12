@@ -652,6 +652,50 @@ carry. Ranges: `readings_per_min` 1..=60000, `bytes_per_sec` 1..=1 GiB/s,
 `subscriptions_per_peer` 1..=256, `credit_timeout_s` 5..=600. The operator's exposure limits
 (`limits.rate_per_min`, `limits.max_request_bytes` as bytes per second) can only lower them.
 
+### 15. Durable edges: the ring cog (2026-12-11)
+
+**Status: built, not merged.** The core and the cog are on weftos-cogs branch `feat/ring-cog`; the throwaway proof broker is on this repo's branch `claude/durable-pubsub-ring-ee309f`.
+
+**Problem.** The fleet spike (2026-12-11) lost messages in two cases:
+- while a gateway cog was down or being re-placed;
+- while a collector was down, which then lost what arrived in that time.
+
+**Decision.** The broker is not changed: reading topics stay `drop-oldest` (section 6) and the reader queue keeps no history. Durability is a cog, **ring**, put in front of a cog's input or behind its output with no change to that cog. Its one job: hold every message on disk until a reader has had it.
+
+**The core.** `cog-ring-core` (weftos-cogs `crates/`) lifts the seed-store write-behind ring (ADR-131, `rup8/importer`) without its bucket drain:
+- `slots` preallocated files and a `WRING002` header with a generation;
+- records that carry their generation and SHA-256;
+- group fsync;
+- recovery that replays only records whose generation and hash check out;
+- the `RING_PAUSE_AT` crash hook.
+
+On top of that, ordered mode gives each record a ring-wide position and a per-topic seq, plus a durable "published up to" cursor (two alternating fsynced copies). After a restart, every committed record past the cursor comes back in order, and nothing at or below it does. The ring is bounded: when full it either refuses (`Backpressure`) or retires the oldest slot and counts the loss (`DropOldest`). The bytes go through a `Storage` trait (files on Unix, memory elsewhere), so the core builds for wasm32.
+
+**Why the core is in weftos-cogs and not in WeftOS.** Cogs do not link WeftOS crates (weftos-cogs `docs/platform-contracts`). The seed-store ring stays as it is: it is unmerged and drains to a bucket. The first version of this work, a WeftOS crate `weftos-ring` with async edge helpers, is superseded and not merged.
+
+**The cog.** One binary, three modes:
+- **intake** owns a TCP NDJSON endpoint and answers `ok <seq>` once the line is fsynced;
+- **relay** reads an upstream topic;
+- **output** reads the protected cog's output and re-serves it.
+
+Bodies pass through unchanged, so the protected cog keeps its schema.
+
+**Delivery contract.** The broker does not acknowledge a reader's receipt, so the ring gates on reader counts from `list`:
+- it publishes only while its out topic (and every `--require` topic further down the chain) has readers;
+- a published message stays above the cursor for `--hold-ms`, and the cursor passes it only if readers were present throughout;
+- if a reader drops, the ring rewinds and replays from cursor + 1.
+
+The result is at least once with no replay at or below the cursor. A reader that restarts within one poll period, or crashes more than the hold time after receiving a message, is not covered; that needs an acking consumer.
+
+**Contract gap.** `[[inputs]]` and `[[outputs]]` are fixed in the signed cog.toml (ADR-100), so each edge is packed as its own package with the same binary. A place-time topic parameter needs an ADR-100 amendment, which is an owner decision.
+
+**Evidence.**
+- Core crash tests (SIGKILL at append, commit, publish, cursor write, cursor sync).
+- Gate tests.
+- A kill-in-turn proof: producer, ring-in, plain gateway, ring-out, plain collector, on a real broker (`crates/weftos-cogbus/examples/ring_chain.rs`). The gateway, the collector, ring-in and ring-out are killed in turn. Result: no loss, and every replay starts at cursor + 1.
+
+SIGKILL keeps the page cache, so these tests prove the protocol, not fsync against power loss.
+
 ## Known gaps (2026-10-25, after B1 and B4)
 
 What the shipped broker does not do yet, what closes each gap, and where it is tracked.
