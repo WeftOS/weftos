@@ -3,6 +3,7 @@
 - **Status**: Accepted — implemented (2026-10-25: the owner asked to start B1, taking the recommended
   answer to each open question; see "Decisions on the open questions"). Card
   `venq-cog-broker-adr`; implementation on cards `venq-cogbus-b1` .. `b6`.
+- **Updated**: 2026-12-11 (section 14 corrected after the fleet spike's cross-node relay findings: dialled seeds verified under enforce, credit-limited readings wait instead of dropping silently, subscribe-before-advert is held pending. See "Implementation status (2026-12-11)")
 - **Updated**: 2026-12-04 (ADR audit: B1 to B6 and S1 have all landed, not only B1 and B4; gap 6 and the one-hour B2 soak remain. See "Implementation status (2026-12-04)")
 - **Updated**: 2026-10-27 (section 14: the owner answered the five B6 questions, each cog declares its own mesh limits in `[mesh_limits]`, and open question 2 is approved); 2026-10-25 (B1 and B4 shipped; known gaps recorded with closing cards; section 12 adds service calls for the NPU service, card `d9272837`; gaps 2 and 3 closed in code, pending the owner-run host setup; B5 blob store, section 13; gaps 1, 4 and 5, sections 4b and 11)
 - **Deciders**: owner
@@ -479,8 +480,12 @@ refusal like any exposure. The reader's policy (`sample`, `drop-oldest`, `block`
 in section 6) is applied at the source; the hub never queues without bound.
 
 **Credits.** The subscriber grants credit and the source sends only against it: messages for a
-reading, bytes for a stream or blob. At zero the source drops by the reader's policy and counts
-the drops, so the subscriber sees them as a `seq` gap. Credit not renewed for 30 s ends the
+reading, bytes for a stream or blob. At zero the source sends nothing more: credit-limited readings
+wait in the reader's queue (length `MeshConfig.queue_len`, default 256) until credit returns. A
+reading is dropped only by that queue's own drop-oldest policy when a burst outruns it, by the
+cog's rate limit, or when the link refuses the frame. Every such drop is counted in the topic's
+`cogbus list` DROPS on the source node, and the subscriber sees it as a `seq` gap. Unpaced bursts
+longer than the queue are shed and counted, not delivered whole. Credit not renewed for 30 s ends the
 subscription, and a link that goes down ends all of a peer's subscriptions; the subscriber
 broker resubscribes with backoff. A source node never holds more than a configured number of
 remote subscriptions per peer (default 16).
@@ -532,8 +537,15 @@ node, with no network of its own; `clawft-weave` `cogbus_mesh` gives it the kern
   `weaver expose on <topic> --raw` is refused unless the audience is `nodes:`; `on` without it
   clears raw.
 - *Subscriber.* `Broker::subscribe_with(.., raw)` (and `Client::subscribe_with`, the `raw` field
-  of `subscribe`) takes a `weftos://<mesh>/sensors|services/<source_id>/topics/<kind>` name. It is
-  refused `unavailable` until some node's advert (every 10 s, TTL 30 s) offers the topic, and
+  of `subscribe`) takes a `weftos://<mesh>/sensors|services/<source_id>/topics/<kind>` name. When no
+  node offers the topic yet (adverts every 10 s, TTL 30 s), the subscribe is accepted and held
+  pending by the broker: the subscriber gets its sub id and queue at once, and the broker binds it
+  when an advert offers the topic. Checks that need no offer (name, mesh, declared input, schema,
+  governance) still refuse at once. The wait ends when the subscriber unsubscribes or disconnects,
+  the instance is revoked, or `[mesh] pending_wait` (default 600 s) passes, when the broker sends
+  an `unavailable` error event. A bind that a check refuses (for example `cross_project`) stays
+  pending with the reason until the wait ends. At most 1024 subscriptions wait per broker
+  (`busy`); `cogbus.list` and `weaver cogbus list` show them as `mesh_pending`. It is
   `raw_not_exposed` when the topic is raw and the subscribe did not ask raw. The proxy topic
   `<kind>/<source_id>` is written by `@mesh:<node>` in the project the audience names (`project:`)
   or the node bucket; a local cog writing the same name is a `writer_conflict` either way.
@@ -778,6 +790,26 @@ The owner took the recommended option for each:
 3. **Audit depth**: governance decisions and the activity log for declare, subscribe and
    refuse; no chain event per subscription.
 4. **Defaults**: 4 MiB per stream ring and 2 GiB of blobs per node.
+
+## Implementation status (2026-12-11)
+
+Cross-node relay corrections from the fleet spike (3-node mesh, 2026-12-11; board tickets
+43cbf557, 37062ba7, 9726487e):
+
+- **Dialled seeds are verified under `enforce`.** `dial_seed_once` (`clawft-kernel`
+  `mesh_serve.rs`) verified a dialled seed only in nested-mesh mode, so under plain `enforce` the
+  dialler's route stayed unverified: no adverts were sent to it and its topic frames were dropped
+  (`mesh_topic_frames.rs`). Now a pinned seed (`addr#node-id`, Noise on) does the reciprocal hello
+  and is verified at both ends. Consequence: a node under `enforce` cannot dial a pinned seed that
+  runs `observe` or `off` (no hello back; the dial times out and retries), so a mixed mesh needs
+  its seeds on `enforce`. An unpinned seed under `enforce` keeps the one-way dial and logs a
+  warning. Tested over real TCP and Noise, one-way and mutual dial (`mesh_seed_verify_tests.rs`).
+- **Credit exhaustion no longer drops silently.** The source pump took every queued reading and
+  discarded those past the credit window without counting them on the topic; the pump now takes at
+  most the granted credit and the rest wait (see "Credits"). Rate-limit, tap and link drops are
+  counted on the topic.
+- **Subscribe-before-advert is held pending** (see "Subscriber").
+- **Still open:** the cogbus client only logs a pending-subscription expiry at debug level.
 
 ## Implementation status (2026-12-04)
 
