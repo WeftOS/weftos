@@ -148,3 +148,77 @@ diff gate (owner `sensitive-crate` and `net` rows). The board ticket is closed o
 not on a green full gate.
 
 LEADER-KIND: PARTIAL
+
+## Review fixes (docs/tapestry-leader/leader-kind-review.md)
+
+Branch `w2/leader-workload-kind`, commits `8c7cf8521` (kernel adapter and kind), `67ce7550c` (governance and ctl),
+`a201af109` (weave and daemon), then the docs commit. Nothing was pushed.
+
+### Findings fixed
+
+| # | Finding | Fix |
+|---|---|---|
+| 1 | Stale or foreign listener on `leader.sock` taken for the leader | `start` refuses when something already answers (names the pid from `peer_cred`, starts nothing), unlinks a dead socket, refuses a non-socket path. A probe counts only when the listener's `peer_cred` pid is the spawned child. `leader_probe.rs`, `leader_proc.rs::free_socket`. |
+| 2 | Leaders stopped in a detached task that the daemon exit could cut off | `workload_leader::stop_for_exit` is a bounded `Shutdown::step` in `daemon.rs` (after the accept loops, before the kernel step); the detached task is gone. The adapter also sets a `closed` flag, so a health restart cannot respawn a leader during or after shutdown. |
+| 3 | `run_as` accepted but not backed by a handover of the directories | Refused in `workload_leader::load` (clear error) and in the adapter's `admit`/`load`. No chown. |
+| 4 | `home` settable from a placed order | `home` is removed from the body and `LeaderPayload`; only `tapestry-leaders.json` can set it. Refused: the runtime dir and its ancestors, anything under `leaders/` other than the principal's own default, equal or nested homes, a home reused after unload while another leader holds it. `leader_fs.rs::check_home`. |
+| 5 | Body could forward any environment variable | Operator `env_allow` in `tapestry-leaders.json`, intersected with the body's `env_passthrough`. The body can never name the `TAPESTRY_` prefix, `PATH`, `LD_*`, `DYLD_*`, `MALLOC_*`, `GLIBC_TUNABLES`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`. |
+| 6 | `LEADER-OWNER-PERMIT` with empty owners | `WorkloadPolicy::validate` refuses it. |
+| 7 | A broad principal-less permit admitted a leader from any controller | New `GateBackend::permit_names_principal(kind, principal)` (default false). `leader_order` needs it for any requester other than this node: a permit whose `kinds` names `tapestry-leader` exactly (not `*`) and whose `principals` lists the requester. |
+| 8 | Binary could be replaced by another user | The binary and every ancestor must be owned by root or the daemon's uid and not group/world-writable (sticky dirs allowed). `leader_fs.rs::check_trusted`. |
+| 9 | `startup_secs` and `grace_secs` uncapped | Both capped at 30; 31 refused. |
+| 10 | Symlink and permission races on the instance dir and `client.env` | Trivial, so done: `private_dir` refuses a symlink or non-dir and forces 0700; `write_private_file` removes then creates exclusively at 0600. |
+| 12 | `place_configured` ignored an edited file when the journal restored the leader | Reports a loud error plus a warning when the restored body differs from the file (parsed `LeaderBody` equality), and says how to apply it (unload, restart). |
+| 13 | Missing tests | Stale and orphan socket, non-socket path, `run_as`, home reuse after unload, empty-owners permit, `DYLD_` name, graceful stop through the daemon's exit step, restart refused after shutdown, planted `client.env` symlink, python3 absent (stub tests skip). |
+
+### Left
+
+- 11: pid reuse in `Supervised::finish`. Predates this branch and sits in the supervisor, not the leader kind.
+- Open choice 4 (the `instances` lock is held across a stop): only bounded by the 30 s caps; releasing the lock is a follow-up.
+
+### New open choices
+
+1. The daemon `SHUTDOWN_BUDGET` is 7 s with 3 s kept for the kernel, so the leaders step gets about 4 s. A leader whose graceful stop needs longer is SIGKILLed when the step is abandoned. Options: raise the budget when leaders are configured, or begin the leader stop earlier.
+2. A body can no longer forward `PATH`; the leader runs with the C library's default search path. An operator who needs one can add it to the leader's own start script.
+3. The probe assumes the leader listens from the spawned pid. A leader that double-forks fails the probe.
+4. A leader that outlived its daemon is refused and named, never adopted or stopped. Adoption is a separate feature.
+5. The adapter keeps `with_run_as`, but admit and load refuse it. Chown support is a later option.
+6. The daemon passes its euid (`nix::unistd::geteuid`); without it the adapter falls back to the owner of the leaders root.
+7. `GateBackend` gains a trait method, which touches `crates/clawft-kernel/src/gate.rs` (a sensitive file).
+8. Old open choice 9 (`home` override) is superseded: `home` is operator-file-only.
+
+### Tests (weftos-ci lane `leader-fixes`, `scripts/build.sh test <crate> --no-fail-fast --filter <substr>`, HEAD `a201af109`; python3 present, so the stub tests ran)
+
+| Command | Result |
+|---|---|
+| `clawft-kernel --filter leader` | 60 passed (isolated run, job t7); 57 of 60 in a first run at load average about 30 |
+| `clawft-kernel --filter workload_ctl` | 224 passed |
+| `clawft-kernel --filter workload_kind` | 38 passed |
+| `clawft-kernel --filter workload_governance` | 37 passed |
+| `clawft-weave --filter leader` | 10 passed |
+| `clawft-weave --filter workload_place` | 21 passed |
+| `clawft-weave --filter workload_host_serve` | 4 passed |
+
+The three failures in the loaded run (`an_operator_stop_is_graceful_and_final`, `a_leader_that_never_answers_fails_the_start_and_is_killed`, `a_leader_that_ignores_sigterm_is_killed_after_the_grace_and_only_its_group`) are the stub tests with real 1-5 s windows; xpc was running other lanes. They passed 60 of 60 when rerun alone. The earlier one-off flake on the sigterm test came from the same cause, so the stub's freshness window was widened (`FRESH_SECS` 1.5, the `gone` timeout 5 s). These tests stay load-sensitive.
+
+Mutation checks (apply a one-line break on the lane, run the covering test, restore):
+
+- No `free_socket` in `start`: `a_start_refuses_when_something_already_answers_on_the_socket` and `a_start_refuses_a_socket_path_that_is_not_a_socket` fail.
+- No pid check in `probe`: `leader_probe::tests::a_listener_that_is_another_process_is_not_the_leader` fails.
+- Permit-names check disabled in `leader_order`: `a_broad_permit_does_not_admit_a_leader_for_a_stranger` fails.
+
+Clippy (`cargo clippy -p clawft-kernel -p clawft-weave --all-targets --no-deps --keep-going -- -D warnings` on the lane), filtered to the files this branch changes (`leader*`, `host_leader`, `gate.rs`, `policy.rs`): no findings. The pre-existing `cgroup*`/`supervise*` findings listed above remain.
+
+### Diff gate re-run (`scripts/diff-gate.sh --worktree --base 488d93a2a`, log `leader-kind-logs/diff-gate-final.log`)
+
+41 files, 3399 failed, 0 approved. Per rule: `sensitive-crate` 3398, `net` 1, `unsafe` 0, `process` 0, `ffi` 0.
+
+- The one `net` row is `crates/clawft-kernel/src/workload_runtime/leader_probe.rs:15` (`use tokio::net::UnixStream;`). It moved from `leader.rs:62`; nothing new.
+- No new `unsafe`, `process` or `ffi` rows. `peer_cred` is a safe tokio call, and no new `Command::new` exists (the spawn still goes through `Supervised::spawn`). Two earlier `unsafe` hits were the word in doc text and were reworded.
+- The sensitive-crate rows are the expected whole-file rows for the added and changed kernel and weave files. New against the original gate list: `crates/clawft-kernel/src/gate.rs` (the `permit_names_principal` default, lines 108-115, 9 rows).
+
+### Self-review (rust-review rules)
+
+Must fix: none found. Should fix, done: `home` and `run_as` were stringly checked in the adapter; they are now typed config. Consider: `LeaderRuntime::instances` is still one `Mutex<HashMap>` held across stops (see open choice 4); `Occupant::Answering(Option<i32>)` could carry a `Pid` newtype. Good: no `unwrap` on input paths, every refusal names the path or name, files stay under 500 lines (`leader.rs` 468, `tests_leader.rs` 467), the new modules have unit tests next to them, and the mutation checks show the new tests fail when the fix is removed.
+
+LEADER-FIXES: DONE

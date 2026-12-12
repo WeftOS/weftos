@@ -36,13 +36,14 @@ so there is no new `Command::new` site.
 |---|---|---|
 | `binary` | yes | Absolute path of the Tapestry binary. No shell, no search path. Must be on the node's allowlist. |
 | `principal` | yes | Principal id `[a-z0-9][a-z0-9_-]*`, at most 64 characters. Also the placed name. |
-| `home` | no | Absolute `TAPESTRY_HOME` override. Default: `<instance dir>/home`. Two leaders may not share or nest homes. |
-| `env_passthrough` | no | Names of daemon environment variables to forward (upper case). The owned names and loader variables (`LD_*`, `DYLD_*`) are refused. |
-| `grace_secs` | no | Seconds a stopping leader gets to write its session-journal entry. Default 20, maximum 120. |
-| `startup_secs` | no | Seconds a start waits for the socket to answer. Default 15, maximum 120. |
+| `env_passthrough` | no | Names of daemon environment variables to forward (upper case). Only names on the operator's `env_allow` are forwarded; a name not on it is refused at admission. Never forwardable: `PATH`, anything `TAPESTRY_*`, `LD_*`, `DYLD_*`, `MALLOC_*`, `GLIBC_TUNABLES`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`. |
+| `grace_secs` | no | Seconds a stopping leader gets to write its session-journal entry. Default 20, maximum 30. |
+| `startup_secs` | no | Seconds a start waits for the socket to answer. Default 15, maximum 30. |
 
-Unknown fields are refused (`deny_unknown_fields`): there is no `args`, no `relay_on_demand`.
-The adapter owns the command line.
+Unknown fields are refused (`deny_unknown_fields`): there is no `args`, no `relay_on_demand`,
+and no `home`. The adapter owns the command line; only `tapestry-leaders.json` may move a
+leader's home, so a placed order cannot point a leader at another principal's sessions.
+The 30 s caps bound how long one leader's start or stop can hold the host's instances lock.
 
 ## What the adapter does
 
@@ -56,8 +57,13 @@ The environment is cleared; the leader gets the passthrough values and then the
 three owned variables (`TAPESTRY_HOME`, `TAPESTRY_LEADER_SOCKET`, `TAPESTRY_PRINCIPAL`),
 which cannot be overridden.
 
+Before it spawns, a start looks at `leader.sock`: a socket file nobody listens on is removed;
+something that answers (a leader that outlived its daemon) refuses the start, is named with its
+pid, and is left alone (never adopted, never signalled); a non-socket file refuses it.
+
 Start waits up to `startup_secs` for the socket to **accept a connection and keep it
-open** (probe: connect within 1 s, then 100 ms without an EOF). A leader that exits
+open** (probe: connect within 1 s, then 100 ms without an EOF), and the listener's pid
+(`peer_cred`) must be the pid the adapter spawned. A leader that exits
 first fails the start with its exit code; one that never answers is terminated and the
 start fails. Both roll the placement back.
 
@@ -67,7 +73,15 @@ Degraded; exited is Exited with the code.
 Stop: SIGTERM to the leader's recorded process group, wait the spec's grace for it to
 write its session digests and exit, then SIGKILL. Only the recorded PID/group is signalled; nothing
 is killed by name or pattern. A caller cannot shorten the spec's grace (the longer of the
-two wins). `unload` keeps `home/` and sessions.
+two wins). `unload` keeps `home/` and sessions. After `shutdown` the adapter refuses every start
+and load, so the host's health restart cannot bring a leader back while the daemon exits.
+
+Checks before a leader is loaded or started: the binary is on the allowlist, is a regular
+executable, and it and every directory above it are owned by root or the daemon's user and not
+group- or world-writable (a sticky directory such as `/tmp` may be); the instance directory, the
+home and `leaders/` are real directories (a symlink is refused) and are made 0700; `client.env`
+is created exclusively with mode 0600. An operator home may not be, or contain, the runtime
+directory, may not lie under `leaders/`, and may not overlap another loaded home.
 
 ## Supervision and restart
 
@@ -82,7 +96,10 @@ is spent the instance is Failed and held. Each step is a chain lifecycle event.
 The built-in `LEADER-OWNER-PERMIT` admits place/load/start/stop/unload of kind
 `tapestry-leader` for this node's own principal at operator-attested trust. It is
 shipped only when `tapestry-leaders.json` exists. A remote controller is not an owner;
-add a permit with `principals` to `workload-permits.json` to admit one.
+add a permit with `principals` to `workload-permits.json` to admit one. A leader order from
+any requester other than this node is refused unless a permit rule names `tapestry-leader`
+(not a `*` selector) and lists that requester: a broad permit written for another kind cannot
+admit a leader. An empty `owners` list on the built-in permit is refused by the gate.
 
 Because a leader runs a program the operator did not sign into a package, there are two
 extra gates: the file `tapestry-leaders.json` (the adapter exists only when it does) and
@@ -96,20 +113,31 @@ its `allowed_binaries` list (a body naming any other binary is refused after sym
    ```json
    {
      "allowed_binaries": ["/opt/tapestry/bin/tapestry"],
-     "run_as": {"uid": 501, "gid": 20},
+     "env_allow": ["ANTHROPIC_API_KEY"],
      "leaders": [
        {"binary": "/opt/tapestry/bin/tapestry", "principal": "mathew",
-        "env_passthrough": ["ANTHROPIC_API_KEY"], "grace_secs": 20}
+        "env_passthrough": ["ANTHROPIC_API_KEY"], "grace_secs": 20,
+        "home": "/data/tapestry/mathew"}
      ]
    }
    ```
 
-   `run_as` is required when the daemon runs as root and optional otherwise.
+   `env_allow` is the only list of daemon variables a leader may be given (the leader
+   starts with a cleared environment, so a leader that needs `PATH` for its tools gets the
+   C library's default search path). `home` is optional and valid only here. `run_as` is
+   refused: the daemon does not hand a leader's directories to another user, so run the
+   daemon as the user the leaders should be. An edited file does not change a leader the
+   journal restored: `place_configured` reports the difference; unload the leader and
+   restart to apply it.
 2. Restart the daemon. After the journal restore it places each listed leader that was not
    restored, through the signed `workload.place` path with the real gate.
 3. Clients read `<runtime dir>/leaders/leader-<principal>/client.env`, or set
    `TAPESTRY_LEADER_SOCKET` and `TAPESTRY_LEADER_NO_SPAWN=1` themselves.
-4. On daemon shutdown every leader is stopped gracefully (SIGTERM, grace, SIGKILL).
+4. On daemon shutdown every leader is stopped gracefully (SIGTERM, grace, SIGKILL) in a
+   bounded step of the daemon's own shutdown (`tapestry leaders`, before the kernel step). The
+   step gets at most the shutdown budget that is left (7 s total, 3 s kept for the kernel), so a
+   leader that needs longer than that to write its journal entry is still killed: see the open
+   choices in `leader-kind-progress.md`.
 5. Lifecycle (Running, Unhealthy, Restarting, Failed) is on the chain as
    `workload.lifecycle` events.
 
