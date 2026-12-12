@@ -20,6 +20,9 @@
 //! in the activity log and on the chain, success or failure, with counts and not file lists. `status`,
 //! `refresh` and `renew` record nothing (`renew` rewrites only the lease object; the drive records no
 //! claim verbs either).
+//!
+//! Every refusal with a stable class carries an [`ErrorCode`](crate::store_error::ErrorCode): the RPC's
+//! `error_kind`, and a `{code, message}` object in `data`. The message text is unchanged.
 
 use serde::Deserialize;
 use serde_json::{Value, json};
