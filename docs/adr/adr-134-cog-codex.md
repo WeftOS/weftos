@@ -7,6 +7,7 @@
   (governance-gated permissions), ADR-015 (app manifest), ADR-016 (surface description), ADR-017 (ontology
   adapter), and `.planning/ontology/ADOPTION.md` section 6 (data shape defines the interface).
 - **Normative text**: [`docs/cogs/cog-codex.md`](../cogs/cog-codex.md)
+- **Sub-records**: [GDR-1 to GDR-6](gdr/README.md), the GUI decision records. GDR-1 adopts the symposium ADRs this one cites (16 of 20 rows accepted by the owner on 2026-12-11); GDR-2 to 5 fix the egui requirements, boundaries, manifests and conformance checks; GDR-6 holds primitives beyond the core canon. All other records are Proposed.
 - **Prior decisions**: the decision-record consult timed out on 2026-12-11, so earlier recorded decisions on this
   topic are unknown here. The ADRs above were read instead.
 
