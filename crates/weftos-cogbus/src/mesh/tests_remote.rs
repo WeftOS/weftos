@@ -62,8 +62,10 @@ fn the_audience_decides_the_project_a_remote_topic_belongs_to() {
 #[test]
 fn names_nobody_offers_and_local_writers_are_refused() {
     let (_w, _a, _sa, b, mut sb) = pair(MeshAudience::Paired, None);
+    // A topic nobody offers yet is held pending, not refused (tests_pending).
     let missing = "weftos://home/sensors/venq-other/topics/telemetry";
-    assert_eq!(code(b.broker.subscribe_with(&mut sb, missing, "telemetry.v1", false)), ErrorCode::Unavailable);
+    b.broker.subscribe_with(&mut sb, missing, "telemetry.v1", false).unwrap();
+    assert_eq!(b.broker.mesh_pending_rows().len(), 1);
     assert_eq!(code(b.broker.subscribe_with(&mut sb, NAME, "senml.v1", false)), ErrorCode::SchemaMismatch);
     b.broker.set_mesh_name("other-mesh");
     assert_eq!(code(b.broker.subscribe_with(&mut sb, NAME, "telemetry.v1", false)), ErrorCode::BadRequest);

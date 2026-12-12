@@ -10,14 +10,14 @@ use std::time::{Duration, Instant};
 
 use clawft_types::cog_topics::{InputPolicy, MeshLimits, TopicClass, is_registered, valid_topic_kind};
 use serde_json::Value;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, mpsc};
 
 use super::{Broker, Sub, Topic, bad};
 use crate::audit::granted;
 use crate::mesh::wire::{Advert, Credit, TopicReq};
 use crate::mesh::{MeshConfig, is_raw, proxy_writer};
 use crate::policy::{BusAction, BusRequest};
-use crate::proto::ErrorCode;
+use crate::proto::{ErrorCode, Event};
 use crate::queue::SubQueue;
 use crate::types::{BusError, Session, refuse, valid_source_id};
 use super::sink::{Put, Reading};
@@ -78,6 +78,69 @@ pub(super) struct MeshState {
     limits: HashMap<String, (MeshLimits, bool)>,
     pub(super) blobs: super::mesh_blobs::RemoteBlobs,
     pub(super) wake: Arc<Notify>,
+    /// Subscriptions made before any node offered their topic, by sub id.
+    pub(super) pending: BTreeMap<u64, PendingSub>,
+    /// How long a pending subscription waits for an offer.
+    pending_wait: Duration,
+}
+
+/// Most subscriptions waiting for an offer on one broker.
+const MAX_PENDING: usize = 1024;
+/// Least gap between two tries to bind a pending subscription an offer
+/// exists for but a check refused.
+const RETRY_BIND: Duration = Duration::from_secs(1);
+
+/// A `weftos://` subscription the broker holds until some node offers the
+/// topic (ADR-122 section 14). The subscriber already holds its id and
+/// queue; the broker binds it when an offer arrives, and drops it when the
+/// subscriber unsubscribes or disconnects, the instance is revoked, or
+/// `deadline` passes.
+#[derive(Clone)]
+pub(super) struct PendingSub {
+    instance: String,
+    cog_id: String,
+    project_id: Option<String>,
+    name: String,
+    kind: String,
+    source: String,
+    schema: String,
+    raw: bool,
+    sample: bool,
+    queue: Arc<SubQueue>,
+    /// The subscriber's connection, to say the wait ended.
+    notify: mpsc::UnboundedSender<Event>,
+    since: Instant,
+    deadline: Instant,
+    next_try: Instant,
+    /// Why the last try to bind was refused.
+    why: Option<String>,
+}
+
+/// One subscription waiting for an offer, as `cogbus list` shows it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct PendingRow {
+    /// The `weftos://` name asked for.
+    pub name: String,
+    /// The subscribing instance.
+    pub instance: String,
+    /// Its project.
+    pub project_id: Option<String>,
+    /// Seconds since it subscribed.
+    pub waited_s: u64,
+    /// Seconds until the broker gives up on it.
+    pub expires_in_s: u64,
+    /// Why the last try to bind it was refused (an offer exists, a check said no).
+    pub refused: Option<String>,
+}
+
+/// What one try to bind a mesh subscription came to.
+enum Bind {
+    /// No node offers the topic now.
+    NoOffer,
+    /// The proxy topic, the subscription and the mesh request exist.
+    Bound,
+    /// The subscriber went while the checks ran; nothing was bound.
+    Cancelled,
 }
 
 impl Default for MeshState {
@@ -95,6 +158,8 @@ impl Default for MeshState {
             limits: HashMap::new(),
             blobs: Default::default(),
             wake: Arc::new(Notify::new()),
+            pending: BTreeMap::new(),
+            pending_wait: cfg.pending_wait,
         }
     }
 }
@@ -172,10 +237,17 @@ impl Broker {
         g.mesh.window_bytes = cfg.window_bytes.max(2);
         g.mesh.renew_every = cfg.renew_every;
         g.mesh.max_backoff = cfg.max_backoff;
+        g.mesh.pending_wait = cfg.pending_wait;
     }
 
     pub(super) fn mesh_forget(st: &mut super::State, instance: &str) {
         st.mesh.limits.remove(instance);
+        st.mesh.pending.retain(|_, p| p.instance != instance);
+    }
+
+    /// Drop a subscription still waiting for an offer; its topic name.
+    pub(super) fn mesh_cancel_pending(st: &mut super::State, sub: u64) -> Option<String> {
+        st.mesh.pending.remove(&sub).map(|p| p.name)
     }
 
     /// The `[mesh_limits]` `instance` registered, if any.
@@ -247,6 +319,10 @@ impl Broker {
 
     /// Subscribe session `s` to a topic on another node by its `weftos://`
     /// name: a proxy topic `<kind>/<source_id>` written by `@mesh:<node>`.
+    ///
+    /// When no node offers the topic yet, the subscription is held pending:
+    /// it has its id and queue now and binds when an advert arrives, within
+    /// the mesh `pending_wait` (see `mesh_resolve_pending`).
     pub(super) fn subscribe_mesh(&self, s: &mut Session, name: &str, schema: &str, raw: bool) -> Result<u64, BusError> {
         let me = s.instance_id.clone();
         let no = |e| refuse(&me, "subscribe", name, e);
@@ -259,7 +335,7 @@ impl Broker {
         if held >= self.cfg.max_subs_per_conn {
             return Err(no(bad(ErrorCode::Busy, format!("this connection already holds {held} subscriptions"))));
         }
-        let g = self.lock();
+        let mut g = self.lock();
         if g.mesh.mesh_name.as_deref().is_some_and(|m| m != mesh) {
             return Err(no(bad(ErrorCode::BadRequest, format!("{mesh} is not this node's mesh"))));
         }
@@ -274,48 +350,103 @@ impl Broker {
             let m = format!("{kind} is declared as input with schema {}, not {schema}", decl.schema);
             return Err(no(bad(ErrorCode::SchemaMismatch, m)));
         }
-        let key = (kind.to_string(), source.to_string());
+        let sample = decl.policy == InputPolicy::Sample;
+        let cap = if sample { 1 } else { self.cfg.queue_len };
+        let queue = Arc::new(SubQueue::new(cap, s.wake.clone()));
+        g.next_sub += 1;
+        let id = g.next_sub;
         let now = Instant::now();
-        let offer = g.mesh.offers.get(&key).filter(|o| o.expires > now).ok_or_else(|| {
-            no(bad(ErrorCode::Unavailable, format!("no node offers {name} to this node now")))
-        })?;
+        let wait = g.mesh.pending_wait;
+        let p = PendingSub {
+            instance: me.clone(),
+            cog_id: spec.cog_id.clone(),
+            project_id: s.project_id.clone(),
+            name: name.to_string(),
+            kind: kind.to_string(),
+            source: source.to_string(),
+            schema: schema.to_string(),
+            raw,
+            sample,
+            queue: queue.clone(),
+            notify: s.push.clone(),
+            since: now,
+            deadline: now + wait,
+            next_try: now,
+            why: None,
+        };
+        drop(g);
+        match self.bind_mesh(id, &p, false)? {
+            Bind::Bound | Bind::Cancelled => {}
+            Bind::NoOffer => {
+                // Governance sees the request now, so a cog that may not
+                // subscribe is refused at once instead of after a wait.
+                let req = BusRequest::new(BusAction::Subscribe, &me, &spec.cog_id, s.project_id.as_deref()).on(name, schema);
+                self.ext.gate(&req)?;
+                let mut g = self.lock();
+                if g.mesh.pending.len() >= MAX_PENDING {
+                    let m = format!("{MAX_PENDING} subscriptions already wait for an offer on this node");
+                    return Err(no(bad(ErrorCode::Busy, m)));
+                }
+                tracing::info!(target: "cogbus", instance = %me, topic = name, wait_s = wait.as_secs(), "no node offers the topic yet; subscription pending");
+                g.mesh.pending.insert(id, p);
+                self.ext.allowed(BusAction::Subscribe, &me, s.project_id.as_deref(), name);
+            }
+        }
+        s.subs.insert(id, queue);
+        Ok(id)
+    }
+
+    /// Bind `p` as mesh subscription `id` if some node offers its topic now.
+    /// `pending`: `p` is held in the pending table; it is removed in the
+    /// same step that binds it, so a subscriber that left cannot be bound.
+    fn bind_mesh(&self, id: u64, p: &PendingSub, pending: bool) -> Result<Bind, BusError> {
+        let me = &p.instance;
+        let no = |e| refuse(me, "subscribe", &p.name, e);
+        let key = (p.kind.clone(), p.source.clone());
+        let now = Instant::now();
+        let g = self.lock();
+        let Some(offer) = g.mesh.offers.get(&key).filter(|o| o.expires > now) else {
+            return Ok(Bind::NoOffer);
+        };
         let (node, project, class) = (offer.node.clone(), offer.project.clone(), offer.class);
-        if offer.schema != schema {
-            return Err(no(bad(ErrorCode::SchemaMismatch, format!("{name} carries {}", offer.schema))));
+        if offer.schema != p.schema {
+            return Err(no(bad(ErrorCode::SchemaMismatch, format!("{} carries {}", p.name, offer.schema))));
         }
         if class == TopicClass::Blob {
-            return Err(no(bad(ErrorCode::Unsupported, format!("{name} is a blob topic; blobs travel by handle"))));
+            return Err(no(bad(ErrorCode::Unsupported, format!("{} is a blob topic; blobs travel by handle", p.name))));
         }
         let stream = class == TopicClass::Stream;
-        if is_raw(class, schema) && !raw {
-            return Err(no(bad(ErrorCode::RawNotExposed, format!("{name} is raw: subscribe with raw: true"))));
+        if is_raw(class, &p.schema) && !p.raw {
+            return Err(no(bad(ErrorCode::RawNotExposed, format!("{} is raw: subscribe with raw: true", p.name))));
         }
-        let pid = s.project_id.as_deref();
-        let mut req = BusRequest::new(BusAction::Subscribe, &me, &spec.cog_id, pid).on(name, schema);
-        let also = self.ext.grants(&req, Some(source));
-        if project != s.project_id {
+        let mut req = BusRequest::new(BusAction::Subscribe, me, &p.cog_id, p.project_id.as_deref()).on(&p.name, &p.schema);
+        let also = self.ext.grants(&req, Some(&p.source));
+        if project != p.project_id {
             req.topic_project = project.as_deref();
-            if !granted(&also, &project, source) {
-                return Err(no(bad(ErrorCode::CrossProject, format!("{name} belongs to another project"))));
+            if !granted(&also, &project, &p.source) {
+                return Err(no(bad(ErrorCode::CrossProject, format!("{} belongs to another project", p.name))));
             }
         }
         let writer = proxy_writer(&node);
         if let Some(t) = g.topics.get(&key).filter(|_| !stream) {
             if t.writer.as_deref().is_some_and(|w| !w.starts_with("@mesh:")) {
-                return Err(no(bad(ErrorCode::WriterConflict, format!("{kind}/{source} is written on this node"))));
+                return Err(no(bad(ErrorCode::WriterConflict, format!("{}/{} is written on this node", p.kind, p.source))));
             }
-            if t.project_id != project || t.schema != schema {
-                return Err(no(bad(ErrorCode::WriterConflict, format!("{kind}/{source} is already a different topic here"))));
+            if t.project_id != project || t.schema != p.schema {
+                return Err(no(bad(ErrorCode::WriterConflict, format!("{}/{} is already a different topic here", p.kind, p.source))));
             }
         }
         drop(g);
         self.ext.gate(&req)?;
         let mut g = self.lock();
+        if pending && g.mesh.pending.remove(&id).is_none() {
+            return Ok(Bind::Cancelled);
+        }
         // A stream lands in a proxy ring the hub writes (B6d); the cog reads
         // it with `stream_subscribe` on `<kind>/<source_id>`.
         if !stream {
             let t = g.topics.entry(key.clone()).or_insert_with(|| Topic {
-                schema: schema.to_string(),
+                schema: p.schema.clone(),
                 class: TopicClass::Reading,
                 writer: None,
                 project_id: project.clone(),
@@ -325,27 +456,98 @@ impl Broker {
             });
             t.writer = Some(writer);
         }
-        let cap = if decl.policy == InputPolicy::Sample { 1 } else { self.cfg.queue_len };
-        let queue = Arc::new(SubQueue::new(cap, s.wake.clone()));
-        g.next_sub += 1;
-        let id = g.next_sub;
-        let sub = Sub { instance: me.clone(), project_id: s.project_id.clone(), kind: kind.into(), source: Some(source.into()), schema: schema.into(), queue: queue.clone(), also };
+        let sub = Sub {
+            instance: me.clone(),
+            project_id: p.project_id.clone(),
+            kind: p.kind.clone(),
+            source: Some(p.source.clone()),
+            schema: p.schema.clone(),
+            queue: p.queue.clone(),
+            also,
+        };
         g.subs.insert(id, sub);
-        let exists = g.mesh.remote.values().any(|r| r.kind == kind && r.source == source);
+        let exists = g.mesh.remote.values().any(|r| r.kind == p.kind && r.source == p.source);
         if !exists {
             g.mesh.next += 1;
             let rid = g.mesh.next;
-            let policy = if decl.policy == InputPolicy::Sample { InputPolicy::Sample } else { InputPolicy::DropOldest };
+            let policy = if p.sample { InputPolicy::Sample } else { InputPolicy::DropOldest };
             let stream = stream.then(|| StreamRemote { project: project.clone(), out_bytes: 0 });
-            let r = Remote { node, kind: kind.into(), source: source.into(), schema: schema.into(), policy, raw, phase: Phase::Want, outstanding: 0, renewed: now, received: 0, stream };
+            let r = Remote {
+                node,
+                kind: p.kind.clone(),
+                source: p.source.clone(),
+                schema: p.schema.clone(),
+                policy,
+                raw: p.raw,
+                phase: Phase::Want,
+                outstanding: 0,
+                renewed: now,
+                received: 0,
+                stream,
+            };
             g.mesh.remote.insert(rid, r);
         }
         let wake = g.mesh.wake.clone();
         drop(g);
         wake.notify_one();
-        s.subs.insert(id, queue);
-        self.ext.noted(s, BusAction::Subscribe, name);
-        Ok(id)
+        if !pending {
+            self.ext.allowed(BusAction::Subscribe, me, p.project_id.as_deref(), &p.name);
+        }
+        Ok(Bind::Bound)
+    }
+
+    /// Bind the pending subscriptions an offer now exists for, and end those
+    /// whose wait is over. A subscription whose binding a check refused
+    /// stays pending, with the reason, and is tried again a second later.
+    fn mesh_resolve_pending(&self, now: Instant) {
+        let (due, expired) = {
+            let mut g = self.lock();
+            if g.mesh.pending.is_empty() {
+                return;
+            }
+            let st = &mut *g;
+            let over: Vec<u64> = st.mesh.pending.iter().filter(|(_, p)| p.deadline <= now).map(|(id, _)| *id).collect();
+            let expired: Vec<PendingSub> = over.iter().filter_map(|id| st.mesh.pending.remove(id)).collect();
+            let offered = |p: &PendingSub| st.mesh.offers.get(&(p.kind.clone(), p.source.clone())).is_some_and(|o| o.expires > now);
+            let due: Vec<u64> = st.mesh.pending.iter().filter(|(_, p)| p.next_try <= now && offered(p)).map(|(id, _)| *id).collect();
+            (due, expired)
+        };
+        for p in expired {
+            let waited = now.saturating_duration_since(p.since).as_secs();
+            let message = format!("{} was not offered by any node within {waited} s; subscribe again", p.name);
+            tracing::info!(target: "cogbus", instance = %p.instance, topic = %p.name, waited_s = waited, "pending mesh subscription expired");
+            let _ = p.notify.send(Event::Error { id: 0, code: ErrorCode::Unavailable, message });
+        }
+        for id in due {
+            let Some(p) = self.lock().mesh.pending.get(&id).cloned() else { continue };
+            let refused = match self.bind_mesh(id, &p, true) {
+                Ok(_) => continue,
+                Err(e) => e.message,
+            };
+            if let Some(held) = self.lock().mesh.pending.get_mut(&id) {
+                held.why = Some(refused);
+                held.next_try = now + RETRY_BIND;
+            }
+        }
+    }
+
+    /// Mesh subscriptions waiting for an offer: `(topic, instance, waited,
+    /// last refusal)`.
+    pub fn mesh_pending_rows(&self) -> Vec<PendingRow> {
+        let now = Instant::now();
+        self.lock()
+            .mesh
+            .pending
+            .values()
+            .map(|p| PendingRow {
+                name: p.name.clone(),
+                instance: p.instance.clone(),
+                project_id: p.project_id.clone(),
+                waited_s: now.saturating_duration_since(p.since).as_secs(),
+                expires_in_s: p.deadline.saturating_duration_since(now).as_secs(),
+                refused: p.why.clone(),
+            })
+            .collect()
     }
 
     /// `node`'s offer replaces what it offered before.
@@ -361,6 +563,9 @@ impl Broker {
             }
             let o = Offer { node: node.to_string(), schema: a.schema, class, project: a.project, expires };
             g.mesh.offers.insert((k.to_string(), s.to_string()), o);
+        }
+        if !g.mesh.pending.is_empty() {
+            g.mesh.wake.notify_one();
         }
     }
 
@@ -427,6 +632,7 @@ impl Broker {
 
     /// Frames the subscriber side owes peers now.
     pub(crate) fn mesh_due(&self, now: Instant) -> Vec<(String, TopicReq)> {
+        self.mesh_resolve_pending(now);
         let mut g = self.lock();
         let st = &mut *g;
         let mut out = Vec::new();

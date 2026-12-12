@@ -601,10 +601,14 @@ impl Broker {
             );
             return Err(refuse(&s.instance_id, "unsubscribe", "-", e));
         }
-        let topic = self.lock().subs.remove(&sub).map(|x| match &x.source {
-            Some(src) => format!("{}/{src}", x.kind),
-            None => format!("{}/*", x.kind),
-        });
+        let topic = {
+            let mut g = self.lock();
+            // A subscription still waiting for an offer has no Sub yet.
+            g.subs.remove(&sub).map(|x| match &x.source {
+                Some(src) => format!("{}/{src}", x.kind),
+                None => format!("{}/*", x.kind),
+            }).or_else(|| Self::mesh_cancel_pending(&mut g, sub))
+        };
         let topic = topic.unwrap_or_else(|| "-".into());
         self.ext.noted(s, BusAction::Unsubscribe, &topic);
         Ok(())
@@ -615,6 +619,7 @@ impl Broker {
         let mut g = self.lock();
         for id in s.subs.keys() {
             g.subs.remove(id);
+            Self::mesh_cancel_pending(&mut g, *id);
         }
         g.svc.drop_conn(s.conn);
 

@@ -165,6 +165,9 @@ pub struct MeshConfig {
     pub queue_len: usize,
     /// How often the run loop pumps without a wake.
     pub tick: Duration,
+    /// How long a `weftos://` subscription made before any node offers the
+    /// topic waits for an offer before the broker drops it.
+    pub pending_wait: Duration,
 }
 
 impl Default for MeshConfig {
@@ -178,6 +181,7 @@ impl Default for MeshConfig {
             max_served: 256,
             queue_len: 256,
             tick: Duration::from_millis(50),
+            pending_wait: Duration::from_secs(600),
         }
     }
 }

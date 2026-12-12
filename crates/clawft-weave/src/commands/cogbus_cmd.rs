@@ -46,6 +46,7 @@ pub fn render_list(v: &Value) -> String {
     let topics = v["topics"].as_array().cloned().unwrap_or_default();
     if topics.is_empty() {
         out += "no topics published yet\n";
+        out += &render_pending(v);
         out += &render_refusals(v);
         return out;
     }
@@ -62,7 +63,25 @@ pub fn render_list(v: &Value) -> String {
             cell(&t, "drops")
         );
     }
+    out += &render_pending(v);
     out += &render_refusals(v);
+    out
+}
+
+/// `weftos://` subscriptions the broker holds until some node offers the topic.
+pub fn render_pending(v: &Value) -> String {
+    let rows = v["mesh_pending"].as_array().cloned().unwrap_or_default();
+    if rows.is_empty() {
+        return String::new();
+    }
+    let mut out = format!("\nmesh subscriptions waiting for an offer:\n{:<28} {:<10} {:<10} NAME\n", "INSTANCE", "WAITED_S", "EXPIRES_S");
+    for r in rows {
+        out += &format!("{:<28} {:<10} {:<10} {}", cell(&r, "instance"), cell(&r, "waited_s"), cell(&r, "expires_in_s"), cell(&r, "name"));
+        if let Some(why) = r["refused"].as_str() {
+            out += &format!("  (offered, refused: {why})");
+        }
+        out += "\n";
+    }
     out
 }
 
@@ -160,6 +179,19 @@ mod tests {
         assert!(t.contains("100") && t.contains("reading"), "{t}");
         assert!(render_list(&json!({"running": true, "socket": "s", "topics": []})).contains("no topics"));
         assert!(render_list(&json!({"running": false})).contains("not running"));
+    }
+
+    #[test]
+    fn list_shows_mesh_subscriptions_waiting_for_an_offer() {
+        let v = json!({"running": true, "socket": "s", "topics": [], "mesh_pending": [
+            {"name": "weftos://home/sensors/venq-board/topics/telemetry", "instance": "reader-1",
+             "project_id": null, "waited_s": 12, "expires_in_s": 588, "refused": null},
+            {"name": "weftos://home/sensors/x/topics/raw", "instance": "reader-2",
+             "project_id": null, "waited_s": 3, "expires_in_s": 597, "refused": "raw is raw"}]});
+        let t = render_list(&v);
+        assert!(t.contains("waiting for an offer") && t.contains("venq-board/topics/telemetry"), "{t}");
+        assert!(t.contains("(offered, refused: raw is raw)"), "{t}");
+        assert!(!render_list(&json!({"running": true, "socket": "s", "topics": []})).contains("waiting for an offer"));
     }
 
     #[test]

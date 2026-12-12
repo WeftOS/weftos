@@ -16,6 +16,8 @@ use crate::proto::{InputSpec, OutputSpec};
 
 #[path = "tests_fetch.rs"]
 mod tests_fetch;
+#[path = "tests_pending.rs"]
+mod tests_pending;
 #[path = "tests_remote.rs"]
 mod tests_remote;
 #[path = "tests_source.rs"]

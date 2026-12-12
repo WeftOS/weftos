@@ -455,8 +455,9 @@ pub fn list_json(rt: Option<&CogbusRuntime>) -> Value {
             "blobs": rt.broker.blob_store().map(|b| b.stats()),
             "topics": rt.broker.snapshot(),
             "refusals": rt.broker.recent_refusals(),
+            "mesh_pending": rt.broker.mesh_pending_rows(),
         }),
-        None => json!({ "running": false, "topics": [], "refusals": [] }),
+        None => json!({ "running": false, "topics": [], "refusals": [], "mesh_pending": [] }),
     }
 }
 
