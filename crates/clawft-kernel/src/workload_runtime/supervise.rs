@@ -448,7 +448,7 @@ impl Supervised {
         self.exited
     }
 
-    fn signal_group(pgid: Option<libc::pid_t>, sig: libc::c_int) {
+    pub(super) fn signal_group(pgid: Option<libc::pid_t>, sig: libc::c_int) {
         if let Some(pgid) = pgid {
             // SAFETY: signalling the process group this supervisor created.
             unsafe {

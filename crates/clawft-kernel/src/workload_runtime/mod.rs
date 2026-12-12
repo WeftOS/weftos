@@ -16,6 +16,9 @@
 //!   backed-up firmware upgrade), over [`seed_http`].
 //! - [`infer`]: `infer.llamacpp`, `infer.mlx-lm` and `infer.ollama` for model
 //!   servers (ADR-101 section 4): adopt a running server, or manage one.
+//! - [`leader`]: a Tapestry supervised leader process per principal (engine-shape
+//!   option B): started under [`supervise`], health-checked on its socket,
+//!   stopped gracefully.
 //! - [`host_contract`]: `COG_CSI_BIND`, `COG_SENSOR_URL`,
 //!   `COGNITUM_COG_TOKEN`, `COGNITUM_COG_DATA_DIR`.
 //! - [`host`]: [`WorkloadHost`], which gates each transition and chains it
@@ -38,6 +41,13 @@ pub mod host;
 pub mod host_contract;
 pub mod host_seed;
 pub mod infer;
+pub mod leader;
+pub mod leader_config;
+mod leader_admit;
+mod leader_adopt;
+mod leader_fs;
+mod leader_probe;
+mod leader_proc;
 pub mod logical;
 pub mod native;
 pub mod seed;
@@ -68,6 +78,14 @@ mod tests_container_relay;
 mod tests_fleet_inventory;
 #[cfg(test)]
 mod tests_host;
+#[cfg(test)]
+pub(crate) mod leader_stub;
+#[cfg(test)]
+mod tests_leader;
+#[cfg(test)]
+mod tests_leader_adopt;
+#[cfg(test)]
+mod tests_leader_hardening;
 #[cfg(test)]
 mod tests_live;
 #[cfg(test)]
@@ -107,6 +125,8 @@ pub use host_contract::{CogIdentity, HostContract};
 pub use infer::{
     InferConfig, InferFlavor, InferMode, InferRuntime, InferenceSpec, ManagedConfig, RestartPolicy,
 };
+pub use leader::{LEADER_ARGS, LEADER_ID, LeaderRuntime};
+pub use leader_config::{EnvLookup, LeaderConfig};
 pub use logical::{
     CAP_PROJECT_LOGICAL, ChildIdentity, ChildLauncher, ChildProbe, ChildRef, ChildSpec, LOGICAL_ID, LogicalRuntime,
 };
@@ -122,6 +142,6 @@ pub use seed_http::{HttpSeedTransport, SeedCredentials, SeedTransport};
 pub use seed_ops::{SeedBackup, UpgradeOutcome};
 pub use types::{
     Admission, ComputerPayload, ControlMode, InferencePayload, InstanceHandle, InstanceState, InstanceStatus,
-    LinkSecurity, Preemption, ProjectPayload, RunMode, RuntimeError, VerifiedWorkload, WorkloadConfig, WorkloadRuntime,
+    LeaderPayload, LinkSecurity, Preemption, ProjectPayload, RunMode, RuntimeError, VerifiedWorkload, WorkloadConfig, WorkloadRuntime,
     WorkloadSource,
 };

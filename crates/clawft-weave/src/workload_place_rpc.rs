@@ -477,7 +477,10 @@ async fn build(
     let id = clawft_kernel::node_id_from_pubkey(&pk);
     let anchors = load_anchors(dir)?;
     let computer = computer_adapter();
-    let gate = gate(dir, &chain, effective, revocations.clone(), computer_permits(&id, computer.is_some()))?;
+    let leaders = crate::workload_leader::load(dir)?;
+    let mut builtin = computer_permits(&id, computer.is_some());
+    builtin.extend(crate::workload_leader::permits(&id, leaders.is_some()));
+    let gate = gate(dir, &chain, effective, revocations.clone(), builtin)?;
     // `open_file` indexes the blobs already on disk (installed workloads'
     // files from earlier runs), so the exchange finds them present and never
     // takes ownership of, or evicts, bytes it did not create.
@@ -589,6 +592,7 @@ async fn build(
         ingest: hooks,
         revocations: revocations.clone(),
         computer,
+        leader: leaders.as_ref().map(|l| l.adapter.clone()),
     })?);
     // A stop or unload publishes the memory it freed before it answers, so the
     // controller's next placement is judged on it (card b71cd973).
@@ -615,6 +619,11 @@ async fn build(
     let restored = local.restore_instances().await;
     if !restored.restored.is_empty() || !restored.failed.is_empty() {
         tracing::info!(restored = restored.restored.len(), failed = restored.failed.len(), "placed instances restored after restart");
+    }
+    // Tapestry leaders the operator keeps running (`tapestry-leaders.json`), the
+    // ones the journal did not bring back.
+    if let Some(l) = &leaders {
+        crate::workload_leader::place_configured(&local, &boot.key, &chain, &l.leaders).await;
     }
     // ADR-122 gap 5: a cog the broker stopped on the bus is stopped here too.
     bus_activity.set_stop_hook(crate::cogbus_serve::stop_hook(Arc::downgrade(&local)));

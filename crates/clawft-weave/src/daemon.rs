@@ -3804,6 +3804,9 @@ pub async fn run(
     } else {
         crate::shutdown_guard::SHUTDOWN_BUDGET
     };
+    // A leader gets its whole grace to write its journal entry on a graceful stop.
+    #[cfg(all(feature = "placement", unix))]
+    let shutdown_budget = crate::workload_leader::shutdown_budget(shutdown_budget);
     // Signals are also counted outside tokio, so a runtime too wedged to act
     // on SIGTERM still exits within the budget, and a SIGTERM during a stuck
     // shutdown ends it at once (card 1a919ae6).
@@ -3898,6 +3901,13 @@ pub async fn run(
             handle.abort();
         }
     }
+
+    // Tapestry leaders stop gracefully (SIGTERM, grace, SIGKILL) so each writes its
+    // session journal entry. The accept loops are down, so nothing places a new
+    // one meanwhile; this is a step of the bounded shutdown, so the kernel step
+    // below still waits for it.
+    #[cfg(all(feature = "placement", unix))]
+    crate::workload_leader::stop_for_exit(&shutdown).await;
 
     // Stop stream-window anchors so they flush their final windows
     // before the chain manager shuts down.

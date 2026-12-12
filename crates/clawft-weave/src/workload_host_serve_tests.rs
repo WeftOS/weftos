@@ -96,6 +96,7 @@ async fn served_daemon(controller: &SigningKey) -> Daemon {
         revocations: list.clone(),
         ingest: None,
         computer: None,
+        leader: None,
     })
     .unwrap();
     // The daemon's host constructor wires the list into the service: without

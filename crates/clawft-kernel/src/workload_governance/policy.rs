@@ -230,6 +230,35 @@ pub fn computer_owner_permit(owners: impl IntoIterator<Item = impl Into<String>>
 /// Id of [`computer_owner_permit`].
 pub const COMPUTER_OWNER_PERMIT_ID: &str = "COMPUTER-OWNER-PERMIT";
 
+/// The permit that lets the owner's own principals run the `tapestry-leader`
+/// kind (engine-shape option B). A leader has no signed package; its trust is the
+/// operator's own declaration, [`PackageTrust::OperatorAttested`]. It reaches the
+/// model gateway, so the network ceiling is egress, and it is a long-lived
+/// process, so the cost is a quarter of a node. `owners` is who may place one,
+/// matched as for [`computer_owner_permit`]: list this node's id among them. An
+/// empty `owners` is refused by the gate's own validation of the permit.
+pub fn leader_owner_permit(owners: impl IntoIterator<Item = impl Into<String>>) -> WorkloadPermitRule {
+    let mut rule = WorkloadPermitRule::new(
+        LEADER_OWNER_PERMIT_ID,
+        [ACTION_PLACE, ACTION_LOAD, ACTION_START, ACTION_STOP, ACTION_UNLOAD],
+        ["tapestry-leader"],
+    );
+    rule.description =
+        "the owner's own principals may place and run a Tapestry supervised leader (engine-shape option B)".into();
+    rule.min_package_trust = PackageTrust::OperatorAttested;
+    rule.min_node_tier = NodeTrustTier::Paired;
+    rule.max_network = NetworkPolicy::Egress;
+    rule.max_resource_cost = 0.25;
+    let mut principals: Vec<String> = owners.into_iter().map(Into::into).collect();
+    principals.sort();
+    principals.dedup();
+    rule.principals = principals;
+    rule
+}
+
+/// Id of [`leader_owner_permit`].
+pub const LEADER_OWNER_PERMIT_ID: &str = "LEADER-OWNER-PERMIT";
+
 impl WorkloadPermitRule {
     /// Strict permit for `actions` on workloads of `kinds`.
     pub fn new(
@@ -283,7 +312,7 @@ impl WorkloadPermitRule {
                 self.id
             ));
         }
-        if self.id == COMPUTER_OWNER_PERMIT_ID && self.principals.is_empty() {
+        if (self.id == COMPUTER_OWNER_PERMIT_ID || self.id == LEADER_OWNER_PERMIT_ID) && self.principals.is_empty() {
             return Err(format!(
                 "permit rule '{}' must name the owner principals it applies to",
                 self.id

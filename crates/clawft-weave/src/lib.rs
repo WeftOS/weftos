@@ -367,6 +367,9 @@ pub mod workload_place_rpc;
 /// `workload.place|explain {computer: ...}`: validate a desktop declaration (D1, D2, D5).
 #[cfg(all(feature = "placement", unix))]
 pub mod workload_computer;
+/// `tapestry-leaders.json`: the `tapestry-leader` kind on this node (engine-shape option B).
+#[cfg(all(feature = "placement", unix))]
+pub mod workload_leader;
 /// Operator policy files for placement (mesh-placement-12).
 #[cfg(all(feature = "placement", unix))]
 pub mod workload_place_policy;

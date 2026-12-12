@@ -91,6 +91,7 @@ async fn a_computer_is_placed_supervised_alerted_never_restarted_and_recovers() 
         ingest: None,
         revocations,
         computer: Some(adapter),
+        leader: None,
     })
     .unwrap();
 

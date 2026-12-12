@@ -26,6 +26,7 @@ pub mod device_owner;
 mod device_sys;
 pub mod host_cogbus;
 mod host_computer;
+mod host_leader;
 pub mod host_devices;
 pub mod facts;
 mod host_instances;
@@ -75,6 +76,8 @@ mod tests_kind_followups;
 mod tests_computer_supervise;
 #[cfg(test)]
 mod tests_computer_place;
+#[cfg(test)]
+mod tests_leader;
 #[cfg(test)]
 mod tests_life;
 #[cfg(test)]

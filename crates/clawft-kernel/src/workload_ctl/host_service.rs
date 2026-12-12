@@ -98,6 +98,13 @@ pub struct PlaceBody {
     /// adapter. Any other kind keeps requiring a signed package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub computer: Option<Value>,
+    /// The `tapestry-leader` kind's manifest body (see `LeaderBody`), which
+    /// names the Tapestry binary and the principal. Like [`Self::computer`], it
+    /// replaces `manifest_hash`: a leader has no signed package, the order is
+    /// admitted by the governance gate under the requester's principal and loaded
+    /// by the `leader` adapter. At most one of the two is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leader: Option<Value>,
 }
 
 /// Body of the instance verbs.
@@ -171,7 +178,7 @@ pub struct WorkloadHostService {
     nonces: NonceGuard,
     pub(super) routes: BTreeMap<String, Arc<WorkloadHost>>,
     exchange: Arc<ArtifactExchange>,
-    gate: Arc<dyn GateBackend>,
+    pub(super) gate: Arc<dyn GateBackend>,
     pub(super) chain: Option<Arc<ChainManager>>,
     facts: Mutex<Option<SignedNodeFacts>>,
     facts_source: Option<FactsSource>,
@@ -617,13 +624,16 @@ impl WorkloadHostService {
         let b: PlaceBody = serde_json::from_value(req.body.clone())
             .map_err(|e| refuse(RefusalCode::InvalidRequest, format!("place body: {e}")))?;
         let computer = b.computer.is_some();
+        let leader = b.leader.is_some();
+        let package_less = computer || leader;
         if !valid_token(&b.name, 64)
-            || (!computer && !crate::workload_pkg::codec::is_lower_hex(&b.manifest_hash, 64))
-            || (computer && !b.manifest_hash.is_empty())
+            || (computer && leader)
+            || (!package_less && !crate::workload_pkg::codec::is_lower_hex(&b.manifest_hash, 64))
+            || (package_less && !b.manifest_hash.is_empty())
         {
             return Err(refuse(
                 RefusalCode::InvalidRequest,
-                "bad name or manifest hash (only a computer order is package-less, and it carries no hash)",
+                "bad name or manifest hash (only a computer or leader order is package-less, and it carries no hash)",
             ));
         }
         let route = route_of(&b.variant).to_string();
@@ -635,6 +645,8 @@ impl WorkloadHostService {
         })?;
         let (w, licence, package_id) = if let Some(body) = &b.computer {
             (self.computer_order(&b, body, &route, &host, req)?, None, String::new())
+        } else if let Some(body) = &b.leader {
+            (self.leader_order(&b, body, &route, &host, req)?, None, String::new())
         } else {
             let peers = fetch.ok_or_else(|| refuse(RefusalCode::Fetch, "no payload source"))?;
             let pkg = self
@@ -749,8 +761,8 @@ impl WorkloadHostService {
         if let Ok(mut d) = self.departed.lock() {
             d.retain(|(i, _)| i != &iid);
         }
-        // A computer is watched for as long as it is placed, whatever mode the order named.
-        let continuous = computer || !matches!(b.config.mode, crate::workload_runtime::RunMode::Once);
+        // A computer or a leader is watched for as long as it is placed, whatever mode the order named.
+        let continuous = package_less || !matches!(b.config.mode, crate::workload_runtime::RunMode::Once);
         let will_start = req.method == method::PLACE && b.start;
         let mut life = super::lifecycle::InstanceLife::new(
             super::lifecycle::LifecycleState::Loaded,

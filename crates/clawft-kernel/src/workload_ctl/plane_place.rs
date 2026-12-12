@@ -340,6 +340,7 @@ impl PlacementControlPlane {
                 start: order.start,
                 project_id: order.project_id.clone(),
                 computer: None,
+                leader: None,
             })
             .unwrap_or_default();
             let target = match self.target(&node) {
