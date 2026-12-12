@@ -110,8 +110,8 @@ Run on weftos-ci (lane `project-view`, job dir removed afterwards):
 `scripts/diff-gate.sh --worktree --base 488d93a2a`: REJECTED, 678 findings, 0 approved, as expected: 670 are
 `sensitive-crate` and 8 are `approvals-change` (the 8 owner-calls rows, not on the trusted base tip, so they
 approve nothing yet; not touched here). No net, unsafe, process, ffi, build.rs or new-dependency finding.
-Files this lane changed that show as sensitive-crate findings (all need an owner blob row; the first two have
-rows for an older version from the owner-calls branch only if they were among its 8, else none):
+Files this lane changed that show as sensitive-crate findings (each is a new file version needing an owner blob
+row; the owner-calls rows approve only the earlier versions of the files they cover):
 - `crates/clawft-weave/src/store_view.rs` (56 lines in the gate's view, includes the owner-calls changes)
 - `crates/clawft-weave/src/commands/store_view_args.rs` (6)
 - `crates/weftos-store/src/drive/view.rs` (10)
