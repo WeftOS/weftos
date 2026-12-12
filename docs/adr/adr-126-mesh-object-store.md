@@ -1,6 +1,7 @@
 # ADR-126: Mesh object store: WeftOS-governed buckets for nodes, projects, worktrees and releases
 
 - **Status**: Accepted — partially implemented (owner, 2026-11-18 09:40 ET; proposed 2026-10-29). S1 to S5 ship in 0.8.5. Acceptance does not pass any WO-069 §4a gate item: shared worktrees are still not cleared for client projects (items 1, 2, 5 and 7 are open)
+- **Updated**: 2026-12-12 (owner call F-1, branch `w2/project-only-view`, local, not pushed): the scoped view gains a project-only form (`form: "project_only"`, manifest schema 2): the sandbox gets the one project tree, no root image and no bind at `/`. The base-plus-project form is unchanged and deprecated. Additive, no new error code. See `docs/architecture/store-scoped-view.md`, section 2a. Status unchanged
 - **Updated**: 2026-12-04 (ADR audit: status gains "partially implemented"; the WO-069 work and the caller-identity cards 6f0bc9c8 and 5e5b5d23, described below as local branches, are on `target-0.8.5` and on origin; gate items unchanged since 2026-11-16; see "Implementation status (2026-12-04)")
 - **Updated**: 2026-11-18 (status: Accepted on the owner's word, 09:40 ET; no gate item is passed)
 - **Updated**: 2026-11-18 (status line only: states that S1 to S5 are implemented and ship in 0.8.5; the ADR stays Proposed and no gate item is passed)

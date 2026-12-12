@@ -7,6 +7,10 @@ module `crates/weftos-store/src/drive/view.rs` and `drive/view/` (landed from br
 Linux bwrap side belongs to photo-gallery's `weftos-pg` session; see
 [`docs/research/adr126-e1-scoped-view-handoff-weftos-pg-2026-11-08.md`](../research/adr126-e1-scoped-view-handoff-weftos-pg-2026-11-08.md).
 
+Updated 2026-12-12: project-only form (owner call F-1). A view can be opened with `form: "project_only"`: the
+sandbox gets the one project tree and no root image at all. The base-plus-project form below stays and is
+deprecated for sandbox sessions (section 2a, section 6.3).
+
 Updated 2026-11-10: file modes. Each object carries one execute attribute; the view applies it
 (section 2, "File modes"). Before this, every base file was 0444 and nothing in a root image could run.
 
@@ -143,6 +147,48 @@ A listing inside the sandbox, for a view with `docs/` at `/docs` and work prefix
 /tmp/        (empty mount point, if listed in mount_points)
 ```
 
+### 2a. The project-only form (2026-12-12, owner call F-1)
+
+Owner decision F-1: Tapestry's scoped view is the project view only; the sandbox must not see the root
+image. The form before this (`base_plus_work`, the default when a spec names no `form`) puts the
+read-only includes at `/` (in Tapestry, the root image) and the project tree at `/work`. The new form
+removes the first half:
+
+| | `base_plus_work` (old, deprecated) | `project_only` |
+|---|---|---|
+| Spec | `base` includes, optional `work` | `form: "project_only"`, `work` only |
+| `base/` on the host | yes, bound read-only at `/` | not created |
+| Binds in `view.json` | `ro base -> /`, then the work bind | exactly one: the work bind at `/work` (`rw` for `Clone`, `overlay` for `Empty`) |
+| `view.json` | `schema` 1, `base` set | `schema` 2, `form: "project_only"`, no `base` key |
+| Mount points | `work` plus the spec's | none |
+| Root layout | `base/ work/ .state/ view.json` (`lower/`) | `work/ .state/ view.json` (`lower/`) |
+
+Validation is strict. A project-only spec is refused (`spec`, nothing created, no lease taken) when it
+has any `base` include, any `mount_points`, no `work`, a `work.prefix` that is empty, only slashes, starts
+with `/`, holds `.`, `..`, an empty segment or a backslash, or names store control state (`.wt/`, `.drive/`,
+`worktrees/` of a project bucket). `read_only` on the open call drops the work tree, so it is refused for
+this form too. An unknown `form` value fails to parse. A spec that names no `form` is the old form and is
+read, hashed and written exactly as before (the field is not serialised when it is the default, so the
+hash of an open view does not move).
+
+The prefix is a key prefix with its trailing slash added, so `projects/a` and `projects/a/` are the same
+project and neither reaches `projects/ab/`.
+
+What the sandbox can reach is only what the one bind lists. The tree under `work/` holds the project
+prefix and nothing from any other prefix of the bucket, the root image included; `.state/` and `view.json`
+are never bound. The library does not follow symlinks: a hostile store listing (`..`, `.`, empty segment,
+backslash) is skipped as `BadPath`, a symlink a session plants in `work/` (to the host, or to the view's
+own state) is skipped as `Symlink` and never uploaded, and a project directory swapped for a link makes
+publish and refresh refuse rather than read or write through it. What fills the rest of the sandbox's
+filesystem (system directories, `/tmp`) is the launcher's decision, not the view's: with this form the
+view no longer supplies a `/`.
+
+The schema moves to 2 on purpose. A launcher that only knows schema 1 refuses the manifest instead of
+binding something else, and `load` refuses a manifest whose `schema` or `form` disagrees with its spec.
+
+Tests: `crates/weftos-store/src/drive/view/tests_project_only.rs` (library) and
+`crates/clawft-weave/src/store_view_project_only_tests.rs` (RPC).
+
 ## 3. Scope: the `ViewSpec`
 
 ```rust
@@ -155,6 +201,7 @@ pub struct ViewSpec {
     pub lease_ttl_ms: u64,         // default 15 min, at most 24 h
     pub mount_points: Vec<String>, // empty top-level dirs in base/, e.g. dev, proc, tmp
     pub device: Option<String>,    // lease holder and drive device id
+    pub form: ViewForm,            // BasePlusWork (default, deprecated) | ProjectOnly; see section 2a
 }
 ```
 
@@ -191,7 +238,8 @@ pub struct ViewSpec {
   - for `Clone`, `--bind <root>/work /work`;
   - for `Empty`, `--overlay-src <root>/lower --overlay <root>/work <root>/.state/ovl-work /work`.
 
-  No FUSE, no network file system, no store credential inside the sandbox.
+  No FUSE, no network file system, no store credential inside the sandbox. A project-only view (section 2a)
+  has no `--ro-bind` line: only the work bind remains.
 - **Cost.** `base/` and `lower/` are hard links to the drive's files, so they take no extra bytes on
   any file system. The work clone is `std::fs::copy`: a clone on APFS, a full copy on ext4 without
   reflinks. The drive's content-addressed cache holds each blob once.
@@ -299,6 +347,9 @@ is unchanged. `SkipWhy` gained one variant, `Denied`.
 }
 ```
 
+A project-only view (section 2a) writes `"schema": 2` and `"form": "project_only"`, has no `base` key,
+and lists one bind, the work bind below, with `"base_includes": []` and `"mount_points": []`.
+
 For `Empty` the second bind is
 `{"kind": "overlay", "lower": ".../lower", "upper": ".../work", "workdir": ".../.state/ovl-work", "dest": "/work"}`.
 `dest` assumes `base/` is `/`. A launcher that binds `base/` under a chroot path prefixes every
@@ -325,6 +376,13 @@ weaver store view resolve --name <store> --root <abs> --path <rel> --keep local|
 weaver store view renew   --root <abs> [--name <store>]
 weaver store view close   --name <store> --root <abs> (--publish | --discard)
 ```
+
+`--project-only` sets `form: "project_only"` in the flag-built spec (section 2a); with `--spec` the file
+carries `"form": "project_only"` itself, and the two are alternatives like the other spec flags.
+The `open` reply gained `form` and `warnings`; `status` gained `form`. `warnings` holds one entry, saying
+the form is deprecated, when a view with a work tree is opened in the old base-plus-project form; a
+read-only include view and a project-only view get an empty list. The refusals of the new form are all the
+existing code `spec`; no code was added, so the table below is still 20 codes.
 
 `--spec` is a `ViewSpec` JSON file without `bucket`, read by the CLI and sent as a param (the daemon
 opens no path the caller names for it); a `bucket` that differs from `--name`'s is refused. `--spec` and
@@ -408,6 +466,7 @@ nothing.
 | Remote delete over a local edit | `put_if_match` returns `NoObject` | `RemoteDeletedLocalModified` conflict, the deleter named from the tombstone |
 | Path traversal in a hostile listing (`..`, `.`, empty segment, backslash, NUL) | the drive's `check_rel` | Key skipped as `BadPath`, reported. Nothing is written outside the root |
 | Symlink escape (a symlink planted where a base directory belongs) | the mirror prunes symlinks first, and `safe_join` refuses symlinked parents | The symlink is removed and replaced by the real directory. Nothing is written through it |
+| Project-only spec that names a base, an empty or traversing prefix, or no project | `ViewSpec::validate` | `ViewError::Spec` (`spec`) before the root, the lease or the store is touched |
 | Symlink in `work/` pointing outside | the scan and `read_regular` (no follow, same inode) | Skipped as `Symlink`, never uploaded |
 | Write outside the writable prefix | bwrap's read-only bind (Linux), the modes (Mac), Landlock | The session cannot reach the store at all. A base file changed on a Mac is reported as tampered and repaired on refresh. A work drive file changed outside a publish makes publish refuse with `Tampered` |
 | Control names created in `/work` (`.drive`, tombstones, `.wt`) | `is_control_key`, the drive's scan | Not published. A top-level `/work/.drive/` is ignored silently by the drive's scan; anything deeper is reported `Reserved` |
@@ -428,7 +487,8 @@ nothing.
 | Store IAM (`policy.rs`, ADR-126 section 3) | A principal reaches only its granted buckets. Writer puts and deletes on `.wt/*` (worktree bucket) and `worktrees/*` (project bucket) are explicitly denied. A revoked grant refuses the next request |
 | The daemon | The session holds no store credential. The daemon derives the spec and holds the lease. Every store call is the daemon's, through `ScopedView`. The verbs' `Guard` checks the root |
 | The view and drive library | Control keys never placed or published. Secret, VCS and hostile names refused. Size ceilings. Symlinks never followed or uploaded. Conditional writes and tombstones. The single-writer lease. Base repair and tamper refusal. Exact-path removal |
-| bwrap | The mount namespace: the session sees `base/` read-only at `/`, `work/` at `/work`, and nothing else of the host. `.state/` and `view.json` are not bound. Network and IPC unsharing (launcher's choice) |
+| The `project_only` form | The manifest lists one bind, the project tree at `/work`, and no `base/` exists: the view never offers a root image or another prefix to the launcher |
+| bwrap | The mount namespace: the session sees `base/` read-only at `/` (old form only), `work/` at `/work`, and nothing else of the host. `.state/` and `view.json` are not bound. Network and IPC unsharing (launcher's choice) |
 | Landlock (inside the bwrap child) | Write access only beneath `/work` (and `/tmp` if granted), so a missed bind cannot widen it |
 | Seatbelt (macOS) | Writes only to `work/`. The only real read-only guarantee for `base/` on the Mac |
 
