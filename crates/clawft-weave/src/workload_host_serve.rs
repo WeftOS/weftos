@@ -157,6 +157,9 @@ pub struct HostParts<'a> {
     /// The `computer` adapter over the daemon's hub (`computer-hub`), when
     /// this node runs one; it is registered as the `computer` route.
     pub computer: Option<clawft_kernel::workload_runtime::ComputerRuntime>,
+    /// The `leader` adapter (Tapestry supervised leaders), when the operator
+    /// configured one in `tapestry-leaders.json`; registered as the `leader` route.
+    pub leader: Option<Arc<clawft_kernel::workload_runtime::LeaderRuntime>>,
 }
 
 /// This node's `workload-host`: the native adapter (and the container
@@ -189,6 +192,12 @@ pub fn local_host(p: HostParts<'_>) -> Result<WorkloadHostService, String> {
                 .with_chain(p.chain.clone()),
         )
     });
+    let leader = p.leader.map(|rt| {
+        Arc::new(
+            WorkloadHost::new(rt, p.gate.clone(), id.clone(), NodeTrustTier::Pinned)
+                .with_chain(p.chain.clone()),
+        )
+    });
     let mut controllers = vec![pk];
     if let Some(cfg) = p.serving {
         controllers.extend(cfg.validate()?);
@@ -209,6 +218,9 @@ pub fn local_host(p: HostParts<'_>) -> Result<WorkloadHostService, String> {
     }
     if let Some(h) = computer {
         svc = svc.with_route("computer", h);
+    }
+    if let Some(h) = leader {
+        svc = svc.with_route(clawft_kernel::workload_runtime::LEADER_ID, h);
     }
     if let Some((h, routes)) = container {
         for r in routes {
