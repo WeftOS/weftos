@@ -28,12 +28,15 @@ use crate::workload_runtime::VerifiedWorkload;
 mod cog;
 mod computer;
 mod health;
+mod leader;
 mod project;
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod computer_tests;
+#[cfg(test)]
+mod leader_tests;
 #[cfg(all(test, feature = "workload-runtime", feature = "mesh", unix, feature = "native"))]
 mod project_tests;
 
@@ -44,6 +47,12 @@ pub use computer::{
     Access as ComputerAccess, Allowlist as ComputerAllowlist, ComputerBody, ComputerKind, KIND_COMPUTER,
     Verdict as ComputerVerdict,
 };
+pub use leader::{
+    CAP_LEADER_TAPESTRY, DEFAULT_GRACE_SECS, DEFAULT_STARTUP_SECS, KIND_TAPESTRY_LEADER, LeaderBody, LeaderKind,
+    MAX_GRACE_SECS, MAX_STARTUP_SECS, SUPERVISOR_ENV, valid_principal,
+};
+#[cfg(all(feature = "workload-runtime", feature = "mesh", unix))]
+pub use leader::leader_workload;
 pub use health::{Health, HealthSample, HealthSpec, SampleState, judge_process};
 #[cfg(all(feature = "workload-runtime", feature = "mesh", unix, feature = "native"))]
 pub use project::{ProjectFacts, ProjectPrepareError, prepare_project};
@@ -137,7 +146,7 @@ impl KindRegistry {
         Self::default()
     }
 
-    /// The in-tree kinds: `cog`, `computer` and `project`.
+    /// The in-tree kinds: `cog`, `computer`, `project` and `tapestry-leader`.
     pub fn builtin() -> Self {
         let mut r = Self::new();
         r.register(Arc::new(CogKind))
@@ -145,6 +154,8 @@ impl KindRegistry {
         r.register(Arc::new(ComputerKind))
             .expect("builtin kind ids are distinct");
         r.register(Arc::new(ProjectKind))
+            .expect("builtin kind ids are distinct");
+        r.register(Arc::new(LeaderKind))
             .expect("builtin kind ids are distinct");
         r
     }

@@ -417,6 +417,11 @@ impl VerifiedWorkload {
                 Vec::new(),
                 Vec::new(),
             ),
+            WorkloadSource::Leader(_) => (
+                format!("leader.{}.{}", self.id, self.version),
+                Vec::new(),
+                Vec::new(),
+            ),
         }
     }
 
@@ -435,6 +440,9 @@ impl VerifiedWorkload {
             ))),
             WorkloadSource::Computer(_) => Err(RuntimeError::AdmissionRefused(format!(
                 "{runtime} runs only signed packages; computer workloads go through the computer hub"
+            ))),
+            WorkloadSource::Leader(_) => Err(RuntimeError::AdmissionRefused(format!(
+                "{runtime} runs only signed packages; leader workloads go through the leader adapter"
             ))),
         }
     }

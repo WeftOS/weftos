@@ -100,6 +100,8 @@ impl WorkloadHost {
             WorkloadSource::Project(_) => ("project_cert", 0.25),
             // The operator's own declaration of a desktop; nothing runs on the node.
             WorkloadSource::Computer(_) => ("operator_attested", 0.0),
+            // The operator's own declaration of a leader process on this node.
+            WorkloadSource::Leader(_) => ("operator_attested", 0.25),
             // Managed: model weights are operator-attested hash manifests
             // (ADR-101 section 3). Adopted: a server the operator started
             // is only observed, nothing is verified. Cost is the share of a

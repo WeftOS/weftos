@@ -74,6 +74,7 @@ fn order(name: &str, hash: &str, variant: &str, computer: Option<Value>) -> Plac
         start: true,
         project_id: None,
         computer,
+        leader: None,
     }
 }
 

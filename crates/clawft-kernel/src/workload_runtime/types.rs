@@ -84,6 +84,29 @@ pub enum WorkloadSource {
     /// own validated declaration, not a signed package. Adapter: the daemon's
     /// computer hub.
     Computer(Box<ComputerPayload>),
+    /// A Tapestry supervised leader process (engine-shape option B):
+    /// authorised by the operator's own validated declaration, not a signed
+    /// package. Adapter: `leader`.
+    Leader(Box<LeaderPayload>),
+}
+
+/// The spec of a [`WorkloadSource::Leader`] workload (see
+/// `workload_kind::LeaderBody` for the validated manifest body it comes from).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeaderPayload {
+    /// Absolute path of the Tapestry binary.
+    pub binary: std::path::PathBuf,
+    /// The leader's principal id (`TAPESTRY_PRINCIPAL`).
+    pub principal: String,
+    /// `TAPESTRY_HOME` override; the adapter derives one per principal when absent.
+    pub home: Option<std::path::PathBuf>,
+    /// Names of daemon environment variables forwarded to the leader.
+    pub env_passthrough: Vec<String>,
+    /// How long the leader gets after SIGTERM to write its session journal
+    /// entry and exit, before SIGKILL.
+    pub grace: Duration,
+    /// How long a start waits for the leader socket to answer.
+    pub startup_wait: Duration,
 }
 
 /// The spec of a [`WorkloadSource::Computer`] workload.
