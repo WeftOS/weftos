@@ -21,7 +21,20 @@
 //! ```
 //!
 //! The leader's session list is its home's, so two principals never share one: the
-//! adapter refuses a second instance whose home equals or nests with another's.
+//! adapter refuses a second instance whose home equals or nests with another's. A
+//! placed order cannot move a home at all; only the operator's file can
+//! ([`LeaderConfig::with_home`]), and even then not into the runtime directory or
+//! under another principal's directory ([`leader_fs::check_home`]).
+//!
+//! # What may run
+//!
+//! The binary must be on the operator's allowlist, and it and every directory
+//! above it must be owned by root or the daemon's user and not writable by anyone
+//! else ([`leader_fs::check_trusted`]): the check and the exec are separate steps,
+//! so a file others can replace is refused. Only variable names the operator
+//! listed ([`LeaderConfig::with_env_allow`]) are forwarded. `run_as` is refused:
+//! the instance directories are created by the daemon and not handed over, so a
+//! leader dropped to another user could neither write its home nor bind its socket.
 //!
 //! # Clients
 //!
@@ -35,11 +48,15 @@
 //! # Health
 //!
 //! Alive and answering means: the process runs and its socket accepts a
-//! connection and holds it for a moment (a leader that closes at once is not
-//! serving). A start waits up to the spec's `startup_wait` for that, and fails,
-//! killing what it started, when the leader exits first or never answers. After
-//! a start, a leader whose socket stops answering reports `Degraded`, and the
-//! host's health heartbeat restarts it within the usual restart budget.
+//! connection from that process (the listener's pid is the spawned pid) and
+//! holds it for a moment (a leader that closes at once is not serving). A start
+//! waits up to the spec's `startup_wait` for that, and fails, killing what it
+//! started, when the leader exits first or never answers. A start refuses when
+//! something already answers on the socket (a leader that outlived its daemon):
+//! it is named, never adopted and never signalled. A socket file nobody listens
+//! on is removed. After a start, a leader whose socket stops answering reports
+//! `Degraded`, and the host's health heartbeat restarts it within the usual
+//! restart budget.
 //!
 //! # Stop
 //!
@@ -48,22 +65,26 @@
 //! graceful stop), then SIGKILL of that same group. Nothing is ever signalled by
 //! name or pattern. The caller's grace can lengthen the wait, never shorten it
 //! below the spec's: the host's restart path passes two seconds, far less than a
-//! leader needs.
+//! leader needs. [`LeaderRuntime::shutdown`] stops every leader and then refuses
+//! further starts, so the host's health restart cannot bring one back while the
+//! daemon is exiting.
 
 use std::collections::HashMap;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use clawft_types::placement::{AttrValue, Capability, CapabilityId, Provenance};
-use tokio::io::AsyncReadExt;
-use tokio::net::UnixStream;
 use tokio::sync::Mutex;
 
 use super::evidence::RunEvidence;
-use super::supervise::{LaunchSpec, ProcLimits, Supervised};
+use super::leader_config::LeaderConfig;
+use super::leader_fs::write_private_file;
+use super::leader_probe::probe;
+use super::leader_proc::{Exit, State, client_env_of, describe, free_socket, limits, reap};
+use super::supervise::{LaunchSpec, Supervised};
 use super::types::{
     Admission, ControlMode, InstanceHandle, InstanceState, InstanceStatus, LeaderPayload,
     RuntimeError, VerifiedWorkload, WorkloadConfig, WorkloadRuntime, WorkloadSource,
@@ -80,74 +101,12 @@ pub const LEADER_ARGS: [&str; 3] = ["agent", "leader", "--no-exit-on-disconnect"
 /// Longest socket path. A Unix socket address holds 104 bytes on macOS and 108 on
 /// Linux, including the terminator.
 const MAX_SOCKET_PATH: usize = 100;
-/// Longest wait for a connection to the leader socket.
-const PROBE_CONNECT: Duration = Duration::from_secs(1);
-/// How long a probe holds the connection to see whether the leader drops it.
-const PROBE_HOLD: Duration = Duration::from_millis(100);
 /// Pause between probes during a start.
 const START_POLL: Duration = Duration::from_millis(50);
 /// Bytes of a leader's output kept as evidence.
 const OUTPUT_LIMIT: usize = 64 * 1024;
 
-/// Where the adapter looks up an environment variable it is asked to forward.
-pub type EnvLookup = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
-
-/// What the adapter needs.
-#[derive(Clone)]
-pub struct LeaderConfig {
-    /// Directory the per-principal instance directories are created under.
-    pub root: PathBuf,
-    /// The binaries this node may run as a leader, by path. A body naming any
-    /// other is refused: without this list any caller who may place a leader would
-    /// choose what the daemon executes. Compared after symlinks are resolved.
-    pub allowed_binaries: Vec<PathBuf>,
-    /// `(uid, gid)` to drop to when the host runs as root.
-    pub run_as: Option<(u32, u32)>,
-    env: EnvLookup,
-}
-
-impl LeaderConfig {
-    /// A config under `root` that runs only `allowed_binaries`, forwarding
-    /// variables from the daemon's own environment.
-    pub fn new(
-        root: impl Into<PathBuf>,
-        allowed_binaries: impl IntoIterator<Item = PathBuf>,
-    ) -> Self {
-        Self {
-            root: root.into(),
-            allowed_binaries: allowed_binaries.into_iter().collect(),
-            run_as: None,
-            env: Arc::new(|n| std::env::var(n).ok()),
-        }
-    }
-
-    /// Drop to `(uid, gid)` when running as root.
-    pub fn with_run_as(mut self, uid: u32, gid: u32) -> Self {
-        self.run_as = Some((uid, gid));
-        self
-    }
-
-    /// Read forwarded variables from `lookup` instead of the process environment.
-    pub fn with_env_lookup(mut self, lookup: EnvLookup) -> Self {
-        self.env = lookup;
-        self
-    }
-}
-
-/// How an exited leader ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Exit {
-    code: Option<i32>,
-    signal: Option<i32>,
-}
-
-#[derive(Default)]
-struct State {
-    proc: Option<Supervised>,
-    last_exit: Option<Exit>,
-}
-
-struct Instance {
+pub(super) struct Instance {
     payload: LeaderPayload,
     binary: PathBuf,
     dir: PathBuf,
@@ -158,15 +117,17 @@ struct Instance {
 
 /// The adapter.
 pub struct LeaderRuntime {
-    cfg: LeaderConfig,
+    pub(super) cfg: LeaderConfig,
     instances: Mutex<HashMap<String, Arc<Instance>>>,
+    /// Set by [`Self::shutdown`]: nothing starts or loads afterwards.
+    closed: AtomicBool,
 }
 
 fn instance_id(principal: &str) -> String {
     format!("leader-{principal}")
 }
 
-fn refuse(m: impl Into<String>) -> RuntimeError {
+pub(super) fn refuse(m: impl Into<String>) -> RuntimeError {
     RuntimeError::AdmissionRefused(m.into())
 }
 
@@ -179,104 +140,23 @@ fn payload_of(w: &VerifiedWorkload) -> Result<&LeaderPayload, RuntimeError> {
     }
 }
 
-fn limits() -> ProcLimits {
-    // A leader runs model turns and tool calls: the cog limits do not apply. Large
-    // finite values, as for the model servers (an explicit RLIM_INFINITY is refused
-    // by some kernels).
-    ProcLimits {
-        mem_bytes: 1 << 46,
-        address_space_bytes: None,
-        rss_poll: super::supervise::RSS_POLL,
-        cpu_secs: None,
-        nofile: 4096,
-        fsize_bytes: 1 << 44,
-        cgroup_memory: false,
-        swap_bytes: None,
-    }
-}
-
-fn private_dir(p: &Path) -> Result<(), RuntimeError> {
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(p)
-        .map_err(|e| RuntimeError::Backend(format!("create {}: {e}", p.display())))
-}
-
-/// Whether the leader at `socket` accepts a connection and keeps it.
-async fn probe(socket: &Path) -> Result<(), String> {
-    let mut s = match tokio::time::timeout(PROBE_CONNECT, UnixStream::connect(socket)).await {
-        Err(_) => return Err("connect timed out".into()),
-        Ok(Err(e)) => return Err(format!("connect: {e}")),
-        Ok(Ok(s)) => s,
-    };
-    let mut b = [0u8; 1];
-    match tokio::time::timeout(PROBE_HOLD, s.read(&mut b)).await {
-        // Nothing said and still open: serving.
-        Err(_) => Ok(()),
-        Ok(Ok(0)) => Err("the leader closed the connection".into()),
-        Ok(Ok(_)) => Ok(()),
-        Ok(Err(e)) => Err(format!("read: {e}")),
-    }
-}
-
-/// Collect an exit the leader made by itself, if it did. Returns its evidence.
-async fn reap(st: &mut State) -> Option<RunEvidence> {
-    st.proc.as_mut()?.try_exit()?;
-    // Already gone: `terminate` only collects how it ended.
-    let ev = st.proc.take()?.terminate(Duration::ZERO).await;
-    st.last_exit = Some(Exit {
-        code: ev.exit_code,
-        signal: ev.signal,
-    });
-    Some(ev)
-}
-
-fn describe(e: Exit) -> String {
-    match (e.code, e.signal) {
-        (Some(c), _) => format!("exit code {c}"),
-        (None, Some(s)) => format!("signal {s}"),
-        _ => "an unknown status".into(),
-    }
-}
-
 impl LeaderRuntime {
-    /// The binary must be on the allowlist, exist, be a regular file and be
-    /// executable. Returns the resolved path, which is what gets run, so a symlink
-    /// swapped afterwards changes nothing.
-    fn check_binary(&self, p: &Path) -> Result<PathBuf, RuntimeError> {
-        let shown = p.display();
-        let real =
-            std::fs::canonicalize(p).map_err(|e| refuse(format!("leader binary {shown}: {e}")))?;
-        let listed = self
-            .cfg
-            .allowed_binaries
-            .iter()
-            .any(|a| std::fs::canonicalize(a).is_ok_and(|a| a == real));
-        if !listed {
-            return Err(refuse(format!(
-                "leader binary {shown} is not on this node's allowlist"
-            )));
-        }
-        let meta =
-            std::fs::metadata(&real).map_err(|e| refuse(format!("leader binary {shown}: {e}")))?;
-        if !meta.is_file() {
-            return Err(refuse(format!(
-                "leader binary {shown} is not a regular file"
-            )));
-        }
-        if meta.permissions().mode() & 0o111 == 0 {
-            return Err(refuse(format!("leader binary {shown} is not executable")));
-        }
-        Ok(real)
-    }
-
     /// An adapter under `cfg`.
     pub fn new(cfg: LeaderConfig) -> Self {
         Self {
             cfg,
             instances: Mutex::new(HashMap::new()),
+            closed: AtomicBool::new(false),
         }
+    }
+
+    fn ensure_open(&self) -> Result<(), RuntimeError> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(RuntimeError::InvalidState(
+                "the leader adapter is shut down".into(),
+            ));
+        }
+        Ok(())
     }
 
     async fn get(&self, h: &InstanceHandle) -> Result<Arc<Instance>, RuntimeError> {
@@ -298,7 +178,11 @@ impl LeaderRuntime {
     /// Stop every running leader gracefully, each with its own grace, in parallel.
     /// A daemon calls this before it exits: a leader writes its session-journal
     /// entry only on a graceful stop, and dropping the adapter kills it outright.
+    ///
+    /// The adapter then refuses every start and load, so the host's health restart
+    /// cannot bring a leader back while the daemon exits.
     pub async fn shutdown(&self) {
+        self.closed.store(true, Ordering::SeqCst);
         let all: Vec<Arc<Instance>> = self.instances.lock().await.values().cloned().collect();
         let stops: Vec<_> = all
             .into_iter()
@@ -330,6 +214,7 @@ impl LeaderRuntime {
             .payload
             .env_passthrough
             .iter()
+            .filter(|n| self.cfg.env_allow.contains(n))
             .filter_map(|n| (self.cfg.env)(n).map(|v| (n.clone(), v)))
             .collect();
         // Last, so they win: the kind refuses to forward these names anyway.
@@ -347,16 +232,6 @@ impl LeaderRuntime {
             groups: Vec::new(),
         })
     }
-}
-
-fn client_env_of(socket: &Path) -> Vec<(String, String)> {
-    vec![
-        (
-            "TAPESTRY_LEADER_SOCKET".into(),
-            socket.to_string_lossy().into_owned(),
-        ),
-        ("TAPESTRY_LEADER_NO_SPAWN".into(), "1".into()),
-    ]
 }
 
 #[async_trait]
@@ -377,6 +252,7 @@ impl WorkloadRuntime for LeaderRuntime {
 
     async fn admit(&self, w: &VerifiedWorkload) -> Result<Admission, RuntimeError> {
         let p = payload_of(w)?;
+        self.check_payload(p)?;
         let real = self.check_binary(&p.binary)?;
         Ok(Admission {
             runtime: LEADER_ID.into(),
@@ -391,7 +267,9 @@ impl WorkloadRuntime for LeaderRuntime {
         w: &VerifiedWorkload,
         _cfg: &WorkloadConfig,
     ) -> Result<InstanceHandle, RuntimeError> {
+        self.ensure_open()?;
         let payload = payload_of(w)?.clone();
+        self.check_payload(&payload)?;
         let binary = self.check_binary(&payload.binary)?;
         let iid = instance_id(&payload.principal);
         let dir = self.cfg.root.join(&iid);
@@ -408,11 +286,7 @@ impl WorkloadRuntime for LeaderRuntime {
                 "{iid} is already loaded"
             )));
         }
-        private_dir(&dir)?;
-        let home = payload.home.clone().unwrap_or_else(|| dir.join("home"));
-        private_dir(&home)?;
-        let home = std::fs::canonicalize(&home)
-            .map_err(|e| RuntimeError::Backend(format!("resolve {}: {e}", home.display())))?;
+        let home = self.resolve_home(&payload.principal, &dir)?;
         // One session list per principal: no two homes may be, or contain, one another.
         if let Some(other) = map
             .values()
@@ -428,8 +302,7 @@ impl WorkloadRuntime for LeaderRuntime {
             .into_iter()
             .map(|(k, v)| format!("{k}={v}\n"))
             .collect::<String>();
-        std::fs::write(dir.join("client.env"), env_file)
-            .map_err(|e| RuntimeError::Backend(format!("write client.env: {e}")))?;
+        write_private_file(&dir.join("client.env"), &env_file)?;
         map.insert(
             iid.clone(),
             Arc::new(Instance {
@@ -453,6 +326,7 @@ impl WorkloadRuntime for LeaderRuntime {
     /// answer. A leader that exits first, or never answers, is cleaned up and the
     /// start fails.
     async fn start(&self, h: &InstanceHandle) -> Result<(), RuntimeError> {
+        self.ensure_open()?;
         let inst = self.get(h).await?;
         let mut st = inst.state.lock().await;
         reap(&mut st).await;
@@ -461,6 +335,7 @@ impl WorkloadRuntime for LeaderRuntime {
         }
         // The binary may have changed since load: the same checks, every start.
         self.check_binary(&inst.binary)?;
+        free_socket(&inst.socket).await?;
         st.proc = Some(Supervised::spawn(self.launch(&inst)?)?);
         st.last_exit = None;
         let wait = inst.payload.startup_wait;
@@ -473,7 +348,8 @@ impl WorkloadRuntime for LeaderRuntime {
                     "the leader exited during startup ({how})"
                 )));
             }
-            if probe(&inst.socket).await.is_ok() {
+            let pid = st.proc.as_ref().and_then(Supervised::pid);
+            if probe(&inst.socket, pid).await.is_ok() {
                 return Ok(());
             }
             if Instant::now() >= deadline {
@@ -545,7 +421,7 @@ impl WorkloadRuntime for LeaderRuntime {
             };
         };
         reap(&mut st).await;
-        let Some(pid) = st.proc.as_ref().map(|p| p.pid()) else {
+        let Some(pid) = st.proc.as_ref().map(Supervised::pid) else {
             return match st.last_exit {
                 None => InstanceStatus::of(InstanceState::Loaded),
                 Some(e) => InstanceStatus {
@@ -555,18 +431,18 @@ impl WorkloadRuntime for LeaderRuntime {
                 },
             };
         };
-        let pid = pid.map_or_else(|| "?".into(), |p| p.to_string());
+        let shown = pid.map_or_else(|| "?".into(), |p| p.to_string());
         let socket = inst.socket.display();
-        match probe(&inst.socket).await {
+        match probe(&inst.socket, pid).await {
             Ok(()) => InstanceStatus {
                 state: InstanceState::Running,
                 exit_code: None,
-                detail: Some(format!("pid {pid}, socket {socket}")),
+                detail: Some(format!("pid {shown}, socket {socket}")),
             },
             Err(why) => InstanceStatus {
                 state: InstanceState::Degraded,
                 exit_code: None,
-                detail: Some(format!("pid {pid}, socket {socket} not answering: {why}")),
+                detail: Some(format!("pid {shown}, socket {socket} not answering: {why}")),
             },
         }
     }

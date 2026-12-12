@@ -42,6 +42,11 @@ pub mod host_contract;
 pub mod host_seed;
 pub mod infer;
 pub mod leader;
+pub mod leader_config;
+mod leader_admit;
+mod leader_fs;
+mod leader_probe;
+mod leader_proc;
 pub mod logical;
 pub mod native;
 pub mod seed;
@@ -76,6 +81,8 @@ mod tests_host;
 pub(crate) mod leader_stub;
 #[cfg(test)]
 mod tests_leader;
+#[cfg(test)]
+mod tests_leader_hardening;
 #[cfg(test)]
 mod tests_live;
 #[cfg(test)]
@@ -115,7 +122,8 @@ pub use host_contract::{CogIdentity, HostContract};
 pub use infer::{
     InferConfig, InferFlavor, InferMode, InferRuntime, InferenceSpec, ManagedConfig, RestartPolicy,
 };
-pub use leader::{EnvLookup, LEADER_ARGS, LEADER_ID, LeaderConfig, LeaderRuntime};
+pub use leader::{LEADER_ARGS, LEADER_ID, LeaderRuntime};
+pub use leader_config::{EnvLookup, LeaderConfig};
 pub use logical::{
     CAP_PROJECT_LOGICAL, ChildIdentity, ChildLauncher, ChildProbe, ChildRef, ChildSpec, LOGICAL_ID, LogicalRuntime,
 };

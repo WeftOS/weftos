@@ -43,7 +43,7 @@ fn a_valid_body_passes_and_defaults_apply() {
     let min = LeaderBody::parse(&json!({"binary": "/b/t", "principal": "a"})).unwrap();
     assert_eq!(min.grace_secs, DEFAULT_GRACE_SECS);
     assert_eq!(min.startup_secs, DEFAULT_STARTUP_SECS);
-    assert!(min.env_passthrough.is_empty() && min.home.is_none());
+    assert!(min.env_passthrough.is_empty());
 }
 
 #[test]
@@ -69,9 +69,19 @@ fn bad_bodies_are_rejected_with_a_reason() {
         (with(good(), "binary", json!("/opt/./t")), "."),
         (with(good(), "binary", json!("")), "binary"),
         (with(good(), "binary", json!("/a\u{0}b")), "binary"),
-        // home
-        (with(good(), "home", json!("rel/home")), "absolute"),
-        (with(good(), "home", json!("/data/../etc")), ".."),
+        // a placed order cannot move the home: only the operator's file can
+        (
+            with(good(), "home", json!("/data/leaders/bot-sales")),
+            "tapestry-leader body",
+        ),
+        (
+            with(
+                good(),
+                "home",
+                json!("/var/lib/other/leaders/leader-x/home"),
+            ),
+            "tapestry-leader body",
+        ),
         // passthrough
         (
             with(good(), "env_passthrough", json!(["lower"])),
@@ -100,11 +110,42 @@ fn bad_bodies_are_rejected_with_a_reason() {
         ),
         (
             with(good(), "env_passthrough", json!(["LD_PRELOAD"])),
-            "loader",
+            "loads",
         ),
         (
             with(good(), "env_passthrough", json!(["DYLD_INSERT_LIBRARIES"])),
-            "loader",
+            "loads",
+        ),
+        (
+            with(good(), "env_passthrough", json!(["DYLD_LIBRARY_PATH"])),
+            "loads",
+        ),
+        // the whole TAPESTRY_ family, not only the four the supervisor sets
+        (
+            with(
+                good(),
+                "env_passthrough",
+                json!(["TAPESTRY_RELAY_ON_DEMAND"]),
+            ),
+            "supervisor",
+        ),
+        (
+            with(good(), "env_passthrough", json!(["TAPESTRY_ANYTHING"])),
+            "supervisor",
+        ),
+        // the search path, and the C library's and allocator's hooks
+        (with(good(), "env_passthrough", json!(["PATH"])), "loads"),
+        (
+            with(good(), "env_passthrough", json!(["GLIBC_TUNABLES"])),
+            "loads",
+        ),
+        (
+            with(good(), "env_passthrough", json!(["MALLOC_CONF"])),
+            "loads",
+        ),
+        (
+            with(good(), "env_passthrough", json!(["GCONV_PATH"])),
+            "loads",
         ),
         (
             with(
@@ -116,7 +157,11 @@ fn bad_bodies_are_rejected_with_a_reason() {
         ),
         // bounds
         (with(good(), "grace_secs", json!(0)), "grace_secs"),
-        (with(good(), "grace_secs", json!(121)), "grace_secs"),
+        // a stall of the node's instance verbs is bounded at 30 s each way
+        (with(good(), "grace_secs", json!(31)), "grace_secs"),
+        (with(good(), "grace_secs", json!(120)), "grace_secs"),
+        (with(good(), "startup_secs", json!(31)), "startup_secs"),
+        (with(good(), "startup_secs", json!(120)), "startup_secs"),
         (with(good(), "startup_secs", json!(0)), "startup_secs"),
         (with(good(), "startup_secs", json!(1000)), "startup_secs"),
         // no argv or other knob: the adapter owns the command line
@@ -152,7 +197,7 @@ fn another_kinds_envelope_is_refused() {
 #[test]
 fn the_workload_is_built_from_the_body_and_pinned_to_the_principal() {
     use crate::workload_runtime::WorkloadSource;
-    let w = leader_workload(&env(with(good(), "home", json!("/data/leaders/bot-sales")))).unwrap();
+    let w = leader_workload(&env(good())).unwrap();
     assert_eq!(
         (w.kind.as_str(), w.id.as_str()),
         (KIND_TAPESTRY_LEADER, "bot-sales")
@@ -161,10 +206,6 @@ fn the_workload_is_built_from_the_body_and_pinned_to_the_principal() {
         panic!("not a leader source")
     };
     assert_eq!(p.binary, std::path::Path::new("/opt/tapestry/bin/tapestry"));
-    assert_eq!(
-        p.home.as_deref(),
-        Some(std::path::Path::new("/data/leaders/bot-sales"))
-    );
     assert_eq!(p.grace, std::time::Duration::from_secs(20));
     assert_eq!(p.env_passthrough, ["HOME", "WEFTOS_RUNTIME_DIR"]);
     let spec = LeaderKind.spec(&w).unwrap();
@@ -184,4 +225,31 @@ fn the_workload_is_built_from_the_body_and_pinned_to_the_principal() {
         .to_string();
     assert!(e.contains("no signed package"), "{e}");
     assert!(leader_workload(&env(with(good(), "principal", json!("BAD")))).is_err());
+}
+
+#[test]
+fn the_longest_grace_and_startup_are_accepted_and_one_more_second_is_not() {
+    let at = |g: u64, s: u64| {
+        LeaderBody::parse(
+            &json!({"binary": "/b/t", "principal": "a", "grace_secs": g, "startup_secs": s}),
+        )
+    };
+    assert!(at(MAX_GRACE_SECS, MAX_STARTUP_SECS).is_ok());
+    assert!(at(MAX_GRACE_SECS + 1, 1).is_err());
+    assert!(at(1, MAX_STARTUP_SECS + 1).is_err());
+}
+
+#[test]
+fn an_operator_env_name_gets_the_same_checks_as_a_body_name() {
+    assert!(check_env_name("env_allow[0]", "ANTHROPIC_API_KEY").is_ok());
+    for bad in [
+        "PATH",
+        "LD_PRELOAD",
+        "DYLD_FALLBACK_LIBRARY_PATH",
+        "TAPESTRY_X",
+        "lower",
+        "",
+    ] {
+        assert!(check_env_name("env_allow[0]", bad).is_err(), "{bad:?}");
+    }
 }

@@ -7,8 +7,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::host_contract::HostContract;
-use super::leader::{LEADER_ARGS, LeaderConfig, LeaderRuntime};
-use super::leader_stub::{alive, gone, lookup, read_num, until, workload, write_stub};
+use super::leader::{LEADER_ARGS, LeaderRuntime};
+use super::leader_config::LeaderConfig;
+use super::leader_stub::{
+    STUB_ENV, alive, config, gone, read_num, require_python, until, workload, write_stub,
+};
 use super::types::{
     InstanceHandle, InstanceState, RunMode, RuntimeError, WorkloadConfig, WorkloadRuntime,
 };
@@ -25,8 +28,7 @@ struct Rig {
 fn rig_with(vars: &[(&str, &str)]) -> Rig {
     let tmp = tempfile::tempdir().unwrap();
     let stub = write_stub(tmp.path());
-    let cfg =
-        LeaderConfig::new(tmp.path().join("leaders"), [stub.clone()]).with_env_lookup(lookup(vars));
+    let cfg = config(tmp.path().join("leaders"), &stub, vars);
     Rig {
         stub,
         rt: LeaderRuntime::new(cfg),
@@ -74,6 +76,7 @@ fn read(p: &Path) -> String {
 
 #[tokio::test]
 async fn a_leader_starts_with_the_fixed_argv_its_own_home_and_a_cleared_environment() {
+    require_python!();
     let r = rig_with(&[("STUB_TERM_DELAY", "0")]);
     let h = r.up("bot-a").await;
     let home = r.home("bot-a");
@@ -107,6 +110,7 @@ async fn a_leader_starts_with_the_fixed_argv_its_own_home_and_a_cleared_environm
 
 #[tokio::test]
 async fn clients_are_given_the_socket_and_the_no_spawn_switch() {
+    require_python!();
     let r = rig();
     let h = r.up("bot-a").await;
     let home = r.home("bot-a");
@@ -133,6 +137,7 @@ async fn clients_are_given_the_socket_and_the_no_spawn_switch() {
 
 #[tokio::test]
 async fn two_principals_get_separate_homes_and_sockets() {
+    require_python!();
     let r = rig();
     let (a, b) = (r.up("bot-a").await, r.up("bot-b").await);
     let (ha, hb) = (r.home("bot-a"), r.home("bot-b"));
@@ -170,20 +175,31 @@ async fn a_second_instance_of_one_principal_and_overlapping_homes_are_refused() 
             .await
             .unwrap_err();
     assert!(matches!(again, RuntimeError::InvalidState(_)), "{again:?}");
-    // Another principal pointed at bot-a's home, or at a directory inside or above it.
-    for home in [
-        r.home("bot-a"),
-        r.home("bot-a").join("sub"),
-        r.home("bot-a").parent().unwrap().to_path_buf(),
+    // Operator homes outside the leaders directory: one may not be, or sit in,
+    // another's.
+    let ext = r.tmp.path().join("ext");
+    for (a, b) in [
+        (ext.join("h"), ext.join("h")),
+        (ext.join("h"), ext.join("h").join("sub")),
+        (ext.join("h").join("sub"), ext.join("h")),
     ] {
-        let mut w = workload(&r.stub, "bot-b", GRACE, STARTUP);
-        if let super::types::WorkloadSource::Leader(p) = &mut w.source {
-            p.home = Some(home.clone());
-        }
-        let e = r.rt.load(&w, &cfg()).await.unwrap_err();
+        let tmp = tempfile::tempdir().unwrap();
+        let stub = write_stub(tmp.path());
+        let rt = LeaderRuntime::new(
+            config(tmp.path().join("leaders"), &stub, &[])
+                .with_home("bot-a", a.clone())
+                .with_home("bot-b", b.clone()),
+        );
+        rt.load(&workload(&stub, "bot-a", GRACE, STARTUP), &cfg())
+            .await
+            .unwrap();
+        let e = rt
+            .load(&workload(&stub, "bot-b", GRACE, STARTUP), &cfg())
+            .await
+            .unwrap_err();
         assert!(
             matches!(e, RuntimeError::AdmissionRefused(ref m) if m.contains("overlaps")),
-            "{home:?}: {e:?}"
+            "{a:?} / {b:?}: {e:?}"
         );
     }
 }
@@ -196,10 +212,10 @@ async fn a_missing_or_unrunnable_binary_is_refused_with_its_path() {
     let plain = tmp.path().join("not-executable");
     std::fs::write(&plain, "#!/bin/sh\n").unwrap();
     // All three are on the allowlist, so only the file checks can refuse them.
-    let rt = LeaderRuntime::new(LeaderConfig::new(
-        tmp.path().join("leaders"),
-        [dir.clone(), plain.clone()],
-    ));
+    let rt = LeaderRuntime::new(
+        LeaderConfig::new(tmp.path().join("leaders"), [dir.clone(), plain.clone()])
+            .with_env_allow(STUB_ENV.map(String::from)),
+    );
     for (bin, want) in [
         (tmp.path().join("absent"), "absent"),
         (dir, "not a regular file"),
@@ -245,7 +261,7 @@ async fn a_socket_path_too_long_for_the_os_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let stub = write_stub(tmp.path());
     let deep = tmp.path().join("d".repeat(100));
-    let rt = LeaderRuntime::new(LeaderConfig::new(deep, [stub.clone()]));
+    let rt = LeaderRuntime::new(config(deep, &stub, &[]));
     let e = rt
         .load(&workload(&stub, "bot-a", GRACE, STARTUP), &cfg())
         .await
@@ -276,6 +292,7 @@ async fn another_kinds_workload_is_refused() {
 
 #[tokio::test]
 async fn a_leader_that_never_answers_fails_the_start_and_is_killed() {
+    require_python!();
     let r = rig_with(&[("STUB_NO_LISTEN", "1")]);
     let h = r.load("bot-a", GRACE, Duration::from_millis(600)).await;
     let t = Instant::now();
@@ -299,6 +316,7 @@ async fn a_leader_that_never_answers_fails_the_start_and_is_killed() {
 
 #[tokio::test]
 async fn a_leader_that_exits_while_starting_fails_the_start_with_its_exit_code() {
+    require_python!();
     let r = rig_with(&[("STUB_EXIT_AT_START", "3")]);
     let h = r.load("bot-a", GRACE, STARTUP).await;
     let t = Instant::now();
@@ -317,6 +335,7 @@ async fn a_leader_that_exits_while_starting_fails_the_start_with_its_exit_code()
 
 #[tokio::test]
 async fn a_crash_is_reported_and_a_start_brings_it_back() {
+    require_python!();
     let r = rig();
     let h = r.up("bot-a").await;
     let home = r.home("bot-a");
@@ -348,6 +367,7 @@ async fn a_crash_is_reported_and_a_start_brings_it_back() {
 
 #[tokio::test]
 async fn a_socket_that_stops_answering_is_degraded_while_the_process_lives() {
+    require_python!();
     let r = rig();
     let h = r.up("bot-a").await;
     let sock = r.home("bot-a").parent().unwrap().join("leader.sock");
@@ -360,6 +380,7 @@ async fn a_socket_that_stops_answering_is_degraded_while_the_process_lives() {
 
 #[tokio::test]
 async fn a_graceful_stop_lets_the_leader_write_its_journal_entry() {
+    require_python!();
     let r = rig_with(&[("STUB_TERM_DELAY", "0.5")]);
     let h = r.up("bot-a").await;
     let home = r.home("bot-a");
@@ -379,6 +400,7 @@ async fn a_graceful_stop_lets_the_leader_write_its_journal_entry() {
 
 #[tokio::test]
 async fn the_caller_cannot_shorten_the_specs_grace() {
+    require_python!();
     // The host's restart path passes two seconds; here a hundred milliseconds.
     let r = rig_with(&[("STUB_TERM_DELAY", "0.6")]);
     let h = r.up("bot-a").await;
@@ -393,6 +415,7 @@ async fn the_caller_cannot_shorten_the_specs_grace() {
 
 #[tokio::test]
 async fn a_leader_that_ignores_sigterm_is_killed_after_the_grace_and_only_its_group() {
+    require_python!();
     let r = rig_with(&[("STUB_IGNORE_TERM", "1")]);
     let h = r.load("bot-a", Duration::from_secs(1), STARTUP).await;
     r.rt.start(&h).await.unwrap();
@@ -427,6 +450,7 @@ async fn a_leader_that_ignores_sigterm_is_killed_after_the_grace_and_only_its_gr
 
 #[tokio::test]
 async fn unload_needs_a_stopped_leader_and_keeps_its_sessions() {
+    require_python!();
     let r = rig();
     let h = r.up("bot-a").await;
     assert!(matches!(
@@ -446,6 +470,7 @@ async fn unload_needs_a_stopped_leader_and_keeps_its_sessions() {
 
 #[tokio::test]
 async fn stopping_one_that_never_started_is_not_an_error_and_a_double_start_is() {
+    require_python!();
     let r = rig();
     let h = r.load("bot-a", GRACE, STARTUP).await;
     assert_eq!(r.rt.status(&h).await.state, InstanceState::Loaded);
@@ -460,6 +485,7 @@ async fn stopping_one_that_never_started_is_not_an_error_and_a_double_start_is()
 
 #[tokio::test]
 async fn shutdown_stops_every_leader_gracefully() {
+    require_python!();
     let r = rig_with(&[("STUB_TERM_DELAY", "0.2")]);
     let (a, b) = (r.up("bot-a").await, r.up("bot-b").await);
     r.rt.shutdown().await;

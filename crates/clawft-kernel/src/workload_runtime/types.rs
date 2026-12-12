@@ -98,8 +98,6 @@ pub struct LeaderPayload {
     pub binary: std::path::PathBuf,
     /// The leader's principal id (`TAPESTRY_PRINCIPAL`).
     pub principal: String,
-    /// `TAPESTRY_HOME` override; the adapter derives one per principal when absent.
-    pub home: Option<std::path::PathBuf>,
     /// Names of daemon environment variables forwarded to the leader.
     pub env_passthrough: Vec<String>,
     /// How long the leader gets after SIGTERM to write its session journal

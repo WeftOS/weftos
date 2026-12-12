@@ -49,7 +49,7 @@ pub use computer::{
 };
 pub use leader::{
     CAP_LEADER_TAPESTRY, DEFAULT_GRACE_SECS, DEFAULT_STARTUP_SECS, KIND_TAPESTRY_LEADER, LeaderBody, LeaderKind,
-    MAX_GRACE_SECS, MAX_STARTUP_SECS, SUPERVISOR_ENV, valid_principal,
+    MAX_GRACE_SECS, MAX_STARTUP_SECS, SUPERVISOR_ENV, check_abs_path, check_env_name, valid_principal,
 };
 #[cfg(all(feature = "workload-runtime", feature = "mesh", unix))]
 pub use leader::leader_workload;

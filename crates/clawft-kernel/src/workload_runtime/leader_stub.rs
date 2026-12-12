@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::leader::EnvLookup;
+use super::leader_config::{EnvLookup, LeaderConfig};
 use super::types::{LeaderPayload, VerifiedWorkload, WorkloadSource};
 
 const SCRIPT: &str = r#"#!/usr/bin/env python3
@@ -83,6 +83,48 @@ pub fn write_stub(dir: &Path) -> PathBuf {
     p
 }
 
+/// Whether `python3` is on `PATH`. The stub is a Python script run through
+/// `#!/usr/bin/env python3`: a machine without it cannot run these tests, and
+/// they skip (see [`require_python`]) rather than fail.
+pub fn python3_available() -> bool {
+    std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|d| {
+            std::fs::metadata(d.join("python3"))
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+    })
+}
+
+/// Return early, with a note, from a test that needs the stub when `python3` is
+/// absent.
+macro_rules! require_python {
+    () => {
+        if !$crate::workload_runtime::leader_stub::python3_available() {
+            eprintln!("skipped: python3 is not on PATH, and the stub leader is a Python script");
+            return;
+        }
+    };
+}
+pub(crate) use require_python;
+
+/// The environment names the stub is given: its `PATH` (the shebang needs one)
+/// and the `STUB_*` knobs.
+pub const STUB_ENV: [&str; 5] = [
+    "PATH",
+    "STUB_TERM_DELAY",
+    "STUB_IGNORE_TERM",
+    "STUB_NO_LISTEN",
+    "STUB_EXIT_AT_START",
+];
+
+/// An adapter config that runs `stub` under `root`, with the variables in `vars`
+/// as the daemon's environment and [`STUB_ENV`] as what the operator allows.
+pub fn config(root: PathBuf, stub: &Path, vars: &[(&str, &str)]) -> LeaderConfig {
+    LeaderConfig::new(root, [stub.to_path_buf()])
+        .with_env_lookup(lookup(vars))
+        .with_env_allow(STUB_ENV.map(String::from))
+}
+
 /// A forwarded-environment lookup over a fixed table plus the test's own `PATH`
 /// (the stub's `env` shebang needs one).
 pub fn lookup(vars: &[(&str, &str)]) -> EnvLookup {
@@ -111,21 +153,17 @@ pub fn workload(
         source: WorkloadSource::Leader(Box::new(LeaderPayload {
             binary: binary.to_path_buf(),
             principal: principal.into(),
-            home: None,
-            env_passthrough: [
-                "PATH",
-                "STUB_TERM_DELAY",
-                "STUB_IGNORE_TERM",
-                "STUB_NO_LISTEN",
-                "STUB_EXIT_AT_START",
-            ]
-            .map(String::from)
-            .to_vec(),
+            env_passthrough: STUB_ENV.map(String::from).to_vec(),
             grace,
             startup_wait: startup,
         })),
     }
 }
+
+/// How old a heartbeat may be and still count as alive. Generous: a loaded CI host
+/// can starve a Python thread that sleeps 50 ms for a good while (one run saw a live
+/// bystander look dead at 0.5 s).
+const FRESH_SECS: f64 = 1.5;
 
 /// Whether the stub with `pid` is running: its `beat` file, rewritten every 50 ms,
 /// names that pid and is fresh. (Probing the pid directly needs a libc call, and a
@@ -141,12 +179,12 @@ pub fn alive(home: &Path, pid: i32) -> bool {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64());
-    p.parse::<i32>().is_ok_and(|p| p == pid) && t.parse::<f64>().is_ok_and(|t| now - t < 0.5)
+    p.parse::<i32>().is_ok_and(|p| p == pid) && t.parse::<f64>().is_ok_and(|t| now - t < FRESH_SECS)
 }
 
 /// Wait (a few seconds at most) for the stub with `pid` to stop beating.
 pub async fn gone(home: &Path, pid: i32) -> bool {
-    until(Duration::from_secs(3), || !alive(home, pid)).await
+    until(Duration::from_secs(5), || !alive(home, pid)).await
 }
 
 /// Read a number the stub wrote under `home`.
