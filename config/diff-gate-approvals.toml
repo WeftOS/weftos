@@ -3244,3 +3244,157 @@ pattern     = "*"
 blob        = "b3bfe752786754fe35a4551cf6c860c43331b4d6"
 reason      = "owner calls 2026-12-11: stable store.view error payload and chain.append for session-journal kinds outside a project; reviewed file version"
 approved_by = "owner"
+
+# RC integration rows: owner approved the set in docs/tapestry-leader/rc-gate-rows-draft-2026-12-12.md on 2026-12-12
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_runtime/leader.rs"
+pattern     = "*"
+blob        = "cdc6c395e8b4fea1203df69650afdcbe8bd9d61a"
+reason      = "tapestry-leader adoption (L-15), shutdown budget (L-12) and project-only scoped view: reviewed file version; owner approval 2026-12-12"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_runtime/leader_admit.rs"
+pattern     = "*"
+blob        = "4ecf0247d8467b4f5d6b5ad332e0d905a2ec1303"
+reason      = "tapestry-leader adoption (L-15), shutdown budget (L-12) and project-only scoped view: reviewed file version; owner approval 2026-12-12"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_runtime/leader_adopt.rs"
+pattern     = "*"
+blob        = "8ae6417454d0917f3124fc8587f433142e842753"
+reason      = "tapestry-leader adoption (L-15), shutdown budget (L-12) and project-only scoped view: reviewed file version; owner approval 2026-12-12"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_runtime/leader_proc.rs"
+pattern     = "*"
+blob        = "eb370cdf065f7e788d89041363510eb9d36cc8bb"
+reason      = "tapestry-leader adoption (L-15), shutdown budget (L-12) and project-only scoped view: reviewed file version; owner approval 2026-12-12"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_runtime/mod.rs"
+pattern     = "*"
+blob        = "20ccce0e7cc2088f3c5bd012c6e91a16474bbb70"
+reason      = "tapestry-leader adoption (L-15), shutdown budget (L-12) and project-only scoped view: reviewed file version; owner approval 2026-12-12"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_runtime/supervise.rs"
+pattern     = "*"
+blob        = "e30d523aff9c5274023e31a681002a5dee7f87ff"
+reason      = "tapestry-leader adoption (L-15), shutdown budget (L-12) and project-only scoped view: reviewed file version; owner approval 2026-12-12"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_runtime/tests_leader_adopt.rs"
+pattern     = "*"
+blob        = "b3a372ff22efb72a71966d97a4c77b98b1144ab5"
+reason      = "tapestry-leader adoption (L-15), shutdown budget (L-12) and project-only scoped view: reviewed file version; owner approval 2026-12-12"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/store_view_args.rs"
+pattern     = "*"
+blob        = "8237cba9be1f26cbfb39eeac54ac3cc47c4d901d"
+reason      = "tapestry-leader adoption (L-15), shutdown budget (L-12) and project-only scoped view: reviewed file version; owner approval 2026-12-12"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/daemon.rs"
+pattern     = "*"
+blob        = "b8318052647d3408c10eb10569ff78ac757b99a2"
+reason      = "tapestry-leader adoption (L-15), shutdown budget (L-12) and project-only scoped view: reviewed file version; owner approval 2026-12-12"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/lib.rs"
+pattern     = "*"
+blob        = "a81cc20d4f45caa57e75d6c88135cbd75cc688cb"
+reason      = "tapestry-leader adoption (L-15), shutdown budget (L-12) and project-only scoped view: reviewed file version; owner approval 2026-12-12"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_view.rs"
+pattern     = "*"
+blob        = "da664e2083266303a0bb5ae012b3f1eafc1d2535"
+reason      = "tapestry-leader adoption (L-15), shutdown budget (L-12) and project-only scoped view: reviewed file version; owner approval 2026-12-12"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/workload_leader.rs"
+pattern     = "*"
+blob        = "9a73171bd05f21f01764e8c0ccfa6544dd4d54e8"
+reason      = "tapestry-leader adoption (L-15), shutdown budget (L-12) and project-only scoped view: reviewed file version; owner approval 2026-12-12"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/view.rs"
+pattern     = "*"
+blob        = "0f201b59f790d9b75c376636665f3c87276b7a2f"
+reason      = "tapestry-leader adoption (L-15), shutdown budget (L-12) and project-only scoped view: reviewed file version; owner approval 2026-12-12"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/view/spec.rs"
+pattern     = "*"
+blob        = "63cf3411c27c04607c5b16b5d9c6a69ae0ad50fe"
+reason      = "tapestry-leader adoption (L-15), shutdown budget (L-12) and project-only scoped view: reviewed file version; owner approval 2026-12-12"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/view/tests_project_only.rs"
+pattern     = "*"
+blob        = "97a31eb48335c98ef6d32f9cfe4f24ee99a3e356"
+reason      = "tapestry-leader adoption (L-15), shutdown budget (L-12) and project-only scoped view: reviewed file version; owner approval 2026-12-12"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/view/tree.rs"
+pattern     = "*"
+blob        = "a288bfc1606ce041635d1d4061a02640a3106411"
+reason      = "tapestry-leader adoption (L-15), shutdown budget (L-12) and project-only scoped view: reviewed file version; owner approval 2026-12-12"
+approved_by = "owner"
+
+[[approval]]
+rule        = "process"
+path        = "crates/clawft-kernel/src/workload_runtime/tests_leader_adopt.rs"
+pattern     = 'use std::os::unix::process::CommandExt;'
+blob        = "b3a372ff22efb72a71966d97a4c77b98b1144ab5"
+reason      = "tapestry-leader adoption (L-15), shutdown budget (L-12) and project-only scoped view: reviewed file version; owner approval 2026-12-12 (test only: starts the stand-in orphan leader)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "process"
+path        = "crates/clawft-kernel/src/workload_runtime/tests_leader_adopt.rs"
+pattern     = 'use std::process::\{Child, Command, Stdio\};'
+blob        = "b3a372ff22efb72a71966d97a4c77b98b1144ab5"
+reason      = "tapestry-leader adoption (L-15), shutdown budget (L-12) and project-only scoped view: reviewed file version; owner approval 2026-12-12 (test only: starts the stand-in orphan leader)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "process"
+path        = "crates/clawft-kernel/src/workload_runtime/tests_leader_adopt.rs"
+pattern     = 'let mut cmd = Command::new\(&self\.python\);'
+blob        = "b3a372ff22efb72a71966d97a4c77b98b1144ab5"
+reason      = "tapestry-leader adoption (L-15), shutdown budget (L-12) and project-only scoped view: reviewed file version; owner approval 2026-12-12 (test only: starts the stand-in orphan leader)"
+approved_by = "owner"
