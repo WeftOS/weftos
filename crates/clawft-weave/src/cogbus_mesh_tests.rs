@@ -158,3 +158,125 @@ fn a_released_cog_without_limits_runs_but_cannot_be_exposed() {
     broker.set_mesh_limits("board", MeshLimits::STARTING);
     assert!(super::check_expose_on(&broker, ID).is_ok());
 }
+
+/// One node of the real-TCP test: a runtime under `enforce`, built as the
+/// daemon builds it (no `require_authenticated_seeds`), with its broker.
+struct TcpNode {
+    id: String,
+    rt: Arc<MeshRuntime>,
+    broker: Arc<Broker>,
+    reg: Arc<ExposureRegistry>,
+    identity: Arc<clawft_kernel::mesh_admit::DialIdentity>,
+    noise: Arc<clawft_kernel::mesh_noise::NoiseConfig>,
+    gate: Arc<dyn clawft_kernel::mesh_admit::AdmissionGate>,
+    _files: tempfile::TempDir,
+}
+
+impl TcpNode {
+    fn new(seed: u8) -> Self {
+        use clawft_kernel::mesh_admit::{CryptoGate, DialIdentity, OpenVerdicts};
+        use clawft_kernel::mesh_noise::{NoiseConfig, NoisePattern, noise_static_public};
+        use clawft_kernel::mesh_runtime::MeshAuthentication;
+        const GENESIS: [u8; 32] = [91; 32];
+        let files = tempfile::tempdir().unwrap();
+        let identity = Arc::new(DialIdentity {
+            key: ed25519_dalek::SigningKey::from_bytes(&[seed; 32]),
+            genesis: GENESIS,
+            platform: "cogbus-tcp-test".into(),
+            capabilities: Vec::new(),
+            ml_key: None,
+        });
+        let noise = Arc::new(NoiseConfig {
+            pattern: NoisePattern::XX,
+            local_private_key: [seed.wrapping_add(100); 32],
+            remote_static_key: None,
+        });
+        let gate: Arc<dyn clawft_kernel::mesh_admit::AdmissionGate> = Arc::new(CryptoGate::new(
+            GENESIS,
+            Arc::new(clawft_kernel::revocation::RevocationList::new(files.path().join("revocations.json"))),
+            Arc::new(OpenVerdicts),
+            clawft_types::config::MeshAdmissionMode::Enforce,
+        ));
+        let id = clawft_kernel::node_id_from_pubkey(&identity.key.verifying_key().to_bytes());
+        let rt = Arc::new(MeshRuntime::new(id.clone()));
+        rt.set_enforcing(true);
+        assert!(rt.set_authentication(MeshAuthentication {
+            gate: gate.clone(),
+            identity: identity.clone(),
+            noise_static: noise_static_public(&noise.local_private_key).unwrap(),
+            require_authenticated_seeds: false,
+        }));
+        let broker = Arc::new(Broker::new(BrokerConfig::new(&id)));
+        let reg = Arc::new(ExposureRegistry::new(&id));
+        Self { id, rt, broker, reg, identity, noise, gate, _files: files }
+    }
+}
+
+/// B (the publisher) dials A (the subscriber) under `enforce`: A learns B's
+/// topic from B's advert and a reading published on B reaches A's reader.
+/// Neither side configures anything beyond pinning the seed.
+#[tokio::test]
+async fn a_dialled_seed_carries_topic_adverts_and_readings_under_enforce() {
+    use clawft_kernel::mesh::MeshTransport;
+    let (a, b) = (TcpNode::new(71), TcpNode::new(72));
+    let listener = clawft_kernel::mesh_tcp::TcpTransport.listen("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let server = tokio::spawn(clawft_kernel::mesh_serve::serve_listener(
+        a.rt.clone(),
+        listener,
+        Some(a.noise.clone()),
+        "tcp",
+        "test",
+        a.gate.clone(),
+    ));
+    let dials = clawft_kernel::mesh_serve::connect_seeds(
+        &b.rt,
+        &[format!("{addr}#{}", a.id)],
+        "tcp",
+        Some(b.noise.clone()),
+        Some(b.identity.clone()),
+    );
+    let hub_a = build(a.broker.clone(), a.rt.clone(), Arc::new(RegistryExposures::new(Some(a.reg.clone()), paired(false))));
+    let hub_b = build(b.broker.clone(), b.rt.clone(), Arc::new(RegistryExposures::new(Some(b.reg.clone()), paired(false))));
+    // B: the board cog and its topic, exposed to A by id.
+    let out = OutputSpec { topic: "telemetry".into(), schema: "telemetry.v1".into(), class: TopicClass::Reading };
+    let board = cog(&b.broker, "board", 'b', vec![out], vec![]);
+    b.broker.set_mesh_limits("board", MeshLimits::STARTING);
+    b.broker.publish(&board, "telemetry", "venq-board", "telemetry.v1", 1, json!({"n": 1})).unwrap();
+    b.reg.register(topic_exposure(&info()));
+    b.reg.set_audience(ID, Audience::Nodes(vec![a.id.clone()]), "cli").unwrap();
+    // Adverts go to the verified peers of each runtime, as the daemon runs it.
+    tokio::spawn(hub_b.clone().run(super::verified_peers(b.rt.clone()), Duration::from_millis(50)));
+    tokio::spawn(hub_a.clone().run(super::verified_peers(a.rt.clone()), Duration::from_millis(50)));
+    // A: a reader subscribes by name once B's advert has arrived.
+    let input = InputSpec { topic: "telemetry".into(), schema: "telemetry.v1".into(), policy: InputPolicy::DropOldest };
+    let mut reader = cog(&a.broker, "reader", 'r', vec![], vec![input]);
+    let name = "weftos://home/sensors/venq-board/topics/telemetry";
+    let mut subscribed = false;
+    for _ in 0..250 {
+        if a.broker.subscribe_with(&mut reader, name, "telemetry.v1", false).is_ok() {
+            subscribed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(subscribed, "A never saw B's advert: peer verified A={} B={}", a.rt.peer_verified(&b.id), b.rt.peer_verified(&a.id));
+    assert!(a.rt.peer_verified(&b.id) && b.rt.peer_verified(&a.id), "a dialled seed is verified at both ends");
+    let mut got = Vec::new();
+    for n in 2..400 {
+        b.broker.publish(&board, "telemetry", "venq-board", "telemetry.v1", n, json!({"n": n})).unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        got.extend(reader.drain());
+        if !got.is_empty() {
+            break;
+        }
+    }
+    assert!(!got.is_empty(), "no reading crossed the dialled connection");
+    assert!(got.iter().all(|d| d.node_id == b.id && d.topic == "telemetry/venq-board"), "{got:?}");
+    let log = b.reg.activity().query(Some(ID), 10);
+    assert!(log.iter().any(|r| r.caller_node == a.id && r.outcome == "ok"), "{log:?}");
+    for d in dials {
+        d.abort();
+    }
+    server.abort();
+}

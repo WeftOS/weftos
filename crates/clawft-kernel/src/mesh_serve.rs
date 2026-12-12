@@ -1298,13 +1298,25 @@ async fn dial_seed_once(
     idle: std::time::Duration,
 ) {
     let auth = rt.authentication();
-    let strict_seed = crate::mesh_admit_gate::nested_peer_ceiling_active()
+    let enforcing = auth.is_some_and(|a| a.gate.strict());
+    // Nested meshes and `require_authenticated_seeds` refuse a seed that
+    // cannot be verified. Under `enforce` every pinned seed is verified at
+    // both ends (reciprocal hello), so the connection counts as a member on
+    // this side too and mesh topic frames (ADR-122 section 14) are not
+    // dropped. An unpinned seed has no id to check the hello against and
+    // keeps the one-way dial; observe and off never ask for a hello back.
+    let must_verify = crate::mesh_admit_gate::nested_peer_ceiling_active()
         || auth.is_some_and(|a| a.require_authenticated_seeds);
-    if strict_seed && (expected.is_none() || nc.is_none() || identity.is_none()
-        || !auth.is_some_and(|a| a.gate.strict())) {
+    let can_verify = expected.is_some() && nc.is_some() && identity.is_some() && enforcing;
+    if must_verify && !can_verify {
         tracing::warn!(peer = %addr, "nested seed refused: missing pin, Noise, identity or enforcing gate");
         return;
     }
+    if enforcing && !can_verify {
+        tracing::warn!(peer = %addr,
+            "seed is not verified under enforced admission: pin it as addr#node-id (with Noise) to verify it at both ends");
+    }
+    let strict_seed = must_verify || can_verify;
     let transport = transport_for(transport_name, Some(addr));
     let stream = match transport.connect(addr).await {
         Ok(s) => s,
@@ -1515,6 +1527,10 @@ mod pq_gate_tests;
 #[cfg(test)]
 #[path = "mesh_nested_dial_tests.rs"]
 mod nested_dial_tests;
+
+#[cfg(test)]
+#[path = "mesh_seed_verify_tests.rs"]
+mod seed_verify_tests;
 
 #[cfg(test)]
 #[path = "mesh_serve_stall_tests.rs"]
