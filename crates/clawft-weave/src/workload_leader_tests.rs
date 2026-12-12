@@ -13,7 +13,8 @@ use clawft_kernel::workload_ctl::{LifecycleState, WorkloadHostService};
 use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
 
-use super::{FILE, load, permits, place_configured};
+use super::{FILE, load, permits, place_configured, stop_all};
+use crate::shutdown_guard::Shutdown;
 use crate::workload_host_serve::{HostParts, local_host};
 use crate::workload_place_rpc::tests::{anchors, exchange};
 
@@ -30,6 +31,26 @@ while True:
     c, _ = s.accept()
     held.append(c)
 "#;
+
+/// The fake leader is a Python script run through `#!/usr/bin/env python3`: a
+/// machine without it cannot run the tests that start one, and they skip.
+fn python3_available() -> bool {
+    std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|d| {
+            std::fs::metadata(d.join("python3"))
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+    })
+}
+
+macro_rules! require_python {
+    () => {
+        if !python3_available() {
+            eprintln!("skipped: python3 is not on PATH, and the fake leader is a Python script");
+            return;
+        }
+    };
+}
 
 fn write_binary(dir: &Path) -> PathBuf {
     let p = dir.join("fake-tapestry");
@@ -67,11 +88,53 @@ fn a_bad_file_is_refused_not_half_read() {
         json!({"allowed_binaries": [bin], "leaders": [leader_body(&bin, "Not Valid")]}),
         json!({"allowed_binaries": [bin], "leaders": [leader_body(&bin, "a"), leader_body(&bin, "a")]}),
         json!({"allowed_binaries": [bin], "leaders": [{"binary": bin, "principal": "a", "args": ["x"]}]}),
+        // run_as: the daemon does not hand a leader's directories to another user
+        json!({"allowed_binaries": [bin], "run_as": {"uid": 501, "gid": 20}}),
+        // env_allow names a leader may never be given
+        json!({"allowed_binaries": [bin], "env_allow": ["PATH"]}),
+        json!({"allowed_binaries": [bin], "env_allow": ["TAPESTRY_HOME"]}),
+        json!({"allowed_binaries": [bin], "env_allow": ["LD_PRELOAD"]}),
+        json!({"allowed_binaries": [bin], "env_allow": ["lower"]}),
+        // homes: absolute, and not one inside another
+        json!({"allowed_binaries": [bin], "leaders": [{"binary": bin, "principal": "a", "home": "rel/h"}]}),
+        json!({"allowed_binaries": [bin], "leaders": [{"binary": bin, "principal": "a", "home": "/d/../e"}]}),
+        json!({"allowed_binaries": [bin], "leaders": [{"binary": bin, "principal": "a", "home": 5}]}),
+        json!({"allowed_binaries": [bin], "leaders": [
+            {"binary": bin, "principal": "a", "home": "/data/h"},
+            {"binary": bin, "principal": "b", "home": "/data/h/sub"}]}),
+        json!({"allowed_binaries": [bin], "leaders": [
+            {"binary": bin, "principal": "a", "home": "/data/h"},
+            {"binary": bin, "principal": "b", "home": "/data/h"}]}),
     ];
     for v in bad {
         write_file(tmp.path(), &v);
         assert!(load(tmp.path()).is_err(), "{v}");
     }
+}
+
+#[test]
+fn the_operators_home_and_env_allow_reach_the_adapter_and_not_the_placed_body() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = write_binary(tmp.path());
+    write_file(
+        tmp.path(),
+        &json!({
+            "allowed_binaries": [bin],
+            "env_allow": ["ANTHROPIC_API_KEY"],
+            "leaders": [
+                {"binary": bin, "principal": "a", "home": "/data/h-a",
+                 "env_passthrough": ["ANTHROPIC_API_KEY"]},
+                {"binary": bin, "principal": "b"},
+            ],
+        }),
+    );
+    let setup = load(tmp.path()).unwrap().expect("the file exists");
+    // The bodies a placement carries have no `home`: it would be refused there.
+    for body in &setup.leaders {
+        assert!(body.get("home").is_none(), "{body}");
+        clawft_kernel::workload_kind::LeaderBody::parse(body).unwrap();
+    }
+    assert_eq!(setup.leaders.len(), 2);
 }
 
 #[test]
@@ -138,7 +201,8 @@ fn node(principals: &[&str]) -> Node {
         computer: None,
         leader: Some(setup.adapter.clone()),
     })
-    .unwrap();
+    .unwrap()
+    .with_journal(&tmp.path().join("workload-journal.json"));
     Node {
         svc: Arc::new(svc),
         chain,
@@ -151,6 +215,7 @@ fn node(principals: &[&str]) -> Node {
 
 #[tokio::test]
 async fn the_operators_leaders_are_placed_running_and_answering() {
+    require_python!();
     let n = node(&["mathew", "second"]);
     let routes = n.svc.advertisement().metadata["routes"].clone();
     assert!(
@@ -183,6 +248,7 @@ async fn the_operators_leaders_are_placed_running_and_answering() {
 
 #[tokio::test]
 async fn a_leader_that_is_refused_does_not_stop_the_others() {
+    require_python!();
     let mut n = node(&["good"]);
     // A binary that is not on the allowlist is refused at admission.
     n.leaders
@@ -198,4 +264,80 @@ async fn a_leader_that_is_refused_does_not_stop_the_others() {
     assert_eq!(n.svc.lifecycle_of("leader-bad").await, None);
     tokio::time::sleep(Duration::from_millis(10)).await;
     n.adapter.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_daemons_exit_step_stops_a_leader_gracefully_and_refuses_restarts() {
+    require_python!();
+    let n = node(&["mathew"]);
+    let placed = place_configured(&n.svc, &n.key, &n.chain, &n.leaders).await;
+    assert_eq!(placed, vec![("mathew".to_string(), Ok(()))]);
+    assert_eq!(
+        n.svc.lifecycle_of("leader-mathew").await,
+        Some(LifecycleState::Running)
+    );
+    // The step the daemon runs before its kernel step, inside a shutdown budget.
+    let shutdown = Shutdown::unguarded(Duration::from_secs(30));
+    stop_all(&n.adapter, &shutdown).await;
+    // It was stopped (the adapter reports the process gone), and it cannot be
+    // started again by the host's health restart while the daemon exits.
+    let handle = clawft_kernel::workload_runtime::InstanceHandle {
+        runtime: "leader".into(),
+        instance_id: "leader-mathew".into(),
+        workload_id: "mathew".into(),
+        store_installed: false,
+    };
+    use clawft_kernel::workload_runtime::WorkloadRuntime;
+    let st = n.adapter.status(&handle).await;
+    assert_eq!(
+        st.state,
+        clawft_kernel::workload_runtime::InstanceState::Exited,
+        "{st:?}"
+    );
+    let e = n.adapter.start(&handle).await.unwrap_err();
+    assert!(e.to_string().contains("shut down"), "{e}");
+}
+
+#[tokio::test]
+async fn a_restored_leader_whose_body_differs_from_the_file_is_reported_not_ignored() {
+    require_python!();
+    let n = node(&["mathew"]);
+    assert_eq!(
+        place_configured(&n.svc, &n.key, &n.chain, &n.leaders).await,
+        vec![("mathew".to_string(), Ok(()))]
+    );
+    // The same body: nothing to say.
+    assert!(
+        place_configured(&n.svc, &n.key, &n.chain, &n.leaders)
+            .await
+            .is_empty()
+    );
+    // An edited file: the restored leader keeps the old body, and the operator is told.
+    let mut edited = n.leaders.clone();
+    edited[0]["grace_secs"] = json!(6);
+    let report = place_configured(&n.svc, &n.key, &n.chain, &edited).await;
+    assert_eq!(report.len(), 1, "{report:?}");
+    let (principal, outcome) = &report[0];
+    assert_eq!(principal, "mathew");
+    assert!(
+        outcome
+            .as_ref()
+            .is_err_and(|e| e.contains("differs from") && e.contains("unloaded")),
+        "{report:?}"
+    );
+    n.adapter.shutdown().await;
+}
+
+#[test]
+fn bodies_are_compared_as_leaders_not_as_text() {
+    use super::same_body;
+    let a = json!({"binary": "/b/t", "principal": "a", "grace_secs": 20});
+    let reordered = json!({"grace_secs": 20, "principal": "a", "binary": "/b/t"});
+    let defaulted = json!({"binary": "/b/t", "principal": "a"});
+    assert!(same_body(&a, &reordered) && same_body(&a, &defaulted));
+    assert!(!same_body(
+        &a,
+        &json!({"binary": "/b/t", "principal": "a", "grace_secs": 21})
+    ));
+    assert!(!same_body(&json!("junk"), &a));
 }

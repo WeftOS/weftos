@@ -3101,21 +3101,6 @@ pub async fn run(
         });
     }
 
-    // Tapestry leaders stop gracefully (SIGTERM, grace, SIGKILL) so each writes
-    // its session journal entry.
-    #[cfg(all(feature = "placement", unix))]
-    {
-        let mut rx = shutdown_rx.clone();
-        tokio::spawn(async move {
-            while !*rx.borrow() {
-                if rx.changed().await.is_err() {
-                    break;
-                }
-            }
-            crate::workload_leader::shutdown().await;
-        });
-    }
-
     // Cron tick loop — fires overdue jobs every second
     let cron_kernel = Arc::clone(&kernel);
     let mut cron_shutdown_rx = shutdown_rx.clone();
@@ -3913,6 +3898,13 @@ pub async fn run(
             handle.abort();
         }
     }
+
+    // Tapestry leaders stop gracefully (SIGTERM, grace, SIGKILL) so each writes its
+    // session journal entry. The accept loops are down, so nothing places a new
+    // one meanwhile; this is a step of the bounded shutdown, so the kernel step
+    // below still waits for it.
+    #[cfg(all(feature = "placement", unix))]
+    crate::workload_leader::stop_for_exit(&shutdown).await;
 
     // Stop stream-window anchors so they flush their final windows
     // before the chain manager shuts down.
