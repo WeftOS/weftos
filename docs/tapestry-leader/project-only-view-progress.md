@@ -55,7 +55,18 @@ state, directory swapped for a link: nothing uploaded, nothing written outside),
 RPC, `crates/clawft-weave/src/store_view_project_only_tests.rs` (3) and one CLI test in
 `commands/store_view_args.rs`.
 
-RESULTS_PLACEHOLDER
+Run on weftos-ci (lane `project-view`, job dir removed afterwards):
+- `cargo test --locked -p weftos-store --lib -- drive::view`: 51 passed, 0 failed (41 before, 10 new).
+- `cargo test --locked -p clawft-weave --lib -- store_view store_error`: 30 passed, 0 failed, 1 ignored (the
+  live RustFS test, as before). That includes the 3 new RPC tests and the new CLI test.
+- `cargo clippy --locked -p weftos-store -p clawft-weave --all-targets -- -D warnings`: clean.
+- Bite check: with `validate_project_only` made a no-op and `tree::manifest` forced to the old shape, 3 of the 10
+  new library tests fail (`project_only_is_strict_and_refuses_before_anything_is_created`,
+  `an_overlay_project_only_view_binds_the_overlay_at_work_and_nothing_at_root`,
+  `a_project_only_view_holds_the_project_tree_and_no_root_image`). The rest of the new tests pin behaviour that
+  already held (hostile listing, symlinks, old form unchanged) and would fail to compile without the `form`
+  field.
+- Not run: the full workspace suite (owner rule), the live RustFS view test, a real bwrap launch.
 
 ## Tapestry side (what the fork must change; this lane did not touch that repo)
 
@@ -96,4 +107,19 @@ RESULTS_PLACEHOLDER
 
 ## Diff gate
 
-GATE_PLACEHOLDER
+`scripts/diff-gate.sh --worktree --base 488d93a2a`: REJECTED, 678 findings, 0 approved, as expected: 670 are
+`sensitive-crate` and 8 are `approvals-change` (the 8 owner-calls rows, not on the trusted base tip, so they
+approve nothing yet; not touched here). No net, unsafe, process, ffi, build.rs or new-dependency finding.
+Files this lane changed that show as sensitive-crate findings (all need an owner blob row; the first two have
+rows for an older version from the owner-calls branch only if they were among its 8, else none):
+- `crates/clawft-weave/src/store_view.rs` (56 lines in the gate's view, includes the owner-calls changes)
+- `crates/clawft-weave/src/commands/store_view_args.rs` (6)
+- `crates/weftos-store/src/drive/view.rs` (10)
+- `crates/weftos-store/src/drive/view/spec.rs` (63)
+- `crates/weftos-store/src/drive/view/tree.rs` (6)
+- `crates/weftos-store/src/drive/view/tests_project_only.rs` (new, 207)
+`store_view_project_only_tests.rs` and `store_view_tests.rs` are test-only files the gate does not list. The other
+files in the gate output (store_error.rs, store_drive.rs, store_cmd.rs, daemon.rs, lib.rs, scope_gate*.rs) are
+from the owner-calls branch and are unchanged by this lane. Dependencies: none added, no `Cargo.toml` change.
+
+`PROJECT-VIEW: DONE`
