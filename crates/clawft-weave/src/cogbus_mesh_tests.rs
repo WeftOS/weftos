@@ -190,7 +190,7 @@ fn drops(b: &Broker) -> u64 {
 /// out inside the burst and the source dropped the rest uncounted.
 #[tokio::test]
 async fn an_unpaced_burst_of_100_crosses_whole() {
-    let mut t = burst_pair().await;
+    let t = burst_pair().await;
     for n in 0..100u64 {
         t.broker_a.publish(&t.board, "telemetry", "venq-board", "telemetry.v1", 10 + n, json!({"n": n})).unwrap();
     }
@@ -210,7 +210,7 @@ async fn an_unpaced_burst_of_100_crosses_whole() {
 /// every reading is either delivered or counted on a node's topic DROPS.
 #[tokio::test]
 async fn an_unpaced_burst_of_1000_is_delivered_or_counted() {
-    let mut t = burst_pair().await;
+    let t = burst_pair().await;
     for n in 0..1000u64 {
         t.broker_a.publish(&t.board, "telemetry", "venq-board", "telemetry.v1", 10 + n, json!({"n": n})).unwrap();
     }
