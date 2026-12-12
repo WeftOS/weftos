@@ -5,9 +5,9 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{DEFAULT_LEASE_TTL_MS, MAX_LEASE_TTL_MS, Result, ViewError, WORK_MOUNT};
+use super::{DEFAULT_LEASE_TTL_MS, MAX_LEASE_TTL_MS, PROJECT_ONLY_SCHEMA, Result, VIEW_SCHEMA, ViewError, WORK_MOUNT};
 use crate::drive::cas::hash_of;
-use crate::drive::{DRIVE_DIR, TMP_PREFIX, TOMBSTONE_DIR, check_rel};
+use crate::drive::{DRIVE_DIR, TMP_PREFIX, TOMBSTONE_DIR, check_rel, norm_prefix};
 use crate::share::Limits;
 
 /// Size ceilings, per include. Defaults are the S2 ones (16 MiB a file, 100,000 files, 4 GiB; `Limits::default()`).
@@ -62,6 +62,25 @@ pub struct WorkSpec {
     pub start: WorkStart,
 }
 
+/// The shape of a view: what the sandbox is given besides the project tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewForm {
+    /// Read-only includes bound at `/` (a root image) plus the project tree at `/work`. Manifest
+    /// schema 1. Deprecated for sandbox sessions: use [`ViewForm::ProjectOnly`].
+    #[default]
+    BasePlusWork,
+    /// The project tree and nothing else: no include, no `base/` directory, no bind at `/`, so the
+    /// session cannot reach a root image or any other prefix. Manifest schema 2.
+    ProjectOnly,
+}
+
+impl ViewForm {
+    pub(crate) fn is_legacy(&self) -> bool {
+        *self == ViewForm::BasePlusWork
+    }
+}
+
 /// What a session may see and change. Derived by the daemon from the governance decision, never
 /// by the session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,6 +107,10 @@ pub struct ViewSpec {
     /// Lease holder and drive device id. Default: a fresh `view-<suffix>`.
     #[serde(default)]
     pub device: Option<String>,
+    /// Left out (and then not written back, so older specs keep their hash) means
+    /// [`ViewForm::BasePlusWork`]. `project_only` is strict: see [`ViewSpec::validate`].
+    #[serde(default, skip_serializing_if = "ViewForm::is_legacy")]
+    pub form: ViewForm,
 }
 
 fn default_ttl() -> u64 {
@@ -138,8 +161,20 @@ impl ViewSpec {
         self.work.is_none()
     }
 
-    /// The mount points created in `base/`, the work mount first.
+    pub fn project_only(&self) -> bool {
+        self.form == ViewForm::ProjectOnly
+    }
+
+    /// The manifest schema this spec's view writes.
+    pub fn schema(&self) -> u32 {
+        if self.project_only() { PROJECT_ONLY_SCHEMA } else { VIEW_SCHEMA }
+    }
+
+    /// The mount points created in `base/`, the work mount first. A project-only view has no `base/`.
     pub fn mounts(&self) -> Vec<String> {
+        if self.project_only() {
+            return Vec::new();
+        }
         let mut v: Vec<String> = self.work.iter().map(|_| WORK_MOUNT.to_owned()).collect();
         v.extend(self.mount_points.iter().cloned());
         v
@@ -157,9 +192,33 @@ impl ViewSpec {
         })
     }
 
+    /// A project-only spec shows exactly one project tree. Every other shape is refused rather than
+    /// quietly narrowed: the owner call is that the sandbox never sees anything else.
+    fn validate_project_only(&self) -> Result<()> {
+        if !self.base.is_empty() {
+            return Err(bad("a project-only view takes no base include"));
+        }
+        if !self.mount_points.is_empty() {
+            return Err(bad("a project-only view has no base/ to hold mount points"));
+        }
+        let Some(w) = &self.work else {
+            return Err(bad("a project-only view needs exactly one project view (work)"));
+        };
+        if w.prefix.starts_with('/') || norm_prefix(&w.prefix).is_empty() {
+            return Err(bad(format!("a project-only view needs a non-empty relative project prefix, not {:?}", w.prefix)));
+        }
+        if is_control_key(&self.bucket, norm_prefix(&w.prefix).trim_end_matches('/')) {
+            return Err(bad(format!("project prefix {:?} is store control state", w.prefix)));
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<()> {
         if self.bucket.is_empty() || self.bucket.contains('/') {
             return Err(bad(format!("bucket {:?}", self.bucket)));
+        }
+        if self.project_only() {
+            self.validate_project_only()?;
         }
         if self.base.is_empty() && self.work.is_none() {
             return Err(bad("nothing to show: no base include and no work tree"));
@@ -234,7 +293,12 @@ pub struct RefreshEndpoint {
 pub struct ViewManifest {
     pub schema: u32,
     pub root: PathBuf,
-    pub base: PathBuf,
+    /// The read-only tree bound at `/`. Absent in a project-only view (schema 2): there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<PathBuf>,
+    /// Written only for `project_only` (schema 2).
+    #[serde(default, skip_serializing_if = "ViewForm::is_legacy")]
+    pub form: ViewForm,
     pub work: Option<PathBuf>,
     pub work_start: Option<WorkStart>,
     /// In order: the base first, then the work tree.

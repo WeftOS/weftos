@@ -213,6 +213,9 @@ async fn call(method: &str, params: Value) -> anyhow::Result<Value> {
         if let Some(line) = error_kind_line(&resp) {
             eprintln!("{line}");
         }
+        if let Some(line) = error_payload_line(&resp) {
+            eprintln!("{line}");
+        }
         anyhow::bail!(resp.error.unwrap_or_else(|| "unknown error".into()));
     }
     Ok(resp.result.unwrap_or_default())
@@ -227,6 +230,16 @@ pub fn error_kind_line(resp: &protocol::Response) -> Option<String> {
     let k = resp.error_kind.as_deref()?;
     let ok = !k.is_empty() && k.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
     ok.then(|| format!("error_kind: {k}"))
+}
+
+/// The structured form of the same refusal: the daemon's `{"code", "message"}` payload on its own
+/// stderr line, after the `error_kind:` line. Only a payload with exactly those two string fields
+/// and a well-formed code is printed, as one line of compact JSON.
+pub fn error_payload_line(resp: &protocol::Response) -> Option<String> {
+    let d = resp.data.as_ref()?.as_object()?;
+    let (code, message) = (d.get("code")?.as_str()?, d.get("message")?.as_str()?);
+    let well_formed = !code.is_empty() && code.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    (d.len() == 2 && well_formed).then(|| json!({"code": code, "message": message}).to_string())
 }
 
 const WT_FLAGS: &[&str] = &["json", "force", "confirmed", "full", "read_only", "dry_run", "fresh"];

@@ -44,12 +44,17 @@ mod tests;
 mod tests_exec;
 #[cfg(test)]
 mod tests_fail;
+#[cfg(test)]
+mod tests_project_only;
 
 pub use lease::{LEASE_PREFIX, LEASE_SKEW_MS, Lease, LeaseBody, lease_key};
-pub use spec::{Bind, Include, LeaseInfo, RefreshEndpoint, ViewLimits, ViewManifest, ViewSpec, WorkSpec, WorkStart, is_control_key};
+pub use spec::{Bind, Include, LeaseInfo, RefreshEndpoint, ViewForm, ViewLimits, ViewManifest, ViewSpec, WorkSpec, WorkStart, is_control_key};
 pub use work::{PublishReport, RefreshReport, WorkChange};
 
 pub const VIEW_SCHEMA: u32 = 1;
+/// The manifest schema of a [`ViewForm::ProjectOnly`] view: no `base`, no bind at `/`. A launcher that
+/// only knows schema 1 refuses it instead of binding something else.
+pub const PROJECT_ONLY_SCHEMA: u32 = 2;
 pub const MANIFEST_FILE: &str = "view.json";
 pub const BASE_DIR: &str = "base";
 pub const WORK_DIR: &str = "work";
@@ -333,8 +338,10 @@ impl ScopedView {
         if let Some(w) = &spec.work {
             fill(&lay.work_drive(), &w.prefix, false, rep)?;
         }
-        std::fs::create_dir_all(lay.base())?;
         let mounts = spec.mounts();
+        if !spec.project_only() {
+            std::fs::create_dir_all(lay.base())?;
+        }
         for (i, inc) in spec.base.iter().enumerate() {
             let mut sk = Vec::new();
             let (n, bytes) = tree::mirror(&lay.drive(i), &lay.base(), &inc.at, &inc.prefix, &spec, &mounts, &mut sk)?;
@@ -383,7 +390,7 @@ impl ScopedView {
         };
         let manifest: ViewManifest = serde_json::from_slice(&read(&lay.manifest())?)?;
         let spec: ViewSpec = serde_json::from_slice(&read(&lay.spec())?)?;
-        if manifest.schema != VIEW_SCHEMA || manifest.spec_hash != spec.hash() || manifest.root != root {
+        if manifest.schema != spec.schema() || manifest.form != spec.form || manifest.spec_hash != spec.hash() || manifest.root != root {
             return Err(ViewError::NotAView(format!("{}: manifest does not match its spec or root", root.display())));
         }
         let lease = match spec.work {

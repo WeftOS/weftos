@@ -6956,7 +6956,11 @@ async fn dispatch(
         m if m.starts_with("store.view.") => crate::store_view::handle(m, params).await,
         #[cfg(not(unix))]
         m if m.starts_with("store.view.") => {
-            clawft_rpc::Response::error(format!("{m} is not supported on Windows (the scoped view needs Unix file modes and links)"))
+            crate::store_error::Fail::coded(
+                crate::store_error::ErrorCode::Unsupported,
+                format!("{m} is not supported on Windows (the scoped view needs Unix file modes and links)"),
+            )
+            .into_response()
         }
         // ADR-122: the cog data plane broker's topics.
         #[cfg(all(feature = "placement", unix))]

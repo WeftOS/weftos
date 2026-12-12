@@ -139,6 +139,7 @@ pub mod licence_role_gate;
 /// D12 scope gate: outside-project policy and the voice deny-list (ADR-103).
 #[cfg(any(unix, windows))]
 pub mod scope_gate;
+pub mod scope_gate_journal;
 /// `governance.check`: read-only dry-run verdict from the governance engine (Tapestry R9).
 #[cfg(feature = "exochain")]
 pub mod governance_check_rpc;
@@ -241,6 +242,7 @@ pub mod store_svc;
 /// ADR-126 S1: `store.*` operator verbs.
 pub mod store_rpc;
 pub mod store_drive;
+pub mod store_error;
 /// Needs `weftos_store::drive::view`, which is Unix-only; `store.view.*` answers "not supported" elsewhere.
 #[cfg(unix)]
 pub mod store_view;

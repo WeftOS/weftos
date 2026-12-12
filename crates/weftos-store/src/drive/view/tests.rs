@@ -142,6 +142,7 @@ pub(super) fn spec(base: Vec<Include>, work: Option<WorkSpec>) -> ViewSpec {
         lease_ttl_ms: DEFAULT_LEASE_TTL_MS,
         mount_points: vec![],
         device: Some("test-host".into()),
+        form: ViewForm::default(),
     }
 }
 

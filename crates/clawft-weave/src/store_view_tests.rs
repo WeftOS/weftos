@@ -257,22 +257,80 @@ fn the_daemons_own_state_is_off_limits_and_nothing_is_created_there() {
 }
 
 #[test]
-fn path_guard_and_param_refusals_carry_a_stable_error_kind() {
+fn path_guard_and_param_refusals_carry_a_stable_error_code() {
     let r = rig();
     let g = Guard::none();
-    let kind = |p: Value| run_kinded(&r.svc, "store.view.status", p, &g).unwrap_err().kind;
-    assert_eq!(kind(json!({"root": "relative/view"})), Some(PATH_REFUSED_KIND));
-    assert_eq!(kind(json!({"root": "/a/../b"})), Some(PATH_REFUSED_KIND));
+    let code = |p: Value| run_kinded(&r.svc, "store.view.status", p, &g).unwrap_err().code;
+    assert_eq!(code(json!({"root": "relative/view"})), Some(ErrorCode::PathRefused));
+    assert_eq!(code(json!({"root": "/a/../b"})), Some(ErrorCode::PathRefused));
     let state = r.d.path().join("state");
     std::fs::create_dir_all(&state).unwrap();
     let gs = Guard::new([state.clone()]);
     let e = run_kinded(&r.svc, "store.view.open", json!({"name": r.name, "root": state.join("v").to_string_lossy(), "spec": spec()}), &gs).unwrap_err();
-    assert_eq!((e.kind, e.msg.contains("daemon's own state")), (Some(PATH_REFUSED_KIND), true));
-    assert_eq!(kind(json!({})), Some(INVALID_PARAMS_KIND), "missing --root");
-    assert_eq!(kind(json!({"root": "/x", "bogus": 1})), Some(INVALID_PARAMS_KIND));
-    // an ordinary failure (no view at the root) has no kind
+    assert_eq!((e.code, e.msg.contains("daemon's own state")), (Some(ErrorCode::PathRefused), true));
+    assert_eq!(code(json!({})), Some(ErrorCode::MissingFlag), "missing --root");
+    assert_eq!(code(json!({"root": "/x", "bogus": 1})), Some(ErrorCode::InvalidParams));
+    // no view at the root is `not_a_view`, no longer an uncoded refusal
     let missing = r.d.path().join("none").to_string_lossy().into_owned();
-    assert_eq!(kind(json!({"root": missing})), None);
+    assert_eq!(code(json!({"root": missing})), Some(ErrorCode::NotAView));
+}
+
+#[test]
+fn every_view_refusal_carries_its_code_and_keeps_its_message() {
+    let r = rig();
+    let g = Guard::none();
+    let run = |verb: &str, p: Value| run_kinded(&r.svc, &format!("store.view.{verb}"), p, &g).unwrap_err();
+    let root = r.root("view");
+    r.open(&root);
+    let other = StoreName::project("local", "01JBXK2M3N4P5Q6R7S8T9V0W2Y").unwrap().to_string();
+
+    let e = run("status", json!({"name": other, "root": root}));
+    assert_eq!(e.code, Some(ErrorCode::WrongStore), "{}", e.msg);
+    assert!(e.msg.contains("is bound to bucket"), "message text is unchanged: {}", e.msg);
+
+    let e = run("open", json!({"name": r.name, "root": root, "spec": spec()}));
+    assert_eq!(e.code, Some(ErrorCode::AlreadyOpen), "{}", e.msg);
+    assert!(e.msg.contains("is already an open view"), "{}", e.msg);
+
+    let e = run("status", json!({"root": r.root("nothing-here")}));
+    assert_eq!(e.code, Some(ErrorCode::NotAView), "{}", e.msg);
+
+    let mut bad = spec();
+    bad["bucket"] = json!("someone-elses-bucket");
+    let e = run("open", json!({"name": r.name, "root": r.root("y"), "spec": bad}));
+    assert_eq!((e.code, e.msg.contains("is not the bucket of")), (Some(ErrorCode::Spec), true));
+    assert_eq!(run("open", json!({"name": r.name, "root": r.root("y")})).code, Some(ErrorCode::MissingFlag));
+    assert_eq!(run("open", json!({"name": r.name, "root": r.root("y"), "spec": [1]})).code, Some(ErrorCode::InvalidParams));
+    assert_eq!(run("close", json!({"name": r.name, "root": root})).code, Some(ErrorCode::InvalidParams), "neither --publish nor --discard");
+    assert_eq!(run("resolve", json!({"name": r.name, "root": root, "path": "a.txt", "keep": "both"})).code, Some(ErrorCode::InvalidParams));
+    assert_eq!(run("resolve", json!({"name": r.name, "root": root})).code, Some(ErrorCode::MissingFlag), "missing --path");
+    assert_eq!(run("teleport", json!({"root": root})).code, Some(ErrorCode::InvalidParams), "unknown verb");
+
+    // the read-only view has no work tree, so publish is refused with its own code
+    let ro = r.root("ro");
+    r.call("open", json!({"name": r.name, "root": ro, "spec": spec(), "read_only": true})).unwrap();
+    let e = run("publish", json!({"name": r.name, "root": ro}));
+    assert_eq!((e.code, e.msg.contains("the view has no work tree")), (Some(ErrorCode::ReadOnly), true));
+}
+
+#[test]
+fn an_archived_store_is_refused_with_the_archived_code() {
+    let r = rig();
+    r.svc.archive(&StoreName::parse(&r.name).unwrap(), false, "cli").unwrap();
+    let e = run_kinded(&r.svc, "store.view.open", json!({"name": r.name, "root": r.root("v"), "spec": spec()}), &Guard::none()).unwrap_err();
+    assert_eq!((e.code, e.msg.contains("is archived; refusing")), (Some(ErrorCode::Archived), true));
+}
+
+#[test]
+fn a_refusal_response_carries_error_kind_and_the_code_message_payload() {
+    let r = rig();
+    let e = run_kinded(&r.svc, "store.view.status", json!({"root": "relative/view"}), &Guard::none()).unwrap_err();
+    let msg = e.msg.clone();
+    let resp = e.into_response();
+    assert!(!resp.ok);
+    assert_eq!(resp.error_kind.as_deref(), Some("path_refused"));
+    assert_eq!(resp.error.as_deref(), Some(msg.as_str()), "the legacy error text is the same message");
+    assert_eq!(resp.data, Some(json!({"code": "path_refused", "message": msg})));
 }
 
 #[test]
@@ -402,3 +460,6 @@ fn live_view_verbs_open_edit_refresh_publish_status_close() {
         let _ = ops.delete(&bucket, &m.key);
     }
 }
+
+#[path = "store_view_project_only_tests.rs"]
+mod project_only;

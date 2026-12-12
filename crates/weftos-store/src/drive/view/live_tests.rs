@@ -50,6 +50,7 @@ fn live_view_open_refresh_publish_close() {
         lease_ttl_ms: DEFAULT_LEASE_TTL_MS,
         mount_points: vec!["tmp".into()],
         device: Some("live-test".into()),
+        form: ViewForm::default(),
     };
     let root = dir.join("view");
 
