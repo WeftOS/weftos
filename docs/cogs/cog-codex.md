@@ -322,7 +322,10 @@ These come from the software cog library (`weftos-cogs/docs/cogs/software-cogs.t
 | collector | candidate (spike only) | egress | store or upstream sink | `<kind>/<source>` → | fleet-messaging spike |
 | mqtt-bridge | candidate | both | MQTT broker | `mqtt.msg` ↔ topics | lift from `weftos-venq-xensiv` `mqtt.rs` (branch `w2/venq-xensiv-cog`) |
 | segment-uploader | candidate | egress | object store (S3/GCS) | `blob` segments → | lift from `tools/weftos-seed-store` uploaders (branch `rup8/importer`) |
-| vda5050, opcua-bridge, modbus-bridge, serial-bridge, object-upload, http-export, notify | idea | per row in the library | AGV master, OPC UA, Modbus, serial, object store, HTTP, chat | not fixed yet | `software-cogs.toml` |
+| mqtt-ingress | candidate | ingress | MQTT 3.1.1/5 server endpoint (devices connect with no outside broker) | → `<kind>/<device>` | new; same job as the spike gateway for MQTT |
+| kafka-bridge, nats-bridge, amqp-bridge, vda5050, opcua-bridge, modbus-bridge, serial-bridge, object-upload, http-export, notify | idea | per row in the library | AGV master, OPC UA, Modbus, serial, object store, HTTP, chat | not fixed yet | `software-cogs.toml` |
 | cp egress (platform-infra hub) | designed | egress, `category = "network"` | forwarded-bearer HTTP to an environment's cp | n/a (in-process trait, v1) | `platform-infra/docs/mcp/CONTRACT.md` |
+
+Protocol bridges share one topic-map contract (topics, direction, schema mapping, QoS and ack mapping, `secret_refs`; no wildcard mirroring by default), described in the software cog library. cogbus itself is not MQTT, Kafka or NATS compatible.
 
 Known gap: the ring cog needs per-edge topics. ADR-100 fixes `[[inputs]]` and `[[outputs]]` in the signed manifest, so today each edge is packed as its own small package. A place-time topic parameter needs an ADR-100 amendment (owner decision).

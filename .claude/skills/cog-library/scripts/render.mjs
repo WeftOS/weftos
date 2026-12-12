@@ -40,6 +40,22 @@ out.push('Status: **exists** (a cog in this repo), **building** (a branch is mak
 out.push('elsewhere, not yet a cog), **idea** (no code). Topics are cogbus kinds (`<kind>/<source>`);');
 out.push('`external:` marks the one outside system a bridge or sink talks to.');
 out.push('');
+const FAMILY_INTRO = {
+  bridge: [
+    'cogbus is not compatible with MQTT, Kafka, NATS or AMQP: it is length-prefixed JSON over a token-gated Unix socket.',
+    'Each outside protocol is therefore its own single-job bridge cog (cog codex K1, I1), and every bridge declares the',
+    'same **topic-map contract** in its config, so a new protocol slots in without redesign:',
+    '',
+    '- **topics**: the explicit list of cogbus topics and outside topics, subjects or queues it maps. No wildcard mirroring by default.',
+    '- **direction** per mapping: `out` (cogbus to outside), `in` (outside to cogbus) or both.',
+    '- **schema mapping**: the cogbus schema on one side, the payload format on the other (SenML JSON, raw, Avro and so on).',
+    '- **QoS and ack mapping**: how the outside delivery guarantee (MQTT QoS 0/1/2, Kafka acks, JetStream acks) maps to the',
+    '  cog\'s own; for at-least-once out of the node, put the ring cog in front.',
+    '- **credentials**: `secret_refs` only (K12).',
+    '',
+    'A device that should connect to the node with no outside broker uses an intake cog instead (`mqtt-ingress`, `gateway`).',
+  ],
+};
 const codexCell = (c) => {
   const checks = Array.isArray(c.codex_checks) ? c.codex_checks : [];
   return c.codex ? `${c.codex}${checks.length ? ` (${checks.join(', ')})` : ''}` : '-';
@@ -52,6 +68,7 @@ for (const [fam, title] of FAMILIES) {
   if (!rows.length) continue;
   out.push(`## ${title}`);
   out.push('');
+  if (FAMILY_INTRO[fam]) { out.push(...FAMILY_INTRO[fam]); out.push(''); }
   out.push('| Cog | Job | In | Out | Direction | Status | Codex | Where | Effort |');
   out.push('|---|---|---|---|---|---|---|---|---|');
   for (const c of rows) {

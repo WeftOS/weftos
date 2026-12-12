@@ -80,6 +80,23 @@ links = ["ADR-122", "durable-ring", "dedup"]
 notes = "External clients cannot reach the cogbus socket (token- and uid-gated), so a gateway cog is the pattern. Use one selector loop, not a thread per client: the placed-cog sandbox caps threads. Needs a queue (durable-ring) for messages sent while it is down. Clients replaying from seq 1 after a restart produce duplicates downstream (pair with dedup)."
 
 [[cog]]
+id = "mqtt-ingress"
+family = "intake"
+job = "Be an MQTT 3.1.1/5 server endpoint so devices connect straight to the node with no external broker, and publish their topics onto the cogbus by the declared topic map."
+inputs = ["external:MQTT clients (CONNECT, PUBLISH)"]
+outputs = ["<kind>/<device> reading per mapped MQTT topic", "telemetry"]
+status = "candidate"
+direction = "ingress"
+codex = "fits"
+codex_checks = []
+codex_note = "One job: accept MQTT clients. It is not a general broker: it does not route device-to-device. Device credentials only as secret_refs (K12). Differs from mqtt-bridge, which is a client of someone else's broker."
+where = "new; the 2026-12 fleet-messaging spike's newline-JSON gateway is the same job for a homemade protocol (private notes)"
+effort = "M"
+scan = ["mqtt-ingress", "gateway-intake"]
+links = ["gateway", "mqtt-bridge", "durable-ring", "protocol-bridge topic-map contract (see Protocol bridges)"]
+notes = "cogbus is not MQTT compatible (length-prefixed JSON over a token-gated Unix socket), so MQTT devices need this cog or mqtt-bridge."
+
+[[cog]]
 id = "bridge"
 family = "intake"
 job = "Receive readings from remote WeftOS nodes over HTTP and write them into the Seed store, one store id per source."
@@ -249,9 +266,9 @@ links = ["ADR-122 cogbus relay credit window"]
 [[cog]]
 id = "fec"
 family = "transform"
-job = "Add forward error correction to a topic for a lossy link (XOR parity 1-per-k up to Reed-Solomon or RaptorQ), and recover the stream on the far side."
-inputs = ["any topic (encoder)", "<topic> with FEC frames (decoder)"]
-outputs = ["<topic> with FEC frames (encoder)", "<topic> restored (decoder)"]
+job = "Add forward error correction to a topic for a lossy link, with a declared code (XOR parity 1-per-k, Reed-Solomon, or RaptorQ, the RFC 6330 fountain code) and repair overhead that adapts to measured loss, and recover the stream on the far side."
+inputs = ["any topic (encoder)", "fec.feedback (encoder: measured loss from the decoder)", "<topic> with FEC frames (decoder)"]
+outputs = ["<topic> with FEC frames (encoder)", "<topic> restored (decoder)", "fec.feedback (decoder: measured loss)"]
 status = "candidate"
 direction = "none"
 codex = "fits"
@@ -260,7 +277,7 @@ codex_note = "Ships as two single-job cogs, fec-encode and fec-decode, one packa
 where = "2026-12 fleet-messaging spike (private notes)"
 effort = "M"
 scan = ["fec"]
-notes = "Order: compress (delta-codec), then FEC. It does not help with capacity drops (queue overflow, credit window, rate limit); it only recovers link loss."
+notes = "Adaptive overhead: the decoder publishes measured loss on a feedback topic and the encoder scales repair symbols to it (near zero on a clean link, more as loss rises). That needs the feedback topic declared in both manifests ([[outputs]] on the decoder, [[inputs]] on the encoder) and a wiring entry in the app. RaptorQ: the Rust crate raptorq is Apache-2.0; a wasm32 build is not yet verified (check on weftos-ci before choosing it). Order: compress (delta-codec), then FEC. It does not help with capacity drops (queue overflow, credit window, rate limit); it only recovers link loss."
 
 [[cog]]
 id = "gamepad-map"
@@ -304,8 +321,53 @@ codex_checks = []
 where = "WeftOS crates/weftos-venq-xensiv/src/mqtt.rs (an MQTT mirror of SenML readings), branch-only: w2/venq-node, w2/venq-xensiv-cog"
 effort = "M"
 scan = ["mqtt-bridge"]
-links = ["vda5050-connector"]
-notes = "Topic map is declared config; no wildcard mirroring by default. The venq-xensiv crate's mirror is one direction (out) and tied to one sensor; lift its MQTT client into a generic cog."
+links = ["vda5050-connector", "mqtt-ingress", "kafka-bridge", "nats-bridge", "protocol-bridge topic-map contract (see Protocol bridges)"]
+notes = "A client of someone else's broker. For devices that should connect straight to the node with no broker, see mqtt-ingress. Topic map is declared config; no wildcard mirroring by default. The venq-xensiv crate's mirror is one direction (out) and tied to one sensor; lift its MQTT client into a generic cog. Private spike notes: Mosquitto took 67k to 133k readings/s per node and a Mosquitto bridge stayed lossless up to bursts of about 60k to 70k/s cross-node, against about 715/s per topic per subscriber over the cogbus relay."
+
+[[cog]]
+id = "kafka-bridge"
+family = "bridge"
+job = "Produce chosen cogbus topics into Kafka topics and consume chosen Kafka topics back onto the cogbus, by the declared topic map."
+inputs = ["any reading topic", "external:Kafka consume"]
+outputs = ["external:Kafka produce", "<kind>/<source> reading"]
+status = "idea"
+direction = "both"
+codex = "fits"
+codex_checks = []
+codex_note = "Broker credentials only as secret_refs (K12). Put the ring cog in front of the producer side for at-least-once delivery into Kafka: the ring holds what Kafka has not acknowledged."
+effort = "M"
+scan = ["kafka-bridge"]
+links = ["durable-ring", "mqtt-bridge", "protocol-bridge topic-map contract (see Protocol bridges)"]
+
+[[cog]]
+id = "nats-bridge"
+family = "bridge"
+job = "Mirror chosen cogbus topics to NATS subjects and chosen NATS subjects back onto the cogbus, by the declared topic map."
+inputs = ["any reading topic", "external:NATS subscribe"]
+outputs = ["external:NATS publish", "<kind>/<source> reading"]
+status = "idea"
+direction = "both"
+codex = "fits"
+codex_checks = []
+codex_note = "Credentials (NKeys, JWT) only as secret_refs (K12). JetStream acks map to the contract's ack field."
+effort = "M"
+scan = ["nats-bridge"]
+links = ["mqtt-bridge", "protocol-bridge topic-map contract (see Protocol bridges)"]
+notes = "Private spike notes: NATS took 83k to 306k readings/s per node, and a NATS cluster stayed lossless up to bursts of about 60k to 70k/s cross-node."
+
+[[cog]]
+id = "amqp-bridge"
+family = "bridge"
+job = "Mirror chosen cogbus topics to AMQP exchanges and chosen AMQP queues back onto the cogbus, by the declared topic map."
+inputs = ["any reading topic", "external:AMQP consume"]
+outputs = ["external:AMQP publish", "<kind>/<source> reading"]
+status = "idea"
+direction = "both"
+codex = "fits"
+codex_checks = []
+effort = "M"
+scan = ["amqp-bridge"]
+links = ["protocol-bridge topic-map contract (see Protocol bridges)"]
 
 [[cog]]
 id = "vda5050-connector"
@@ -335,6 +397,7 @@ codex_checks = []
 effort = "L"
 scan = ["opcua-bridge"]
 notes = "Read-only by default. Writes are a separate opt-in."
+links = ["protocol-bridge topic-map contract (see Protocol bridges)"]
 
 [[cog]]
 id = "modbus-bridge"
@@ -349,6 +412,7 @@ codex_checks = []
 effort = "M"
 scan = ["modbus-bridge"]
 notes = "RTU over a serial adapter is a device-owning cog; follow the sensor-cog rules for it."
+links = ["protocol-bridge topic-map contract (see Protocol bridges)"]
 
 [[cog]]
 id = "mcu-bridge"
