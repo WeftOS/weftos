@@ -2912,3 +2912,69 @@ pattern     = "*"
 blob        = "168db406d23526895f7054ed2d64baadd9793643"
 reason      = "ci-infra: wasm-build workflow fixes"
 approved_by = "owner"
+
+# store.view error payload and chain.append for session-journal kinds: owner approved the rows in docs/tapestry-leader/owner-calls-gate-rows-draft.md on 2026-12-12.
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/store_cmd.rs"
+pattern     = "*"
+blob        = "2719338ef60a26d8e87e413db2d12deabcf1a4f9"
+reason      = "owner calls 2026-12-11: stable store.view error payload and chain.append for session-journal kinds outside a project; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/daemon.rs"
+pattern     = "*"
+blob        = "b69b18e8c6eec208c5b73ef9786b26c4221c5646"
+reason      = "owner calls 2026-12-11: stable store.view error payload and chain.append for session-journal kinds outside a project; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/lib.rs"
+pattern     = "*"
+blob        = "54eda7dea75a2c0d21d68bdc76b30e94bf95c857"
+reason      = "owner calls 2026-12-11: stable store.view error payload and chain.append for session-journal kinds outside a project; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/scope_gate.rs"
+pattern     = "*"
+blob        = "5def9677ae300b68952c20a75e99905a52d28222"
+reason      = "owner calls 2026-12-11: stable store.view error payload and chain.append for session-journal kinds outside a project; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/scope_gate_journal.rs"
+pattern     = "*"
+blob        = "43fbd4a9059b308176425ef1c774a5e9802295d8"
+reason      = "owner calls 2026-12-11: stable store.view error payload and chain.append for session-journal kinds outside a project; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_drive.rs"
+pattern     = "*"
+blob        = "76639e74285461c4de6b334fba99207ed3c9d063"
+reason      = "owner calls 2026-12-11: stable store.view error payload and chain.append for session-journal kinds outside a project; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_error.rs"
+pattern     = "*"
+blob        = "285d787ab4058da209c2342a78fbf25de1ba21d8"
+reason      = "owner calls 2026-12-11: stable store.view error payload and chain.append for session-journal kinds outside a project; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_view.rs"
+pattern     = "*"
+blob        = "b3bfe752786754fe35a4551cf6c860c43331b4d6"
+reason      = "owner calls 2026-12-11: stable store.view error payload and chain.append for session-journal kinds outside a project; reviewed file version"
+approved_by = "owner"
