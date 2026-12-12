@@ -178,7 +178,7 @@ pub struct WorkloadHostService {
     nonces: NonceGuard,
     pub(super) routes: BTreeMap<String, Arc<WorkloadHost>>,
     exchange: Arc<ArtifactExchange>,
-    gate: Arc<dyn GateBackend>,
+    pub(super) gate: Arc<dyn GateBackend>,
     pub(super) chain: Option<Arc<ChainManager>>,
     facts: Mutex<Option<SignedNodeFacts>>,
     facts_source: Option<FactsSource>,

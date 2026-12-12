@@ -105,6 +105,16 @@ pub trait GateBackend: Send + Sync {
         self.check(agent_id, action, context)
     }
 
+    /// Whether a permit rule names workloads of exactly `kind` (not a `*`
+    /// selector) and lists `principal` among the principals it applies to.
+    /// Gates with no permit rules answer `false`. The package-less
+    /// `tapestry-leader` place path asks it before it admits a remote
+    /// controller: a broad permit that lists no principals must not be what lets
+    /// a stranger make this node run a program.
+    fn permit_names_principal(&self, _kind: &str, _principal: &str) -> bool {
+        false
+    }
+
     /// The rules and settings this gate evaluates with, when it is backed by
     /// a governance engine. The user daemon exports it as the signed parent
     /// policy for its project kernels (ADR-103 D8). `None` for gates with no

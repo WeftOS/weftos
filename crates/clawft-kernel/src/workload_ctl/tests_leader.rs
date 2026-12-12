@@ -17,9 +17,13 @@ use super::msg::{CTL_VERSION, CtlRequest, Refusal, RefusalCode, method};
 use super::test_support::{anchors, exchange};
 use crate::chain::ChainManager;
 use crate::node_registry::node_id_from_pubkey;
-use crate::workload_governance::{NodeTrustTier, WorkloadGate, leader_owner_permit};
-use crate::workload_runtime::leader_stub::{alive, gone, lookup, read_num, until, write_stub};
-use crate::workload_runtime::{LeaderConfig, LeaderRuntime, RunMode, WorkloadHost};
+use crate::workload_governance::{
+    NetworkPolicy, NodeTrustTier, WorkloadGate, WorkloadPermitRule, leader_owner_permit,
+};
+use crate::workload_runtime::leader_stub::{
+    alive, config, gone, read_num, require_python, until, write_stub,
+};
+use crate::workload_runtime::{LeaderRuntime, RunMode, WorkloadHost};
 
 const T0: u64 = 1_000_000;
 /// One poll interval of the kind (5 s) and a bit.
@@ -34,6 +38,16 @@ struct Rig {
 }
 
 fn rig(owners: &[&str], vars: &[(&str, &str)], policy: RestartPolicy) -> Rig {
+    rig_with(owners, vars, policy, Vec::new())
+}
+
+/// [`rig`] plus `extra` permit rules on the gate (the operator's `workload-permits.json`).
+fn rig_with(
+    owners: &[&str],
+    vars: &[(&str, &str)],
+    policy: RestartPolicy,
+    extra: Vec<WorkloadPermitRule>,
+) -> Rig {
     let tmp = tempfile::tempdir().unwrap();
     let stub = write_stub(tmp.path());
     let key = SigningKey::from_bytes(&[9; 32]);
@@ -41,15 +55,14 @@ fn rig(owners: &[&str], vars: &[(&str, &str)], policy: RestartPolicy) -> Rig {
     let chain = Arc::new(ChainManager::new(0, 1000));
     let mut owner_list: Vec<String> = owners.iter().map(|s| (*s).to_string()).collect();
     owner_list.push(id.clone());
-    let gate = Arc::new(
-        WorkloadGate::exempt(0.95, false, "test")
-            .with_permit(leader_owner_permit(owner_list))
-            .unwrap()
-            .with_chain(chain.clone()),
-    );
-    let runtime = LeaderRuntime::new(
-        LeaderConfig::new(tmp.path().join("leaders"), [stub.clone()]).with_env_lookup(lookup(vars)),
-    );
+    let mut gate = WorkloadGate::exempt(0.95, false, "test")
+        .with_permit(leader_owner_permit(owner_list))
+        .unwrap();
+    for rule in extra {
+        gate = gate.with_permit(rule).unwrap();
+    }
+    let gate = Arc::new(gate.with_chain(chain.clone()));
+    let runtime = LeaderRuntime::new(config(tmp.path().join("leaders"), &stub, vars));
     let host = Arc::new(
         WorkloadHost::new(
             Arc::new(runtime),
@@ -85,7 +98,7 @@ fn budget() -> RestartPolicy {
 impl Rig {
     fn body(&self, principal: &str) -> Value {
         json!({"binary": self.stub, "principal": principal, "grace_secs": 2, "startup_secs": 10,
-               "env_passthrough": ["PATH", "STUB_TERM_DELAY", "STUB_IGNORE_TERM", "STUB_NO_LISTEN", "STUB_EXIT_AT_START"]})
+               "env_passthrough": ["STUB_TERM_DELAY", "STUB_IGNORE_TERM", "STUB_NO_LISTEN", "STUB_EXIT_AT_START"]})
     }
 
     fn order(&self, principal: &str) -> PlaceBody {
@@ -167,6 +180,7 @@ fn steps_text(steps: &[super::host_supervise::Supervised]) -> String {
 
 #[tokio::test]
 async fn an_owner_places_a_leader_without_a_package_and_it_serves() {
+    require_python!();
     let r = rig(&[], &[], budget());
     let iid = r.place("bot-a").await;
     assert_eq!(iid, "leader-bot-a");
@@ -190,6 +204,7 @@ async fn an_owner_places_a_leader_without_a_package_and_it_serves() {
 
 #[tokio::test]
 async fn a_crash_is_restarted_within_the_budget_and_the_leader_serves_again() {
+    require_python!();
     let r = rig(&[], &[], budget());
     let iid = r.place("bot-a").await;
     let first = read_num(&r.home("bot-a"), "pid.txt");
@@ -236,6 +251,7 @@ async fn a_crash_is_restarted_within_the_budget_and_the_leader_serves_again() {
 
 #[tokio::test]
 async fn a_crash_loop_exhausts_the_budget_and_is_held_failed() {
+    require_python!();
     let r = rig(&[], &[], budget());
     let iid = r.place("bot-a").await;
     let mut now = T0;
@@ -281,6 +297,7 @@ async fn a_crash_loop_exhausts_the_budget_and_is_held_failed() {
 
 #[tokio::test]
 async fn a_leader_whose_socket_stops_answering_is_restarted() {
+    require_python!();
     let r = rig(&[], &[], budget());
     let iid = r.place("bot-a").await;
     let first = read_num(&r.home("bot-a"), "pid.txt");
@@ -315,6 +332,7 @@ async fn a_leader_whose_socket_stops_answering_is_restarted() {
 
 #[tokio::test]
 async fn an_operator_stop_is_graceful_and_final() {
+    require_python!();
     let r = rig(&[], &[("STUB_TERM_DELAY", "0.5")], budget());
     let iid = r.place("bot-a").await;
     let pid = read_num(&r.home("bot-a"), "pid.txt");
@@ -358,6 +376,7 @@ async fn an_operator_stop_is_graceful_and_final() {
 
 #[tokio::test]
 async fn two_principals_run_side_by_side_with_their_own_homes() {
+    require_python!();
     let r = rig(&[], &[], budget());
     let (a, b) = (r.place("bot-a").await, r.place("bot-b").await);
     assert_ne!(a, b);
@@ -419,8 +438,14 @@ async fn bad_principals_paths_and_shapes_are_refused_before_anything_runs() {
             "..",
         ),
         (
-            with(&|o| o.leader.as_mut().unwrap()["home"] = json!("/x/../y")),
-            "..",
+            with(&|o| o.leader.as_mut().unwrap()["home"] = json!("/x/y")),
+            "tapestry-leader body",
+        ),
+        (
+            with(&|o| {
+                o.leader.as_mut().unwrap()["home"] = json!("/rt/leaders/leader-other/home");
+            }),
+            "tapestry-leader body",
         ),
         (
             with(&|o| o.leader.as_mut().unwrap()["args"] = json!(["--relay-on-demand"])),
@@ -429,6 +454,26 @@ async fn bad_principals_paths_and_shapes_are_refused_before_anything_runs() {
         (
             with(&|o| o.leader.as_mut().unwrap()["env_passthrough"] = json!(["TAPESTRY_HOME"])),
             "supervisor",
+        ),
+        (
+            with(&|o| {
+                o.leader.as_mut().unwrap()["env_passthrough"] = json!(["TAPESTRY_RELAY_ON_DEMAND"])
+            }),
+            "supervisor",
+        ),
+        (
+            with(&|o| o.leader.as_mut().unwrap()["env_passthrough"] = json!(["PATH"])),
+            "loads",
+        ),
+        (
+            with(&|o| {
+                o.leader.as_mut().unwrap()["env_passthrough"] = json!(["DYLD_INSERT_LIBRARIES"])
+            }),
+            "loads",
+        ),
+        (
+            with(&|o| o.leader.as_mut().unwrap()["grace_secs"] = json!(31)),
+            "grace_secs",
         ),
         (with(&|o| o.name = "other".into()), "principal id"),
         (
@@ -472,7 +517,24 @@ async fn a_missing_binary_is_refused_naming_the_path() {
 }
 
 #[tokio::test]
+async fn a_variable_the_operator_did_not_allow_is_refused_by_the_adapter() {
+    let r = rig(&[], &[("AWS_SECRET_ACCESS_KEY", "s3cr3t")], budget());
+    let mut o = r.order("bot-a");
+    o.leader.as_mut().unwrap()["env_passthrough"] = json!(["AWS_SECRET_ACCESS_KEY"]);
+    let why = refused(
+        r.svc.place(&req(method::PLACE, &r.id, &o), None).await,
+        RefusalCode::Admission,
+    );
+    assert!(
+        why.contains("AWS_SECRET_ACCESS_KEY") && why.contains("env_allow"),
+        "{why}"
+    );
+    assert!(r.svc.instances.lock().await.is_empty());
+}
+
+#[tokio::test]
 async fn a_leader_that_never_answers_is_refused_and_leaves_no_instance() {
+    require_python!();
     let r = rig(&[], &[("STUB_NO_LISTEN", "1")], budget());
     let mut o = r.order("bot-a");
     o.leader.as_mut().unwrap()["startup_secs"] = json!(1);
@@ -487,6 +549,7 @@ async fn a_leader_that_never_answers_is_refused_and_leaves_no_instance() {
 
 #[tokio::test]
 async fn another_principal_is_refused_by_governance() {
+    require_python!();
     let r = rig(&[], &[], budget());
     let why = refused(
         r.svc
@@ -525,4 +588,63 @@ async fn a_node_with_no_leader_adapter_refuses_the_order() {
         RefusalCode::Admission,
     );
     assert!(why.contains("no leader adapter"), "{why}");
+}
+
+/// A permit written for something else: every kind, every `workload.*` action, no
+/// principals, so it matches any requester.
+fn broad_permit() -> WorkloadPermitRule {
+    let mut rule = WorkloadPermitRule::new("BROAD", ["workload.*"], ["*"]);
+    rule.max_network = NetworkPolicy::Egress;
+    rule.max_resource_cost = 1.0;
+    rule.min_package_trust = crate::workload_governance::PackageTrust::OperatorAttested;
+    rule.min_node_tier = NodeTrustTier::Discovered;
+    rule
+}
+
+#[tokio::test]
+async fn a_broad_permit_does_not_admit_a_leader_for_a_stranger() {
+    // The node's own gate would admit "stranger" through the broad permit; the
+    // leader path asks for a permit that names the kind and the requester.
+    let r = rig_with(&[], &[], budget(), vec![broad_permit()]);
+    let why = refused(
+        r.svc
+            .place(&req(method::PLACE, "stranger", &r.order("bot-a")), None)
+            .await,
+        RefusalCode::Governance,
+    );
+    assert!(
+        why.contains("no permit rule names tapestry-leader"),
+        "{why}"
+    );
+    assert!(r.svc.instances.lock().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_permit_naming_the_kind_and_the_controller_admits_it() {
+    require_python!();
+    let mut named = broad_permit();
+    named.id = "REMOTE-LEADER".into();
+    named.kinds = vec!["tapestry-leader".into()];
+    named.principals = vec!["laptop".into()];
+    let r = rig_with(&[], &[], budget(), vec![named]);
+    let place = |who: &str| {
+        let r = &r;
+        let order = r.order("bot-a");
+        let who = who.to_string();
+        async move { r.svc.place(&req(method::PLACE, &who, &order), None).await }
+    };
+    // A controller the permit does not name is refused before the gate is asked.
+    let why = refused(place("stranger").await, RefusalCode::Governance);
+    assert!(why.contains("no permit rule names"), "{why}");
+    assert!(r.svc.instances.lock().await.is_empty());
+    // The one it names is admitted.
+    place("laptop").await.unwrap();
+    r.svc
+        .instance_op(&req(
+            method::STOP,
+            &r.id,
+            &json!({"instance_id": "leader-bot-a"}),
+        ))
+        .await
+        .unwrap();
 }

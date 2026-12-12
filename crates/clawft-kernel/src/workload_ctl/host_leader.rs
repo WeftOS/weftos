@@ -13,7 +13,11 @@
 //! 2. the body passes [`LeaderBody::parse`] (principal id, absolute binary path,
 //!    environment allowlist, bounds) and the placed name is the principal id, which
 //!    is also how the adapter names the instance;
-//! 3. the governance gate admits `workload.place` for the **requester's** principal
+//! 3. the requester is this node, or a permit rule that names `tapestry-leader`
+//!    (not a `*` selector) lists the requester among its principals. A broad
+//!    permit with no principals, written for another kind, therefore cannot make
+//!    this node run a leader for a stranger;
+//! 4. the governance gate admits `workload.place` for the **requester's** principal
 //!    at operator-attested trust: see `leader_owner_permit`. The host's own gated
 //!    `load` then checks the node's principal too.
 //!
@@ -27,7 +31,7 @@ use serde_json::Value;
 use super::host_service::{PlaceBody, WorkloadHostService, refuse};
 use super::msg::{CtlRequest, Refusal, RefusalCode};
 use crate::workload_governance::policy::ACTION_PLACE;
-use crate::workload_kind::{LeaderBody, leader_workload};
+use crate::workload_kind::{KIND_TAPESTRY_LEADER, LeaderBody, leader_workload};
 use crate::workload_pkg::ManifestEnvelope;
 use crate::workload_runtime::{LEADER_ID, RunMode, VerifiedWorkload, WorkloadHost};
 
@@ -67,18 +71,46 @@ impl WorkloadHostService {
                 "the placed name must be the leader's principal id",
             ));
         }
-        let w = leader_workload(&ManifestEnvelope::new(
-            crate::workload_kind::KIND_TAPESTRY_LEADER,
-            body.clone(),
-        ))
-        .map_err(|e| {
-            refuse(
-                RefusalCode::InvalidRequest,
-                format!("tapestry-leader body: {e}"),
-            )
-        })?;
+        let w = leader_workload(&ManifestEnvelope::new(KIND_TAPESTRY_LEADER, body.clone()))
+            .map_err(|e| {
+                refuse(
+                    RefusalCode::InvalidRequest,
+                    format!("tapestry-leader body: {e}"),
+                )
+            })?;
+        if req.requester != self.node_id
+            && !self
+                .gate
+                .permit_names_principal(KIND_TAPESTRY_LEADER, &req.requester)
+        {
+            return Err(refuse(
+                RefusalCode::Governance,
+                format!(
+                    "{} is not this node and no permit rule names {KIND_TAPESTRY_LEADER} for it: \
+                     add a permit with `principals` to workload-permits.json",
+                    req.requester
+                ),
+            ));
+        }
         host.check_principal(&req.requester, ACTION_PLACE, &w)
             .map_err(|e| crate::workload_ctl::host_service::runtime_refusal(&e))?;
         Ok(w)
+    }
+}
+
+impl WorkloadHostService {
+    /// The `leader` body the journal holds for `instance_id`: what a restart
+    /// restored. `None` when the instance is not journaled (or not a leader, or
+    /// the node keeps no journal). The operator's `tapestry-leaders.json` is
+    /// compared with it so an edited file is not silently ignored.
+    #[must_use]
+    pub fn journaled_leader_body(&self, instance_id: &str) -> Option<Value> {
+        self.journal
+            .as_ref()?
+            .entries()
+            .into_iter()
+            .find(|e| e.instance_id == instance_id)?
+            .body
+            .leader
     }
 }

@@ -312,7 +312,7 @@ impl WorkloadPermitRule {
                 self.id
             ));
         }
-        if self.id == COMPUTER_OWNER_PERMIT_ID && self.principals.is_empty() {
+        if (self.id == COMPUTER_OWNER_PERMIT_ID || self.id == LEADER_OWNER_PERMIT_ID) && self.principals.is_empty() {
             return Err(format!(
                 "permit rule '{}' must name the owner principals it applies to",
                 self.id

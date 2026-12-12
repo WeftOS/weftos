@@ -394,6 +394,12 @@ fn decision_parts(d: &GateDecision) -> (&'static str, Option<&str>) {
 }
 
 impl GateBackend for WorkloadGate {
+    fn permit_names_principal(&self, kind: &str, principal: &str) -> bool {
+        self.permits
+            .iter()
+            .any(|p| p.kinds.iter().any(|k| k == kind) && p.principals.iter().any(|x| x == principal))
+    }
+
     fn check(&self, agent_id: &str, action: &str, context: &serde_json::Value) -> GateDecision {
         if !action.starts_with(WORKLOAD_ACTION_PREFIX) {
             // Not ours: refuse rather than silently permit. Not chained,
