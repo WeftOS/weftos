@@ -1,10 +1,11 @@
 //! Process bookkeeping of the `leader` adapter: how a leader ended, reaping it,
-//! its resource limits, and clearing its socket path before a start.
+//! its resource limits, and looking at its socket path before a start.
 
 use std::path::Path;
 use std::time::Duration;
 
 use super::evidence::RunEvidence;
+use super::leader_adopt::Adopted;
 use super::leader_probe::{Occupant, occupant};
 use super::supervise::{ProcLimits, Supervised};
 use super::types::RuntimeError;
@@ -19,7 +20,42 @@ pub(super) struct Exit {
 #[derive(Default)]
 pub(super) struct State {
     pub(super) proc: Option<Supervised>,
+    /// A leader that outlived an earlier daemon and was taken over; never set
+    /// together with `proc`.
+    pub(super) adopted: Option<Adopted>,
     pub(super) last_exit: Option<Exit>,
+}
+
+impl State {
+    /// Whether a leader, started or adopted, is held.
+    pub(super) fn running(&self) -> bool {
+        self.proc.is_some() || self.adopted.is_some()
+    }
+
+    /// The held leader's pid: `None` when there is no leader, `Some(None)` when
+    /// the OS has not given one.
+    pub(super) fn pid(&self) -> Option<Option<u32>> {
+        match (&self.proc, &self.adopted) {
+            (Some(p), _) => Some(p.pid()),
+            (None, Some(a)) => Some(Some(a.pid())),
+            (None, None) => None,
+        }
+    }
+
+    /// Stop the held leader, started or adopted, with `grace` before SIGKILL, and
+    /// record how it ended. `None` when none is held.
+    pub(super) async fn terminate(&mut self, grace: Duration) -> Option<RunEvidence> {
+        let ev = if let Some(p) = self.proc.take() {
+            p.terminate(grace).await
+        } else {
+            self.adopted.take()?.terminate(grace).await
+        };
+        self.last_exit = Some(Exit {
+            code: ev.exit_code,
+            signal: ev.signal,
+        });
+        Some(ev)
+    }
 }
 
 pub(super) fn limits() -> ProcLimits {
@@ -40,6 +76,15 @@ pub(super) fn limits() -> ProcLimits {
 
 /// Collect an exit the leader made by itself, if it did. Returns its evidence.
 pub(super) async fn reap(st: &mut State) -> Option<RunEvidence> {
+    if st.adopted.as_ref().is_some_and(|a| !a.alive()) {
+        // Not ours to wait for: all that is known is that it is gone.
+        st.adopted = None;
+        st.last_exit = Some(Exit {
+            code: None,
+            signal: None,
+        });
+        return Some(RunEvidence::default());
+    }
     st.proc.as_mut()?.try_exit()?;
     // Already gone: `terminate` only collects how it ended.
     let ev = st.proc.take()?.terminate(Duration::ZERO).await;
@@ -58,23 +103,25 @@ pub(super) fn describe(e: Exit) -> String {
     }
 }
 
-/// Make `socket` free for a new leader to bind. A socket file nobody listens on
-/// is a dead leader's and is removed. Something that answers is refused and left
-/// alone: it is a leader this adapter does not own (one that outlived the
-/// daemon), and the adapter will not adopt it, signal it or start beside it.
-pub(super) async fn free_socket(socket: &Path) -> Result<(), RuntimeError> {
+/// What a start finds at the socket path once a dead leader's file is removed.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Free {
+    /// Nothing there: start a leader.
+    Clear,
+    /// A process answers (its pid when the OS gave it): an earlier leader that
+    /// outlived its daemon, to be adopted or refused, never started beside.
+    Occupied(Option<i32>),
+}
+
+/// Look at `socket` before a start. A socket file nobody listens on is a dead
+/// leader's and is removed. Something that answers is left alone and reported.
+pub(super) async fn free_socket(socket: &Path) -> Result<Free, RuntimeError> {
     match occupant(socket).await {
-        Ok(Occupant::Absent) => Ok(()),
+        Ok(Occupant::Absent) => Ok(Free::Clear),
         Ok(Occupant::Stale) => std::fs::remove_file(socket)
+            .map(|()| Free::Clear)
             .map_err(|e| RuntimeError::Backend(format!("remove stale {}: {e}", socket.display()))),
-        Ok(Occupant::Answering(pid)) => {
-            let who = pid.map_or_else(String::new, |p| format!(" (pid {p})"));
-            Err(RuntimeError::Backend(format!(
-                "a process{who} already answers on {}: an earlier leader outlived its daemon? \
-                 Stop it, then start again; nothing was started",
-                socket.display()
-            )))
-        }
+        Ok(Occupant::Answering(pid)) => Ok(Free::Occupied(pid)),
         Err(why) => Err(RuntimeError::Backend(format!(
             "cannot start: {why}; nothing was started"
         ))),

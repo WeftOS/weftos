@@ -58,8 +58,18 @@ three owned variables (`TAPESTRY_HOME`, `TAPESTRY_LEADER_SOCKET`, `TAPESTRY_PRIN
 which cannot be overridden.
 
 Before it spawns, a start looks at `leader.sock`: a socket file nobody listens on is removed;
-something that answers (a leader that outlived its daemon) refuses the start, is named with its
-pid, and is left alone (never adopted, never signalled); a non-socket file refuses it.
+something that answers (a leader that outlived its daemon) is adopted when it verifies as this
+instance's own leader, and otherwise refuses the start, named with its pid and left alone (never
+signalled); a non-socket file refuses it.
+
+Adoption (L-15) reads the kernel's `/proc` entry of the socket's listener and requires all of:
+it is not the daemon; its executable canonicalises to the instance's allowlisted binary; its
+real and effective uid are the daemon's; it leads its own process group; its command line ends
+with `agent leader --no-exit-on-disconnect`; its environment names this instance's principal,
+home and socket. An adopted leader is supervised by pid: the same probe for health, a stop
+signals its process group with the instance's grace and then SIGKILL (the operator's stop and the
+daemon's exit step both do), and it is told apart from a reused pid by its start time. Without
+`/proc` (macOS) nothing is adopted and the start refuses as before.
 
 Start waits up to `startup_secs` for the socket to **accept a connection and keep it
 open** (probe: connect within 1 s, then 100 ms without an EOF), and the listener's pid
@@ -134,10 +144,11 @@ its `allowed_binaries` list (a body naming any other binary is refused after sym
 3. Clients read `<runtime dir>/leaders/leader-<principal>/client.env`, or set
    `TAPESTRY_LEADER_SOCKET` and `TAPESTRY_LEADER_NO_SPAWN=1` themselves.
 4. On daemon shutdown every leader is stopped gracefully (SIGTERM, grace, SIGKILL) in a
-   bounded step of the daemon's own shutdown (`tapestry leaders`, before the kernel step). The
-   step gets at most the shutdown budget that is left (7 s total, 3 s kept for the kernel), so a
-   leader that needs longer than that to write its journal entry is still killed: see the open
-   choices in `leader-kind-progress.md`.
+   bounded step of the daemon's own shutdown (`tapestry leaders`, before the kernel step). When
+   leaders are configured the daemon's shutdown budget is the longest configured `grace_secs`
+   plus the kernel's 3 s reserve (never below the usual 7 s; L-12), so a leader may use its
+   whole grace. Leaders placed later by order with a longer grace than any in the file are not
+   counted. `weaver kernel stop` still waits only 10 s for the daemon to exit.
 5. Lifecycle (Running, Unhealthy, Restarting, Failed) is on the chain as
    `workload.lifecycle` events.
 

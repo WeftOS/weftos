@@ -10,7 +10,7 @@ use super::types::{LeaderPayload, RuntimeError};
 
 impl LeaderRuntime {
     /// The uid whose files the daemon trusts besides root's.
-    fn daemon_uid(&self) -> Result<u32, RuntimeError> {
+    pub(super) fn daemon_uid(&self) -> Result<u32, RuntimeError> {
         if let Some(u) = self.cfg.daemon_uid {
             return Ok(u);
         }
@@ -22,6 +22,14 @@ impl LeaderRuntime {
             .map_err(|e| RuntimeError::Backend(format!("stat {}: {e}", self.cfg.root.display())))
     }
 
+    /// Whether `real`, a canonical path, is one of the operator's allowed binaries.
+    pub(super) fn is_allowlisted(&self, real: &Path) -> bool {
+        self.cfg
+            .allowed_binaries
+            .iter()
+            .any(|a| std::fs::canonicalize(a).is_ok_and(|a| a == real))
+    }
+
     /// The binary must be on the allowlist, exist, be a regular file, be
     /// executable, and be one nobody but root and the daemon's user can replace.
     /// Returns the resolved path, which is what gets run, so a symlink swapped
@@ -30,12 +38,7 @@ impl LeaderRuntime {
         let shown = p.display();
         let real =
             std::fs::canonicalize(p).map_err(|e| refuse(format!("leader binary {shown}: {e}")))?;
-        let listed = self
-            .cfg
-            .allowed_binaries
-            .iter()
-            .any(|a| std::fs::canonicalize(a).is_ok_and(|a| a == real));
-        if !listed {
+        if !self.is_allowlisted(&real) {
             return Err(refuse(format!(
                 "leader binary {shown} is not on this node's allowlist"
             )));

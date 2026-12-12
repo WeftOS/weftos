@@ -222,3 +222,57 @@ Clippy (`cargo clippy -p clawft-kernel -p clawft-weave --all-targets --no-deps -
 Must fix: none found. Should fix, done: `home` and `run_as` were stringly checked in the adapter; they are now typed config. Consider: `LeaderRuntime::instances` is still one `Mutex<HashMap>` held across stops (see open choice 4); `Occupant::Answering(Option<i32>)` could carry a `Pid` newtype. Good: no `unwrap` on input paths, every refusal names the path or name, files stay under 500 lines (`leader.rs` 468, `tests_leader.rs` 467), the new modules have unit tests next to them, and the mutation checks show the new tests fail when the fix is removed.
 
 LEADER-FIXES: DONE
+
+## Shutdown budget (L-12) and adoption of a surviving leader (L-15)
+
+Owner answers: `/Users/mathewbeane/tapestry-wt/legal-drop/docs/tapestry/owner-survey-answers-2026-12-12.md`, set B2 (L-15) and set D (L-12). Board cards: L-12 `6c26c7b9-e7e4-441d-991d-e4ec4cbe08d3`, L-15 `fe921909-3926-4ae3-8191-d75bc40cce6b`. Nothing pushed.
+
+### L-12: shutdown budget when leaders are configured
+
+- `workload_leader::shutdown_budget(base)`: when `tapestry-leaders.json` lists leaders, the budget is the larger of `base` and (longest configured `grace_secs` + the kernel's 3 s `KERNEL_RESERVE`); with none it is `base` unchanged. `load` records the longest grace; `daemon.rs` applies it to both the signal-escalation watcher and `Shutdown::begin` (the nested budget too).
+- Choice made: the budget is never lowered below the usual 7 s (the owner said "raise"), so a 20 s grace gives 23 s and a 1 s grace stays 7 s.
+- Not covered: a leader placed later by a signed order with a longer grace than any in the file is not counted; time spent in the steps before the leaders step (listeners, accept loops, normally milliseconds, at most 3 s) comes out of the leaders' window.
+- `weaver kernel stop` (`kernel_cmd.rs` `STOP_WAIT`) still waits 10 s and then reports the daemon still running (it keeps shutting down; `--force` would SIGKILL it). With a grace above 7 s the operator CLI needs to wait longer: not changed here.
+
+### L-15: adoption of a leader that outlived its daemon
+
+- New `workload_runtime/leader_adopt.rs`. `start` finds an answering `leader.sock`: it reads the listener pid (`peer_cred`) and the kernel's `/proc/<pid>` entry and adopts only when all hold: the process is not the daemon; its executable canonicalises to a binary on the allowlist and equal to the instance's binary; real and effective uid are the daemon's; it leads its own process group; its command line ends with `agent leader --no-exit-on-disconnect` (a `--relay-on-demand` client-spawned leader fails); its environment names this instance's principal, home and socket; and the normal probe then passes with that pid as the listener.
+- Anything else is refused as before (`already answers` ... `nothing was started`), now with `not adopted: <reason>`, and the process is never signalled. The refusal tests also assert the refused process was still alive and had written no journal entry.
+- Adopted leaders are held as `State.adopted` (pid plus start time from `/proc/<pid>/stat`, so a reused pid is not mistaken). Health uses the same probe (status detail `pid N (adopted)`); a leader that vanishes is reported Exited. Stop (the operator's `stop`, the host's restart path, `LeaderRuntime::shutdown` at daemon exit) sends SIGTERM to its process group, waits the instance grace (the caller's grace can only lengthen it), then SIGKILL, then a group SIGKILL once it is gone. A leader already gone is not signalled (its pid may be someone else's).
+- `Supervised::signal_group` became `pub(super)` to reuse the existing group-signal code, so no new `unsafe` was added.
+- Platform: adoption reads `/proc`; on macOS it adopts nothing and the start refuses as before. A `proc_pidpath` implementation would add `unsafe` rows and could not be tested on weftos-ci: left as an open choice.
+- Known limits: the verification reads the process's initial environment and command line; a process that fakes all of them while being the same uid, the same binary and its own group is indistinguishable from the real leader (same uid can do anything anyway). `run_as` is still refused at load and admit, so the expected uid is always the daemon's.
+
+### Tests (weftos-ci lane `leader-adopt`, HEAD snapshot of this worktree on `269e21f77`, python3 and `/proc` present)
+
+| Command | Result |
+|---|---|
+| `clawft-weave --filter workload_leader` | 12 passed (job l12; 5 new) |
+| `clawft-kernel --filter leader` | 75 passed (job k1; 15 new: 5 in `leader_adopt::tests`, 10 in `tests_leader_adopt`) |
+
+New tests: budget formula and no-leader case, file load raises the budget, slow journal written under the new budget (5 s write, 6 s grace); stat and uid parsing, a real process read back, every verify mismatch; adopt a verified orphan (same pid, no second leader, second start says already running), graceful stop of an adopted leader, SIGKILL after grace for one that ignores SIGTERM, daemon-exit stop, an adopted leader that dies reads Exited and unloads, refusals for another principal, a binary outside the allowlist, a foreign process group (group not signalled), a relay-on-demand leader, and a uid mismatch.
+
+Mutation checks (job mut: break the check, run the covering tests; worktree restored, not committed):
+
+- `budget_for` returns `base`: `the_shutdown_budget_grows_...`, `loading_a_leader_file_raises_...`, `a_leader_whose_journal_write_outlasts_the_old_window_still_writes_it` fail.
+- uid check removed: `a_process_owned_by_another_user_than_the_daemons_is_refused` and `every_mismatch_is_refused_and_named` fail.
+- process-group check removed: `a_process_in_somebody_elses_process_group_is_refused_and_the_group_not_signalled` fails.
+- argv check removed: `a_client_spawned_relay_leader_is_refused` fails.
+
+### Diff gate (`scripts/diff-gate.sh --worktree --base 488d93a2a`, log `leader-kind-logs/diff-gate-adopt.log`)
+
+47 files, 4158 failed, 0 approved. In this mode the 33 approval rows at `config/diff-gate-approvals.toml` 2918-3150 report "not on the trusted base tip and have no owner ledger entry: it approves nothing", so every row fails and is listed as `approvals-change` (33). Per rule: `sensitive-crate` 4121, `net` 1, `process` 3, `unsafe` 0, `ffi` 0, new dependency 0.
+
+- `net` 1: `leader_probe.rs:15` (`use tokio::net::UnixStream;`), unchanged from before.
+- `process` 3, all in test code: `tests_leader_adopt.rs:9` (`CommandExt`), `:11` (`std::process::{Child, Command, Stdio}`), `:94` (`Command::new`), the orphan the tests start.
+- Changed or new since the approved blobs (need fresh rows): `workload_runtime/leader.rs`, `leader_admit.rs`, `leader_proc.rs`, `mod.rs`, `supervise.rs` (one word: `signal_group` visibility), new `leader_adopt.rs`, `leader_adopt_tests.rs`, `tests_leader_adopt.rs`; `clawft-weave/src/workload_leader.rs`, `workload_leader_tests.rs`, `daemon.rs`.
+
+### Open choices
+
+1. macOS adopts nothing (needs `proc_pidpath`, `unsafe`).
+2. Budget is `max(base, grace + 3 s)`; a strict "grace + 3 s" would lower it for graces under 4 s.
+3. `weaver kernel stop` waits only 10 s (see L-12).
+4. Orders placed at runtime with a longer grace than the file's are not counted in the budget.
+5. The kernel crate gained `tests_leader_adopt.rs` (about 360 lines) that starts real processes through `std::process::Command`.
+
+LEADER-ADOPT: DONE

@@ -51,10 +51,12 @@
 //! connection from that process (the listener's pid is the spawned pid) and
 //! holds it for a moment (a leader that closes at once is not serving). A start
 //! waits up to the spec's `startup_wait` for that, and fails, killing what it
-//! started, when the leader exits first or never answers. A start refuses when
-//! something already answers on the socket (a leader that outlived its daemon):
-//! it is named, never adopted and never signalled. A socket file nobody listens
-//! on is removed. After a start, a leader whose socket stops answering reports
+//! started, when the leader exits first or never answers. When something already
+//! answers on the socket (a leader that outlived its daemon) the start does not
+//! spawn beside it: it adopts the process if it verifies as this instance's own
+//! leader (the `leader_adopt` module lists the checks), and otherwise
+//! refuses, naming why and signalling nothing. A socket file nobody listens on is
+//! removed. After a start, a leader whose socket stops answering reports
 //! `Degraded`, and the host's health heartbeat restarts it within the usual
 //! restart budget.
 //!
@@ -65,7 +67,8 @@
 //! graceful stop), then SIGKILL of that same group. Nothing is ever signalled by
 //! name or pattern. The caller's grace can lengthen the wait, never shorten it
 //! below the spec's: the host's restart path passes two seconds, far less than a
-//! leader needs. [`LeaderRuntime::shutdown`] stops every leader and then refuses
+//! leader needs. An adopted leader is stopped the same way, through its own process
+//! group, by the operator's stop and at shutdown. [`LeaderRuntime::shutdown`] stops every leader and then refuses
 //! further starts, so the host's health restart cannot bring one back while the
 //! daemon is exiting.
 
@@ -83,7 +86,7 @@ use super::evidence::RunEvidence;
 use super::leader_config::LeaderConfig;
 use super::leader_fs::write_private_file;
 use super::leader_probe::probe;
-use super::leader_proc::{Exit, State, client_env_of, describe, free_socket, limits, reap};
+use super::leader_proc::{Free, State, client_env_of, describe, free_socket, limits, reap};
 use super::supervise::{LaunchSpec, Supervised};
 use super::types::{
     Admission, ControlMode, InstanceHandle, InstanceState, InstanceStatus, LeaderPayload,
@@ -107,11 +110,11 @@ const START_POLL: Duration = Duration::from_millis(50);
 const OUTPUT_LIMIT: usize = 64 * 1024;
 
 pub(super) struct Instance {
-    payload: LeaderPayload,
-    binary: PathBuf,
+    pub(super) payload: LeaderPayload,
+    pub(super) binary: PathBuf,
     dir: PathBuf,
-    home: PathBuf,
-    socket: PathBuf,
+    pub(super) home: PathBuf,
+    pub(super) socket: PathBuf,
     state: Mutex<State>,
 }
 
@@ -189,13 +192,7 @@ impl LeaderRuntime {
             .map(|inst| {
                 tokio::spawn(async move {
                     let mut st = inst.state.lock().await;
-                    if let Some(p) = st.proc.take() {
-                        let ev = p.terminate(inst.payload.grace).await;
-                        st.last_exit = Some(Exit {
-                            code: ev.exit_code,
-                            signal: ev.signal,
-                        });
-                    }
+                    st.terminate(inst.payload.grace).await;
                 })
             })
             .collect();
@@ -330,12 +327,16 @@ impl WorkloadRuntime for LeaderRuntime {
         let inst = self.get(h).await?;
         let mut st = inst.state.lock().await;
         reap(&mut st).await;
-        if st.proc.is_some() {
+        if st.running() {
             return Err(RuntimeError::InvalidState("already running".into()));
         }
         // The binary may have changed since load: the same checks, every start.
         self.check_binary(&inst.binary)?;
-        free_socket(&inst.socket).await?;
+        // A leader that outlived the previous daemon is adopted when it verifies,
+        // and otherwise refused; never started beside.
+        if let Free::Occupied(pid) = free_socket(&inst.socket).await? {
+            return self.adopt(&inst, &mut st, pid).await;
+        }
         st.proc = Some(Supervised::spawn(self.launch(&inst)?)?);
         st.last_exit = None;
         let wait = inst.payload.startup_wait;
@@ -357,13 +358,7 @@ impl WorkloadRuntime for LeaderRuntime {
             }
             tokio::time::sleep(START_POLL).await;
         }
-        if let Some(p) = st.proc.take() {
-            let ev = p.terminate(inst.payload.grace).await;
-            st.last_exit = Some(Exit {
-                code: ev.exit_code,
-                signal: ev.signal,
-            });
-        }
+        st.terminate(inst.payload.grace).await;
         Err(RuntimeError::Backend(format!(
             "the leader socket did not answer within {}s",
             wait.as_secs()
@@ -375,17 +370,10 @@ impl WorkloadRuntime for LeaderRuntime {
         let mut st = inst.state.lock().await;
         let mut ev = match reap(&mut st).await {
             Some(ev) => ev,
-            None => match st.proc.take() {
-                Some(p) => {
-                    let ev = p.terminate(grace.max(inst.payload.grace)).await;
-                    st.last_exit = Some(Exit {
-                        code: ev.exit_code,
-                        signal: ev.signal,
-                    });
-                    ev
-                }
-                None => RunEvidence::default(),
-            },
+            None => st
+                .terminate(grace.max(inst.payload.grace))
+                .await
+                .unwrap_or_default(),
         };
         ev.runtime = LEADER_ID.into();
         ev.instance_id = h.instance_id.clone();
@@ -397,7 +385,7 @@ impl WorkloadRuntime for LeaderRuntime {
         let inst = self.get(&h).await?;
         let mut st = inst.state.lock().await;
         reap(&mut st).await;
-        if st.proc.is_some() {
+        if st.running() {
             return Err(RuntimeError::InvalidState(
                 "stop the leader before unloading".into(),
             ));
@@ -421,7 +409,7 @@ impl WorkloadRuntime for LeaderRuntime {
             };
         };
         reap(&mut st).await;
-        let Some(pid) = st.proc.as_ref().map(Supervised::pid) else {
+        let Some(pid) = st.pid() else {
             return match st.last_exit {
                 None => InstanceStatus::of(InstanceState::Loaded),
                 Some(e) => InstanceStatus {
@@ -432,6 +420,11 @@ impl WorkloadRuntime for LeaderRuntime {
             };
         };
         let shown = pid.map_or_else(|| "?".into(), |p| p.to_string());
+        let shown = if st.adopted.is_some() {
+            format!("{shown} (adopted)")
+        } else {
+            shown
+        };
         let socket = inst.socket.display();
         match probe(&inst.socket, pid).await {
             Ok(()) => InstanceStatus {
