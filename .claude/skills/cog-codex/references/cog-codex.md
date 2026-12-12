@@ -70,7 +70,7 @@ name = "Fleet console"
 version = "0.1.0"
 supported_modes  = ["desktop", "single-app"]
 supported_inputs = ["pointer", "touch"]
-surfaces = ["surfaces/fleet-main.toml"]
+surface_refs = ["surfaces/fleet-main.toml"]   # ADR-015 text says `surfaces`; the code (clawft-app manifest.rs) reads `surface_refs`
 subscriptions = ["fleet.state/*", "event/fleet-anomaly"]
 
 [[cogs]]                       # what must be placed for this app to work
@@ -100,10 +100,10 @@ Because the logic is all in cogs and the interface only subscribes, one composit
 | Web | The same egui panels compiled to wasm (eframe web), or a surface rendered by the web canon. |
 | Mobile | The same manifest; the host shell renders panels as tabs or a stack instead of a dock. |
 | CLI | Subscribes to the same topics and prints them (`weaver cogbus tail`-style); influences become subcommands. |
-| Voice | The ADR-015 narration contract renders the same topics to speech; influences become intents. |
+| Voice | The narration contract (symposium ADR-019 Part C) renders the same topics to speech; influences become intents. |
 | Data-driven | `SubstrateViewer` dispatch (`crates/clawft-gui-egui/src/explorer/viewers/mod.rs`): the shape of the value picks the viewer, so a new topic gets a default view with no interface code (ADOPTION section 6). Surfaces from `clawft-surface` (ADR-016) promote that default to a declared layout. |
 
-Rebundling changes the interface layer and the manifest's `surfaces`. It does not change a cog, a schema or the
+Rebundling changes the interface layer and the manifest's `surface_refs`. It does not change a cog, a schema or the
 wiring. If it does, a boundary rule was broken.
 
 ### 4.1 egui panels and bundles in one window
@@ -114,7 +114,7 @@ wiring. If it does, a boundary rule was broken.
 | P2 | **No `eframe::App`, no `main`, in the panel crate's library.** The panel does not own the window, the event loop or the frame. `eframe::App::update` in a host calls `panel.ui(ui)` and nothing else. |
 | P3 | **Data in by topics.** A panel reads cogbus topics (or the substrate) through the host. It does not open devices, sockets or files, and does not hold a cog's state. |
 | P4 | **Standalone through a thin `main`.** A `bin/` (or a separate host crate) wraps one panel in `eframe::run_native` for desktop, and in `eframe::WebRunner` for web. That shim is the only code that knows it is alone. |
-| P5 | **Bundles are manifests.** A bundle lists panels (`[[panels]] id, title, default_split`). One host shell builds a single `egui_dock` `DockState` from that list, using `ui://dock` (`crates/clawft-canon/src/dock.rs`), and opens every panel as a tab or split in one window. The host owns the `DockState`, so the layout persists. |
+| P5 | **Bundles are manifests.** A bundle lists panels (`[[panels]] id, title, default_split`). One host shell builds a single `egui_dock` `DockState` from that list, using `ui://dock` (`crates/clawft-canon/src/dock.rs`), and opens every panel as a tab or split in one window. The host owns the `DockState`, so the layout persists. Here `ui://dock` means the `egui_dock` workspace primitive of ADR-001. DESIGN.md uses the same IRI for an app-level navigation bar; that clash is unresolved. |
 | P6 | **Mobile is the same manifest.** On a narrow or touch host, the shell renders the bundle's panels as tabs or a stack instead of a dock. Panels do not know which. |
 
 So "several egui apps in one window" is a bundle manifest of panels, opened by the dock host. It works once each
@@ -158,7 +158,7 @@ The compositional-UI symposium (`.planning/symposiums/compositional-ui/adrs/`) a
 | # | Rule | Depends on |
 |---|---|---|
 | P9 | **A surface is a tree of canon primitives.** `surface` points at an ADR-016 surface description (TOML, or the Rust builder in `crates/clawft-surface`). Its nodes are canon primitives only (`ui://…`; 25 with ADR-013, -014 and -020, which is the ceiling). A panel never invents a widget type. Anything the canon lacks goes in a Tier-B `ForeignSurface` and follows the promotion path. | ADR-001, -002, -013, -014, -016, -020 |
-| P10 | **Pick primitives by the reverse-DDD mapping.** Read a cog's contract as a domain model and map it with ADR-010. A cog's live state (the thing you drill into) is the aggregate root, so `ui://surface`. A reading's fields are value objects, so `ui://field` or `ui://gauge`. Repeated readings are a collection: `ui://list`, `ui://table`, `ui://tree` or `ui://plot`, chosen by shape. The input topic is the repository: `subscribe` to the topic's IRI. Events the cog emits are domain events: `observe`. An influence (P7) is an action: `ui://pressable` bound to the op id. Precondition checks are invariants: the `AffordanceGate` on the primitive head. A view across two bounded contexts renders `ui://context-map` and translates IRIs at the boundary. | ADR-010, -009 |
+| P10 | **Pick primitives by the reverse-DDD mapping.** Read a cog's contract as a domain model and map it with ADR-010. A cog's live state (the thing you drill into) is the aggregate root, so `ui://surface`. A reading's fields are value objects, so `ui://field` or `ui://gauge`. Repeated readings are a collection: `ui://list`, `ui://table`, `ui://tree` or `ui://plot`, chosen by shape. The input topic is the repository: `subscribe` to the topic's IRI. Events the cog emits are domain events: `observe`. An influence (P7) is an action: `ui://pressable` bound to the op id. Precondition checks are invariants: the `AffordanceGate` on the primitive head. A view across two bounded contexts renders `ui://context-map` and translates IRIs at the boundary. Note: ADR-009 and ADR-010 call `ui://context-map` Tier-A, but ADR-001's canon table does not list it; that is unresolved in the symposium set. | ADR-010, -009 |
 | P11 | **Sensor I/O cogs use the sensor primitives.** A presence, radar, ToF or environmental ingress cog (section 8.3) renders with the ADR-020 primitives (`ui://radar-sensor` and the rest), driven by the cog's own reading topic. It never uses a bespoke plot. The radar primitive keeps `range-m` nullable: a Doppler-only part (the ADR-020 correction) must not show a range. | ADR-020 |
 | P12 | **Topics reach the surface through one adapter.** `reads` are cogbus topics. The host turns them into substrate state through an ADR-017 `OntologyAdapter` (`crates/clawft-substrate/src/adapter.rs`), whose deltas feed the ADR-004 state-diff tree. That adapter declares its topics, and its permissions are checked by governance. **No cogbus adapter exists yet** (the adapters in `clawft-substrate` cover kernel, mesh, chain, network, presence, mic and similar). It is the one missing piece between cogs and surfaces, and the first thing to build for P9 to P11. | ADR-017, -004 |
 | P13 | **Heads, returns and witnesses carry over.** Every primitive frame carries the six head fields (ADR-006). An interaction emits a `CanonResponse` on `ux/returns` (ADR-007). An influence carries the `goal_id` it serves and is witnessed (ADR-008, ADR-009 seat and witness rules). The governed ops path in P7 is where this happens. | ADR-006, -007, -008, -009 |
