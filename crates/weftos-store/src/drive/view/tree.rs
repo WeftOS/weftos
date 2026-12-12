@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use super::{Bind, Layout, Lease, RefreshEndpoint, Result, VIEW_SCHEMA, ViewError, ViewManifest, ViewSpec, WorkStart};
+use super::{Bind, Layout, Lease, RefreshEndpoint, Result, ViewError, ViewManifest, ViewSpec, WorkStart};
 use super::{LOWER_DIR, REFRESH_RPC, WORK_MOUNT, is_control_key, lease};
 use crate::backend::ObjectBackend;
 use crate::drive::cas::Cas;
@@ -433,7 +433,8 @@ pub(crate) fn clone_into(src: &Path, root: &Path, rel: &str) -> Result<std::fs::
 }
 
 pub(crate) fn manifest(spec: &ViewSpec, lay: &Layout, l: Option<&Lease>) -> ViewManifest {
-    let mut binds = vec![Bind::Ro { src: lay.base(), dest: "/".into() }];
+    let project_only = spec.project_only();
+    let mut binds = if project_only { Vec::new() } else { vec![Bind::Ro { src: lay.base(), dest: "/".into() }] };
     let dest = format!("/{WORK_MOUNT}");
     match spec.work.as_ref().map(|w| w.start) {
         Some(WorkStart::Clone) => binds.push(Bind::Rw { src: lay.work(), dest }),
@@ -444,9 +445,10 @@ pub(crate) fn manifest(spec: &ViewSpec, lay: &Layout, l: Option<&Lease>) -> View
     }
     let now = now_ms();
     ViewManifest {
-        schema: VIEW_SCHEMA,
+        schema: spec.schema(),
         root: lay.root().to_path_buf(),
-        base: lay.base(),
+        base: (!project_only).then(|| lay.base()),
+        form: spec.form,
         work: spec.work.as_ref().map(|_| lay.work()),
         work_start: spec.work.as_ref().map(|w| w.start),
         binds,
