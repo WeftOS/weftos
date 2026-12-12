@@ -337,20 +337,24 @@ async fn a_dialled_seed_carries_topic_adverts_and_readings_under_enforce() {
     // Adverts go to the verified peers of each runtime, as the daemon runs it.
     tokio::spawn(hub_b.clone().run(super::verified_peers(b.rt.clone()), Duration::from_millis(50)));
     tokio::spawn(hub_a.clone().run(super::verified_peers(a.rt.clone()), Duration::from_millis(50)));
-    // A: a reader subscribes by name once B's advert has arrived.
-    let input = InputSpec { topic: "telemetry".into(), schema: "telemetry.v1".into(), policy: InputPolicy::DropOldest };
-    let mut reader = cog(&a.broker, "reader", 'r', vec![], vec![input]);
-    let name = "weftos://home/sensors/venq-board/topics/telemetry";
-    let mut subscribed = false;
+    // The dialled seed must end up verified at both ends.
+    let mut verified = false;
     for _ in 0..250 {
-        if a.broker.subscribe_with(&mut reader, name, "telemetry.v1", false).is_ok() {
-            subscribed = true;
+        if a.rt.peer_verified(&b.id) && b.rt.peer_verified(&a.id) {
+            verified = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert!(subscribed, "A never saw B's advert: peer verified A={} B={}", a.rt.peer_verified(&b.id), b.rt.peer_verified(&a.id));
-    assert!(a.rt.peer_verified(&b.id) && b.rt.peer_verified(&a.id), "a dialled seed is verified at both ends");
+    assert!(verified, "a dialled seed is verified at both ends: A={} B={}", a.rt.peer_verified(&b.id), b.rt.peer_verified(&a.id));
+    // A: a reader subscribes by name. Before B's advert arrives the broker
+    // holds the subscription pending and binds it when the advert comes.
+    let input = InputSpec { topic: "telemetry".into(), schema: "telemetry.v1".into(), policy: InputPolicy::DropOldest };
+    let mut reader = cog(&a.broker, "reader", 'r', vec![], vec![input]);
+    let name = "weftos://home/sensors/venq-board/topics/telemetry";
+    a.broker
+        .subscribe_with(&mut reader, name, "telemetry.v1", false)
+        .expect("a mesh subscribe is accepted, pending until B's advert");
     let mut got = Vec::new();
     for n in 2..400 {
         b.broker.publish(&board, "telemetry", "venq-board", "telemetry.v1", n, json!({"n": n})).unwrap();
