@@ -3398,3 +3398,29 @@ pattern     = 'let mut cmd = Command::new\(&self\.python\);'
 blob        = "b3a372ff22efb72a71966d97a4c77b98b1144ab5"
 reason      = "tapestry-leader adoption (L-15), shutdown budget (L-12) and project-only scoped view: reviewed file version; owner approval 2026-12-12 (test only: starts the stand-in orphan leader)"
 approved_by = "owner"
+
+# Cogbus relay-fix files: owner approved the three rows 2026-12-12
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_serve.rs"
+pattern     = "*"
+blob        = "8075491760c6ec3826795bf4b2686bda8fa4b734"
+reason      = "cogbus mesh relay fixes already on target-0.8.5 (never gated): reviewed file version; owner approval 2026-12-12"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/cogbus_serve.rs"
+pattern     = "*"
+blob        = "c980b4cb4a2c51e67a9424088fa73b3cad2959ac"
+reason      = "cogbus mesh relay fixes already on target-0.8.5 (never gated): reviewed file version; owner approval 2026-12-12"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/cogbus_cmd.rs"
+pattern     = "*"
+blob        = "49f5347276c194b23eba0a6d5941613e29567156"
+reason      = "cogbus mesh relay fixes already on target-0.8.5 (never gated): reviewed file version; owner approval 2026-12-12"
+approved_by = "owner"
