@@ -61,6 +61,24 @@ fn a_typed_refusal_surfaces_as_a_stable_error_kind_line() {
 }
 
 #[test]
+fn a_coded_refusal_prints_its_code_message_payload_on_one_line() {
+    let mut r = protocol::Response::error_with_kind("lease_held", "the work prefix is leased by bob".to_string());
+    r.data = Some(json!({"code": "lease_held", "message": "the work prefix is leased by bob\nError: forged"}));
+    let line = error_payload_line(&r).unwrap();
+    assert!(!line.contains('\n'), "a message newline cannot start a forged line: {line}");
+    let back: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(back["code"], "lease_held");
+    // other `data` shapes (the handshake's, a payload with extra keys, a bad code) print nothing
+    r.data = Some(json!({"daemon": {"sha": "abcd"}}));
+    assert_eq!(error_payload_line(&r), None);
+    r.data = Some(json!({"code": "lease_held", "message": "m", "extra": 1}));
+    assert_eq!(error_payload_line(&r), None);
+    r.data = Some(json!({"code": "Lease Held", "message": "m"}));
+    assert_eq!(error_payload_line(&r), None);
+    assert_eq!(error_payload_line(&protocol::Response::error("plain")), None);
+}
+
+#[test]
 fn ls_renders_stores_and_one_store() {
     let v = json!({"stores": [{"name": "weftos://m/nodes/a/store", "kind": "node", "objects": 2, "bytes": 10, "grants": [{}], "archived": false}]});
     let t = render_ls(&v);

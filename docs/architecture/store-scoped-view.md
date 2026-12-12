@@ -337,15 +337,48 @@ are CLI sugar for the same `ViewSpec` field a `--spec` file carries, so the daem
 source of truth. There is no `--bucket`: the bucket is always the one `--name` binds to, and the CLI
 refuses the flag (a spec file naming another bucket is refused by the daemon).
 
-Error kinds. A `root` the path guard refuses (not absolute, `.` or `..`, a symlink, inside the
-daemon's own state, or not a directory) returns `error_kind: "path_refused"`; missing or malformed
-params return `"invalid_params"`. Clients branch on the kind, not the message text. The HTTP facade
-(`daemon_facade.rs`) does not route `store.view.*`, so the kind reaches RPC clients (`weaver`, Tapestry)
-only. Other failures keep no kind.
+Error codes. Every refusal of a `store.view.*` and `store.drive.*` RPC that has a stable class carries
+a `code` from a closed set of 20 strings, in three forms of the same fact:
 
-The `weaver store` CLI surfaces the kind on stderr as its own line, `error_kind: path_refused`,
-printed before the unchanged `Error: <message>` line (exit status 1 as for every failure). Untyped
-failures print no such line. Scripts match `^error_kind: ([a-z0-9_]+)$` rather than the message.
+- the RPC response's `error_kind` is the code;
+- the response's `data` is `{"code": <code>, "message": <message>}`;
+- the legacy `error` string is the message, unchanged, so a client that matches message prefixes keeps
+  working.
+
+The `weaver store` CLI prints the code on stderr as its own line, `error_kind: lease_held`, then the
+`{"code", "message"}` object as one line of compact JSON, both before the unchanged `Error: <message>`
+line (exit status 1 as for every failure). Scripts match `^error_kind: ([a-z0-9_]+)$` or parse the
+object line rather than the message. A failure outside the table (a backend or I/O error that is not a
+view or drive error) has no code, no payload and no stderr lines. The HTTP facade (`daemon_facade.rs`)
+does not route `store.view.*`, so the code reaches RPC clients (`weaver`, Tapestry) only.
+
+| Code | Source | Meaning |
+|---|---|---|
+| `drive` | `ViewError::Drive`, a drive RPC's `DriveError`, a directory that is not a drive | the drive or backend layer failed |
+| `spec` | `ViewError::Spec`, a spec that fails to parse or names another bucket | the view spec is bad |
+| `root` | `ViewError::Root` | the view root is unusable |
+| `already_open` | `ViewError::AlreadyOpen` | the root already holds an open view |
+| `not_a_view` | `ViewError::NotAView` | no open view at the root |
+| `lease_held` | `ViewError::LeaseHeld` | another holder owns the work prefix |
+| `lease_lost` | `ViewError::LeaseLost` | the lease was taken over or deleted |
+| `lease_expired` | `ViewError::LeaseExpired` | renew before publishing |
+| `lease_takeover_unsupported` | `ViewError::LeaseTakeoverUnsupported` | the backend cannot take a stale lease over safely |
+| `read_only` | `ViewError::ReadOnly`, `DriveError::ReadOnly` | publish or sync-up on a read-only view or drive |
+| `over_budget` | `ViewError::OverBudget` | a spec limit was exceeded |
+| `tampered` | `ViewError::Tampered` | a drive tree changed outside the view's own writes |
+| `unpublished` | `ViewError::Unpublished` | open conflicts block the close |
+| `unsupported` | `ViewError::Unsupported`, a platform without the scoped view | not supported |
+| `archived` | the named store is archived | refused before any work |
+| `wrong_store` | the view or drive is bound to another bucket than `--name` | refused |
+| `path_refused` | the path guard on `root` or `dest` (not absolute, `.` or `..`, a symlink, inside the daemon's own state, not a directory) | refused |
+| `invalid_params` | malformed params, an unknown param or verb, a bad `--keep`, `close` without exactly one of `--publish` and `--discard` | refused |
+| `missing_flag` | a required `--name`, `--root`, `--dest`, `--path`, `--keep` or `--spec` is absent | refused |
+| `store_not_running` | the daemon has no object store running | refused |
+
+The strings are fixed. The enum is `ErrorCode` in `crates/clawft-weave/src/store_error.rs`; its
+`From<&ViewError>` has no wildcard arm, so a new `ViewError` variant does not compile until it has a
+code. Tapestry matches on the code and keeps prefix matching on the message as the fallback for an
+older daemon.
 
 | Verb | RPC | Prints | Records |
 |---|---|---|---|

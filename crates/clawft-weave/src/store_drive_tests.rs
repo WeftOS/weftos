@@ -233,3 +233,42 @@ fn unknown_params_and_verbs_are_rejected() {
     assert!(r.call("teleport", json!({})).unwrap_err().contains("unknown drive verb"));
     assert!(r.call("sync-down", json!({"root": "/a", "dest": "/b"})).unwrap_err().contains("differ"));
 }
+
+#[test]
+fn drive_refusals_carry_stable_codes_and_unchanged_messages() {
+    let r = rig();
+    r.seed("proj/a.txt", "alpha");
+    let g = Guard::none();
+    let t = tempfile::tempdir().unwrap();
+    let root = path(&t.path().join("tree"));
+    r.call("materialise", json!({"name": r.name, "prefix": "proj", "dest": root})).unwrap();
+    let run = |verb: &str, p: Value| run_kinded(&r.svc, &format!("store.drive.{verb}"), p, &g).unwrap_err();
+    let other = StoreName::project("local", "01JBXK2M3N4P5Q6R7S8T9V0W2Y").unwrap().to_string();
+
+    let e = run("sync-up", json!({"name": other, "root": root}));
+    assert_eq!((e.code, e.msg.contains("is bound to bucket")), (Some(ErrorCode::WrongStore), true), "{}", e.msg);
+    assert_eq!(run("sync-up", json!({"root": root})).code, Some(ErrorCode::MissingFlag));
+    assert_eq!(run("sync-down", json!({})).code, Some(ErrorCode::MissingFlag), "missing --root");
+    assert_eq!(run("sync-down", json!({"root": "relative/tree"})).code, Some(ErrorCode::PathRefused));
+    assert_eq!(run("materialise", json!({"name": r.name, "dest": "relative/tree"})).code, Some(ErrorCode::PathRefused));
+    assert_eq!(run("sync-down", json!({"root": "/a", "dest": "/b"})).code, Some(ErrorCode::InvalidParams));
+    assert_eq!(run("materialise", json!({"name": r.name, "dest": "/x", "bogus": 1})).code, Some(ErrorCode::InvalidParams));
+    assert_eq!(run("teleport", json!({})).code, Some(ErrorCode::InvalidParams));
+    assert_eq!(run("resolve", json!({"name": r.name, "root": root, "path": "a", "keep": "both"})).code, Some(ErrorCode::InvalidParams));
+    let nothing = path(&t.path().join("no-such-drive"));
+    std::fs::create_dir_all(&nothing).unwrap();
+    assert_eq!(run("watch", json!({"root": nothing})).code, Some(ErrorCode::Drive), "a directory that is not a drive");
+
+    // a read-only drive refuses sync-up with `read_only`
+    let ro = path(&t.path().join("ro"));
+    r.call("materialise", json!({"name": r.name, "prefix": "proj", "dest": ro, "read_only": true})).unwrap();
+    let e = run("sync-up", json!({"name": r.name, "root": ro, "read_only": true}));
+    assert_eq!(e.code, Some(ErrorCode::ReadOnly), "{}", e.msg);
+    assert!(e.msg.contains("read-only"), "message text is unchanged: {}", e.msg);
+
+    // the response carries the structured payload
+    let resp = run("sync-down", json!({"root": "relative/tree"})).into_response();
+    assert_eq!(resp.error_kind.as_deref(), Some("path_refused"));
+    assert_eq!(resp.data.as_ref().map(|d| d["code"].clone()), Some(json!("path_refused")));
+    assert_eq!(resp.data.as_ref().map(|d| d["message"].clone()), resp.error.map(|m| json!(m)));
+}

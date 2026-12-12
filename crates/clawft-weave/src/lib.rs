@@ -241,6 +241,7 @@ pub mod store_svc;
 /// ADR-126 S1: `store.*` operator verbs.
 pub mod store_rpc;
 pub mod store_drive;
+pub mod store_error;
 /// Needs `weftos_store::drive::view`, which is Unix-only; `store.view.*` answers "not supported" elsewhere.
 #[cfg(unix)]
 pub mod store_view;
