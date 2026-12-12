@@ -4,9 +4,14 @@
 !.claude/skills/plane-workflow/
 !.claude/skills/weftos-design/
 !.claude/skills/urth-spatial-checks/
+!.claude/skills/cog-spotter/
+!.claude/skills/cog-gap-scan/
+!.claude/skills/cog-library/
 !.claude/agents/
 .claude/agents/*
 !.claude/agents/ruv-researcher/
+!.claude/agents/cog-spotter.md
+!.claude/agents/cog-gap-scanner.md
 .claude-flow/*
 # The team-bus host entry is project config (ADR-402 command host); keep it tracked.
 !.claude-flow/team-hosts.json

@@ -1,0 +1,489 @@
+# Software cog library: the source of truth for docs/cogs/software-cog-library.md.
+#
+# Hardware cogs are listed in README.md and src/cogs/. This file lists the cogs that
+# do not own a device: they buffer, bridge, adapt, filter, record or analyse readings
+# that other cogs publish on the cogbus (ADR-122). The cog-gap scanner reads it to say
+# whether a piece of found code is already covered.
+#
+# Fields
+#   id        cog id (kebab-case, the src/cogs/<id> name when it exists)
+#   family    buffer | intake | sink | flow | transform | bridge | analytics | record |
+#             routing | ops | ai | service
+#   job       one sentence: the single job
+#   inputs    topic kinds read (cogbus `<kind>/<source>`), or "external:<what>"
+#   outputs   topic kinds written, or "external:<what>"
+#   status    exists | building | candidate | idea
+#   where     exists/building: repo path or branch.  candidate: where the code is now.
+#   effort    S | M | L  (to reach a placed, tested cog; blank for exists)
+#   scan      scorer categories related to this entry; the FIRST is the job it covers
+#   paths     optional repo path prefixes whose code this entry already covers
+#   links     related docs, ADRs, cogs
+#   notes     anything a builder needs first
+#
+# Rules: public repo. No client names, no private paths, no addresses or secrets.
+# Candidates found in private work are described by what the code does, not whose it is.
+
+version = 1
+updated = "2026-12-11"
+
+# ---------------------------------------------------------------- buffer
+[[cog]]
+id = "durable-ring"
+family = "buffer"
+job = "Keep every reading of a topic on local disk until a reader or uploader has taken it, so producers never block and nothing is lost across a restart."
+inputs = ["any reading or stream topic"]
+outputs = ["the same topic, replayed from a durable cursor", "external:segment objects (optional upload)"]
+status = "building"
+where = "WeftOS crates/weftos-ring (branch claude/durable-pubsub-ring-*), based on tools/weftos-seed-store/src/ring.rs (branch rup8/importer)"
+scan = ["ring-buffer"]
+paths = ["crates/weftos-ring/", "tools/weftos-seed-store/src/ring.rs"]
+links = ["ADR-122 section 3 (stream class ring)", "gateway", "segment-uploader"]
+notes = "Slot files with generation-stamped, hashed records; replay-on-open. Pairs with the gateway: messages that arrive while downstream is down are kept here."
+
+[[cog]]
+id = "segment-uploader"
+family = "sink"
+job = "Upload full ring segments to an object store by content hash and index them, idempotently."
+inputs = ["durable-ring segments"]
+outputs = ["external:object store (S3/GCS-compatible)", "event"]
+status = "candidate"
+where = "WeftOS tools/weftos-seed-store, branch-only (rup7/gcs-base, rup8/importer, integration/post-085): gcs.rs, s3.rs, gcsflow.rs and the upload half of ring.rs"
+effort = "M"
+scan = ["object-upload"]
+links = ["durable-ring"]
+notes = "If-None-Match on PUT makes a repeat upload the same object. Split from the ring so the ring has no network code."
+
+# ---------------------------------------------------------------- intake
+[[cog]]
+id = "gateway"
+family = "intake"
+job = "Accept newline-delimited JSON from external clients over TCP or UDP and publish each record on the cogbus."
+inputs = ["external:NDJSON over TCP or UDP"]
+outputs = ["<kind>/<client> reading (senml.v1 or a declared schema)", "telemetry"]
+status = "candidate"
+where = "2026-12 fleet-messaging spike: a placed Python gateway (private spike notes)"
+effort = "M"
+scan = ["gateway-intake"]
+links = ["ADR-122", "durable-ring", "dedup"]
+notes = "External clients cannot reach the cogbus socket (token- and uid-gated), so a gateway cog is the pattern. Use one selector loop, not a thread per client: the placed-cog sandbox caps threads. Needs a queue (durable-ring) for messages sent while it is down. Clients replaying from seq 1 after a restart produce duplicates downstream (pair with dedup)."
+
+[[cog]]
+id = "bridge"
+family = "intake"
+job = "Receive readings from remote WeftOS nodes over HTTP and write them into the Seed store, one store id per source."
+inputs = ["external:weft-bridge-send HTTP"]
+outputs = ["external:Seed store ingest"]
+status = "exists"
+where = "src/cogs/bridge"
+scan = ["seed-bridge", "store-sink", "gateway-intake"]
+paths = ["src/cogs/bridge/"]
+links = ["docs/adrs/ADR-160-bridge.md"]
+
+[[cog]]
+id = "webhook-intake"
+family = "intake"
+job = "Turn signed HTTP POSTs (webhooks) into readings on a topic."
+inputs = ["external:HTTP POST"]
+outputs = ["<kind>/<source> reading"]
+status = "idea"
+effort = "S"
+scan = ["gateway-intake"]
+notes = "Verify an HMAC per source; bind loopback by default."
+
+# ---------------------------------------------------------------- sink
+[[cog]]
+id = "collector"
+family = "sink"
+job = "Subscribe to one or more topics and append every reading to rotating JSONL files."
+inputs = ["any reading topic (local or weftos://)"]
+outputs = ["external:JSONL files", "telemetry"]
+status = "candidate"
+where = "2026-12 fleet-messaging spike: collector mode of the spike gateway (private spike notes)"
+effort = "S"
+scan = ["collector-sink"]
+links = ["recorder"]
+notes = "Retry a refused weftos:// subscribe until the first advert arrives (the spike's collector did not). Rotate by size and age."
+
+[[cog]]
+id = "store-sink"
+family = "sink"
+job = "Write the 8-float vector of each reading into the node's vector store."
+inputs = ["any reading topic carrying a vector"]
+outputs = ["external:store ingest"]
+status = "idea"
+effort = "S"
+scan = ["store-sink"]
+links = ["docs/cogs/ingest-bridge.md"]
+notes = "Today every sensor cog posts its own vector to the ingest bridge. A sink cog lets new cogs publish only on the cogbus."
+
+[[cog]]
+id = "http-view"
+family = "sink"
+job = "Serve the latest readings of chosen topics to browsers as Server-Sent Events or a WebSocket."
+inputs = ["any reading topic"]
+outputs = ["external:SSE / WebSocket on loopback"]
+status = "idea"
+effort = "S"
+scan = ["http-export"]
+notes = "Read-only. Loopback by default; exposure goes through ADR-120."
+
+# ---------------------------------------------------------------- flow
+[[cog]]
+id = "rate-limit"
+family = "flow"
+job = "Pass a topic through a token bucket per source, dropping or delaying what is over the rate."
+inputs = ["any reading topic"]
+outputs = ["the same kind under a new source id", "telemetry (dropped counts)"]
+status = "idea"
+effort = "S"
+scan = ["rate-limit"]
+notes = "The spike saw an unpaced burst deliver 96/100 over the relay and a paced one deliver 100/100."
+
+[[cog]]
+id = "dedup"
+family = "flow"
+job = "Drop repeated readings per source by sequence window or content hash."
+inputs = ["any reading topic"]
+outputs = ["the same kind, unique readings only", "telemetry (duplicates seen)"]
+status = "idea"
+effort = "S"
+scan = ["dedup"]
+notes = "Restarted clients that replay from seq 1 caused 385 duplicates in 1200 readings in the spike."
+
+[[cog]]
+id = "window-aggregate"
+family = "flow"
+job = "Reduce a topic over a time window (min, max, mean, count, last) to a slower summary topic."
+inputs = ["any numeric reading or stream topic"]
+outputs = ["<kind>.agg/<source> reading"]
+status = "candidate"
+where = "WeftOS crates/weftos-sensor-pipeline (collect, aggregate, encode to signed frames)"
+effort = "S"
+scan = ["window-aggregate"]
+
+[[cog]]
+id = "filter"
+family = "flow"
+job = "Pass only the readings that match a declared predicate (field range, value set, zone)."
+inputs = ["any reading topic"]
+outputs = ["the same kind, filtered"]
+status = "idea"
+effort = "S"
+scan = ["filter"]
+links = ["wake-word (a domain-specific filter on transcripts)"]
+
+# ---------------------------------------------------------------- transform
+[[cog]]
+id = "schema-adapter"
+family = "transform"
+job = "Map readings from one schema to another by declared rules (rename, unit scale, SenML packing)."
+inputs = ["any reading topic"]
+outputs = ["a reading topic in the target schema (for example senml.v1)"]
+status = "idea"
+effort = "M"
+scan = ["schema-adapter"]
+links = ["ADR-111 SenML profile"]
+
+[[cog]]
+id = "gamepad-map"
+family = "transform"
+job = "Apply deadzone, curve, calibration and per-game profiles to gamepad frames."
+inputs = ["input.gamepad.frame", "input.gamepad.profile"]
+outputs = ["input.gamepad.mapped"]
+status = "exists"
+where = "src/cogs/gamepad-map (branch feat/t8l-radio-cogs)"
+scan = ["gamepad-map", "schema-adapter"]
+links = ["docs/adrs/ADR-191-gamepad-map.md"]
+
+[[cog]]
+id = "spectrum"
+family = "transform"
+job = "Turn an SDR IQ stream into a Welch power spectrum and band occupancy."
+inputs = ["iq.cs16", "svc.sdr"]
+outputs = ["spectrum.psd", "band.occupancy"]
+status = "exists"
+where = "src/cogs/spectrum"
+scan = ["sdr-spectrum", "dsp-transform"]
+links = ["docs/adrs/ADR-189-spectrum.md"]
+
+# ---------------------------------------------------------------- bridge
+[[cog]]
+id = "mqtt-bridge"
+family = "bridge"
+job = "Mirror chosen cogbus topics to an MQTT broker and chosen MQTT topics back onto the cogbus."
+inputs = ["any reading topic", "external:MQTT subscribe"]
+outputs = ["external:MQTT publish", "<kind>/<source> reading"]
+status = "candidate"
+where = "WeftOS crates/weftos-venq-xensiv/src/mqtt.rs (an MQTT mirror of SenML readings), branch-only: w2/venq-node, w2/venq-xensiv-cog"
+effort = "M"
+scan = ["mqtt-bridge"]
+links = ["vda5050-connector"]
+notes = "Topic map is declared config; no wildcard mirroring by default. The venq-xensiv crate's mirror is one direction (out) and tied to one sensor; lift its MQTT client into a generic cog."
+
+[[cog]]
+id = "vda5050-connector"
+family = "bridge"
+job = "Speak VDA 5050 (MQTT, JSON) to a fleet of mobile robots: publish their state as fleet.state readings and send orders and instant actions from a topic."
+inputs = ["external:VDA 5050 state, visualization, connection over MQTT", "fleet.order"]
+outputs = ["fleet.state", "fleet.connection", "external:VDA 5050 order, instantActions over MQTT"]
+status = "idea"
+effort = "L"
+scan = ["vda5050", "mqtt-bridge"]
+links = ["mqtt-bridge", "gateway", "dedup"]
+notes = "A simulated AMR client and a 12-robot state corpus exist in private spike notes. Build on mqtt-bridge; keep order sending opt-in."
+
+[[cog]]
+id = "opcua-bridge"
+family = "bridge"
+job = "Read declared OPC UA nodes (poll or subscription) from a server and publish them as readings."
+inputs = ["external:OPC UA server"]
+outputs = ["<kind>/<server> reading", "telemetry"]
+status = "idea"
+effort = "L"
+scan = ["opcua-bridge"]
+notes = "Read-only by default. Writes are a separate opt-in."
+
+[[cog]]
+id = "modbus-bridge"
+family = "bridge"
+job = "Poll declared Modbus TCP (or RTU) registers and publish them as scaled readings."
+inputs = ["external:Modbus TCP or RTU"]
+outputs = ["<kind>/<device> reading", "telemetry"]
+status = "idea"
+effort = "M"
+scan = ["modbus-bridge"]
+notes = "RTU over a serial adapter is a device-owning cog; follow the sensor-cog rules for it."
+
+[[cog]]
+id = "mcu-bridge"
+family = "bridge"
+job = "Own a board's MCU router socket and serve the MCU sketch to other cogs as a cogbus service."
+inputs = ["external:arduino-router socket"]
+outputs = ["svc.mcu", "telemetry"]
+status = "exists"
+where = "src/cogs/mcu-bridge"
+scan = ["mcu-router", "serial-bridge"]
+paths = ["src/cogs/mcu-bridge/"]
+links = ["docs/adrs/ADR-180-mcu-bridge.md"]
+notes = "WeftOS branch w2/venq-xensiv-cog has an owner crate (weftos-venq-xensiv) that also speaks the router's msgpack-RPC; reconcile it with this cog before either ships."
+
+# ---------------------------------------------------------------- analytics
+[[cog]]
+id = "anomaly-detect"
+family = "analytics"
+job = "Learn a baseline for any numeric reading (EWMA, z-score) and publish an event when a value leaves it."
+inputs = ["any numeric reading topic"]
+outputs = ["event", "telemetry"]
+status = "idea"
+effort = "M"
+scan = ["anomaly"]
+links = ["can-anomaly (CAN-specific)", "Cognitum catalogue anomaly-detect (vendored upstream)"]
+notes = "Generic over topic kind. can-anomaly is the CAN-specific one already shipped."
+
+[[cog]]
+id = "can-anomaly"
+family = "analytics"
+job = "Learn what a CAN bus normally looks like and publish an event when it changes."
+inputs = ["can.frame"]
+outputs = ["event", "telemetry"]
+status = "exists"
+where = "src/cogs/can-anomaly"
+scan = ["can-anomaly", "anomaly"]
+links = ["docs/adrs/ADR-187-can-anomaly.md"]
+
+[[cog]]
+id = "knn-outlier"
+family = "analytics"
+job = "Score each reading against its k nearest neighbours in a vector index and flag outliers (spoofs, faults)."
+inputs = ["any reading topic with a vector"]
+outputs = ["event", "telemetry"]
+status = "candidate"
+where = "2026-12 fleet-messaging spike: a two-pass HNSW kNN scorer (private spike notes, JavaScript)"
+effort = "M"
+scan = ["anomaly", "vector-index"]
+notes = "Offline result: precision 0.905, recall 1.000 at K=24 on an easy corpus; treat as an upper bound."
+
+[[cog]]
+id = "geofence"
+family = "analytics"
+job = "Turn positions into zone enter and leave events against declared polygons."
+inputs = ["any position reading (spatial.evidence.v1, fleet.state)"]
+outputs = ["event"]
+status = "idea"
+effort = "S"
+scan = ["geofence"]
+
+# ---------------------------------------------------------------- record
+[[cog]]
+id = "recorder"
+family = "record"
+job = "Record chosen topics to indexed segment files with their t_ns and seq, for later replay."
+inputs = ["any topic"]
+outputs = ["external:segment files + index"]
+status = "idea"
+effort = "M"
+scan = ["recorder-replay"]
+links = ["replay", "durable-ring"]
+
+[[cog]]
+id = "replay"
+family = "record"
+job = "Publish a recording back onto the cogbus at the recorded rate or a scaled one, under a SIMULATED source id."
+inputs = ["external:recorder segments or JSONL"]
+outputs = ["the recorded topics, tagged as replayed"]
+status = "idea"
+effort = "S"
+scan = ["recorder-replay"]
+notes = "Sensor cogs each carry their own --replay today; this replays any topic."
+
+[[cog]]
+id = "signed-journal"
+family = "record"
+job = "Append chosen topics to a hash-chained, signed JSONL journal so a record can be shown untampered later."
+inputs = ["any reading topic"]
+outputs = ["external:journal files"]
+status = "candidate"
+where = "WeftOS crates/clawft-mesh-service/src/journal.rs (the machine journal format: seq, prev hash, signature)"
+effort = "M"
+scan = ["collector-sink", "recorder-replay"]
+links = ["collector", "recorder"]
+notes = "The machine journal stays a platform duty. The cog reuses its line format with a per-cog key."
+
+# ---------------------------------------------------------------- routing
+[[cog]]
+id = "fan-in"
+family = "routing"
+job = "Merge several topics of one kind into one topic, ordered by t_ns within a small reorder window."
+inputs = ["several topics of one kind"]
+outputs = ["<kind>/<merged-name>"]
+status = "idea"
+effort = "S"
+scan = ["fan-in-out"]
+
+[[cog]]
+id = "router"
+family = "routing"
+job = "Send each reading of a topic to one of several output topics by a declared rule (field value, source, hash)."
+inputs = ["any reading topic"]
+outputs = ["several topics of the same kind"]
+status = "idea"
+effort = "S"
+scan = ["fan-in-out"]
+
+# ---------------------------------------------------------------- ops
+[[cog]]
+id = "heartbeat-watch"
+family = "ops"
+job = "Watch topics for gaps in seq or silence past a deadline and publish stale and recovered events."
+inputs = ["any topic"]
+outputs = ["event"]
+status = "idea"
+effort = "S"
+scan = ["watchdog"]
+notes = "A placed cog that does not come back after a node restart shows as silence here (spike gap 2)."
+
+[[cog]]
+id = "notify"
+family = "ops"
+job = "Send chosen events to a person (webhook, ntfy, email) with rate limits and quiet hours."
+inputs = ["event"]
+outputs = ["external:notification channel"]
+status = "idea"
+effort = "S"
+scan = ["notify"]
+
+[[cog]]
+id = "timer"
+family = "ops"
+job = "Publish tick readings on a schedule (interval or cron) for cogs that act on time."
+inputs = []
+outputs = ["tick"]
+status = "candidate"
+where = "WeftOS crates/clawft-services/src/cron_service (cron parsing and JSONL-persisted jobs; a platform service today)"
+effort = "S"
+scan = ["timer"]
+notes = "Keep the platform cron service; the cog reuses its parser and publishes ticks on the cogbus."
+
+[[cog]]
+id = "board-telemetry"
+family = "ops"
+job = "Read a Linux board's own health monitors (power, fan, temperatures) and report one window at a time."
+inputs = ["external:sysfs hwmon"]
+outputs = ["telemetry"]
+status = "exists"
+where = "src/cogs/board-telemetry"
+scan = ["host-metrics"]
+links = ["docs/adrs/ADR-169-board-telemetry.md"]
+
+[[cog]]
+id = "catalog"
+family = "ops"
+job = "Serve the hardware catalog browse page and JSON over HTTP on the node."
+inputs = []
+outputs = ["external:HTTP"]
+status = "exists"
+where = "src/cogs/catalog"
+scan = ["catalog-serve", "http-export"]
+links = ["docs/adrs/ADR-162-catalog.md"]
+
+# ---------------------------------------------------------------- ai and services
+[[cog]]
+id = "asr"
+family = "ai"
+job = "Cut a PCM stream into utterances and publish transcripts."
+inputs = ["audio.pcm"]
+outputs = ["transcript", "telemetry"]
+status = "exists"
+where = "src/cogs/asr"
+scan = ["ai-pipeline"]
+
+[[cog]]
+id = "wake-word"
+family = "ai"
+job = "Pass on only the transcript that follows the wake word."
+inputs = ["transcript"]
+outputs = ["transcript"]
+status = "exists"
+where = "src/cogs/wake-word"
+scan = ["ai-pipeline", "filter"]
+
+[[cog]]
+id = "assistant"
+family = "ai"
+job = "Answer spoken commands through the node's language-model service."
+inputs = ["transcript", "svc.infer"]
+outputs = ["transcript", "telemetry"]
+status = "exists"
+where = "src/cogs/assistant"
+scan = ["ai-pipeline"]
+
+[[cog]]
+id = "tts"
+family = "ai"
+job = "Speak transcripts as a PCM stream."
+inputs = ["transcript"]
+outputs = ["audio.pcm", "telemetry"]
+status = "exists"
+where = "src/cogs/tts"
+scan = ["ai-pipeline"]
+
+[[cog]]
+id = "vision-detect"
+family = "ai"
+job = "Find objects in camera frames through the inference service."
+inputs = ["video.frame-ref", "svc.infer"]
+outputs = ["detections", "telemetry"]
+status = "exists"
+where = "src/cogs/vision-detect"
+scan = ["ai-pipeline"]
+
+[[cog]]
+id = "npu-infer"
+family = "service"
+job = "Serve model inference on the node's NPU as the cogbus service svc.infer."
+inputs = []
+outputs = ["svc.infer", "telemetry"]
+status = "exists"
+where = "src/cogs/npu-infer"
+scan = ["service"]
+links = ["npu-consumer (test consumer)"]
