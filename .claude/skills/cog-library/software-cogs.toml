@@ -230,6 +230,39 @@ scan = ["schema-adapter"]
 links = ["ADR-111 SenML profile"]
 
 [[cog]]
+id = "delta-codec"
+family = "transform"
+job = "Delta-encode a reading stream per source (changed fields only, a full keyframe every N, optional zstd with a dictionary trained on the schema's corpus, several readings batched per publish), and decode it back."
+inputs = ["any reading topic (encoder)", "<topic> in <schema>+delta.v1 (decoder)"]
+outputs = ["<topic> in <schema>+delta.v1 (encoder)", "<topic> in the original schema (decoder)"]
+status = "candidate"
+direction = "none"
+codex = "fits"
+codex_checks = []
+codex_note = "Ships as two single-job cogs, delta-encode and delta-decode, one package each (K1). The decoder must state its loss behaviour: after a gap it holds until the next keyframe. A drop-oldest policy upstream breaks delta chains, so keyframes are mandatory."
+where = "2026-12 fleet-messaging spike (private notes)"
+effort = "M"
+scan = ["delta-codec", "schema-adapter"]
+notes = "Why: the cross-node relay caps around 715 publishes/s per topic per subscriber (credit window), so batching B readings per publish multiplies the reading rate; delta plus a dictionary cuts bytes 5 to 20 times on slow links. Order with fec: compress, then FEC."
+links = ["ADR-122 cogbus relay credit window"]
+
+[[cog]]
+id = "fec"
+family = "transform"
+job = "Add forward error correction to a topic for a lossy link (XOR parity 1-per-k up to Reed-Solomon or RaptorQ), and recover the stream on the far side."
+inputs = ["any topic (encoder)", "<topic> with FEC frames (decoder)"]
+outputs = ["<topic> with FEC frames (encoder)", "<topic> restored (decoder)"]
+status = "candidate"
+direction = "none"
+codex = "fits"
+codex_checks = []
+codex_note = "Ships as two single-job cogs, fec-encode and fec-decode, one package each (K1). Place only in front of radio, UDP or LoRa legs (robot WiFi, ESP32 mesh, LoRa); over the TCP/Noise mesh it only adds load."
+where = "2026-12 fleet-messaging spike (private notes)"
+effort = "M"
+scan = ["fec"]
+notes = "Order: compress (delta-codec), then FEC. It does not help with capacity drops (queue overflow, credit window, rate limit); it only recovers link loss."
+
+[[cog]]
 id = "gamepad-map"
 family = "transform"
 job = "Apply deadzone, curve, calibration and per-game profiles to gamepad frames."
