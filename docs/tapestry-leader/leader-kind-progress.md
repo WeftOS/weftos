@@ -1,0 +1,150 @@
+# Leader workload kind: progress
+
+Date: 2026-12-11. Branch `w2/leader-workload-kind` (base `488d93a2a`, target-0.8.5). Not pushed.
+Board ticket: `tapestry-leader-workload-kind` (158130e4-23fa-4cec-8207-2cdfb2176e81).
+What it is and how to run it: `docs/tapestry-leader/leader-workload-kind.md`.
+
+## Commits
+
+| Hash | Subject |
+|---|---|
+| a5bac0b4c | feat(kernel): tapestry-leader workload kind and leader adapter (engine-shape option B) |
+| d521c1a5a | feat(weave): tapestry-leaders.json wires the leader kind into the daemon |
+| (this commit) | docs(tapestry-leader): leader kind progress |
+
+## What was built
+
+- Kind `tapestry-leader` (`workload_kind/leader.rs`): validated body (absolute binary, principal id
+  `[a-z0-9][a-z0-9_-]*`, env passthrough allowlist, `grace_secs`, `startup_secs`), health interval 5 s,
+  2 misses, never migrated, restart on unhealthy.
+- Adapter `leader` (`workload_runtime/leader.rs`): spawned only through the existing `Supervised::spawn`
+  (no new `Command::new`), fixed argv `agent leader --no-exit-on-disconnect` (never `--relay-on-demand`),
+  cleared env, per-principal `home/` and `leader.sock` under a 0700 instance dir, `client.env` with
+  `TAPESTRY_LEADER_SOCKET` and `TAPESTRY_LEADER_NO_SPAWN=1`. Start waits for the socket to accept and hold a
+  connection, bounded by `startup_secs`. Stop is SIGTERM, wait the spec grace, SIGKILL, recorded group only.
+  Binary must be on an operator allowlist; missing, non-file and non-executable binaries are refused with the path.
+- Package-less place path (`workload_ctl/host_leader.rs`, `PlaceBody.leader`), owner permit `LEADER-OWNER-PERMIT`.
+- Daemon wiring (`clawft-weave/src/workload_leader.rs`): `tapestry-leaders.json` is the switch. Restart uses the
+  host's existing supervisor and backoff budget; graceful stop on daemon shutdown.
+- No new RPC and no new CLI verb. Operators use the config file; a signed `workload.place` with a `leader` body
+  works from this node's key.
+
+## Tests (stub leader: a Python script, `workload_runtime/leader_stub.rs`)
+
+Covered: start and health; crash then restart within the budget; budget exhausted then Failed and held;
+socket stops answering then restarted; graceful stop inside the grace writes the journal entry; forced SIGKILL
+after the grace with a bystander leader surviving; two principals with separate homes and sockets; invalid
+principal, traversal, relative binary, extra args, passthrough of owned variables and a missing binary all
+refused; a binary off the allowlist refused; governance refusal for a stranger; start that never answers rolled
+back; shutdown stops all gracefully; the operator list placed at boot, not placed twice, one bad entry not
+stopping the others.
+
+## Gate results (CARGO_BUILD_JOBS=4, one cargo at a time, via `scripts/build.sh` unless noted)
+
+Final run after formatting, logs under `/Volumes/ai-models/weftos-worktrees/leader-kind-logs/m-*.log`.
+
+| Step | Result | Tail |
+|---|---|---|
+| `build.sh check clawft-kernel clawft-weave` | pass | `Finished dev profile ... in 1m 06s` |
+| `build.sh test clawft-kernel --filter leader` | pass | `Summary 34 tests run: 34 passed, 4097 skipped` |
+| `build.sh test clawft-kernel --filter workload_ctl` | pass | `Summary 221 tests run: 221 passed (1 leaky), 3910 skipped` |
+| `build.sh test clawft-kernel --filter workload_kind` | pass | `Summary 36 tests run: 36 passed, 4095 skipped` |
+| `build.sh test clawft-weave --filter leader` | pass | `Summary 6 tests run: 6 passed, 1894 skipped` |
+| `build.sh test clawft-weave --filter workload_place` | pass | `Summary 21 tests run: 21 passed, 1879 skipped` |
+| `build.sh test clawft-weave --filter workload_host_serve` | pass | `Summary 4 tests run: 4 passed, 1896 skipped` |
+| clippy `-D warnings` on clawft-kernel and clawft-weave | **not green** | see below |
+| rustfmt on the new files | pass (formatted with `rustfmt --edition 2024`) | |
+| `scripts/diff-gate.sh --worktree` | **fails**, see below | |
+
+Not run, and why: the full workspace suite (owner rule: targeted tests only); `scripts/build.sh gate`
+(full phase gate, workspace wide); the repo-wide `cargo fmt --check` (the base is not rustfmt-clean, 145k
+lines of diff in the two crates before this work, so only the new files were formatted).
+`computer_place_e2e_tests` compiles but runs no test here (it needs the `computer-hub` feature), so the
+`leader: None` change to it is compile-checked only.
+
+### Clippy
+
+`cargo clippy -p clawft-kernel -p clawft-weave --all-targets --no-deps --keep-going -- -D warnings`
+(raw cargo with `--keep-going`; `build.sh clippy` stops at the first failing target) exits 101 with 12
+errors, all dead-code or unused-import errors in files this branch does not touch: `workload_runtime/cgroup.rs`,
+`cgroup_tests.rs`, `supervise.rs` (`cgroup_dir`, `spawns`, `last_dir`, `reset_spawns`, `set`),
+`supervise_memory_tests.rs` (`python`, `spec_sh`, `spec_py`). They are Linux-only code seen from a macOS
+test build. No clippy finding is in any file this branch adds or edits. Not fixed here to keep the diff to
+this feature; they need a cfg fix by whoever owns that code.
+
+### Diff gate (unavoidable findings)
+
+`scripts/diff-gate.sh --worktree` against base 488d93a2a: 30 files, FAIL, 0 approved. No new dependency, no
+build.rs, no CI file, no FFI, no unsafe, no new process-spawn site. I did not touch the approvals or ledger.
+
+- `net`, `crates/clawft-kernel/src/workload_runtime/leader.rs:62` (`use tokio::net::UnixStream`): the health
+  probe connects to the leader's own Unix socket. Needed by the design (health is "the socket accepts").
+- `sensitive-crate`, every added or changed line in `clawft-kernel/src/workload_*` and the clawft-weave
+  placement files (about 2400 line findings, the rule is per file): the files need an owner blob row.
+  Files: `workload_runtime/leader.rs`, `leader_stub.rs`, `tests_leader.rs`, `workload_kind/leader.rs`,
+  `leader_tests.rs`, `workload_ctl/host_leader.rs`, `tests_leader.rs`, `host_service.rs`, `mod.rs`,
+  `plane_place.rs`, `workload_governance/policy.rs`, `workload_runtime/types.rs`, `cog_spec.rs`, `host.rs`,
+  `clawft-weave/src/workload_leader.rs`, `daemon.rs`, `lib.rs`, `workload_host_serve.rs`,
+  `workload_place_rpc.rs` and the tests. Only the owner can add those rows.
+
+Avoided on purpose: an earlier draft had `std::process::Command` (a bystander `sleep` in a test), `libc::kill`
+(unsafe, a pid probe in the test helper) and `ExitStatusExt`. The test now uses a second leader as the
+bystander, a heartbeat file instead of a pid probe, and `Supervised`'s own evidence for exit codes.
+
+## Self-review (rust-review rules, applied to the diff)
+
+Found and fixed during the work:
+
+- `check_abs_path` accepted `/opt/./t` because `Path::components` drops a middle `.`; it now checks the
+  text segments (`workload_kind/leader.rs`).
+- `LeaderRuntime::shutdown` did not record the exit, so a stopped leader reported `Loaded`
+  (`workload_runtime/leader.rs`).
+- Tests asked "is the pid alive" with a call a zombie still answers; replaced with a heartbeat.
+- The first socket directory name was too long for macOS temp paths (100-byte socket limit); the instance root
+  is now `<runtime dir>/leaders`.
+
+Left, for the OPEN CHOICE list: `LeaderConfig.run_as` is both a public field and set by `with_run_as`
+(harmless, consider making it private); the adapter is application-style code, not a published API.
+
+## OPEN CHOICE
+
+1. **Health depth.** Now: connect to the socket and keep it for 100 ms. Options: (a) keep; (b) an ACP
+   `initialize` round trip; (c) run `tapestry leader info --json`. Recommendation: (a) now, (b) once the
+   leader's wire protocol is confirmed in the Tapestry repo, because (b) catches a leader that accepts but is
+   wedged. I did not read the wire protocol, so (a) is all I can claim.
+2. **Opt-in and allowlist model.** Now: no `tapestry-leaders.json`, no adapter, no permit; `allowed_binaries`
+   is the only list of programs. Alternative: a built-in permit for any absolute binary. Recommendation: keep
+   the opt-in; without it any caller with `workload.place` scope picks what the daemon executes.
+3. **Placement from a controller (plane).** `PlaceOrder` needs a package directory, so a package-less kind
+   cannot be placed through the controller or to a remote node (same gap as `computer`). Options: add a
+   package-less order to the plane, or keep config-driven local placement. Recommendation: keep config-driven
+   until a second package-less kind needs the plane; then build it once for both.
+4. **Instances lock held across stop and start.** `instance_op` holds the host's instances lock while a
+   leader stops (up to `grace_secs`, max 120 s) or an operator START waits for the socket, so other instance
+   verbs on this node wait. The supervisor's own restart path does not hold it. Options: lower the maximum
+   grace, or release the lock around the stop. Recommendation: release the lock in a follow-up; it is a
+   change to shared host code.
+5. **Operator verbs.** There is no `weaver` verb to list or stop leaders; status is the chain
+   `workload.lifecycle` events and the host's instance list. Options: add `workload.leader.*`, or extend
+   the existing instance verbs to local package-less instances. Recommendation: extend the existing verbs
+   when option 3 lands, not a new RPC family.
+6. **Daemon shutdown reach.** Graceful stop runs from the shutdown watch channel in `daemon.rs`; if the
+   process is killed or the runtime exits before the task finishes, the adapter's drop SIGKILLs the leaders
+   and the journal entry is lost. Options: await the shutdown task before exit, or accept. Recommendation:
+   await it (bounded by the largest grace), in the daemon exit path.
+7. **Tool children on macOS.** Per the Tapestry contract a leader crash can orphan tool children on macOS;
+   the supervisor kills the leader's group only after the leader exits (`Supervised` behaviour). Leader-side fix.
+8. **Sessions on unload.** `unload` keeps `home/` and sessions. Options: keep, or delete on unload with an
+   explicit flag. Recommendation: keep (data loss is not reversible).
+9. **`home` override.** The body may name an absolute `home`. Options: keep, or drop it so homes are always
+   `<instance dir>/home`. Recommendation: keep, with the overlap check (equal or nested homes refused).
+10. **Pre-existing clippy errors** in `cgroup*.rs` and `supervise*.rs` on macOS (above) block a green
+    `build.sh clippy`; they need an owner for those files.
+11. **Diff-gate owner rows** for the `sensitive-crate` and `net` findings above.
+
+The feature and its tests are complete and green. The result is PARTIAL because two gate steps are not green for
+reasons outside this change: clippy (pre-existing dead-code errors in files this branch does not touch) and the
+diff gate (owner `sensitive-crate` and `net` rows). The board ticket is closed on the tests and build evidence,
+not on a green full gate.
+
+LEADER-KIND: PARTIAL
