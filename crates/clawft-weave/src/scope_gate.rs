@@ -64,6 +64,8 @@ use clawft_types::project::{ProjectState, read_manifest};
 
 use crate::capability::Capability;
 use crate::rpc_ext::{Denial, GateFuture, GateRequest, Principal};
+use crate::scope_gate_journal::{JOURNAL_ONLY_MESSAGE, journal_append_allowed};
+use serde_json::Value;
 
 /// Error text for a scope denial.
 pub const SCOPE_MESSAGE: &str = "not in a project; run `weft project init` or pass `--project`";
@@ -149,7 +151,9 @@ pub const USER_LEVEL_ALLOW: &[&str] = &[
     // Tapestry R8 (2026-11-10): a local agent host journals its signed session
     // record on the user daemon's chain. Append is `Write`, checkpoint is `Admin`;
     // both are listed here so only an Admin caller (the socket owner) passes outside
-    // a project. `chain.local` and `chain.export` stay excluded.
+    // a project. `chain.local` and `chain.export` stay excluded. Outside a project
+    // `chain.append` is further limited to the session-journal record kinds
+    // (`decide_with_params`, owner decision 2026-12-11).
     "chain.append",
     "chain.checkpoint",
     // Owner decision 2026-11-10: the journal's read-back (`sessions verify`) uses
@@ -364,6 +368,28 @@ pub fn decide(
     Err(Denial::new("project_required", SCOPE_MESSAGE))
 }
 
+/// [`decide`] plus the one params check: outside a project, under `read_only`, `chain.append` passes
+/// only with a session-journal record kind (see `scope_gate_journal`). Inside a project, under any
+/// other policy, and for every other method this is exactly [`decide`]. `inside` is evaluated at
+/// most once.
+pub fn decide_with_params(
+    policy: OutsideProjectPolicy,
+    method: &str,
+    params: &Value,
+    is_admin: bool,
+    inside: impl FnOnce() -> bool,
+) -> Result<(), Denial> {
+    let mut inside = Some(inside);
+    let verdict = std::cell::OnceCell::new();
+    let mut is_inside = || *verdict.get_or_init(|| inside.take().is_some_and(|f| f()));
+    decide(policy, method, is_admin, &mut is_inside)?;
+    let journal_only = policy == OutsideProjectPolicy::ReadOnly && method == "chain.append";
+    if journal_only && !is_inside() && !journal_append_allowed(params) {
+        return Err(Denial::new("project_required", JOURNAL_ONLY_MESSAGE));
+    }
+    Ok(())
+}
+
 /// Gate: the outside-project policy.
 pub fn scope_gate<'a>(req: &'a GateRequest<'a>) -> GateFuture<'a> {
     Box::pin(async move {
@@ -377,7 +403,7 @@ pub fn scope_gate<'a>(req: &'a GateRequest<'a>) -> GateFuture<'a> {
             .kernel_config()
             .governance
             .effective_outside_project(USER_PROFILE.load(Ordering::Relaxed));
-        decide(policy, req.method, req.caps.allows(Capability::Admin), || {
+        decide_with_params(policy, req.method, req.params, req.caps.allows(Capability::Admin), || {
             let bound = crate::handshake_rpc::bound_project_id();
             let (inside, basis) = inside_project_verified(
                 bound.as_deref(),
