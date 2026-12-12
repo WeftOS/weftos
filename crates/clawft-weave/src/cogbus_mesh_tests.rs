@@ -142,6 +142,95 @@ async fn a_reading_crosses_two_mesh_runtimes_as_raw_frames() {
     assert!(hub_a.served().is_empty());
 }
 
+/// Two mesh runtimes joined as an admitted connection joins them (the real
+/// 0x12/0x13 framing and a 256-frame outbound channel each way), the board
+/// cog on node-a exposed to node-b, a reader on node-b subscribed by name.
+struct Burst {
+    broker_a: Arc<Broker>,
+    broker_b: Arc<Broker>,
+    board: Session,
+    reader: Session,
+}
+
+async fn burst_pair() -> Burst {
+    let (rt_a, rt_b) = (Arc::new(MeshRuntime::new("node-a".into())), Arc::new(MeshRuntime::new("node-b".into())));
+    link(&rt_a, "node-a", &rt_b, "node-b");
+    let (broker_a, broker_b) = (Arc::new(Broker::new(BrokerConfig::new("node-a"))), Arc::new(Broker::new(BrokerConfig::new("node-b"))));
+    let (reg_a, reg_b) = (Arc::new(ExposureRegistry::new("node-a")), Arc::new(ExposureRegistry::new("node-b")));
+    let hub_a = build(broker_a.clone(), rt_a, Arc::new(RegistryExposures::new(Some(reg_a.clone()), paired(false))));
+    let hub_b = build(broker_b.clone(), rt_b, Arc::new(RegistryExposures::new(Some(reg_b), paired(false))));
+    let out = OutputSpec { topic: "telemetry".into(), schema: "telemetry.v1".into(), class: TopicClass::Reading };
+    let board = cog(&broker_a, "board", 'b', vec![out], vec![]);
+    broker_a.set_mesh_limits("board", MeshLimits { readings_per_min: 600_000, ..MeshLimits::STARTING });
+    broker_a.publish(&board, "telemetry", "venq-board", "telemetry.v1", 1, json!({"n": -1})).unwrap();
+    reg_a.register(topic_exposure(&info()));
+    reg_a.set_audience(ID, Audience::Nodes(vec!["node-b".into()]), "cli").unwrap();
+    let to_b: Arc<dyn Fn() -> Vec<PeerInfo> + Send + Sync> = Arc::new(|| vec![PeerInfo { node_id: "node-b".into(), admitted: true }]);
+    tokio::spawn(hub_a.run(to_b, Duration::from_millis(50)));
+    tokio::spawn(hub_b.run(Arc::new(Vec::new), Duration::from_secs(60)));
+    let input = InputSpec { topic: "telemetry".into(), schema: "telemetry.v1".into(), policy: InputPolicy::DropOldest };
+    let mut reader = cog(&broker_b, "reader", 'r', vec![], vec![input]);
+    let name = "weftos://home/sensors/venq-board/topics/telemetry";
+    for _ in 0..200 {
+        if broker_b.subscribe_with(&mut reader, name, "telemetry.v1", false).is_ok() {
+            // Let the subscribe and its first credit settle.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            return Burst { broker_a, broker_b, board, reader };
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("node-b never saw node-a's advert");
+}
+
+fn drops(b: &Broker) -> u64 {
+    b.snapshot().into_iter().find(|r| r.topic == "telemetry/venq-board").map_or(0, |r| r.drops)
+}
+
+/// Spike 2026-12-11: 100 unpaced readings, 96 arrived, DROPS 0. Credit ran
+/// out inside the burst and the source dropped the rest uncounted.
+#[tokio::test]
+async fn an_unpaced_burst_of_100_crosses_whole() {
+    let mut t = burst_pair().await;
+    for n in 0..100u64 {
+        t.broker_a.publish(&t.board, "telemetry", "venq-board", "telemetry.v1", 10 + n, json!({"n": n})).unwrap();
+    }
+    let mut got = Vec::new();
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        got.extend(t.reader.drain());
+        if got.len() >= 100 {
+            break;
+        }
+    }
+    let n: Vec<u64> = got.iter().map(|d| d.body["n"].as_u64().unwrap()).collect();
+    assert_eq!(n, (0..100).collect::<Vec<_>>(), "drops a {} b {}", drops(&t.broker_a), drops(&t.broker_b));
+}
+
+/// Past what the broker queues hold, a burst of 1000 is allowed to shed, but
+/// every reading is either delivered or counted on a node's topic DROPS.
+#[tokio::test]
+async fn an_unpaced_burst_of_1000_is_delivered_or_counted() {
+    let mut t = burst_pair().await;
+    for n in 0..1000u64 {
+        t.broker_a.publish(&t.board, "telemetry", "venq-board", "telemetry.v1", 10 + n, json!({"n": n})).unwrap();
+    }
+    let mut got = 0u64;
+    let mut stable = 0;
+    let mut last = (0, 0);
+    for _ in 0..200 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        got += t.reader.drain().len() as u64;
+        let now = (got, drops(&t.broker_a) + drops(&t.broker_b));
+        stable = if now == last { stable + 1 } else { 0 };
+        last = now;
+        if now.0 + now.1 >= 1000 && stable >= 4 {
+            break;
+        }
+    }
+    assert_eq!(last.0 + last.1, 1000, "delivered {} + counted drops {}", last.0, last.1);
+    assert!(last.0 >= 256, "the queue's worth arrives: {}", last.0);
+}
+
 /// weftos-cogs v0.1.3 cogs carry outputs and no `[mesh_limits]`: they run with
 /// the starting values but `weaver expose on` refuses their topics.
 #[test]

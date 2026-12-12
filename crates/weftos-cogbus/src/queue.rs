@@ -46,6 +46,17 @@ impl SubQueue {
         dropped
     }
 
+    /// Take at most `n` pending messages, oldest first; the rest stay queued.
+    pub fn drain_up_to(&self, n: usize) -> Vec<Delivery> {
+        self.buf
+            .lock()
+            .map(|mut g| {
+                let k = n.min(g.len());
+                g.drain(..k).collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Take everything pending, oldest first.
     pub fn drain(&self) -> Vec<Delivery> {
         self.buf

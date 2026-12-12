@@ -33,14 +33,15 @@ fn a_peer_subscribes_and_receives_readings_against_its_credit() {
     }
     a.hub.pump();
     let got = take_for(&wire, "node-b");
-    // Two of credit: two readings; the other three were dropped and counted.
+    // Two of credit: two readings; the other three wait in the reader's queue
+    // (nothing is dropped for want of credit).
     assert_eq!(readings(&got).iter().map(|r| r.0).collect::<Vec<_>>(), [2, 3]);
-    assert_eq!(a.hub.served(), [("node-b".into(), TOPIC.into(), 2, 3)]);
-    // More credit: the next reading carries the source seq, so the drops are a gap.
+    assert_eq!(a.hub.served(), [("node-b".into(), TOPIC.into(), 2, 0)]);
+    // More credit: the queued readings follow in order, then the new one.
     send_req(&a, "node-b", true, &TopicReq::Credit { sub: 1, credit: Credit { n: 4, bytes: 0 } });
     a.publish(&s, 6);
     a.hub.pump();
-    assert_eq!(readings(&take_for(&wire, "node-b")), [(7, json!({"n": 6}))]);
+    assert_eq!(readings(&take_for(&wire, "node-b")).iter().map(|r| r.0).collect::<Vec<_>>(), [4, 5, 6, 7]);
     assert_eq!(a.expo.outcomes()[0], ("node-b".into(), "ok".into()));
     let mesh_ok = a.acts.0.lock().unwrap().iter().any(|x| x.action == "cogbus.mesh.subscribe" && x.instance == "mesh:node-b");
     assert!(mesh_ok, "the subscribe is in the cogbus activity log");

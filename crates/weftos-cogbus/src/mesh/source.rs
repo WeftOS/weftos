@@ -204,6 +204,8 @@ impl MeshTopicHub {
         let mut ended = Vec::new();
         let mut out = Vec::new();
         let mut hands = Vec::new();
+        // Drops this pass, per topic, noted on the broker once the lock is off.
+        let mut lost: Vec<(String, u64)> = Vec::new();
         {
             let mut served = self.src.lock();
             for ((peer, sub), s) in served.iter_mut() {
@@ -223,9 +225,16 @@ impl MeshTopicHub {
                     }
                     Ok(_) => {}
                 }
-                for d in s.queue.drain() {
-                    if s.credit.n == 0 || !s.readings.take(1.0, now) {
+                // Readings past the subscriber's credit stay in the reader's
+                // queue until credit returns; only the queue's own policy
+                // (drop-oldest, counted per topic) sheds them. The cog's rate
+                // limit is the one deliberate drop here, and it is counted.
+                let mut shed = 0u64;
+                let credit = usize::try_from(s.credit.n).unwrap_or(usize::MAX);
+                for d in s.queue.drain_up_to(credit) {
+                    if !s.readings.take(1.0, now) {
                         s.drops += 1;
+                        shed += 1;
                         continue;
                     }
                     s.credit.n -= 1;
@@ -245,19 +254,24 @@ impl MeshTopicHub {
                     out.push((peer.clone(), *sub, TopicData::Reading { sub: *sub, seq: d.seq, t_ns: d.t_ns, body: d.body }, len, Vec::new()));
                 }
                 if let Some(tap) = &s.tap {
-                    let (records, lost) = Self::drain_tap(tap);
-                    s.drops += lost;
+                    let (records, gap) = Self::drain_tap(tap);
+                    s.drops += gap;
+                    shed += gap;
                     for r in records {
                         let len = r.data.len() as u64;
                         let fits = s.credit.n > 0 && s.credit.bytes >= len && r.data.len() <= super::wire::MAX_TAIL;
                         if !fits || !s.byte_budget.take(len as f64, now) {
                             s.drops += 1;
+                            shed += 1;
                             continue;
                         }
                         s.credit.n -= 1;
                         s.credit.bytes -= len;
                         out.push((peer.clone(), *sub, TopicData::Chunk { sub: *sub, seq: r.seq, t_ns: r.t_ns }, len, r.data));
                     }
+                }
+                if shed > 0 {
+                    lost.push((s.topic.clone(), shed));
                 }
             }
         }
@@ -266,14 +280,22 @@ impl MeshTopicHub {
         }
         for (peer, sub, d, len, tail) in out {
             let sent = self.send_data(&peer, &d, &tail);
+            let mut failed = None;
             if let Some(s) = self.src.lock().get_mut(&(peer, sub)) {
                 if sent {
                     s.sent += 1;
                     s.bytes += len;
                 } else {
                     s.drops += 1;
+                    failed = Some(s.topic.clone());
                 }
             }
+            if let Some(topic) = failed {
+                lost.push((topic, 1));
+            }
+        }
+        for (topic, n) in lost {
+            self.broker.mesh_note_drops(&topic, n);
         }
         for (key, why) in ended {
             if let Some(s) = self.src.lock().remove(&key) {

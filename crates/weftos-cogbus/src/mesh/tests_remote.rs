@@ -121,3 +121,62 @@ fn credit_is_renewed_as_readings_arrive_and_the_last_reader_unsubscribes() {
     assert!(a.hub.served().is_empty(), "the source stopped serving");
     assert!(b.broker.mesh_remote_rows().is_empty());
 }
+
+/// ADR-122 section 14: a burst past one credit window is carried as credit
+/// returns, not dropped for want of it (the unpaced 100-message loss).
+#[test]
+fn an_unpaced_burst_past_the_credit_window_is_delivered_whole() {
+    let (wire, a, sa, b, mut sb) = pair(MeshAudience::Paired, None);
+    a.broker.set_mesh_limits("board", MeshLimits { readings_per_min: 600_000, ..MeshLimits::STARTING });
+    b.broker.subscribe_with(&mut sb, NAME, "telemetry.v1", false).unwrap();
+    flush(&wire, &[&a, &b]);
+    for n in 0..200 {
+        a.publish(&sa, n);
+    }
+    flush(&wire, &[&a, &b]);
+    let got: Vec<u64> = sb.drain().iter().map(|d| d.body["n"].as_u64().unwrap()).collect();
+    assert_eq!(got, (0..200).collect::<Vec<_>>());
+    let row = a.broker.snapshot().into_iter().find(|r| r.topic == TOPIC).unwrap();
+    assert_eq!(row.drops, 0);
+}
+
+/// Past what the reader's queue holds, the overflow is counted (drop-oldest,
+/// ADR-122 section 6) and so is a cog's rate limit: delivered + DROPS is
+/// everything published, on the source node's `cogbus list` row.
+#[test]
+fn every_drop_of_a_large_burst_is_counted_on_the_source_topic() {
+    let (wire, a, sa, b, mut sb) = pair(MeshAudience::Paired, None);
+    a.broker.set_mesh_limits("board", MeshLimits { readings_per_min: 600_000, ..MeshLimits::STARTING });
+    b.broker.subscribe_with(&mut sb, NAME, "telemetry.v1", false).unwrap();
+    flush(&wire, &[&a, &b]);
+    let before = a.broker.snapshot().into_iter().find(|r| r.topic == TOPIC).unwrap().messages;
+    for n in 0..2000 {
+        a.publish(&sa, n);
+    }
+    flush(&wire, &[&a, &b]);
+    let delivered = sb.drain().len() as u64;
+    let row = a.broker.snapshot().into_iter().find(|r| r.topic == TOPIC).unwrap();
+    assert_eq!(row.messages - before, 2000);
+    assert!(delivered > 64, "delivered {delivered}");
+    assert_eq!(delivered + row.drops, 2000, "delivered {delivered} + counted drops {}", row.drops);
+    let b_row = b.broker.snapshot().into_iter().find(|r| r.topic == TOPIC).unwrap();
+    assert_eq!(b_row.drops, 0);
+}
+
+/// The cog's own rate limit sheds readings at the source; the count is on
+/// the topic row, not only in `served()`.
+#[test]
+fn readings_shed_by_the_cogs_rate_limit_show_in_the_topic_drops() {
+    let (wire, a, sa, b, mut sb) = pair(MeshAudience::Paired, None);
+    b.broker.subscribe_with(&mut sb, NAME, "telemetry.v1", false).unwrap();
+    flush(&wire, &[&a, &b]);
+    for n in 0..100 {
+        a.publish(&sa, n);
+    }
+    flush(&wire, &[&a, &b]);
+    let delivered = sb.drain().len() as u64;
+    let row = a.broker.snapshot().into_iter().find(|r| r.topic == TOPIC).unwrap();
+    assert!(row.drops > 0, "the starting limit sheds a burst of 100");
+    assert_eq!(delivered + row.drops, 100);
+    assert_eq!(a.hub.served()[0].3, row.drops);
+}

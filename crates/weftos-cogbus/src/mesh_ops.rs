@@ -230,6 +230,17 @@ impl Broker {
         Some((id, queue))
     }
 
+    /// Count `n` readings of `<kind>/<source_id>` that were not carried to a
+    /// remote subscriber (rate limit, link refusal), so `cogbus list` shows
+    /// them in DROPS beside the local queue overflows.
+    pub(crate) fn mesh_note_drops(&self, topic: &str, n: u64) {
+        if let Some((kind, source)) = topic.split_once('/')
+            && let Some(t) = self.lock().topics.get_mut(&(kind.to_string(), source.to_string()))
+        {
+            t.drops += n;
+        }
+    }
+
     pub(crate) fn mesh_close_reader(&self, id: u64) {
         self.lock().subs.remove(&id);
     }
