@@ -23,6 +23,7 @@ mod fetch;
 pub mod source;
 #[cfg(unix)]
 mod stream;
+pub mod svc;
 pub mod wire;
 
 #[cfg(unix)]
