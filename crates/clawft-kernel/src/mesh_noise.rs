@@ -85,9 +85,13 @@ pub struct EncryptedPeer {
     pub remote_static_key: Vec<u8>,
     /// Handshake pattern used to establish the session.
     pub pattern: NoisePattern,
-    /// Always `false`: this build has no post-quantum KEM. Kept for serde
-    /// compatibility with older descriptors; a `true` read from one is
-    /// discarded on deserialize, never treated as protection.
+    /// Legacy placeholder from the removed post-handshake KEM upgrade
+    /// (card 262cfa0c); always `false`, and not a statement about the
+    /// session. Whether a session is post-quantum is
+    /// [`EncryptedChannel::is_post_quantum`] (the hybrid Noise suite,
+    /// [`crate::mesh_pq`]). Kept for serde compatibility with older
+    /// descriptors; a `true` read from one is discarded on deserialize,
+    /// never treated as protection.
     #[serde(default, deserialize_with = "deserialize_never_upgraded")]
     pub kem_upgraded: bool,
     /// Wall-clock microseconds when the session was established.
@@ -96,8 +100,8 @@ pub struct EncryptedPeer {
     pub address: Option<String>,
 }
 
-/// Read a `kem_upgraded` flag and discard it: no session of this build is
-/// post-quantum, whatever an older descriptor says.
+/// Read a `kem_upgraded` flag and discard it: the flag is a legacy
+/// placeholder, and an older descriptor's claim is never protection.
 fn deserialize_never_upgraded<'de, D>(deserializer: D) -> Result<bool, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -566,8 +570,10 @@ impl KemConfig {
 
 /// Result of KEM capability negotiation between two peers.
 ///
-/// No variant means post-quantum protection: this build has no KEM. A
-/// future real hybrid gets its own, versioned variant.
+/// No variant means post-quantum protection: this negotiation covers only the
+/// legacy post-handshake `WeftHandshake.kem_supported` flag, which no build
+/// acts on. The real exchange is the hybrid Noise suite
+/// ([`crate::mesh_pq`]), reported by [`EncryptedChannel::is_post_quantum`].
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KemNegotiationResult {
@@ -845,7 +851,7 @@ mod tests {
         assert!(result.is_err());
     }
 
-    // ── KEM: no post-quantum path in this build (card 262cfa0c) ───
+    // ── Legacy post-handshake KEM: removed (card 262cfa0c) ───
 
     fn offer() -> KemConfig {
         KemConfig {
