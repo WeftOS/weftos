@@ -196,3 +196,51 @@ fn recording_is_idempotent_and_a_chain_without_cutover_writes_nothing() {
     cm.record_cutover(&path).unwrap();
     assert_eq!(std::fs::read(cutover_record_path_for(&path)).unwrap(), first);
 }
+
+#[test]
+fn boot_check_accepts_a_legitimate_dual_signed_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chain.rvf");
+    let ek = ed();
+    let (_, mlv) = save_dual(&path, &ek);
+    assert_eq!(ChainManager::verify_boot_checkpoint(&path, &ek.verifying_key(), &mlv), Ok(None));
+}
+
+#[test]
+fn boot_check_refuses_junk_footers_and_the_wrong_node_keys_past_cutover() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chain.rvf");
+    let ek = ed();
+    let (_, mlv) = save_dual(&path, &ek);
+    let good = std::fs::read(&path).unwrap();
+
+    // Both footers replaced with junk: the file still loads (footers are
+    // present) but must not pass the boot check.
+    let Layout { cp_end, .. } = locate_checkpoint(&good).unwrap();
+    let mut junk = good[..cp_end].to_vec();
+    junk.extend_from_slice(&placeholder_footer());
+    junk.extend_from_slice(&placeholder_footer());
+    let junk_path = dir.path().join("junk.rvf");
+    std::fs::write(&junk_path, &junk).unwrap();
+    assert!(ChainManager::verify_boot_checkpoint(&junk_path, &ek.verifying_key(), &mlv).is_err());
+
+    // A valid file under keys that are not this node's is refused too.
+    let other_ml = mldsa65::SigningKey::generate().verifying_key().clone();
+    assert!(ChainManager::verify_boot_checkpoint(&path, &ek.verifying_key(), &other_ml).is_err());
+    assert!(ChainManager::verify_boot_checkpoint(&path, &ed().verifying_key(), &mlv).is_err());
+}
+
+#[test]
+fn boot_check_warns_but_accepts_a_pre_cutover_legacy_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chain.rvf");
+    let ek = ed();
+    let cm = ChainManager::new(7, 1000).with_signing_key(ek.clone());
+    cm.append("kernel", "boot.init", None);
+    cm.save_to_rvf(&path).unwrap();
+    let mlv = mldsa65::SigningKey::generate().verifying_key().clone();
+    assert!(matches!(
+        ChainManager::verify_boot_checkpoint(&path, &ek.verifying_key(), &mlv),
+        Ok(Some(_))
+    ));
+}
