@@ -196,6 +196,24 @@ included here.
   panics on a char boundary, and a `+` sign is rejected as `InvalidHexChar` rather than accepted.
 - **Chief of staff:** the watched inbox accepts any RFC 3339 timestamp.
 
+### Security
+- **Mesh: the simulated ML-KEM upgrade is gone (card 262cfa0c).** Its "shared secret" was
+  SHA-256 of a constant and the peer's public key, so it added nothing to Noise. The handshake
+  never selects it now, a stored `kem_upgraded` flag is ignored, and the docs no longer call the
+  mesh post-quantum because of it.
+- **Mesh: a real ML-KEM-768 hybrid Noise suite (ADR-024 amendment, card 0901c6c3).** The new
+  `Noise_XXpsk3_25519_ChaChaPoly_SHA256` suite carries an ephemeral ML-KEM-768 exchange in the
+  first two handshake messages and mixes the KEM secret into the Noise keys as a PSK, so the
+  traffic keys depend on both X25519 and ML-KEM-768. It is chosen by `kernel.mesh.noise_pq`:
+  `classical` (default, unchanged wire), `hybrid` (dial hybrid, accept both) or `required`
+  (refuse classical). A responder tells the suites apart by the first message, so a hybrid node
+  still accepts classical peers. New dependency `ml-kem = "=0.3.8"`; `ml-dsa` moves to `=0.1.3`.
+- **`weaver update`: Ed25519 + ML-DSA-65 release signature (card 444ac1a6).** `weaver` can verify
+  a `weftos-release.json.dsig` (bound dual signature, both halves required) and refuse releases
+  without one once the ML-DSA-65 release key is pinned as required. No ML-DSA-65 release key is
+  pinned yet, so today's builds still check only the Ed25519 `.sig`. The `.sig` check now uses
+  strict Ed25519 verification.
+
 ### Known issues
 - Shared worktrees are not cleared for client projects: ADR-126 section 4a gate items 1, 2, 5 and 7 are open.
 - ADR-125, 126, 127, 128 and 132 are Proposed. `weaver store drive` is a prototype. Not in this
