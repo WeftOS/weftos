@@ -1111,11 +1111,15 @@ impl MeshConfig {
     /// - `noise = false` with `transport = "quic"`: refused; QUIC's TLS
     ///   layer verifies no certificate (ADR-026).
     /// - `noise = false` without `allow_plaintext = true`: refused.
+    /// - `noise = false` with `allow_plaintext = true` and
+    ///   `noise_pq = "required"`: refused. A plaintext listener has no
+    ///   handshake to refuse classical on, so `required` would be a silent
+    ///   no-op.
     /// - `noise = false` with `allow_plaintext = true`:
     ///   [`MeshTransportSecurity::PlaintextOptOut`].
     ///
     /// # Errors
-    /// A message naming the keys to set, for the two refused cases.
+    /// A message naming the keys to set, for the refused cases.
     pub fn transport_security(&self) -> Result<MeshTransportSecurity, String> {
         if self.noise {
             return Ok(MeshTransportSecurity::Noise);
@@ -1129,6 +1133,12 @@ impl MeshConfig {
             return Err("kernel.mesh.noise = false makes the mesh plaintext; set \
                  kernel.mesh.allow_plaintext = true to accept that explicitly, or remove \
                  noise = false (Noise is the default)"
+                .into());
+        }
+        if self.noise_pq == MeshNoisePq::Required {
+            return Err("kernel.mesh.noise_pq = \"required\" cannot be combined with \
+                 kernel.mesh.noise = false (a plaintext mesh has no handshake to refuse \
+                 classical on); remove noise = false or relax noise_pq"
                 .into());
         }
         Ok(MeshTransportSecurity::PlaintextOptOut)
@@ -1165,6 +1175,18 @@ pub enum MeshServicePolicy {
 /// Cutover (ADR-024 amendment): ship with `classical` everywhere, then set
 /// `hybrid` once every node of the mesh runs a build that answers the hybrid
 /// suite, then `required`.
+///
+/// The policy reaches every Noise listener and dialer of the daemon: the
+/// main mesh listener and seed dials, the cog-store owner listener and its
+/// dials to remote owners, the workload-host listener and the placement
+/// connector, and the machine mesh service (`mesh.toml` `noise_pq`).
+/// `required` fails closed: a listener configured without Noise is refused
+/// at start (`noise = false` on the mesh, `store_owner.noise = false`, a
+/// cog-store link with `noise: false`, `noise: false` in `workload-host.json`),
+/// because a plaintext listener cannot refuse classical.
+///
+/// Not covered: the in-process `mem://` links, which carry no network
+/// traffic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MeshNoisePq {
@@ -1981,6 +2003,26 @@ mod tests {
         assert!(quic.transport_security().unwrap_err().contains("quic"), "no plaintext QUIC, opt-out or not");
         let noisy: super::MeshConfig = toml::from_str("allow_plaintext = true").unwrap();
         assert_eq!(noisy.transport_security(), Ok(Sec::Noise), "the opt-out alone changes nothing");
+    }
+
+    #[test]
+    fn required_post_quantum_does_not_boot_in_plaintext() {
+        use super::MeshTransportSecurity as Sec;
+        let both: super::MeshConfig =
+            toml::from_str("noise = false\nallow_plaintext = true\nnoise_pq = \"required\"")
+                .unwrap();
+        let err = both.transport_security().unwrap_err();
+        assert!(
+            err.contains("noise_pq") && err.contains("noise = false"),
+            "{err}"
+        );
+        // `required` with Noise on is the supported shape; `hybrid` has no
+        // plaintext conflict (it refuses nothing).
+        let required: super::MeshConfig = toml::from_str("noise_pq = \"required\"").unwrap();
+        assert_eq!(required.transport_security(), Ok(Sec::Noise));
+        let hybrid: super::MeshConfig =
+            toml::from_str("noise = false\nallow_plaintext = true\nnoise_pq = \"hybrid\"").unwrap();
+        assert_eq!(hybrid.transport_security(), Ok(Sec::PlaintextOptOut));
     }
 
     #[test]
