@@ -44,7 +44,7 @@ impl BraketDevice {
 }
 
 /// Configuration for the Braket backend.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct BraketConfig {
     pub region: String,
     pub s3_results_bucket: String,
@@ -54,6 +54,38 @@ pub struct BraketConfig {
     /// stored on the config for tests/mocks.
     pub access_key_id: Option<String>,
     pub secret_access_key: Option<String>,
+}
+
+impl std::fmt::Debug for BraketConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BraketConfig")
+            .field("region", &self.region)
+            .field("s3_results_bucket", &self.s3_results_bucket)
+            .field("s3_results_prefix", &self.s3_results_prefix)
+            .field("device", &self.device)
+            .field("access_key_id", &self.access_key_id)
+            .field(
+                "secret_access_key",
+                &self.secret_access_key.as_ref().map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod debug_redaction_tests {
+    use super::*;
+
+    #[test]
+    fn debug_redacts_secret_access_key() {
+        let cfg = BraketConfig {
+            secret_access_key: Some("aws-secret-value".into()),
+            ..BraketConfig::default()
+        };
+        let out = format!("{cfg:?}");
+        assert!(!out.contains("aws-secret-value"), "leaked: {out}");
+        assert!(out.contains("[REDACTED]"), "no marker: {out}");
+    }
 }
 
 impl Default for BraketConfig {

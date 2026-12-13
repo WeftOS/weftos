@@ -35,7 +35,7 @@ const BRAVE_SEARCH_ENDPOINT: &str = "https://api.search.brave.com/res/v1/web/sea
 ///    query parameters and returns JSON search results.
 ///
 /// When both are provided, `endpoint` takes precedence.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct WebSearchConfig {
     /// Brave Search API key. Used to authenticate against the Brave Search API.
     pub api_key: Option<String>,
@@ -43,6 +43,32 @@ pub struct WebSearchConfig {
     pub endpoint: Option<String>,
     /// Maximum number of results per query (default: 5).
     pub max_results: u32,
+}
+
+impl std::fmt::Debug for WebSearchConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WebSearchConfig")
+            .field("api_key", &self.api_key.as_ref().map(|_| "[REDACTED]"))
+            .field("endpoint", &self.endpoint)
+            .field("max_results", &self.max_results)
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod debug_redaction_tests {
+    use super::*;
+
+    #[test]
+    fn debug_redacts_api_key() {
+        let cfg = WebSearchConfig {
+            api_key: Some("sk-secret-value".into()),
+            ..Default::default()
+        };
+        let out = format!("{cfg:?}");
+        assert!(!out.contains("sk-secret-value"), "leaked: {out}");
+        assert!(out.contains("[REDACTED]"), "no marker: {out}");
+    }
 }
 
 impl WebSearchConfig {

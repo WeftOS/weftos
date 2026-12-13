@@ -67,7 +67,7 @@ impl PasqalDevice {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PasqalConfig {
     pub api_url: String,
     pub auth_url: String,
@@ -76,6 +76,39 @@ pub struct PasqalConfig {
     pub client_id: String,
     pub client_secret: Option<String>,
     pub http_timeout: Duration,
+}
+
+impl std::fmt::Debug for PasqalConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasqalConfig")
+            .field("api_url", &self.api_url)
+            .field("auth_url", &self.auth_url)
+            .field("project_id", &self.project_id)
+            .field("device", &self.device)
+            .field("client_id", &self.client_id)
+            .field(
+                "client_secret",
+                &self.client_secret.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("http_timeout", &self.http_timeout)
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod debug_redaction_tests {
+    use super::*;
+
+    #[test]
+    fn debug_redacts_client_secret() {
+        let cfg = PasqalConfig {
+            client_secret: Some("pasqal-secret-value".into()),
+            ..PasqalConfig::default()
+        };
+        let out = format!("{cfg:?}");
+        assert!(!out.contains("pasqal-secret-value"), "leaked: {out}");
+        assert!(out.contains("[REDACTED]"), "no marker: {out}");
+    }
 }
 
 impl Default for PasqalConfig {

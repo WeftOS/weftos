@@ -136,7 +136,7 @@ pub struct SkillInstallResult {
 }
 
 /// ClawHub client configuration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct ClawHubConfig {
     /// Registry API base URL.
     pub api_url: String,
@@ -144,6 +144,32 @@ pub struct ClawHubConfig {
     pub api_token: Option<String>,
     /// Whether to allow unsigned skills (local dev only).
     pub allow_unsigned: bool,
+}
+
+impl std::fmt::Debug for ClawHubConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClawHubConfig")
+            .field("api_url", &self.api_url)
+            .field("api_token", &self.api_token.as_ref().map(|_| "[REDACTED]"))
+            .field("allow_unsigned", &self.allow_unsigned)
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod debug_redaction_tests {
+    use super::*;
+
+    #[test]
+    fn debug_redacts_api_token() {
+        let cfg = ClawHubConfig {
+            api_token: Some("tok-secret-value".into()),
+            ..ClawHubConfig::default()
+        };
+        let out = format!("{cfg:?}");
+        assert!(!out.contains("tok-secret-value"), "leaked: {out}");
+        assert!(out.contains("[REDACTED]"), "no marker: {out}");
+    }
 }
 
 impl Default for ClawHubConfig {
