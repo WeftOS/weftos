@@ -13,7 +13,7 @@ use clawft_rpc::doctor::probe::sha256_file;
 use ed25519_dalek::{Signer, SigningKey};
 
 use super::update_release::Source;
-use super::update_signature::{DOMAIN, SIGNATURE, SIGNED_DOC, Trust};
+use super::update_signature::{DOMAIN, DUAL_SIGNATURE, ReleasePq, SIGNATURE, SIGNED_DOC, Trust};
 use cog_repo::RevokedKeys;
 
 pub const TRIPLE: &str = "test-triple";
@@ -25,7 +25,7 @@ pub fn test_key() -> SigningKey {
 }
 
 pub fn test_trust() -> Trust {
-    Trust::Pinned { key: test_key().verifying_key(), revoked: RevokedKeys::none() }
+    Trust::Pinned { key: test_key().verifying_key(), revoked: RevokedKeys::none(), pq: ReleasePq::Unpinned }
 }
 
 pub type Routes = Arc<Mutex<HashMap<String, Vec<u8>>>>;
@@ -68,7 +68,7 @@ impl Mock {
     }
 
     pub fn asset_requests(&self) -> usize {
-        let sig_file = |p: &str| p.ends_with(SIGNED_DOC) || p.ends_with(SIGNATURE);
+        let sig_file = |p: &str| p.ends_with(SIGNED_DOC) || p.ends_with(SIGNATURE) || p.ends_with(DUAL_SIGNATURE);
         self.log.lock().unwrap().iter().filter(|p| p.contains("/download/v") && !sig_file(p)).count()
     }
 }

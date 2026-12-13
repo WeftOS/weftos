@@ -78,6 +78,44 @@ fn insecure_skip_signature_warns_and_still_checks_sha256() {
     assert_eq!(w.versions(), OLD);
 }
 
+/// With the ML-DSA-65 half required, a release that publishes only the
+/// Ed25519 `.sig` is refused before any archive is fetched, and the same
+/// release with a valid `.dsig` installs.
+#[test]
+fn a_required_dual_signature_gates_the_update_end_to_end() {
+    use cog_repo::RevokedKeys;
+    use weftos_pq_sign::MlDsa65SigningKey;
+
+    let ml = MlDsa65SigningKey::from_seed(&[7; 32]);
+    let trust = || Trust::Pinned {
+        key: test_key().verifying_key(),
+        revoked: RevokedKeys::none(),
+        pq: signature::ReleasePq::Required(ml.verifying_key().clone()),
+    };
+    let host = Fake::default();
+
+    let w = World::receipt_install("0.8.0", "0.9.0", &Rel::default());
+    let mut ctx = w.ctx(w.weaver(), &host, &no);
+    ctx.trust = trust();
+    let msg = format!("{:#}", run(&ctx, Opts::default()).0.unwrap_err());
+    assert!(msg.contains(signature::DUAL_SIGNATURE), "{msg}");
+    assert_eq!(w.versions(), OLD);
+    assert_eq!(w.mock.asset_requests(), 0, "an archive was fetched before the dual signature was checked");
+
+    let w = World::receipt_install("0.8.0", "0.9.0", &Rel::default());
+    let prefix = "/r/download/v0.9.0/";
+    {
+        let mut routes = w.mock.routes.lock().unwrap();
+        let doc = routes[&format!("{prefix}{}", signature::SIGNED_DOC)].clone();
+        let dsig = signature::sign_dual(&doc, &test_key(), &ml).unwrap();
+        routes.insert(format!("{prefix}{}", signature::DUAL_SIGNATURE), dsig.into_bytes());
+    }
+    let mut ctx = w.ctx(w.weaver(), &host, &no);
+    ctx.trust = trust();
+    let (r, out) = run(&ctx, Opts::default());
+    assert!(matches!(r.unwrap(), Outcome::Installed { .. }), "{out}");
+}
+
 fn tools_for_script() -> bool {
     let ok = |c: &str, a: &str| Command::new(c).arg(a).output().is_ok_and(|o| o.status.success());
     let ssl3 = Command::new("openssl")

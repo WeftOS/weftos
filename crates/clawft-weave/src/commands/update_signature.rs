@@ -19,17 +19,36 @@
 //! installs honour) can revoke it, which makes `weaver update` refuse
 //! everything. The one runtime escape is `--insecure-skip-signature`, which
 //! skips this check (sha256 checks still run) and says so loudly.
+//!
+//! # Dual signature (Ed25519 + ML-DSA-65)
+//!
+//! A release may also carry `weftos-release.json.dsig`: the hex of a bound
+//! (v3) [`DualSignature`] over the same document under [`DUAL_CTX`]. Both
+//! halves must verify, the Ed25519 half under the same pinned release key.
+//! What `weaver` does with it depends on [`ReleasePq`], which is compiled in
+//! like the Ed25519 key:
+//!
+//! - [`ReleasePq::Unpinned`] (today: no ML-DSA-65 release key exists yet):
+//!   the `.dsig` is not fetched; the Ed25519 `.sig` is the only check.
+//! - [`ReleasePq::Transitional`]: a published `.dsig` must verify; a release
+//!   without one is still accepted on its `.sig`, with a warning.
+//! - [`ReleasePq::Required`]: a release without a valid `.dsig` is refused.
+//!
+//! The cutover is two `weaver` builds: one that pins the ML-DSA-65 key as
+//! `Transitional` while releases start publishing `.dsig`, then one that
+//! switches to `Required` (ADR-024 amendment 2026-12-13 lists the steps).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, anyhow, bail};
 use chrono::{DateTime, Utc};
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, VerifyingKey};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use clawft_types::runtime_paths::{self as rp, RUNTIME_DIR_ENV};
 use cog_repo::{RevokedKeys, SUBJECTS_FILE_NAME};
+use weftos_pq_sign::{DualSignature, MlDsa65VerifyingKey};
 
 /// The pinned WeaveLogic release public key (Ed25519, hex). Generated
 /// 2026-10-03 as a dedicated release key; its seed is the
@@ -57,14 +76,57 @@ pub const MANIFEST: &str = "dist-manifest.json";
 /// A latest release signed longer ago than this gets a warning.
 pub const STALE_DAYS: i64 = 90;
 
+/// The dual signature's asset name.
+pub const DUAL_SIGNATURE: &str = "weftos-release.json.dsig";
+/// The [`DualSignature`] context of a release's dual signature.
+pub const DUAL_CTX: &[u8] = b"weftos-release-v2";
+
+/// The pinned WeaveLogic ML-DSA-65 release public key (hex, 1952 bytes), or
+/// `None` while no such key exists. Only the owner generates it; the seed
+/// never enters the repository. Setting it also means choosing
+/// [`RELEASE_PQ_REQUIRED`].
+pub const WEFTOS_RELEASE_MLDSA_PUBKEY_HEX: Option<&str> = None;
+/// Whether this build refuses releases without a valid `.dsig`. Only
+/// meaningful once [`WEFTOS_RELEASE_MLDSA_PUBKEY_HEX`] is set.
+pub const RELEASE_PQ_REQUIRED: bool = false;
+
+/// What `weaver update` requires of the ML-DSA-65 half of a release.
+#[derive(Debug, Clone)]
+pub enum ReleasePq {
+    /// No ML-DSA-65 release key is pinned; only the Ed25519 `.sig` is checked.
+    Unpinned,
+    /// A published `.dsig` must verify; a release without one is accepted.
+    Transitional(MlDsa65VerifyingKey),
+    /// Every release must carry a `.dsig` whose both halves verify.
+    Required(MlDsa65VerifyingKey),
+}
+
+impl ReleasePq {
+    /// The policy compiled into this build.
+    pub fn compiled() -> Self {
+        let Some(hex_key) = WEFTOS_RELEASE_MLDSA_PUBKEY_HEX else {
+            return Self::Unpinned;
+        };
+        let raw = hex::decode(hex_key).expect("pinned ML-DSA-65 release pubkey is hex");
+        let key = MlDsa65VerifyingKey::from_bytes(&raw).expect("pinned ML-DSA-65 release pubkey is 1952 bytes");
+        if RELEASE_PQ_REQUIRED { Self::Required(key) } else { Self::Transitional(key) }
+    }
+
+    /// Whether `weaver update` should fetch the `.dsig` asset at all.
+    pub fn wants_dual(&self) -> bool {
+        !matches!(self, Self::Unpinned)
+    }
+}
+
 /// Which releases `weaver update` accepts.
 // Built once per run; boxing the key would only add indirection.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 pub enum Trust {
-    /// Only releases whose hash list verifies under `key`, and only while
-    /// `key` is not in `revoked`.
-    Pinned { key: VerifyingKey, revoked: RevokedKeys },
+    /// Only releases whose hash list verifies under `key` (and, per `pq`,
+    /// under the ML-DSA-65 release key), and only while `key` is not in
+    /// `revoked`.
+    Pinned { key: VerifyingKey, revoked: RevokedKeys, pq: ReleasePq },
     /// `--insecure-skip-signature`: authenticity is not checked.
     Skip,
 }
@@ -82,7 +144,7 @@ impl Trust {
 
     /// [`Trust::pinned`] with an explicit revocation list.
     pub fn pinned_with(revoked: RevokedKeys) -> Self {
-        Trust::Pinned { key: release_key(), revoked }
+        Trust::Pinned { key: release_key(), revoked, pq: ReleasePq::compiled() }
     }
 }
 
@@ -172,8 +234,68 @@ pub fn verify(doc: &[u8], sig_text: &str, key: &VerifyingKey) -> anyhow::Result<
     let raw: [u8; 64] = raw.try_into().map_err(|_| anyhow!("{SIGNATURE} is not a 64-byte Ed25519 signature"))?;
     let mut msg = DOMAIN.to_vec();
     msg.extend_from_slice(doc);
-    key.verify(&msg, &Signature::from_bytes(&raw))
+    key.verify_strict(&msg, &Signature::from_bytes(&raw))
         .map_err(|_| anyhow!("release signature rejected: {SIGNED_DOC} is not signed by the WeaveLogic release key"))?;
+    parse_doc(doc)
+}
+
+/// Verify a release under `key` and the ML-DSA-65 policy `pq`: the Ed25519
+/// `.sig` always, and the `.dsig` (`dsig_text`, `None` when the release has
+/// none) as [`ReleasePq`] requires. Returns the verified hash list and any
+/// warning to print.
+///
+/// # Errors
+///
+/// A bad `.sig`; a `.dsig` that is malformed, not the bound suite, or whose
+/// either half does not verify; or, under [`ReleasePq::Required`], no `.dsig`.
+pub fn verify_release(
+    doc: &[u8],
+    sig_text: &str,
+    dsig_text: Option<&str>,
+    key: &VerifyingKey,
+    pq: &ReleasePq,
+) -> anyhow::Result<(SignedRelease, Option<String>)> {
+    let signed = verify(doc, sig_text, key)?;
+    let ml = match pq {
+        ReleasePq::Unpinned => return Ok((signed, None)),
+        ReleasePq::Transitional(ml) | ReleasePq::Required(ml) => ml,
+    };
+    let Some(dsig_text) = dsig_text else {
+        if matches!(pq, ReleasePq::Required(_)) {
+            bail!(
+                "release {} has no {DUAL_SIGNATURE}; this weaver requires the Ed25519 + ML-DSA-65 release signature",
+                signed.tag
+            );
+        }
+        let warning = format!(
+            "warning: release {} has no {DUAL_SIGNATURE}; accepted on its Ed25519 signature only (not post-quantum)",
+            signed.tag
+        );
+        return Ok((signed, Some(warning)));
+    };
+    let raw = hex::decode(dsig_text.trim()).map_err(|_| anyhow!("{DUAL_SIGNATURE} is not hex"))?;
+    let dual = DualSignature::from_bytes(&raw).map_err(|e| anyhow!("{DUAL_SIGNATURE} is malformed: {e}"))?;
+    dual.verify_pq_required(doc, DUAL_CTX, key, ml)
+        .map_err(|reason| anyhow!("release dual signature rejected ({DUAL_SIGNATURE}): {reason}"))?;
+    Ok((signed, None))
+}
+
+/// The hex `.dsig` text for `doc`, signed with both release keys (bound v3
+/// suite, hedged ML-DSA-65). For the release signer and tests.
+///
+/// # Errors
+///
+/// An ML-DSA-65 signing failure.
+pub fn sign_dual(
+    doc: &[u8],
+    ed: &ed25519_dalek::SigningKey,
+    ml: &weftos_pq_sign::MlDsa65SigningKey,
+) -> anyhow::Result<String> {
+    let dual = DualSignature::sign_bound(doc, DUAL_CTX, ed, ml).map_err(|e| anyhow!("dual signing failed: {e}"))?;
+    Ok(hex::encode(dual.to_bytes()))
+}
+
+fn parse_doc(doc: &[u8]) -> anyhow::Result<SignedRelease> {
     let d: Doc = serde_json::from_slice(doc).with_context(|| format!("{SIGNED_DOC} is signed but malformed"))?;
     if d.schema != 1 || d.kind != "weftos-release" {
         bail!("{SIGNED_DOC} has schema {} kind {:?}; this weaver understands schema 1 weftos-release", d.schema, d.kind);
@@ -275,8 +397,11 @@ mod tests {
 
     #[test]
     fn production_trust_is_the_dedicated_release_key() {
-        let Trust::Pinned { key, .. } = Trust::pinned_with(RevokedKeys::none()) else { panic!() };
+        let Trust::Pinned { key, pq, .. } = Trust::pinned_with(RevokedKeys::none()) else { panic!() };
         assert_eq!(hex::encode(key.to_bytes()), WEFTOS_RELEASE_PUBKEY_HEX);
+        // No ML-DSA-65 release key exists yet; the build must say so, not
+        // pretend (pinning one is an owner step, see the module docs).
+        assert!(matches!(pq, ReleasePq::Unpinned) == WEFTOS_RELEASE_MLDSA_PUBKEY_HEX.is_none());
         // Never the COG-008 cog-signing key: the two must not overlap.
         assert_ne!(WEFTOS_RELEASE_PUBKEY_HEX, cog_repo::WEAVELOGIC_PUBKEY_HEX);
     }
@@ -300,3 +425,7 @@ mod tests {
         assert!(w.contains("signed 105 days ago") && w.contains("2026-10-01"), "{w}");
     }
 }
+
+#[cfg(test)]
+#[path = "update_signature_dual_tests.rs"]
+mod dual_tests;
