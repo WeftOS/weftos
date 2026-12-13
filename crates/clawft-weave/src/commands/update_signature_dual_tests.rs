@@ -121,3 +121,58 @@ fn garbage_dsig_is_refused() {
         assert!(check(Some(junk), &transitional()).is_err(), "{junk:?}");
     }
 }
+
+// ── `.sig` strictness: `verify_strict` ─────────────────────────────
+
+/// The Ed25519 group order L, little endian.
+const GROUP_ORDER_LE: [u8; 32] = [
+    0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10,
+];
+
+/// `R || (S + L)`: the same signature with `S` replaced by a non-canonical
+/// scalar that is congruent to it modulo L.
+fn malleate_s(sig_hex: &str) -> String {
+    let mut raw: [u8; 64] = hex::decode(sig_hex)
+        .expect("hex")
+        .try_into()
+        .expect("64 bytes");
+    let mut carry = 0u16;
+    for (i, l) in GROUP_ORDER_LE.iter().enumerate() {
+        let sum = u16::from(raw[32 + i]) + u16::from(*l) + carry;
+        raw[32 + i] = sum as u8;
+        carry = sum >> 8;
+    }
+    assert_eq!(carry, 0, "S + L fits in 256 bits for any canonical S");
+    hex::encode(raw)
+}
+
+#[test]
+fn a_malleated_s_signature_is_refused_on_the_sig_path() {
+    let key = ed(1);
+    let good = sig(&key);
+    verify(DOC.as_bytes(), &good, &key.verifying_key()).expect("the control signature verifies");
+
+    let bent = malleate_s(&good);
+    assert_ne!(bent, good);
+    let err = verify(DOC.as_bytes(), &bent, &key.verifying_key())
+        .expect_err("a non-canonical S must not verify")
+        .to_string();
+    assert!(err.contains("release signature rejected"), "{err}");
+}
+
+/// A small-order public key with `R` = the identity point and `S` = 0 is a
+/// "signature" over every message under the cofactorless equation
+/// `[S]B = R + [k]A`, which plain `verify` accepts; only `verify_strict`
+/// rejects the weak key.
+#[test]
+fn a_weak_key_forgery_is_refused_on_the_sig_path() {
+    let mut identity = [0u8; 32];
+    identity[0] = 1;
+    let weak = VerifyingKey::from_bytes(&identity).expect("the identity encodes a valid point");
+    let forged = hex::encode([identity.as_slice(), &[0u8; 32]].concat());
+    let err = verify(DOC.as_bytes(), &forged, &weak)
+        .expect_err("a signature under a small-order key must not verify")
+        .to_string();
+    assert!(err.contains("release signature rejected"), "{err}");
+}
