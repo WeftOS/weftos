@@ -850,12 +850,12 @@ whatever categories make sense for your organization.
 
 ### Post-Quantum Transport Protection
 
-Mesh connections use hybrid Noise + ML-KEM-768 key exchange (K6.4b).
-This ensures that even if classical X25519 DH is broken by quantum
-computers, the ML-KEM-768 shared secret protects all mesh traffic.
-Governance decisions transmitted over the mesh are protected by this
-hybrid encryption. The KEM capability is negotiated during the Noise
-handshake -- nodes advertise `kem_supported` in their handshake payload.
+Not provided today (updated 2026-11-14). Mesh connections use classical
+Noise XX (X25519) only, so a quantum attacker who records traffic now
+could decrypt it later. The planned hybrid ML-KEM-768 step (K6.4b) was a
+stand-in that derived its secret from public data; it has been removed.
+Nodes send `kem_supported: false` and decline a `true` from older peers.
+A real hybrid needs an owner-approved ML-KEM crate (ADR-024).
 
 ### What Gets Logged
 

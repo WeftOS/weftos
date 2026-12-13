@@ -22,7 +22,7 @@ prevents confusion.
 | K3c | ECC cognitive substrate (CausalGraph, HNSW, DEMOCRITUS, Weaver) | DONE |
 | K4 | Container integration (Docker/Podman/Wasmtime) | 86.7% — 2 criteria left |
 | K5 | Application framework (AppManifest, lifecycle) | 94.1% — 1 criterion left |
-| K6 | Mesh networking (Kademlia/SWIM/Noise/mDNS/ML-KEM-768/CRDT) | DONE |
+| K6 | Mesh networking (Kademlia/SWIM/Noise/mDNS/CRDT; ML-KEM-768 not built) | DONE |
 | K7 | Cognitive sync (cross-node) | PLANNED (named in ADR-026, not shipped) |
 | K8 | GUI / human interface (egui native + WASM; Tauri scaffold) | IN PROGRESS |
 

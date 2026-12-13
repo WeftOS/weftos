@@ -524,13 +524,12 @@ A2ARouter (prevents unauthorized messages) and handler-time in agent_loop
 
 **Planned Types**: `NoiseChannel`, `NoiseHandshakeConfig`
 
-**Post-Quantum Upgrade (K6.4b)**: After the Noise XX handshake completes,
-an ML-KEM-768 key encapsulation upgrade runs inside the encrypted channel.
-The final session key combines both X25519 and ML-KEM-768 shared secrets
-via HKDF, protecting against store-now-decrypt-later quantum attacks.
-Negotiated via `kem_supported: bool` in the `WeftHandshake` payload.
-Graceful degradation when unsupported. Reuses
-`ruvector-dag/src/qudag/crypto/ml_kem.rs` (`MlKem768::encapsulate/decapsulate`).
+**Post-Quantum Upgrade (K6.4b)**: not built (updated 2026-11-14). The plan
+was an ML-KEM-768 encapsulation inside the Noise channel, mixed with the
+X25519 secret through HKDF. The shipped stand-in derived its secret from
+public data and has been removed; sessions are classical Noise only, and
+`negotiate_kem` declines any `kem_supported: true` offer. `ruvector-dag` is
+not in the dependency graph, and no ML-KEM crate is.
 
 ---
 

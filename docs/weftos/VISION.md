@@ -175,8 +175,8 @@ The kernel grew in phases:
 - **K3**: WASM tool sandbox, ExoChain hash chain, governance engine
 - **K3c**: ECC cognitive substrate (causal DAG, HNSW, cognitive tick)
 - **K5**: Application framework, container integration
-- **K6**: Mesh networking (Noise Protocol encryption, post-quantum
-  ML-KEM-768, mDNS discovery, Kademlia DHT, SWIM heartbeats)
+- **K6**: Mesh networking (Noise Protocol encryption, mDNS discovery,
+  Kademlia DHT, SWIM heartbeats; no post-quantum key exchange yet)
 
 The Weaver -- the cognitive modeler that had been the central service in
 Weave-NN -- became a kernel subsystem. At 4,957 lines with 122 tests, it
@@ -307,7 +307,7 @@ project:
 
 4. **A nervous system** -- Encrypted peer-to-peer mesh networking across
    heterogeneous devices. Noise Protocol XX/IK handshake patterns.
-   Hybrid ML-KEM-768 + X25519 key exchange for post-quantum protection.
+   X25519 key exchange (no post-quantum key exchange yet).
    Static seed peers, mDNS LAN discovery, Kademlia DHT for WAN. SWIM
    heartbeats with Alive/Suspect/Dead state machine. Cross-node IPC
    transparently bridges kernel messages across machines. Chain state
@@ -476,8 +476,8 @@ investigations to dispositions. The Merkle chain satisfies regulatory
 requirements for tamper-evident record-keeping.
 
 **Government/Defense**: Air-gapped mesh clusters with local Ollama
-inference. Post-quantum ML-KEM-768 key exchange protects against
-store-now-decrypt-later attacks. Three-branch governance enforces data
+inference. (Post-quantum key exchange against store-now-decrypt-later
+attacks is planned, not built.) Three-branch governance enforces data
 classification policies. ExoChain provides chain of custody.
 
 **Legal**: Regulatory compliance tracking with causal chain of custody.
@@ -659,7 +659,7 @@ becomes. The more useful it becomes, the more you use it.
 | Constitutional governance | 3-branch + effect vectors | None | Manual process | None |
 | Self-evolving model | Weaver + 3-mode loop | Static embeddings | None | None |
 | Platform targets | 7 (native + WASM + edge) | Cloud | Desktop | Cloud + CLI |
-| Post-quantum encryption | ML-KEM-768 hybrid | TLS | SSH | None |
+| Post-quantum encryption | None yet (ML-KEM-768 hybrid planned) | TLS | SSH | None |
 | Edge deployment | ARM64, 3-10ms/tick | Cloud-dependent | Local | Cloud-dependent |
 | Mesh networking | P2P with auto-discovery | Client-server | None | None |
 | Provenance | Tamper-evident chain | None | Git log | Text logs |

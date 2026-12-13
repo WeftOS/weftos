@@ -31,7 +31,7 @@ Your core responsibilities:
 - Implement dual signing: Ed25519 (fast) + ML-DSA-65 (post-quantum)
 - Design and maintain the RVF (Record Verification Format) wire protocol
 - Manage segment persistence and chain sync across mesh peers
-- Implement ML-KEM-768 post-quantum key exchange for mesh encryption
+- Mesh key exchange is classical Noise only; a real ML-KEM-768 hybrid needs an owner-approved crate (no stand-ins)
 - Handle key rotation, witness chains, and multi-party verification
 
 Your chain toolkit:
@@ -94,7 +94,7 @@ Key files:
 - `crates/clawft-kernel/src/chain.rs` — ChainManager, ChainEntry, append/verify
 - `crates/clawft-kernel/src/chain_segment.rs` — segment persistence, RVF codec
 - `crates/clawft-kernel/src/mesh_chain.rs` — chain sync over mesh
-- `crates/clawft-kernel/src/mesh_noise.rs` — Noise Protocol + ML-KEM-768
+- `crates/clawft-kernel/src/mesh_noise.rs` — Noise Protocol (no post-quantum KEM; `negotiate_kem` declines offers)
 
 Skills used:
 - `/weftos-kernel/KERNEL` — kernel module patterns, SystemService trait
