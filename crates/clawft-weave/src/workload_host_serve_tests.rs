@@ -105,13 +105,48 @@ async fn served_daemon(controller: &SigningKey) -> Daemon {
         svc.revocations().is_some_and(|l| Arc::ptr_eq(l, &list)),
         "local_host must give the service the node's revocation list"
     );
-    let bound = serve(&serving, Arc::new(svc)).await.unwrap();
+    let bound = serve(&serving, Arc::new(svc), Default::default())
+        .await
+        .unwrap();
     Daemon {
         id,
         chain,
         addr: bound.to_string(),
         _tmp: tmp,
     }
+}
+
+/// `kernel.mesh.noise_pq = "required"` reaches the workload-host listener:
+/// a plaintext host fails closed, a classical Noise dial is refused and a
+/// hybrid one is served.
+#[tokio::test]
+async fn required_post_quantum_covers_the_served_host() {
+    use clawft_kernel::mesh_noise::MeshNoisePq;
+    use clawft_kernel::workload_ctl::CtlConnector;
+    let key = SigningKey::from_bytes(&[6; 32]);
+    let chain = Arc::new(ChainManager::new(0, 1000));
+    let svc = Arc::new(WorkloadHostService::new(
+        key.clone(),
+        exchange(&chain),
+        anchors(&key),
+        gate(&chain),
+    ));
+    let required = MeshNoisePq::Required;
+
+    let mut plain = cfg(vec![]);
+    plain.noise = false;
+    let err = serve(&plain, svc.clone(), required)
+        .await
+        .expect_err("a plaintext host under required fails closed");
+    assert!(err.contains("noise_pq"), "{err}");
+
+    let addr = serve(&cfg(vec![]), svc, required).await.unwrap().to_string();
+    assert!(
+        MeshConnector::new(true).connect(&addr).await.is_err(),
+        "a classical Noise dial must be refused"
+    );
+    let hybrid = MeshConnector::new(true).with_noise_pq(MeshNoisePq::Hybrid);
+    assert!(hybrid.connect(&addr).await.is_ok(), "a hybrid dial is served");
 }
 
 fn controller_plane(key: &SigningKey) -> (PlacementControlPlane, Arc<ChainManager>) {

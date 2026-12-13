@@ -9,7 +9,7 @@ use std::sync::{Arc, RwLock};
 use async_trait::async_trait;
 
 use crate::mesh::{MeshError, MeshStream, MeshTransport, TransportListener};
-use crate::mesh_noise::{NoiseChannel, NoiseConfig};
+use crate::mesh_noise::{require_noise_for_pq, MeshNoisePq, NoiseChannel, NoiseConfig};
 use crate::mesh_tcp::TcpTransport;
 use crate::mesh_test_support::connected_pair;
 
@@ -26,19 +26,12 @@ pub trait CtlConnector: Send + Sync {
     async fn connect(&self, addr: &str) -> Result<Box<dyn MeshStream>, MeshError>;
 }
 
-fn noise_config() -> NoiseConfig {
-    NoiseConfig {
-        pattern: crate::mesh_noise::NoisePattern::XX,
-        local_private_key: rand::random(),
-        remote_static_key: None, pq: crate::mesh_noise::MeshNoisePq::Classical,
-    }
-}
-
 /// Mesh TCP, with Noise XX when `noise` is set; `mem://` addresses go to
 /// registered in-process hosts.
 #[derive(Default)]
 pub struct MeshConnector {
     noise: bool,
+    pq: MeshNoisePq,
     local: RwLock<HashMap<String, Arc<WorkloadHostService>>>,
 }
 
@@ -47,8 +40,17 @@ impl MeshConnector {
     pub fn new(noise: bool) -> Self {
         Self {
             noise,
+            pq: MeshNoisePq::default(),
             local: RwLock::new(HashMap::new()),
         }
+    }
+
+    /// Post-quantum policy of the Noise dials (`kernel.mesh.noise_pq`):
+    /// `hybrid` and `required` dial the hybrid suite.
+    #[must_use]
+    pub fn with_noise_pq(mut self, pq: MeshNoisePq) -> Self {
+        self.pq = pq;
+        self
     }
 
     /// Register an in-process host at `mem://<name>` and return the address.
@@ -85,7 +87,7 @@ impl CtlConnector for MeshConnector {
         if !self.noise {
             return Ok(stream);
         }
-        let ch = NoiseChannel::initiate(stream, &noise_config()).await?;
+        let ch = NoiseChannel::initiate(stream, &NoiseConfig::ephemeral_xx(self.pq)).await?;
         Ok(Box::new(NoiseStream::new(Box::new(ch))))
     }
 }
@@ -106,11 +108,29 @@ pub async fn serve_listener(
 
 /// [`serve_listener`] with an explicit session cap.
 pub async fn serve_listener_with(
-    mut listener: Box<dyn TransportListener>,
+    listener: Box<dyn TransportListener>,
     svc: Arc<WorkloadHostService>,
     noise: bool,
     max_sessions: usize,
 ) -> Result<(), MeshError> {
+    serve_listener_pq(listener, svc, noise, max_sessions, MeshNoisePq::default()).await
+}
+
+/// [`serve_listener_with`] under the post-quantum policy `pq`
+/// (`kernel.mesh.noise_pq`): with [`MeshNoisePq::Required`] a classical
+/// Noise handshake is refused.
+///
+/// # Errors
+/// Fails at once when `pq` is `Required` and `noise` is false (a plaintext
+/// listener could not refuse anything); otherwise as [`serve_listener`].
+pub async fn serve_listener_pq(
+    mut listener: Box<dyn TransportListener>,
+    svc: Arc<WorkloadHostService>,
+    noise: bool,
+    max_sessions: usize,
+    pq: MeshNoisePq,
+) -> Result<(), MeshError> {
+    require_noise_for_pq(noise, pq)?;
     let slots = Arc::new(tokio::sync::Semaphore::new(max_sessions));
     loop {
         let (mut stream, peer) = listener.accept().await?;
@@ -123,7 +143,7 @@ pub async fn serve_listener_with(
         tokio::spawn(async move {
             let _slot = slot;
             let stream: Box<dyn MeshStream> = if noise {
-                match NoiseChannel::respond(stream, &noise_config()).await {
+                match NoiseChannel::respond(stream, &NoiseConfig::ephemeral_xx(pq)).await {
                     Ok(ch) => Box::new(NoiseStream::new(Box::new(ch))),
                     Err(e) => {
                         tracing::warn!(%peer, error = %e, "workload-host noise handshake failed");

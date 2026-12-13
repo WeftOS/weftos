@@ -9,7 +9,7 @@ use std::net::ToSocketAddrs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use clawft_types::config::{MeshAdmissionMode, DEFAULT_MESH_PORT};
+use clawft_types::config::{MeshAdmissionMode, MeshNoisePq, DEFAULT_MESH_PORT};
 use serde::Deserialize;
 
 /// Environment override of the state directory.
@@ -65,6 +65,7 @@ struct FileConfig {
     transport: Option<String>,
     noise: Option<bool>,
     allow_plaintext: Option<bool>,
+    noise_pq: Option<MeshNoisePq>,
     discovery: Option<bool>,
     seed_peers: Option<Vec<String>>,
     bind_policy: Option<BindPolicy>,
@@ -105,6 +106,10 @@ pub struct MeshServiceConfig {
     /// Explicit opt-out that lets `noise = false` start a plaintext mesh
     /// listener (logged loudly at start). Default `false`.
     pub allow_plaintext: bool,
+    /// Post-quantum policy of the Noise handshake, as `kernel.mesh.noise_pq`:
+    /// `classical` (default), `hybrid` (dial the ML-KEM-768 hybrid suite) or
+    /// `required` (also refuse classical handshakes; needs `noise = true`).
+    pub noise_pq: MeshNoisePq,
     pub discovery: bool,
     pub seed_peers: Vec<String>,
     pub bind_policy: BindPolicy,
@@ -143,6 +148,7 @@ impl Default for MeshServiceConfig {
             transport: "tcp".into(),
             noise: true,
             allow_plaintext: false,
+            noise_pq: MeshNoisePq::default(),
             discovery: false,
             seed_peers: Vec::new(),
             bind_policy: BindPolicy::Tofu,
@@ -194,7 +200,8 @@ impl MeshServiceConfig {
             ($($field:ident),*) => {$(if let Some(v) = f.$field { self.$field = v; })*};
         }
         take!(
-            state_dir, socket, listen, transport, noise, allow_plaintext, discovery, seed_peers,
+            state_dir, socket, listen, transport, noise, allow_plaintext, noise_pq, discovery,
+            seed_peers,
             bind_policy,
             admission, admin_uids, cert_ttl_s, verdict_timeout_s, stale_grace_s, facts_ttl_s,
             probe_facts, max_connections_per_ip, first_frame_timeout_secs
@@ -263,6 +270,12 @@ impl MeshServiceConfig {
             return bad(
                 "noise = false makes the mesh plaintext; set allow_plaintext = true to accept \
                  that explicitly, or remove noise = false (Noise is the default)",
+            );
+        }
+        if !self.noise && self.noise_pq == MeshNoisePq::Required {
+            return bad(
+                "noise_pq = \"required\" requires noise = true (a plaintext listener cannot \
+                 refuse classical handshakes)",
             );
         }
         if self.admission == MeshAdmissionMode::Enforce {
@@ -350,6 +363,32 @@ mod tests {
         assert!(c.validate().is_err(), "noise off");
         c.noise = true;
         assert!(c.validate().is_ok());
+    }
+
+    #[test]
+    fn noise_pq_parses_and_required_needs_noise() {
+        let mut c = MeshServiceConfig::default();
+        assert_eq!(c.noise_pq, MeshNoisePq::Classical);
+        c.apply_toml("noise_pq = \"required\"", "t").unwrap();
+        assert_eq!(c.noise_pq, MeshNoisePq::Required);
+        assert!(
+            c.validate().is_ok(),
+            "required with Noise on is the supported shape"
+        );
+        c.noise = false;
+        c.allow_plaintext = true;
+        let err = c.validate().unwrap_err().to_string();
+        assert!(err.contains("noise_pq"), "{err}");
+        c.noise_pq = MeshNoisePq::Hybrid;
+        assert!(
+            c.validate().is_ok(),
+            "hybrid refuses nothing, so plaintext is no conflict"
+        );
+        assert!(
+            MeshServiceConfig::default()
+                .apply_toml("noise_pq = \"bogus\"", "t")
+                .is_err()
+        );
     }
 
     #[test]

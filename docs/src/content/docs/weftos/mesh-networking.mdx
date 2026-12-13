@@ -87,6 +87,14 @@ the size of the first message, so the setting can be rolled out node by node:
 | `hybrid` | hybrid | both suites |
 | `required` | hybrid | hybrid only |
 
+The setting applies to every Noise listener and dialler of the daemon: the mesh
+listener and seed dials, the cog-store owner listener and its remote-owner dials,
+and the workload-host listener and placement connector. The machine mesh service
+reads `noise_pq` from its own `mesh.toml`. `required` refuses to start a listener
+that has Noise off (`noise = false` on the mesh, `store_owner.noise = false`, a
+cog-store link with `noise: false`, `noise: false` in `workload-host.json`),
+because a plaintext listener cannot refuse a classical handshake.
+
 A `hybrid` dialler cannot reach a node too old to know the hybrid suite; set
 `hybrid` on the responders first. Not covered yet: the Noise static key is still
 the node's Ed25519 seed converted to X25519, and the per-peer record of "this

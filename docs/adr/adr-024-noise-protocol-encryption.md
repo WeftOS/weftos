@@ -122,7 +122,9 @@ Noise_XXpsk3_25519_ChaChaPoly_SHA256
 - Tests (`mesh_pq_tests.rs`): two NIST ACVP ML-KEM-768 encapsulation vectors; a
   known answer for the psk combiner computed independently (Python `hmac`); psk
   binds `ss`, `ek` and `ct`; with every X25519 key fixed, a different ML-KEM
-  secret changes the first transport ciphertext; a wrong psk fails message three;
+  secret changes the first transport ciphertext, using the same `responder_psk` /
+  `initiator_psk` helpers `NoiseChannel::{respond,initiate}` call (so a change to
+  the production psk path changes that test too); a wrong psk fails message three;
   hybrid-to-hybrid and hybrid-to-classical-policy sessions over TCP report
   `is_post_quantum()`; `required` refuses a classical dial; a hybrid dial answered
   by an old classical responder (or an attacker who strips the offer) fails at
@@ -142,9 +144,25 @@ Noise_XXpsk3_25519_ChaChaPoly_SHA256
 3. Then `required`, so a classical dial (an attacker stripping the offer to force
    a classical session) is refused.
 
+**Which listeners the policy reaches** (review fix, 2026-12-13). `noise_pq` is one
+policy for every Noise listener and dialer of a node:
+
+| Surface | Where the policy comes from | `required` also fails closed when |
+|---|---|---|
+| Main mesh listener and seed dials | `kernel.mesh.noise_pq` (`boot.rs`) | `noise = false` (`MeshConfig::transport_security` refuses it) |
+| cog-store owner listener and its dials to remote owners | `kernel.mesh.noise_pq`, via `cog_ingest_serve::start_on_bus` | `store_owner.noise = false`, or a remote route with `noise: false` |
+| workload-host listener and the placement connector | `kernel.mesh.noise_pq`, via `workload_place_rpc` | `noise: false` in `workload-host.json` |
+| Machine mesh service listener and seed dials | `noise_pq` in `mesh.toml` | `noise = false` (config validation) |
+
+The policy for the cog-store and workload-host surfaces is read from the kernel's
+mesh config, so one setting covers a daemon. The mesh service is a separate process
+with its own `mesh.toml`: set `noise_pq` there too. A listener that cannot take the
+policy because it carries no Noise (`noise = false`) is a boot error under
+`required`, never a silent plaintext listener. `mem://` links are in-process and
+carry no network traffic.
+
 **Not done yet.** No per-peer "post-quantum seen" pin (a responder in `hybrid`
 mode still accepts a classical dial from a peer that used the hybrid suite
-before); the machine mesh service, `workload_ctl` and `cog_ingest` side channels
-dial classical (they answer hybrid); IK still never runs; the Noise static key is
+before); IK still never runs; the Noise static key is
 still not separate from the boot key file. The mesh e2e between two daemons in
 `hybrid` mode is not run yet.

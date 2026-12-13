@@ -18,6 +18,7 @@ use super::types::MAX_VECTORS_PER_BATCH;
 use crate::ipc::{KernelMessage, MessagePayload, MessageTarget};
 use crate::mesh::{MeshError, MeshStream, TransportListener};
 use crate::mesh_ipc::MeshIpcEnvelope;
+use crate::mesh_noise::{require_noise_for_pq, MeshNoisePq, NoiseChannel, NoiseConfig};
 use crate::node_registry::node_id_from_pubkey;
 use crate::workload_ctl::msg::{
     MAX_CTL_BYTES, MAX_SKEW_MS, MAX_TTL_MS, NonceGuard, SignedCtl, open, sign,
@@ -247,10 +248,27 @@ pub const MAX_SESSIONS: usize = 32;
 /// Accept connections on `listener` and serve each as a `cog-store` session
 /// (Noise XX responder when `noise` is set). Runs until the listener fails.
 pub async fn serve_listener(
-    mut listener: Box<dyn TransportListener>,
+    listener: Box<dyn TransportListener>,
     svc: Arc<StoreOwnerService>,
     noise: bool,
 ) -> Result<(), MeshError> {
+    serve_listener_pq(listener, svc, noise, MeshNoisePq::default()).await
+}
+
+/// [`serve_listener`] under the post-quantum policy `pq`
+/// (`kernel.mesh.noise_pq`): with [`MeshNoisePq::Required`] a classical
+/// Noise handshake is refused.
+///
+/// # Errors
+/// Fails at once when `pq` is `Required` and `noise` is false (a plaintext
+/// listener could not refuse anything); otherwise as [`serve_listener`].
+pub async fn serve_listener_pq(
+    mut listener: Box<dyn TransportListener>,
+    svc: Arc<StoreOwnerService>,
+    noise: bool,
+    pq: MeshNoisePq,
+) -> Result<(), MeshError> {
+    require_noise_for_pq(noise, pq)?;
     let slots = Arc::new(tokio::sync::Semaphore::new(MAX_SESSIONS));
     loop {
         let (mut stream, peer) = listener.accept().await?;
@@ -262,12 +280,7 @@ pub async fn serve_listener(
         tokio::spawn(async move {
             let _slot = slot;
             let stream: Box<dyn MeshStream> = if noise {
-                let cfg = crate::mesh_noise::NoiseConfig {
-                    pattern: crate::mesh_noise::NoisePattern::XX,
-                    local_private_key: rand::random(),
-                    remote_static_key: None, pq: crate::mesh_noise::MeshNoisePq::Classical,
-                };
-                match crate::mesh_noise::NoiseChannel::respond(stream, &cfg).await {
+                match NoiseChannel::respond(stream, &NoiseConfig::ephemeral_xx(pq)).await {
                     Ok(ch) => Box::new(NoiseStream::new(Box::new(ch))),
                     Err(e) => {
                         tracing::warn!(%peer, error = %e, "cog-store noise handshake failed");
@@ -289,6 +302,7 @@ pub async fn serve_listener(
 #[derive(Default)]
 pub struct OwnerConnector {
     noise: bool,
+    pq: MeshNoisePq,
     local: std::sync::RwLock<HashMap<String, Arc<StoreOwnerService>>>,
 }
 
@@ -297,8 +311,17 @@ impl OwnerConnector {
     pub fn new(noise: bool) -> Self {
         Self {
             noise,
+            pq: MeshNoisePq::default(),
             local: Default::default(),
         }
+    }
+
+    /// Post-quantum policy of the Noise dials (`kernel.mesh.noise_pq`):
+    /// `hybrid` and `required` dial the hybrid suite.
+    #[must_use]
+    pub fn with_noise_pq(mut self, pq: MeshNoisePq) -> Self {
+        self.pq = pq;
+        self
     }
 
     /// Register an in-process owner at `mem://<name>`; returns the address.
@@ -332,12 +355,7 @@ impl CtlConnector for OwnerConnector {
         if !self.noise {
             return Ok(stream);
         }
-        let cfg = crate::mesh_noise::NoiseConfig {
-            pattern: crate::mesh_noise::NoisePattern::XX,
-            local_private_key: rand::random(),
-            remote_static_key: None, pq: crate::mesh_noise::MeshNoisePq::Classical,
-        };
-        let ch = crate::mesh_noise::NoiseChannel::initiate(stream, &cfg).await?;
+        let ch = NoiseChannel::initiate(stream, &NoiseConfig::ephemeral_xx(self.pq)).await?;
         Ok(Box::new(NoiseStream::new(Box::new(ch))))
     }
 }

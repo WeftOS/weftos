@@ -146,6 +146,41 @@ pub struct NoiseConfig {
     pub pq: MeshNoisePq,
 }
 
+impl NoiseConfig {
+    /// Noise XX with a fresh random static key and the post-quantum policy
+    /// `pq`: what the side listeners (cog-store, workload-host) and their
+    /// connectors use, where identity is bound by signed requests and not by
+    /// the Noise static key.
+    pub fn ephemeral_xx(pq: MeshNoisePq) -> Self {
+        Self {
+            pattern: NoisePattern::XX,
+            local_private_key: rand::random(),
+            remote_static_key: None,
+            pq,
+        }
+    }
+}
+
+/// Refuse the combination "post-quantum required, transport plaintext".
+///
+/// `noise = false` leaves a listener without a handshake, so
+/// [`MeshNoisePq::Required`] could not refuse anything and would silently
+/// accept plaintext.
+///
+/// # Errors
+/// [`MeshError::Handshake`] when `pq` is [`MeshNoisePq::Required`] and
+/// `noise` is false.
+pub fn require_noise_for_pq(noise: bool, pq: MeshNoisePq) -> Result<(), MeshError> {
+    if !noise && pq == MeshNoisePq::Required {
+        return Err(MeshError::Handshake(
+            "kernel.mesh.noise_pq = \"required\" cannot be combined with a plaintext listener \
+             (noise = false)"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Which Noise suite a session ran.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

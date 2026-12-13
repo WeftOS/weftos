@@ -134,6 +134,60 @@ async fn bridge_on_one_daemon_delivers_to_the_store_owner_daemon_over_noise_tcp(
     assert!(out.contains(r#""accepted":1"#), "{out}");
 }
 
+/// `kernel.mesh.noise_pq = "required"` reaches the cog-store listener: a
+/// classical Noise dial is refused, a hybrid one is served, and a link
+/// configured without Noise (which could not meet the policy) fails closed.
+#[tokio::test]
+async fn required_post_quantum_covers_the_cog_store_listener_and_links() {
+    use clawft_kernel::cog_ingest::OwnerConnector;
+    use clawft_kernel::mesh_noise::MeshNoisePq;
+    use clawft_kernel::workload_ctl::CtlConnector;
+    let (ka, kb) = (key(8), key(9));
+    let pub_a = hex(&ka.verifying_key().to_bytes());
+    let owner_json = |noise: bool| {
+        cfg(&format!(
+            r#"{{"bridge":{{"bind":"127.0.0.1:0"}},
+                "store_owner":{{"listen":"127.0.0.1:0","noise":{noise},
+                               "forwarders":[{{"key":"{pub_a}","projects":"*"}}],
+                               "projects":["{PROJECT}"]}}}}"#
+        ))
+        .unwrap()
+    };
+    let required = MeshNoisePq::Required;
+
+    let err = start_on_bus(&owner_json(false), &kb, None, None, None, required)
+        .await
+        .err()
+        .expect("a plaintext cog-store listener under required fails closed");
+    assert!(err.contains("noise_pq"), "{err}");
+    let node_b = clawft_kernel::node_id_from_pubkey(&kb.verifying_key().to_bytes());
+    let plain_link = cfg(&format!(
+        r#"{{"bridge":{{"bind":"127.0.0.1:0"}},
+            "routes":[{{"project":"{PROJECT}","owner":{{"node":"{node_b}","key":"{pub_a}",
+                       "addr":"127.0.0.1:1","noise":false}}}}]}}"#
+    ))
+    .unwrap();
+    let err = start_on_bus(&plain_link, &ka, None, None, None, required)
+        .await
+        .err()
+        .expect("a plaintext cog-store link under required fails closed");
+    assert!(err.contains("noise_pq"), "{err}");
+
+    let rt = start_on_bus(&owner_json(true), &kb, None, None, None, required)
+        .await
+        .unwrap();
+    let addr = rt.owner_addr.unwrap().to_string();
+    assert!(
+        OwnerConnector::new(true).connect(&addr).await.is_err(),
+        "a classical Noise dial must be refused"
+    );
+    let hybrid = OwnerConnector::new(true).with_noise_pq(MeshNoisePq::Hybrid);
+    assert!(hybrid.connect(&addr).await.is_ok(), "a hybrid dial is served");
+    // Without `required`, a plaintext listener is the operator's explicit choice.
+    let rt = start_on_bus(&owner_json(false), &kb, None, None, None, MeshNoisePq::Hybrid).await;
+    assert!(rt.is_ok(), "hybrid refuses nothing, so it has no plaintext conflict");
+}
+
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
