@@ -167,7 +167,7 @@ pub struct HelloData {
 }
 
 /// The `d` field of an opcode 2 (Identify) payload.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Clone, Serialize)]
 pub struct IdentifyPayload {
     /// Authentication token.
     pub token: String,
@@ -178,6 +178,16 @@ pub struct IdentifyPayload {
 
     /// Connection properties (OS, browser, device).
     pub properties: ConnectionProperties,
+}
+
+impl std::fmt::Debug for IdentifyPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IdentifyPayload")
+            .field("token", &"[REDACTED]")
+            .field("intents", &self.intents)
+            .field("properties", &self.properties)
+            .finish()
+    }
 }
 
 /// Connection properties sent in the Identify payload.
@@ -194,7 +204,7 @@ pub struct ConnectionProperties {
 }
 
 /// The `d` field of an opcode 6 (Resume) payload.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Clone, Serialize)]
 pub struct ResumePayload {
     /// Authentication token.
     pub token: String,
@@ -204,6 +214,16 @@ pub struct ResumePayload {
 
     /// Last sequence number received.
     pub seq: u64,
+}
+
+impl std::fmt::Debug for ResumePayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResumePayload")
+            .field("token", &"[REDACTED]")
+            .field("session_id", &self.session_id)
+            .field("seq", &self.seq)
+            .finish()
+    }
 }
 
 /// A `MESSAGE_CREATE` event payload.
@@ -315,6 +335,32 @@ impl RateLimitInfo {
     /// Get the number of milliseconds to wait before retrying.
     pub fn retry_after_ms(&self) -> Option<u64> {
         self.reset_after.map(|s| (s * 1000.0) as u64)
+    }
+}
+
+#[cfg(test)]
+mod debug_redaction_tests {
+    use super::*;
+
+    #[test]
+    fn debug_redacts_secret() {
+        let p = IdentifyPayload {
+            token: "SECRET-VALUE".into(),
+            intents: 1,
+            properties: ConnectionProperties {
+                os: "o".into(),
+                browser: "b".into(),
+                device: "d".into(),
+            },
+        };
+        let r = ResumePayload {
+            token: "SECRET-VALUE".into(),
+            session_id: "s".into(),
+            seq: 1,
+        };
+        let out = format!("{p:?} {r:?}");
+        assert!(!out.contains("SECRET-VALUE"), "leaked: {out}");
+        assert!(out.contains("[REDACTED]"), "no marker: {out}");
     }
 }
 

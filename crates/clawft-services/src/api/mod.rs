@@ -254,7 +254,7 @@ pub trait VoiceAccess: Send + Sync {
 }
 
 /// TTS provider configuration exposed to the API layer.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct TtsProviderInfo {
     /// Provider name: `"local"` (default), `"local-stub"`, `"browser"`,
     /// `"openai"`, or `"elevenlabs"` (WEFT-238).
@@ -271,6 +271,19 @@ pub struct TtsProviderInfo {
     /// Optional base URL override.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub api_base: Option<String>,
+}
+
+impl std::fmt::Debug for TtsProviderInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TtsProviderInfo")
+            .field("provider", &self.provider)
+            .field("model", &self.model)
+            .field("voice", &self.voice)
+            .field("speed", &self.speed)
+            .field("api_key", &"[REDACTED]")
+            .field("api_base", &self.api_base)
+            .finish()
+    }
 }
 
 /// Voice pipeline status info.
@@ -456,6 +469,26 @@ pub fn build_router_with(
 /// URI can carry `?token=` on `/ws`, and a secret must not reach the logs.
 fn request_span(req: &axum::http::Request<axum::body::Body>) -> tracing::Span {
     tracing::info_span!("request", method = %req.method(), path = %req.uri().path())
+}
+
+#[cfg(test)]
+mod debug_redaction_tests {
+    use super::*;
+
+    #[test]
+    fn debug_redacts_secret() {
+        let t = TtsProviderInfo {
+            provider: "openai".into(),
+            model: "m".into(),
+            voice: "v".into(),
+            speed: 1.0,
+            api_key: "SECRET-VALUE".into(),
+            api_base: None,
+        };
+        let out = format!("{t:?}");
+        assert!(!out.contains("SECRET-VALUE"), "leaked: {out}");
+        assert!(out.contains("[REDACTED]"), "no marker: {out}");
+    }
 }
 
 #[cfg(test)]

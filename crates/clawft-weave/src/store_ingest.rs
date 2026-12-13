@@ -45,10 +45,19 @@ pub trait WakeSink: Send + Sync {
 }
 
 /// Where a running receiver listens and the secret it checks.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Receiver {
     pub addr: SocketAddr,
     pub token: String,
+}
+
+impl std::fmt::Debug for Receiver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Receiver")
+            .field("addr", &self.addr)
+            .field("token", &"[REDACTED]")
+            .finish()
+    }
 }
 
 impl Receiver {
@@ -210,6 +219,22 @@ pub async fn start_from_env_with(svc: Arc<StoreService>, dir: &Path, wake: Optio
     write_private(&dir.join("store-ingest-urls"), urls.as_bytes()).map_err(|e| e.to_string())?;
     tracing::info!(addr = %rx.addr, "store ingest listening (URLs in store-ingest-urls)");
     Ok(Some(rx))
+}
+
+#[cfg(test)]
+mod debug_redaction_tests {
+    use super::*;
+
+    #[test]
+    fn debug_redacts_secret() {
+        let r = Receiver {
+            addr: "127.0.0.1:1".parse().expect("valid addr"),
+            token: "SECRET-VALUE".into(),
+        };
+        let out = format!("{r:?}");
+        assert!(!out.contains("SECRET-VALUE"), "leaked: {out}");
+        assert!(out.contains("[REDACTED]"), "no marker: {out}");
+    }
 }
 
 #[cfg(test)]
