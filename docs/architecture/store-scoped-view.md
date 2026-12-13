@@ -428,7 +428,7 @@ does not route `store.view.*`, so the code reaches RPC clients (`weaver`, Tapest
 | `unsupported` | `ViewError::Unsupported`, a platform without the scoped view | not supported |
 | `archived` | the named store is archived | refused before any work |
 | `wrong_store` | the view or drive is bound to another bucket than `--name` | refused |
-| `path_refused` | the path guard on `root` or `dest` (not absolute, `.` or `..`, a symlink, inside the daemon's own state, not a directory) | refused |
+| `path_refused` | the path guard on `root` or `dest` (not absolute, a `.` or `..` component, inside the daemon's own state, not a directory; a symlink in a root is resolved by the guard, not refused) | refused |
 | `invalid_params` | malformed params, an unknown param or verb, a bad `--keep`, `close` without exactly one of `--publish` and `--discard` | refused |
 | `missing_flag` | a required `--name`, `--root`, `--dest`, `--path`, `--keep` or `--spec` is absent | refused |
 | `store_not_running` | the daemon has no object store running | refused |
