@@ -130,6 +130,26 @@ mod platform {
     }
 }
 
+/// Refuse a descriptor whose object can still shrink or grow. A descriptor
+/// handed over a socket is only as trustworthy as its sender: an unsealed
+/// object lets the sender truncate it under our mapping and fault us.
+#[cfg(target_os = "linux")]
+fn require_sealed(fd: BorrowedFd<'_>) -> io::Result<()> {
+    // SAFETY: a plain query on a descriptor we hold; the result is checked.
+    let seals = check(unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GET_SEALS) })?;
+    let need = libc::F_SEAL_SHRINK | libc::F_SEAL_GROW;
+    if seals & need != need {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "shm is not sealed against shrink and grow"));
+    }
+    Ok(())
+}
+
+/// Seals are a Linux memfd feature; the macOS rings are development only.
+#[cfg(not(target_os = "linux"))]
+fn require_sealed(_fd: BorrowedFd<'_>) -> io::Result<()> {
+    Ok(())
+}
+
 /// A mapping of a shared-memory object into this process.
 #[derive(Debug)]
 pub(crate) struct Mapping {
@@ -147,6 +167,7 @@ impl Mapping {
     /// Map `len` bytes of `fd`, refusing an object smaller than `len` (an
     /// access past its end would fault).
     pub(crate) fn new(fd: BorrowedFd<'_>, len: usize, writable: bool) -> io::Result<Self> {
+        require_sealed(fd)?;
         // SAFETY: fstat fills `st` for a descriptor we hold.
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
         check(unsafe { libc::fstat(fd.as_raw_fd(), &mut st) })?;
