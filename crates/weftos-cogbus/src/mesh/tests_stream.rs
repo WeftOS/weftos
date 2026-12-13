@@ -109,3 +109,34 @@ async fn a_raw_iq_stream_crosses_only_when_exposed_and_asked_raw_then_flows_unde
     let (_, _, sent, drops) = a.hub.served()[0].clone();
     assert!(drops > 0 && sent >= 64, "sent {sent} dropped {drops}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_record_over_the_proxy_ring_limit_is_dropped_and_counted_at_the_source() {
+    let wire = Arc::new(Wire::default());
+    let (a, b) = (Node::new("node-a", &wire), Node::new("node-b", &wire));
+    let ((_ha, sock_a), (_hb, sock_b)) = (socket(&a).await, socket(&b).await);
+    let out = OutputSpec { topic: "iq".into(), schema: SCHEMA.into(), class: TopicClass::Stream };
+    let _sdr = a.cog("sdr", 's', None, vec![out], vec![]);
+    a.broker.set_mesh_limits("sdr", MeshLimits::STARTING);
+    let ca = Client::connect(&sock_a, &"s".repeat(64)).await.unwrap();
+    let mut w = ca.stream_writer("iq", "pluto0", SCHEMA, StreamOptions::new(128 * 1024)).await.unwrap();
+    let input = InputSpec { topic: "iq".into(), schema: SCHEMA.into(), policy: InputPolicy::DropOldest };
+    let _rx = b.cog("rx", 'r', None, vec![], vec![input]);
+    let cb = Client::connect(&sock_b, &"r".repeat(64)).await.unwrap();
+    a.expo.expose(IQ, MeshAudience::Nodes(vec!["node-b".into()]), true, &["node-b"]);
+    a.hub.announce(&[b.peer()]);
+    settle(&wire, &[&a, &b]).await;
+    let _mesh = cb.subscribe_with(IQ_NAME, SCHEMA, true).await.unwrap();
+    settle(&wire, &[&a, &b]).await;
+    assert_eq!(a.hub.served().len(), 1);
+    w.write(0, &[0; 256]).unwrap();
+    for _ in 0..10 {
+        settle(&wire, &[&a, &b]).await;
+    }
+    w.write(1, &vec![1u8; 100 * 1024]).unwrap();
+    for _ in 0..10 {
+        settle(&wire, &[&a, &b]).await;
+    }
+    let (_, _, sent, drops) = a.hub.served()[0].clone();
+    assert!(drops >= 1, "the 100 KiB record is counted as a source drop (sent {sent}, dropped {drops})");
+}

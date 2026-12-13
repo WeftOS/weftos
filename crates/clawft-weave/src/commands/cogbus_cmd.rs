@@ -46,6 +46,7 @@ pub fn render_list(v: &Value) -> String {
     let topics = v["topics"].as_array().cloned().unwrap_or_default();
     if topics.is_empty() {
         out += "no topics published yet\n";
+        out += &render_mesh_links(v);
         out += &render_pending(v);
         out += &render_refusals(v);
         return out;
@@ -63,6 +64,7 @@ pub fn render_list(v: &Value) -> String {
             cell(&t, "drops")
         );
     }
+    out += &render_mesh_links(v);
     out += &render_pending(v);
     out += &render_refusals(v);
     out
@@ -81,6 +83,26 @@ pub fn render_pending(v: &Value) -> String {
             out += &format!("  (offered, refused: {why})");
         }
         out += "\n";
+    }
+    out
+}
+
+/// Topics other nodes subscribe to here, and topics this node subscribes to elsewhere.
+pub fn render_mesh_links(v: &Value) -> String {
+    let mut out = String::new();
+    let served = v["mesh_served"].as_array().cloned().unwrap_or_default();
+    if !served.is_empty() {
+        out += &format!("\nserved to other nodes:\n{:<28} {:<36} {:>9} {:>7}\n", "PEER", "TOPIC", "SENT", "DROPS");
+        for r in served {
+            out += &format!("{:<28} {:<36} {:>9} {:>7}\n", cell(&r, "peer"), cell(&r, "topic"), cell(&r, "sent"), cell(&r, "drops"));
+        }
+    }
+    let remote = v["mesh_remote"].as_array().cloned().unwrap_or_default();
+    if !remote.is_empty() {
+        out += &format!("\nsubscribed on other nodes:\n{:<28} {:<36} {:>9} STATE\n", "NODE", "TOPIC", "RECEIVED");
+        for r in remote {
+            out += &format!("{:<28} {:<36} {:>9} {}\n", cell(&r, "node"), cell(&r, "topic"), cell(&r, "received"), cell(&r, "state"));
+        }
     }
     out
 }
@@ -179,6 +201,18 @@ mod tests {
         assert!(t.contains("100") && t.contains("reading"), "{t}");
         assert!(render_list(&json!({"running": true, "socket": "s", "topics": []})).contains("no topics"));
         assert!(render_list(&json!({"running": false})).contains("not running"));
+    }
+
+    #[test]
+    fn list_shows_served_and_remote_mesh_subscriptions() {
+        let v = json!({"running": true, "socket": "s", "topics": [],
+            "mesh_served": [{"peer": "node-b", "topic": "iq/pluto0", "sent": 64, "drops": 3}],
+            "mesh_remote": [{"topic": "telemetry/venq", "node": "node-a", "state": "open", "received": 9}]});
+        let t = render_list(&v);
+        assert!(t.contains("served to other nodes") && t.contains("node-b") && t.contains("iq/pluto0"), "{t}");
+        assert!(t.contains("subscribed on other nodes") && t.contains("telemetry/venq") && t.contains("open"), "{t}");
+        let none = render_list(&json!({"running": true, "socket": "s", "topics": []}));
+        assert!(!none.contains("served to other nodes") && !none.contains("subscribed on other nodes"), "{none}");
     }
 
     #[test]

@@ -227,6 +227,11 @@ impl Broker {
         self.lock().mesh.mesh_name = Some(name.to_string());
     }
 
+    /// The `<mesh>` set with [`Broker::set_mesh_name`], if any.
+    pub fn mesh_name(&self) -> Option<String> {
+        self.lock().mesh.mesh_name.clone()
+    }
+
     pub(crate) fn mesh_wake(&self) -> Arc<Notify> {
         self.lock().mesh.wake.clone()
     }

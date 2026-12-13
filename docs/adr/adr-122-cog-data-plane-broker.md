@@ -570,10 +570,15 @@ node, with no network of its own; `clawft-weave` `cogbus_mesh` gives it the kern
   writes `<kind>/<source_id>` with `StreamWriter::write_at`, keeping the source seq, so a drop
   at the source is a gap in the local ring. The cog reads it with `stream_subscribe` on
   `<kind>/<source_id>`. Credit is 64 records and 1 MiB, topped up at half. Records over 64 KiB
-  do not cross. Without a bound broker socket no stream crosses (logged at start).
-- *Not built.* No `mesh` name check unless the daemon sets `Broker::set_mesh_name`; served and
-  remote subscriptions are not yet in `cogbus list` (`MeshTopicHub::served`,
-  `Broker::mesh_remote_rows` exist). Needs a real two-host run: the in-process tests drive two
+  do not cross: the source drops and counts them (`MAX_STREAM_RECORD`, shown as DROPS) without
+  spending the subscriber's credit. Without a bound broker socket no stream crosses (logged at start).
+- *Follow-ups closed (2026-12-13).* The daemon sets the broker's mesh name to the local
+  `MeshId` hex at boot (a node with no mesh id yet accepts any name, as before); `cogbus list`
+  shows served and remote subscriptions (`mesh_served`, `mesh_remote`). Decided: remote
+  subscriptions are **not** persisted across a daemon restart. The subscriber is a cog, the
+  daemon restores placed cogs and each resubscribes with its own declared inputs, so a stored
+  copy would only race the cog's own subscribe.
+- *Not built.* Needs a real two-host run: the in-process tests drive two
   brokers over a frame queue (with real broker sockets for streams) and two kernel
   `MeshRuntime`s over channels, not two daemons over Noise.
 - *Decided by implementation, owner may revisit.* (1) `project:<id>` needs a paired peer, since
