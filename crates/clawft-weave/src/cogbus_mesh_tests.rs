@@ -278,7 +278,8 @@ impl TcpNode {
         let noise = Arc::new(NoiseConfig {
             pattern: NoisePattern::XX,
             local_private_key: [seed.wrapping_add(100); 32],
-            remote_static_key: None, pq: clawft_kernel::mesh_noise::MeshNoisePq::Classical,
+            remote_static_key: None,
+            pq: clawft_kernel::mesh_noise::MeshNoisePq::Classical,
         });
         let gate: Arc<dyn clawft_kernel::mesh_admit::AdmissionGate> = Arc::new(CryptoGate::new(
             GENESIS,
