@@ -82,8 +82,10 @@ impl KemEphemeral {
         Self::from_seed(&seed)
     }
 
-    /// The key pair for a 64-byte seed (`d || z`, FIPS 203), for tests.
-    pub fn from_seed(seed: &[u8; 64]) -> Self {
+    /// The key pair for a 64-byte seed (`d || z`, FIPS 203). Private: a
+    /// caller-chosen seed would make the key pair predictable, so only
+    /// [`generate`](Self::generate) and this module's tests use it.
+    fn from_seed(seed: &[u8; 64]) -> Self {
         Self {
             dk: DecapsulationKey768::from_seed(ml_kem::Seed::from(*seed)),
         }
@@ -100,7 +102,7 @@ impl KemEphemeral {
     ///
     /// # Errors
     /// [`PqError::Payload`] when `ct` has the wrong length.
-    pub fn decapsulate(&self, ct: &[u8]) -> Result<Zeroizing<[u8; 32]>, PqError> {
+    fn decapsulate(&self, ct: &[u8]) -> Result<Zeroizing<[u8; 32]>, PqError> {
         let ct = ml_kem::Ciphertext::<MlKem768>::try_from(ct)
             .map_err(|_| PqError::Payload("ciphertext length"))?;
         let shared = self.dk.decapsulate(&ct);
@@ -116,26 +118,51 @@ impl std::fmt::Debug for KemEphemeral {
     }
 }
 
-/// Encapsulate to the initiator's key with fresh randomness (responder
-/// side). Returns the ciphertext and the shared secret.
+/// The responder's half of the hybrid exchange: encapsulate to the
+/// initiator's `ek` with fresh randomness and derive the Noise psk. Returns
+/// the ciphertext to send and the psk to mix in. [`NoiseChannel::respond`]
+/// calls this and nothing else to obtain its psk.
+///
+/// [`NoiseChannel::respond`]: crate::mesh_noise::NoiseChannel::respond
 ///
 /// # Errors
 /// [`PqError::Payload`] for a wrong key length, [`PqError::InvalidKey`]
 /// for a key that fails the FIPS 203 modulus check.
-pub fn encapsulate(ek: &[u8]) -> Result<(Vec<u8>, Zeroizing<[u8; 32]>), PqError> {
+pub fn responder_psk(ek: &[u8]) -> Result<(Vec<u8>, Zeroizing<[u8; 32]>), PqError> {
     let mut m = Zeroizing::new([0_u8; 32]);
     rand::rngs::OsRng.fill_bytes(&mut m[..]);
-    encapsulate_with(ek, &m)
+    responder_psk_with(ek, &m)
 }
 
-/// [`encapsulate`] with the randomness `m` given, for known-answer tests.
+/// [`responder_psk`] with the encapsulation randomness `m` given, so a test
+/// can pin it. Private: a caller-chosen `m` makes the shared secret
+/// predictable.
+fn responder_psk_with(ek: &[u8], m: &[u8; 32]) -> Result<(Vec<u8>, Zeroizing<[u8; 32]>), PqError> {
+    let (ct, shared) = encapsulate_with(ek, m)?;
+    let psk = psk_from_kem(&shared, ek, &ct);
+    Ok((ct, psk))
+}
+
+/// The initiator's half: decapsulate the responder's `ct` with the
+/// handshake's ephemeral `kem` and derive the same psk. [`NoiseChannel::initiate`]
+/// calls this and nothing else to obtain its psk.
+///
+/// [`NoiseChannel::initiate`]: crate::mesh_noise::NoiseChannel::initiate
 ///
 /// # Errors
-/// As [`encapsulate`].
-pub fn encapsulate_with(
+/// [`PqError::Payload`] when `ct` has the wrong length.
+pub fn initiator_psk(
+    kem: &KemEphemeral,
     ek: &[u8],
-    m: &[u8; 32],
-) -> Result<(Vec<u8>, Zeroizing<[u8; 32]>), PqError> {
+    ct: &[u8],
+) -> Result<Zeroizing<[u8; 32]>, PqError> {
+    let shared = kem.decapsulate(ct)?;
+    Ok(psk_from_kem(&shared, ek, ct))
+}
+
+/// Encapsulate to `ek` with the randomness `m` (FIPS 203 `ML-KEM.Encaps`
+/// internals). Private for the same reason as [`responder_psk_with`].
+fn encapsulate_with(ek: &[u8], m: &[u8; 32]) -> Result<(Vec<u8>, Zeroizing<[u8; 32]>), PqError> {
     let encoded = ml_kem::Key::<EncapsulationKey768>::try_from(ek)
         .map_err(|_| PqError::Payload("encapsulation key length"))?;
     let ek = EncapsulationKey768::new(&encoded).map_err(|_| PqError::InvalidKey)?;
@@ -148,7 +175,7 @@ pub fn encapsulate_with(
 /// The Noise psk for a session: HKDF-SHA256 with salt [`PSK_SALT`], the
 /// ML-KEM shared secret as input key material, and `SHA-256(ek) ||
 /// SHA-256(ct)` as info, so the psk is bound to this exact exchange.
-pub fn psk_from_kem(shared: &[u8; 32], ek: &[u8], ct: &[u8]) -> Zeroizing<[u8; 32]> {
+fn psk_from_kem(shared: &[u8; 32], ek: &[u8], ct: &[u8]) -> Zeroizing<[u8; 32]> {
     let mut info = [0_u8; 64];
     info[..32].copy_from_slice(&Sha256::digest(ek));
     info[32..].copy_from_slice(&Sha256::digest(ct));

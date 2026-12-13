@@ -257,8 +257,7 @@ impl NoiseChannel {
             ))
         })?;
         let ct = mesh_pq::parse_reply(&buf[..len]).map_err(pq_err)?.to_vec();
-        let shared = kem.decapsulate(&ct).map_err(pq_err)?;
-        let psk = mesh_pq::psk_from_kem(&shared, &ek, &ct);
+        let psk = mesh_pq::initiator_psk(&kem, &ek, &ct).map_err(pq_err)?;
         hs.set_psk(mesh_pq::PSK_LOCATION, &psk[..])
             .map_err(|e| MeshError::Handshake(format!("set psk: {e}")))?;
 
@@ -337,8 +336,7 @@ impl NoiseChannel {
                     .read_message(&msg1, &mut buf)
                     .map_err(|e| MeshError::Handshake(format!("read msg 1 (hybrid): {e}")))?;
                 let ek = mesh_pq::parse_offer(&buf[..len]).map_err(pq_err)?.to_vec();
-                let (ct, shared) = mesh_pq::encapsulate(&ek).map_err(pq_err)?;
-                let psk = mesh_pq::psk_from_kem(&shared, &ek, &ct);
+                let (ct, psk) = mesh_pq::responder_psk(&ek).map_err(pq_err)?;
                 hs.set_psk(mesh_pq::PSK_LOCATION, &psk[..])
                     .map_err(|e| MeshError::Handshake(format!("set psk: {e}")))?;
                 // -> e, ee, s, es, [MAGIC || ct]

@@ -8,7 +8,11 @@ use crate::mesh_noise::{EncryptedChannel, MeshNoisePq, NoiseChannel, NoiseConfig
 use crate::mesh_tcp::TcpTransport;
 
 fn unhex(text: &str) -> Vec<u8> {
-    assert!(text.len().is_multiple_of(2), "odd hex length {}", text.len());
+    assert!(
+        text.len().is_multiple_of(2),
+        "odd hex length {}",
+        text.len()
+    );
     (0..text.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(&text[i..i + 2], 16).expect("hex digit"))
@@ -165,15 +169,15 @@ fn fixed_hybrid_session(m: [u8; 32]) -> Vec<u8> {
 
     let n = ini.write_message(&encode_offer(&ek), &mut a).expect("msg1");
     let p = res.read_message(&a[..n], &mut b).expect("read1");
-    let (ct, ss_r) = encapsulate_with(parse_offer(&b[..p]).expect("offer"), &m).expect("encap");
-    res.set_psk(PSK_LOCATION, &psk_from_kem(&ss_r, &ek, &ct)[..])
-        .expect("psk");
+    // The same helpers `NoiseChannel::{initiate,respond}` call, so a change to
+    // how the psk is derived changes this session too.
+    let (ct, psk_r) = responder_psk_with(parse_offer(&b[..p]).expect("offer"), &m).expect("encap");
+    res.set_psk(PSK_LOCATION, &psk_r[..]).expect("psk");
     let n = res.write_message(&encode_reply(&ct), &mut a).expect("msg2");
     let p = ini.read_message(&a[..n], &mut b).expect("read2");
     let ct_i = parse_reply(&b[..p]).expect("reply").to_vec();
-    let ss_i = kem.decapsulate(&ct_i).expect("decap");
-    ini.set_psk(PSK_LOCATION, &psk_from_kem(&ss_i, &ek, &ct_i)[..])
-        .expect("psk");
+    let psk_i = initiator_psk(&kem, &ek, &ct_i).expect("decap");
+    ini.set_psk(PSK_LOCATION, &psk_i[..]).expect("psk");
     let n = ini.write_message(&[], &mut a).expect("msg3");
     res.read_message(&a[..n], &mut b).expect("read3");
 
@@ -195,6 +199,21 @@ fn traffic_keys_change_with_the_kem_secret() {
     let other = fixed_hybrid_session([0xB2; 32]);
     assert_eq!(one, again, "deterministic with every input fixed");
     assert_ne!(one, other, "the ML-KEM secret reaches the transport keys");
+}
+
+#[test]
+fn both_sides_derive_the_same_psk_and_it_follows_the_kem_randomness() {
+    let kem = KemEphemeral::from_seed(&[8; 64]);
+    let ek = kem.encapsulation_key();
+    let (ct, psk_r) = responder_psk_with(&ek, &[0xA1; 32]).expect("responder");
+    assert_eq!(*initiator_psk(&kem, &ek, &ct).expect("initiator"), *psk_r);
+    let (ct2, psk_r2) = responder_psk_with(&ek, &[0xB2; 32]).expect("responder");
+    assert_ne!(*psk_r, *psk_r2, "fresh KEM randomness gives a fresh psk");
+    assert_ne!(ct, ct2);
+    // The production responder path draws its own randomness.
+    let (ct3, psk_r3) = responder_psk(&ek).expect("responder");
+    assert_eq!(*initiator_psk(&kem, &ek, &ct3).expect("initiator"), *psk_r3);
+    assert_ne!(*psk_r3, *psk_r);
 }
 
 #[test]
