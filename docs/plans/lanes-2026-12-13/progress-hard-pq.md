@@ -93,3 +93,57 @@ Owner-only steps for 444ac1a6:
   still derives its static key from the Ed25519 seed.
 
 HARD-PQ: PARTIAL (P1-P5 slices landed and tested; owner diff-gate rows, owner-held ML-DSA release key, weftos-ci runs and the remaining P2/P3 tickets are open)
+
+## Review fixes (2026-12-13, after the independent security review: MERGE AFTER FIXES)
+
+The cryptography was judged correct and is unchanged. Commits, oldest first, all local, nothing
+pushed: 725b09974 (findings 3, 4), 93093e16e (5), 4995d2988 (2), df81eb779 (6), 4f2010f23 (7),
+0a2ddf6f6 (1) and the commit holding this section.
+
+| # | Finding | Outcome |
+|---|---|---|
+| 1 | MUST: `required` only covered the main listener | Fixed, none deferred. `kernel.mesh.noise_pq` now reaches the cog-store owner listener and its remote-owner dials (`cog_ingest::owner::serve_listener_pq`, `OwnerConnector::with_noise_pq`), the workload-host listener and the placement connector (`workload_ctl::serve_listener_pq`, `MeshConnector::with_noise_pq`), and the machine mesh service (new `noise_pq` key in `mesh.toml`, passed to its `NoiseConfig`). The daemon reads the policy from `kernel_config().mesh` in `workload_place_rpc` and hands it to `start_on_bus`, `serve` and the connector. Under `required`, a listener or link without Noise fails closed instead of running plaintext (`store_owner.noise = false`, a remote route with `noise: false`, `noise: false` in `workload-host.json`, `noise = false` in `mesh.toml`). Documented on `MeshNoisePq` and in the ADR-024 table. Tests: kernel `workload_ctl::tests_pq` (3) and `cog_ingest::tests_pq` (3): a classical dial is refused, a hybrid dial is served, a classical-policy listener still answers both, plaintext under required is refused; weave `required_post_quantum_covers_the_served_host` and `required_post_quantum_covers_the_cog_store_listener_and_links`; mesh service `tests/noise_pq.rs` (2) and `config::tests::noise_pq_parses_and_required_needs_noise`. `mem://` links are in-process and are not covered. |
+| 2 | `required` + `noise = false` + `allow_plaintext` booted plaintext | Fixed. `MeshConfig::transport_security()` returns an error for that combination. Tests: `clawft-types` `required_post_quantum_does_not_boot_in_plaintext`; kernel `boot::tests::boot_refuses_required_post_quantum_with_plaintext`. `hybrid` with plaintext still boots (it refuses nothing). |
+| 3 | No test failed if the psk stopped carrying the KEM secret | Fixed. `mesh_pq::responder_psk` / `initiator_psk` are the only psk derivation; `NoiseChannel::{initiate,respond}` and the fixed-key test both call them. New test `both_sides_derive_the_same_psk_and_it_follows_the_kem_randomness`. Proved by planting a constant psk in `psk_from_kem`: 5 of 16 `mesh_pq` tests failed (`traffic_keys_change_with_the_kem_secret`, the new helper test, `psk_combiner_known_answer`, `psk_binds_secret_key_and_ciphertext`, `a_wrong_kem_secret_fails_the_third_message`). Restored; log `lane-logs/hard-pq-fix-plant-psk.log`. |
+| 4 | `from_seed` / `encapsulate_with` were pub | Fixed, stronger than asked. No other crate used them. `from_seed`, `encapsulate_with`, `encapsulate`, `decapsulate` and `psk_from_kem` are private (they cannot be `#[cfg(test)]` because the production path calls them). The test module reaches them as a child module. |
+| 5 | `kem_upgraded` docs said no PQ KEM | Fixed by docs only. The field is documented as a legacy placeholder and `EncryptedChannel::is_post_quantum` as the source of truth; the `KemNegotiationResult` docs say the same. No `suite` field (it would change the serialized descriptor). |
+| 6 | No malleated-S test on the `.sig` path | Added two tests: `a_malleated_s_signature_is_refused_on_the_sig_path` (S replaced by S+L) and `a_weak_key_forgery_is_refused_on_the_sig_path` (identity key, R = identity, S = 0). Planting `Verifier::verify` for `verify_strict` made the weak-key test fail; the malleated-S test still passed, because ed25519-dalek 2.2 rejects a non-canonical S in both paths, so only the weak-key test pins `verify_strict`. Restored; log `lane-logs/hard-pq-fix-plant-strict.log`. |
+| 7 | rustfmt | Only the lane's own lines and new files. The one-line `NoiseConfig` literals in 7 test files and `boot.rs` are split; the new files and `mesh_pq*.rs` are rustfmt-clean; the other touched files were formatted by hand on the changed hunks, because the workspace is not rustfmt-clean (`cargo fmt -p` rewrites hundreds of unrelated lines). Diff stays at the changed lines. |
+
+### Test counts (all local, targeted)
+
+| Command | Result |
+|---|---|
+| `cargo test -p clawft-kernel --lib -- mesh_ tests_pq boot_refuses_required plaintext_mesh_boots` | 715 passed, 0 failed, 1 ignored (707 before, +8) |
+| `cargo test -p clawft-types --lib -- config::kernel` | 45 passed |
+| `cargo test -p clawft-weave --lib -- update_ workload_host_serve cogbus_ingest cog_ingest_serve` | 87 passed, 0 failed |
+| `cargo test -p clawft-mesh-service --lib` | 77 passed |
+| `cargo test -p clawft-mesh-service --test noise_pq` | 2 passed |
+| `cargo test -p weftos-pq-sign` | 40 passed (37 unit, 1, 2) |
+| `cargo clippy --all-targets -- -D warnings` | clean for clawft-types, clawft-mesh-service, clawft-weave. clawft-kernel reports the same 11 `workload_runtime/` errors as the base branch (cgroup, supervise, supervise_memory_tests) and nothing from this change |
+
+Logs are in `lane-logs/hard-pq-fix-*.log`.
+
+### Review "Consider" items not done (tracked)
+
+- Zeroize the ml-kem temporaries (the `Ciphertext` and shared-key arrays inside `encapsulate_with`
+  and `decapsulate` are not wiped; the long-lived copies are in `Zeroizing`).
+- ADR-024: note that the initiator's identity is revealed in message three (the XX property) and what
+  that means for the hybrid suite.
+- `.dsig` fetch error context in `update_release.rs`, and the Transitional-mode note (what an
+  operator sees when the `.dsig` fetch fails while the policy is not Required).
+- ML-DSA release key revocation: decide whether `revoked_keys` covers the ML-DSA key too.
+- A comment on `CLASSICAL_MSG1_LEN` explaining why 32 bytes identifies the classical first message
+  (an XX `e` with an empty unencrypted payload).
+- Lockfile note: Cargo.lock moves (ml-dsa, module-lattice, keccak, cpufeatures, windows-sys) were
+  not individually reviewed; the owner is told in "Owner approvals needed".
+
+### Owner notes from this fix
+
+- New and changed files in sensitive crates (`clawft-mesh-service`, `clawft-weave`,
+  `clawft-kernel`) will show in the diff gate again; no Cargo.toml, Cargo.lock, build.rs, unsafe
+  or dependency change was made.
+- The mesh service is a separate process: an operator who wants `required` there sets `noise_pq` in
+  its own `mesh.toml` as well as `kernel.mesh.noise_pq` in the daemon config.
+
+HARD-PQ-FIX: DONE
