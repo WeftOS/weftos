@@ -236,7 +236,7 @@ fn noise_cfg() -> Arc<NoiseConfig> {
     Arc::new(NoiseConfig {
         pattern: NoisePattern::XX,
         local_private_key: kp.private.try_into().unwrap(),
-        remote_static_key: None,
+        remote_static_key: None, pq: crate::mesh_noise::MeshNoisePq::Classical,
     })
 }
 

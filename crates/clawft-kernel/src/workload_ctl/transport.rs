@@ -30,7 +30,7 @@ fn noise_config() -> NoiseConfig {
     NoiseConfig {
         pattern: crate::mesh_noise::NoisePattern::XX,
         local_private_key: rand::random(),
-        remote_static_key: None,
+        remote_static_key: None, pq: crate::mesh_noise::MeshNoisePq::Classical,
     }
 }
 

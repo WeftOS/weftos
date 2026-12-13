@@ -33,7 +33,7 @@ Related pages: [Discovery](/docs/weftos/discovery) (how peers find each other),
 +-------------------------------------------------------------------+
 | FRAMING       mesh_framing  [4-byte length][1-byte type][payload]  |
 +-------------------------------------------------------------------+
-| ENCRYPTION    mesh_noise    (Noise XX / IK, optional ML-KEM-768)   |
+| ENCRYPTION    mesh_noise, mesh_pq (Noise XX, opt. ML-KEM-768 PSK) |
 +-------------------------------------------------------------------+
 | TRANSPORT     mesh (traits), mesh_tcp, mesh_ws, mesh_quic          |
 +-------------------------------------------------------------------+
@@ -71,9 +71,31 @@ Peer authentication and encryption are Noise, on top of the stream
 With `noise = true`, every peer connection runs a Noise handshake
 (`Noise_XX_25519_ChaChaPoly_SHA256`). XX is first contact with mutual
 authentication; IK is for a known responder key in one round trip
-(`NoisePattern` in `mesh_noise.rs`). After the handshake, a hybrid upgrade can run
-inside the encrypted channel: ML-KEM-768 key encapsulation, negotiated through
-`WeftHandshake.kem_supported`. `noise` defaults to `true`; `noise_key_path` names
+(`NoisePattern` in `mesh_noise.rs`; the daemon runs XX).
+
+`noise_pq` adds ML-KEM-768 to the handshake (ADR-024 amendment, 2026-12-13). The
+hybrid suite is `Noise_XXpsk3_25519_ChaChaPoly_SHA256`: the dialler sends an
+ephemeral ML-KEM-768 key in the first message, the responder encapsulates to it
+in the second, and both mix an HKDF of the KEM secret into Noise as the PSK
+before the third message. The traffic keys then depend on X25519 and ML-KEM-768
+together; an attacker has to break both. A responder tells the suites apart by
+the size of the first message, so the setting can be rolled out node by node:
+
+| `noise_pq` | Dials | Accepts |
+|---|---|---|
+| `classical` (default) | classical XX | both suites |
+| `hybrid` | hybrid | both suites |
+| `required` | hybrid | hybrid only |
+
+A `hybrid` dialler cannot reach a node too old to know the hybrid suite; set
+`hybrid` on the responders first. Not covered yet: the Noise static key is still
+the node's Ed25519 seed converted to X25519, and the per-peer record of "this
+peer spoke hybrid before" does not exist, so `required` is the only downgrade
+protection.
+
+The older `WeftHandshake.kem_supported` post-handshake upgrade was a stand-in
+that hashed public values; it was removed and is never selected.
+`noise` defaults to `true`; `noise_key_path` names
 the key, and without it an ephemeral key is generated at boot. A plaintext mesh
 needs `noise = false` together with `allow_plaintext = true` (boot fails on
 `noise = false` alone, logs a `PLAINTEXT MESH` error with the opt-out, and
@@ -184,6 +206,7 @@ The fields of `MeshConfig` (`crates/clawft-types/src/config/kernel.rs`):
 | `discovery` | `false` | creates the Kademlia routing table and heartbeat tracker at boot |
 | `seed_peers` | `[]` | an entry may be `address#node-id` to pin the id the seed must claim |
 | `noise`, `allow_plaintext`, `noise_key_path` | `true`, `false`, none | see Encryption |
+| `noise_pq` | `"classical"` | `classical`, `hybrid`, `required`; see Encryption |
 | `admission`, `genesis_hash`, `admission_open_membership` | `observe`, none, `false` | see Admission |
 | `mesh_nonce` | none | 64 hex characters, identical on every node of the mesh; with the genesis pin it derives the mesh id a Seed binding is for ([Seed licence proxy](/docs/weftos/platform/licence-proxy)). Not a secret. Generate with `weaver mesh nonce generate` |
 | `max_connections_per_ip`, `first_frame_timeout_secs` | `64`, `10` | apply under every admission mode |

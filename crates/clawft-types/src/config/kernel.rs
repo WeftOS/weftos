@@ -976,6 +976,13 @@ pub struct MeshConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub noise_key_path: Option<String>,
 
+    /// Post-quantum mode of the Noise handshake (ADR-024, amendment
+    /// 2026-12-13). See [`MeshNoisePq`]. Every mode accepts a hybrid
+    /// handshake from a peer; the mode decides what this node dials with and
+    /// whether it refuses classical handshakes. Default: `classical`.
+    #[serde(default)]
+    pub noise_pq: MeshNoisePq,
+
     /// Peer admission policy on the mesh listener (ADR-103, P3-K1).
     ///
     /// - `off`: no policy, but a peer that sends an `AdmitHello` still has
@@ -1148,6 +1155,29 @@ pub enum MeshServicePolicy {
     Off,
 }
 
+/// Post-quantum mode of the mesh Noise handshake (`kernel.mesh.noise_pq`).
+///
+/// The hybrid suite is `Noise_XXpsk3_25519_ChaChaPoly_SHA256` with an
+/// ephemeral ML-KEM-768 exchange whose shared secret becomes the psk, so the
+/// session keys depend on both X25519 and ML-KEM-768. A responder tells the
+/// suites apart by the first message, so every mode answers a hybrid dial.
+///
+/// Cutover (ADR-024 amendment): ship with `classical` everywhere, then set
+/// `hybrid` once every node of the mesh runs a build that answers the hybrid
+/// suite, then `required`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MeshNoisePq {
+    /// Dial classical Noise XX; answer both suites.
+    #[default]
+    Classical,
+    /// Dial the hybrid suite (a classical-only responder fails the dial, it
+    /// is never retried as classical); answer both suites.
+    Hybrid,
+    /// Dial the hybrid suite and refuse classical handshakes.
+    Required,
+}
+
 /// Mesh admission policy (see [`MeshConfig::admission`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -1194,6 +1224,7 @@ impl Default for MeshConfig {
             noise: true,
             allow_plaintext: false,
             noise_key_path: None,
+            noise_pq: MeshNoisePq::default(),
             admission: MeshAdmissionMode::default(),
             genesis_hash: None,
             mesh_nonce: None,

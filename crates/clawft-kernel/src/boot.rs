@@ -835,7 +835,7 @@ impl<P: Platform> Kernel<P> {
                     Some(Arc::new(crate::mesh_noise::NoiseConfig {
                         pattern: crate::mesh_noise::NoisePattern::XX,
                         local_private_key: private_key,
-                        remote_static_key: None,
+                        remote_static_key: None, pq: mesh_config.noise_pq,
                     }))
                 } else {
                     None

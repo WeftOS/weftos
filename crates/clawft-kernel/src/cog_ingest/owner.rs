@@ -265,7 +265,7 @@ pub async fn serve_listener(
                 let cfg = crate::mesh_noise::NoiseConfig {
                     pattern: crate::mesh_noise::NoisePattern::XX,
                     local_private_key: rand::random(),
-                    remote_static_key: None,
+                    remote_static_key: None, pq: crate::mesh_noise::MeshNoisePq::Classical,
                 };
                 match crate::mesh_noise::NoiseChannel::respond(stream, &cfg).await {
                     Ok(ch) => Box::new(NoiseStream::new(Box::new(ch))),
@@ -335,7 +335,7 @@ impl CtlConnector for OwnerConnector {
         let cfg = crate::mesh_noise::NoiseConfig {
             pattern: crate::mesh_noise::NoisePattern::XX,
             local_private_key: rand::random(),
-            remote_static_key: None,
+            remote_static_key: None, pq: crate::mesh_noise::MeshNoisePq::Classical,
         };
         let ch = crate::mesh_noise::NoiseChannel::initiate(stream, &cfg).await?;
         Ok(Box::new(NoiseStream::new(Box::new(ch))))
