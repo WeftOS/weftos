@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -157,7 +157,8 @@ pub fn verify_signature(hash: &str, sig: &SkillSignature) -> Result<bool, Clawft
         })?;
     let signature = ed25519_dalek::Signature::from_bytes(&sig_array);
 
-    Ok(verifying_key.verify(hash.as_bytes(), &signature).is_ok())
+    // `verify_strict` also rejects small-order keys and non-canonical `S`.
+    Ok(verifying_key.verify_strict(hash.as_bytes(), &signature).is_ok())
 }
 
 /// Load a private signing key from `keys_dir/skill-signing.key`.
@@ -252,6 +253,22 @@ mod tests {
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
         let pid = std::process::id();
         std::env::temp_dir().join(format!("clawft_signing_{prefix}_{pid}_{id}"))
+    }
+
+    /// FU-10: the identity point as public key with signature (identity, 0)
+    /// passes cofactorless `verify` for any hash; strict verify refuses it.
+    #[test]
+    fn small_order_public_key_forgery_is_refused() {
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        let mut sig = [0u8; 64];
+        sig[..32].copy_from_slice(&identity);
+        let forged = SkillSignature {
+            signature: hex_encode(&sig),
+            public_key: hex_encode(&identity),
+            algorithm: "ed25519".into(),
+        };
+        assert!(!verify_signature("any content hash", &forged).unwrap());
     }
 
     #[test]

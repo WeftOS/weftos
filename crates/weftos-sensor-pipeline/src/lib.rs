@@ -213,9 +213,10 @@ impl<E: Encoder> SensorPipeline<E> {
         let burst_episode_id = self.next_burst;
         self.next_burst = self.next_burst.saturating_add(1);
 
-        let count = self.buffer.len() as f32;
+        let count = self.buffer.len() as f64;
         let mut bytes = Vec::new();
-        let mut quality_sum = 0.0f32;
+        // f64: the sum of finite f32 qualities cannot overflow to infinity.
+        let mut quality_sum = 0.0f64;
         let mut timestamp_ms = 0u64;
         let sensor_class = self.buffer[0].sensor_class.clone();
 
@@ -226,7 +227,7 @@ impl<E: Encoder> SensorPipeline<E> {
             let len = (s.bytes.len() as u32).to_le_bytes();
             bytes.extend_from_slice(&len);
             bytes.extend_from_slice(&s.bytes);
-            quality_sum += s.quality;
+            quality_sum += f64::from(s.quality);
             timestamp_ms = timestamp_ms.max(s.timestamp_ms);
         }
 
@@ -234,7 +235,8 @@ impl<E: Encoder> SensorPipeline<E> {
             bytes,
             sensor_class,
             timestamp_ms,
-            quality: quality_sum / count,
+            // The mean of finite f32 values fits an f32.
+            quality: (quality_sum / count) as f32,
             burst_episode_id,
         })
     }
@@ -538,6 +540,21 @@ mod tests {
             );
             assert_eq!(p.buffered(), 0);
         }
+    }
+
+    /// FU-10: two finite qualities near `f32::MAX` sum past it; the mean must
+    /// stay finite (and so must pass the wire layer's finite check).
+    #[test]
+    fn aggregate_mean_of_huge_finite_qualities_stays_finite() {
+        let mut p = pipeline();
+        for _ in 0..2 {
+            let mut s = RawSample::new("rgb", b"frame", 1);
+            s.quality = f32::MAX;
+            p.collect(s).expect("finite quality passes the gate");
+        }
+        let agg = p.aggregate().expect("aggregate");
+        assert!(agg.quality.is_finite(), "mean was {}", agg.quality);
+        assert_eq!(agg.quality, f32::MAX);
     }
 
     #[test]

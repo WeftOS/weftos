@@ -23,7 +23,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use weftos_worldmodel::{
@@ -234,7 +234,8 @@ impl WorkDelegationCert {
         let vk = VerifyingKey::from_bytes(&pk)
             .map_err(|e| DelegationError::BadCert(e.to_string()))?;
         let sig = Signature::from_bytes(&sig_bytes);
-        vk.verify(&self.canonical_message(), &sig)
+        // `verify_strict` also rejects small-order keys and non-canonical `S`.
+        vk.verify_strict(&self.canonical_message(), &sig)
             .map_err(|_| DelegationError::BadCert("verification failed".into()))
     }
 
@@ -746,6 +747,29 @@ mod tests {
         open.validate(99999).unwrap();
         open.revoke();
         assert_eq!(open.validate(1000), Err(DelegationError::Revoked));
+    }
+
+    /// FU-10: a small-order grantor key with signature (identity, 0) satisfies
+    /// cofactorless `verify` for any message; `verify_strict` refuses it.
+    #[test]
+    fn small_order_grantor_key_forgery_is_rejected() {
+        let mut identity = vec![0u8; 32];
+        identity[0] = 1;
+        let mut sig = identity.clone();
+        sig.extend_from_slice(&[0u8; 32]);
+        let forged = WorkDelegationCert {
+            grantor: "root".into(),
+            grantee: "peer-a".into(),
+            methods: Vec::new(),
+            created_unix: 1000,
+            expires_unix: None,
+            revoked: false,
+            grantor_pubkey: identity,
+            signature: sig,
+            parent_signature: None,
+        };
+        assert!(forged.verify_signature().is_err());
+        assert!(forged.validate(1500).is_err());
     }
 
     #[test]
