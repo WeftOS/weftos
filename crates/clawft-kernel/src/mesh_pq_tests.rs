@@ -8,7 +8,7 @@ use crate::mesh_noise::{EncryptedChannel, MeshNoisePq, NoiseChannel, NoiseConfig
 use crate::mesh_tcp::TcpTransport;
 
 fn unhex(text: &str) -> Vec<u8> {
-    assert!(text.len() % 2 == 0, "odd hex length {}", text.len());
+    assert!(text.len().is_multiple_of(2), "odd hex length {}", text.len());
     (0..text.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(&text[i..i + 2], 16).expect("hex digit"))
