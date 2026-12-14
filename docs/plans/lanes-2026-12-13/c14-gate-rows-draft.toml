@@ -1,0 +1,19 @@
+# PROPOSED owner approval rows: weftos-sensor-health + weftos-compensator (C14/C5/C3/C2) (head 689217a8a on lane/weft-c14, base RC fb25f2194)
+# NOT applied. Append to config/diff-gate-approvals.toml yourself (agents never write that file).
+# Blobs are the file versions at 689217a8a. 2 rows.
+
+[[approval]]
+rule        = "new-dep"
+path        = "Cargo.toml"
+pattern     = "*"
+blob        = "6b1286f7c8a9b45d4a18c91f096c49b802fdefb9"
+reason      = "two new in-tree workspace members (crates/weftos-sensor-health, crates/weftos-compensator, both publish = false, forbid(unsafe_code), std-only) plus the path-only workspace dependency weftos-sensor-health; no external crate added: the sensor-health deps (serde, thiserror, serde_json, rand) already exist as workspace entries and Cargo.lock only gains the two package stanzas (owner decision 2026-11-22 for C3/C2, sensor crates into the RC 2026-12-14)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/weftos-compensator/Cargo.toml"
+pattern     = "*"
+blob        = "f5598aad67d7f7d49b73c8d4be87a94261d6ec27"
+reason      = "weftos-compensator depends on the new in-tree path crate weftos-sensor-health to produce ContradictionVotes; no external crate added (owner decision 2026-11-22 for C3/C2, sensor crates into the RC 2026-12-14)"
+approved_by = "owner"
