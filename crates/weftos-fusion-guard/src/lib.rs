@@ -23,7 +23,7 @@
 //! only decides which sources WeftOS leaves out of its own aggregates, such
 //! as the LeWM sensor pipeline's aggregate step.
 //!
-//! Pure: no I/O, no wall clock, no `unsafe`.
+//! Pure: no I/O and no wall clock; the crate forbids unsafe_code (see the attribute below).
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
