@@ -4955,3 +4955,22 @@ pattern     = 'unsafe \{ libc::fcntl\(f\.as_raw_fd\(\), libc::F_FULLFSYNC\)'
 blob        = "232c725428ba3fbaf8a58b73b56966e45c3c899f"
 reason      = "ADR-131 WAL/ring (owner D1 rows 2026-11-21): macOS F_FULLFSYNC, one fcntl on an owned fd; approval 2026-12-14"
 approved_by = "owner"
+# PROPOSED owner approval rows: weftos-dsp (head dd4b16795 on w2/rc-integration)
+# NOT applied. Append to config/diff-gate-approvals.toml yourself (agents never write that file).
+# Blobs are the file versions at dd4b16795. 2 rows.
+
+[[approval]]
+rule        = "new-dep"
+path        = "Cargo.toml"
+pattern     = "*"
+blob        = "5cae1766c1debf350911e471bcf3dfe2a5554c92"
+reason      = "new workspace member crates/weftos-dsp (no_std Goertzel kernels, zero third-party deps, forbid(unsafe_code)) plus the path-only workspace dependency weftos-dsp; no external crate added (owner decision 2026-11-23, sensor crates into the RC 2026-12-14)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/clawft-substrate/Cargo.toml"
+pattern     = "*"
+blob        = "70fd2ae75644cc58bfbc427dd2a44548106cb3b0"
+reason      = "clawft-substrate depends on the new in-tree path crate weftos-dsp (features std) for mic Spectral Goertzel bins; no external crate added"
+approved_by = "owner"
