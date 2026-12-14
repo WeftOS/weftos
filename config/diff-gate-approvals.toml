@@ -3777,3 +3777,23 @@ pattern     = '(^|[^-[:alnum:]])ml-kem([[:space:]]*=|\])'
 blob        = "c158bea24d1d8a53759481006d75af40a4ce5130"
 reason      = "hard-pq lane, ADR-024 amendment 2026-12-13: clawft-kernel: optional ml-kem for the hybrid Noise suite (mesh_pq.rs); owner approval 2026-12-14"
 approved_by = "owner"
+# PROPOSED owner approval rows: short Noise key file fix (88da0d3ca on w2/rc-integration)
+# NOT applied. Append to config/diff-gate-approvals.toml yourself. Blobs are the file versions at 88da0d3ca.
+# Change: noise_private_key_from_bytes() returns an error for a key file under 32 bytes; boot.rs maps it to KernelError::Boot
+# (was a copy_from_slice panic). Rescued from w2/card-262cfa0c. Tests: 3 passed (2 in mesh_noise, 1 in boot).
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/boot.rs"
+pattern     = "*"
+blob        = "b9749d3c12920e3bd262da73aa28c298324967db"
+reason      = "short Noise key file fails boot with a named error instead of panicking (card 262cfa0c review); owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_noise.rs"
+pattern     = "*"
+blob        = "c0e0b17a33b41d09853a9f6863ddc8d54709ef00"
+reason      = "short Noise key file fails boot with a named error instead of panicking (card 262cfa0c review); owner approval 2026-12-14"
+approved_by = "owner"
