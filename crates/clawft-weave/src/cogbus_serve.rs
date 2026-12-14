@@ -105,6 +105,35 @@ pub fn broker_in(node_id: &str, hooks: BusHooks, dir: &Path) -> Arc<Broker> {
     Arc::new(b)
 }
 
+/// Make `broker` refuse `weftos://` names whose authority is not this node's
+/// mesh (ADR-122 B6 follow-up 2). A node with no mesh id yet leaves the broker
+/// accepting any name, as before. The authority is the 64-hex `MeshId`.
+pub fn set_mesh_name_from(broker: &Broker, names: &crate::mesh_names::MeshNames) {
+    if let Some(mesh) = names.mesh {
+        broker.set_mesh_name(&hex::encode(mesh));
+    }
+}
+
+#[cfg(test)]
+mod mesh_name_tests {
+    use super::*;
+    use crate::mesh_names::MeshNames;
+
+    #[test]
+    fn mesh_name_is_the_local_mesh_id_hex() {
+        let b = broker("n");
+        set_mesh_name_from(&b, &MeshNames { mesh: Some([0xab; 32]) });
+        assert_eq!(b.mesh_name().as_deref(), Some("ab".repeat(32).as_str()));
+    }
+
+    #[test]
+    fn no_mesh_id_leaves_any_name_accepted() {
+        let b = broker("n");
+        set_mesh_name_from(&b, &MeshNames { mesh: None });
+        assert_eq!(b.mesh_name(), None);
+    }
+}
+
 /// The daemon's hooks: governance over `rules` and `dir`'s policy file, the
 /// activity log in `dir`.
 pub fn hooks(dir: &Path, rules: Option<Rules>) -> BusHooks {
@@ -439,10 +468,28 @@ impl CogbusRegistrar for Registrar {
     }
 }
 
+/// Topics this node serves to other nodes: `{peer, topic, sent, drops}`
+/// per served subscription (empty without a mesh hub).
+fn served_rows(hub: Option<&weftos_cogbus::mesh::MeshTopicHub>) -> Vec<Value> {
+    hub.map(|h| h.served().into_iter().map(|(peer, topic, sent, drops)| json!({"peer": peer, "topic": topic, "sent": sent, "drops": drops})).collect())
+        .unwrap_or_default()
+}
+
+/// Topics this node subscribes to on other nodes: `{topic, node, state, received}`.
+fn remote_rows(broker: &Broker) -> Vec<Value> {
+    broker
+        .mesh_remote_rows()
+        .into_iter()
+        .map(|(topic, node, state, received)| json!({"topic": topic, "node": node, "state": state, "received": received}))
+        .collect()
+}
+
 /// The `cogbus.list` document.
 pub fn list_json(rt: Option<&CogbusRuntime>) -> Value {
     match rt {
         Some(rt) => json!({
+            "mesh_served": served_rows(crate::cogbus_mesh::hub().map(|h| &**h)),
+            "mesh_remote": remote_rows(&rt.broker),
             "running": true,
             "socket": rt.socket().to_string_lossy(),
             "socket_mode": format!("{:04o}", rt.socket_report().mode),

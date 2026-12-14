@@ -778,7 +778,7 @@ pub struct LlmEndpointConfig {
 /// listen_addr = "127.0.0.1:9471"
 /// bearer = "deadbeef..."     # required when listen_addr is non-loopback
 /// ```
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct IpcTcpConfig {
     /// Master switch. Default: false.
     #[serde(default)]
@@ -795,6 +795,32 @@ pub struct IpcTcpConfig {
     /// when `listen_addr` is non-loopback. WEFT-481.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bearer: Option<String>,
+}
+
+impl std::fmt::Debug for IpcTcpConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IpcTcpConfig")
+            .field("enabled", &self.enabled)
+            .field("listen_addr", &self.listen_addr)
+            .field("bearer", &self.bearer.as_ref().map(|_| "[REDACTED]"))
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod ipc_tcp_debug_redaction_tests {
+    use super::*;
+
+    #[test]
+    fn debug_redacts_bearer() {
+        let cfg = IpcTcpConfig {
+            bearer: Some("deadbeef-secret".into()),
+            ..IpcTcpConfig::default()
+        };
+        let out = format!("{cfg:?}");
+        assert!(!out.contains("deadbeef-secret"), "leaked: {out}");
+        assert!(out.contains("[REDACTED]"), "no marker: {out}");
+    }
 }
 
 impl Default for IpcTcpConfig {

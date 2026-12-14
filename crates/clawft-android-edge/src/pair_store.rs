@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 const PAIR_FILE: &str = "host_pair.json";
 
 /// Trusted host + capability-scoped token for splatd / gateway.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct HostPair {
     /// Base URL without trailing slash, e.g. `http://192.168.1.20:7860`.
@@ -25,6 +25,18 @@ pub struct HostPair {
     pub pair_version: u32,
     /// Wall-clock ms when the pair was saved (device clock).
     pub paired_at_ms: u64,
+}
+
+impl std::fmt::Debug for HostPair {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostPair")
+            .field("base_url", &self.base_url)
+            .field("token", &"[REDACTED]")
+            .field("host_node_id", &self.host_node_id)
+            .field("pair_version", &self.pair_version)
+            .field("paired_at_ms", &self.paired_at_ms)
+            .finish()
+    }
 }
 
 impl HostPair {
@@ -246,6 +258,25 @@ fn hex_nibble(c: u8) -> Option<u8> {
         b'a'..=b'f' => Some(c - b'a' + 10),
         b'A'..=b'F' => Some(c - b'A' + 10),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod debug_redaction_tests {
+    use super::*;
+
+    #[test]
+    fn debug_redacts_secret() {
+        let v = HostPair {
+            base_url: "http://h".into(),
+            token: "SECRET-VALUE".into(),
+            host_node_id: None,
+            pair_version: 1,
+            paired_at_ms: 0,
+        };
+        let out = format!("{v:?}");
+        assert!(!out.contains("SECRET-VALUE"), "leaked: {out}");
+        assert!(out.contains("[REDACTED]"), "no marker: {out}");
     }
 }
 

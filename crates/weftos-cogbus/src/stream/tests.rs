@@ -114,6 +114,26 @@ fn readers_cannot_map_the_ring_writable() {
     assert!(Mapping::new(s.ro.as_fd(), 128 << 10, false).is_err());
 }
 
+/// FU-14: a descriptor from a peer must be sealed against shrink and grow, or
+/// its sender could truncate the ring under our mapping.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_unsealed_descriptor_is_refused() {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    // SAFETY: a valid C string and flags; the result is checked below.
+    let raw = unsafe { libc::memfd_create(c"unsealed".as_ptr(), libc::MFD_CLOEXEC) };
+    assert!(raw >= 0, "memfd_create: {}", std::io::Error::last_os_error());
+    // SAFETY: `raw` was just returned to us and is owned by nobody else.
+    let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+    // SAFETY: plain syscall on a descriptor we own.
+    assert_eq!(unsafe { libc::ftruncate(fd.as_raw_fd(), 4096) }, 0);
+    let e = Mapping::new(fd.as_fd(), 4096, false).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::InvalidData, "{e}");
+    assert!(e.to_string().contains("sealed"), "{e}");
+    let sealed = shm::create(4096).unwrap();
+    assert!(Mapping::new(sealed.ro.as_fd(), 4096, false).is_ok());
+}
+
 #[test]
 fn stream_notices_round_trip_inside_events() {
     let notices = [

@@ -96,7 +96,7 @@ pub enum XaiRealtimeError {
 ///
 /// Build from [`VoiceXaiConfig`] + an API key obtained outside this type
 /// (so the key is never stored on config structs that get logged).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct XaiRealtimeConnectParams {
     /// Full WebSocket URL including `?model=…` (safe to log).
     pub url: String,
@@ -112,6 +112,20 @@ pub struct XaiRealtimeConnectParams {
     pub connect_timeout: Duration,
     /// Wait for first server event after session.update.
     pub hello_timeout: Duration,
+}
+
+impl std::fmt::Debug for XaiRealtimeConnectParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("XaiRealtimeConnectParams")
+            .field("url", &self.url)
+            .field("api_key", &"[REDACTED]")
+            .field("voice", &self.voice)
+            .field("instructions", &self.instructions)
+            .field("register_tools", &self.register_tools)
+            .field("connect_timeout", &self.connect_timeout)
+            .field("hello_timeout", &self.hello_timeout)
+            .finish()
+    }
 }
 
 impl XaiRealtimeConnectParams {
@@ -462,6 +476,27 @@ pub fn default_endpoint() -> &'static str {
 
 pub fn default_model() -> &'static str {
     DEFAULT_XAI_REALTIME_MODEL
+}
+
+#[cfg(test)]
+mod debug_redaction_tests {
+    use super::*;
+
+    #[test]
+    fn debug_redacts_secret() {
+        let p = XaiRealtimeConnectParams {
+            url: "wss://x".into(),
+            api_key: "SECRET-VALUE".into(),
+            voice: "eve".into(),
+            instructions: String::new(),
+            register_tools: false,
+            connect_timeout: Duration::from_secs(1),
+            hello_timeout: Duration::from_secs(1),
+        };
+        let out = format!("{p:?}");
+        assert!(!out.contains("SECRET-VALUE"), "leaked: {out}");
+        assert!(out.contains("[REDACTED]"), "no marker: {out}");
+    }
 }
 
 #[cfg(test)]

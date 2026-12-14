@@ -552,6 +552,7 @@ async fn build(
     // it and its store sink serves cogs that never touch the HTTP port.
     let (bus_hooks, bus_activity) = crate::cogbus_serve::hooks_with_activity(dir, bus_rules);
     let broker = crate::cogbus_serve::broker_in(&id, bus_hooks, dir);
+    crate::cogbus_serve::set_mesh_name_from(&broker, &crate::mesh_names::MeshNames::local());
     let ingest = match crate::cog_ingest_serve::load_config(dir) {
         Ok(cfg) => match crate::cog_ingest_serve::start_on_bus(
             &cfg,

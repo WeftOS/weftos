@@ -259,7 +259,7 @@ impl MeshTopicHub {
                     shed += gap;
                     for r in records {
                         let len = r.data.len() as u64;
-                        let fits = s.credit.n > 0 && s.credit.bytes >= len && r.data.len() <= super::wire::MAX_TAIL;
+                        let fits = s.credit.n > 0 && s.credit.bytes >= len && r.data.len() <= super::wire::MAX_STREAM_RECORD;
                         if !fits || !s.byte_budget.take(len as f64, now) {
                             s.drops += 1;
                             shed += 1;

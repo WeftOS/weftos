@@ -246,6 +246,7 @@ impl EncodedObservation {
 
     /// Validate latent contract.
     pub fn check(&self) -> Result<(), WireError> {
+        finite(self.quality, "quality")?;
         if !latent_dim_matches_v1(self.latent_dim) || self.latent_le.len() != LATENT_BYTES {
             return Err(WireError::LatentDimMismatch {
                 expected: LATENT_DIM_U16,
@@ -286,6 +287,11 @@ impl ConsensusFrame {
         })
     }
 
+    /// Reject a non-finite `health`.
+    pub fn check(&self) -> Result<(), WireError> {
+        finite(self.health, "health")
+    }
+
     /// Unpack cluster latent.
     pub fn z_cluster(&self) -> Result<Vec<f32>, WireError> {
         unpack_latent(self.z_cluster_le.as_slice())
@@ -322,6 +328,13 @@ pub struct ControlFrame {
     /// Optional opaque detail (CBOR or UTF-8 note).
     #[serde(default, skip_serializing_if = "ByteString::is_empty")]
     pub detail: ByteString,
+}
+
+impl ControlFrame {
+    /// Reject a non-finite `magnitude`.
+    pub fn check(&self) -> Result<(), WireError> {
+        finite(self.magnitude, "magnitude")
+    }
 }
 
 // ── Signed envelope ────────────────────────────────────────────────────────
@@ -409,6 +422,13 @@ pub enum WireError {
     /// Topic payload kind does not match frame topic.
     #[error("payload topic mismatch")]
     TopicMismatch,
+    /// A score field is NaN or infinite.
+    #[error("{0} is not finite")]
+    NonFinite(&'static str),
+}
+
+fn finite(v: f32, field: &'static str) -> Result<(), WireError> {
+    if v.is_finite() { Ok(()) } else { Err(WireError::NonFinite(field)) }
 }
 
 /// Encode any serde value to CBOR.
@@ -419,7 +439,17 @@ pub fn encode_cbor<T: Serialize>(value: &T) -> Result<Vec<u8>, WireError> {
 }
 
 /// Decode a serde value from CBOR.
-pub fn decode_cbor<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<T, WireError> {
+///
+/// Crate-private: it neither verifies a signature nor accepts more than
+/// [`MAX_FRAME_BYTES`]. Outside callers go through
+/// [`SignedSensorFrame::from_cbor`], which verifies before it returns.
+pub(crate) fn decode_cbor<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<T, WireError> {
+    if bytes.len() > MAX_FRAME_BYTES {
+        return Err(WireError::FrameTooLarge {
+            size: bytes.len(),
+            limit: MAX_FRAME_BYTES,
+        });
+    }
     ciborium::from_reader(bytes).map_err(|e| WireError::Decode(e.to_string()))
 }
 
@@ -600,7 +630,9 @@ impl SignedSensorFrame {
         if self.topic != SensorTopic::Consensus {
             return Err(WireError::TopicMismatch);
         }
-        decode_cbor(self.payload.as_slice())
+        let frame: ConsensusFrame = decode_cbor(self.payload.as_slice())?;
+        frame.check()?;
+        Ok(frame)
     }
 
     /// Decode payload as [`ControlFrame`].
@@ -608,7 +640,9 @@ impl SignedSensorFrame {
         if self.topic != SensorTopic::Control {
             return Err(WireError::TopicMismatch);
         }
-        decode_cbor(self.payload.as_slice())
+        let frame: ControlFrame = decode_cbor(self.payload.as_slice())?;
+        frame.check()?;
+        Ok(frame)
     }
 }
 
@@ -854,6 +888,34 @@ mod tests {
         let cbor = frame.to_cbor().expect("encode");
         assert!(matches!(
             SignedSensorFrame::from_cbor(&cbor),
+            Err(WireError::FrameTooLarge { .. })
+        ));
+    }
+
+    #[test]
+    fn non_finite_scores_are_rejected_at_sign_and_decode() {
+        let k = key(8);
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let obs = EncodedObservation::v1(zero_latent_vec(), bad, 1, "imu").unwrap();
+            assert_eq!(obs.check(), Err(WireError::NonFinite("quality")));
+            assert!(SignedSensorFrame::sign_encoded(&obs, "c", 0, 0, &k).is_err());
+
+            // A signer that skips `check` still cannot pass the decode side.
+            let health = ConsensusFrame::v1(zero_latent_vec(), zero_latent_vec(), bad).unwrap();
+            let f = SignedSensorFrame::sign_consensus(&health, "c", 0, 0, &k).unwrap();
+            assert_eq!(f.decode_consensus(), Err(WireError::NonFinite("health")));
+
+            let ctrl = ControlFrame { kind: ControlKind::Drift, magnitude: bad, node_id: 0, detail: ByteString::default() };
+            let f = SignedSensorFrame::sign_control(&ctrl, "c", 0, 0, &k).unwrap();
+            assert_eq!(f.decode_control(), Err(WireError::NonFinite("magnitude")));
+        }
+    }
+
+    #[test]
+    fn crate_private_decode_refuses_an_oversized_buffer() {
+        let big = vec![0u8; MAX_FRAME_BYTES + 1];
+        assert!(matches!(
+            decode_cbor::<ControlFrame>(&big),
             Err(WireError::FrameTooLarge { .. })
         ));
     }

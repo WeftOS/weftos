@@ -20,6 +20,10 @@ pub const VERSION: u8 = 1;
 pub const MAX_HEAD: usize = 96 * 1024;
 /// Largest tail (one stream chunk or blob slice).
 pub const MAX_TAIL: usize = 256 * 1024;
+/// Largest stream record that crosses the mesh: the subscriber's proxy ring
+/// takes no more, so the source counts a longer one as a drop instead of
+/// spending the subscriber's credit on a record it must discard.
+pub const MAX_STREAM_RECORD: usize = 64 * 1024;
 
 /// Which of the two frames a payload travels in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

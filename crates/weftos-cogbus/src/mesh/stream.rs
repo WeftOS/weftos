@@ -29,7 +29,7 @@ use crate::stream::{StreamOptions, StreamRecord, StreamWriter};
 /// Records a tap holds for its peer before it drops the oldest.
 const TAP_BUFFER: usize = 256;
 /// Largest record a proxy ring takes.
-pub const MAX_RECORD: u64 = 64 * 1024;
+pub const MAX_RECORD: u64 = super::wire::MAX_STREAM_RECORD as u64;
 
 /// The source side of one served stream subscription.
 pub(crate) struct Tap {
