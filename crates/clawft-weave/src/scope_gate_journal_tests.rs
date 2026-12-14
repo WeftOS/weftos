@@ -92,7 +92,7 @@ fn the_project_check_runs_at_most_once() {
 
 async fn kernel_with(policy: OutsideProjectPolicy) -> KernelRef {
     let kcfg = KernelConfig {
-        governance: GovernanceConfig { outside_project: Some(policy) },
+        governance: GovernanceConfig { outside_project: Some(policy), ..Default::default() },
         chain: Some(ChainConfig::isolated_in(&tempfile::tempdir().unwrap().keep())),
         ..KernelConfig::default()
     };
