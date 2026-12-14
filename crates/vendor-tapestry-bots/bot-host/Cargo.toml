@@ -1,0 +1,31 @@
+[package]
+name = "bot-host"
+version = "0.1.0"
+description = "Headless bot host (spec 15): acceptance ledger, single-host lock, lane scheduler, commands, event stream and transport types."
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.95"
+publish = false
+
+[dependencies]
+bot-core = { path = "../bot-core" }
+bot-journal = { path = "../bot-journal" }
+bot-paging = { path = "../bot-paging" }
+bot-proto = { path = "../bot-proto" }
+bot-router = { path = "../bot-router" }
+bot-runner = { path = "../bot-runner" }
+bot-transcript = { path = "../bot-transcript" }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.149"
+thiserror = "2.0.18"
+# The same NFC normalization the journal applies to an owner send (GW-13 Digest).
+unicode-normalization = "0.1.26"
+
+[lib]
+# The vendored crates carry their upstream unit tests, which need dev-dependencies this snapshot
+# does not take; they are run in the source repository (see VENDORED.md).
+test = false
+doctest = false
+
+[lints.rust]
+unsafe_code = "forbid"

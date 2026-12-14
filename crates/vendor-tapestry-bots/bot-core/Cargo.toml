@@ -1,0 +1,30 @@
+[package]
+name = "bot-core"
+version = "0.1.0"
+description = "Pure turn logic of the bot host (specs 01, 15): turn state machine, delivery obligation, retry, prompt assembly, epochs, interrupts, lanes, and the port traits. No I/O."
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.95"
+publish = false
+
+# Pure on purpose: builds for wasm32-unknown-unknown (the wasm gate). No file, network,
+# thread, wall-clock or async-runtime crate may be added; time arrives through `ports::Clock`.
+[features]
+# In-memory fakes of every port (`ports::fakes`) for tests in this and downstream crates.
+test-util = []
+
+[dependencies]
+bot-proto = { path = "../bot-proto" }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.149"
+sha2 = { version = "0.10.9", default-features = false }
+thiserror = "2.0.18"
+
+[lib]
+# The vendored crates carry their upstream unit tests, which need dev-dependencies this snapshot
+# does not take; they are run in the source repository (see VENDORED.md).
+test = false
+doctest = false
+
+[lints.rust]
+unsafe_code = "forbid"

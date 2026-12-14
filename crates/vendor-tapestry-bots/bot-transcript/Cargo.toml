@@ -1,0 +1,25 @@
+[package]
+name = "bot-transcript"
+version = "0.1.0"
+description = "Transcript projections over the chain journal (spec 13): entry kinds, main transcript, state pointers, generation gate, redaction, card sweep."
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.95"
+publish = false
+
+[dependencies]
+bot-core = { path = "../bot-core" }
+bot-journal = { path = "../bot-journal" }
+bot-proto = { path = "../bot-proto" }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.149"
+thiserror = "2.0.18"
+
+[lib]
+# The vendored crates carry their upstream unit tests, which need dev-dependencies this snapshot
+# does not take; they are run in the source repository (see VENDORED.md).
+test = false
+doctest = false
+
+[lints.rust]
+unsafe_code = "forbid"

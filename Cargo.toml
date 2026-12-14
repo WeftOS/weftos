@@ -148,6 +148,16 @@ members = [
     "crates/weftos-node-core",
     # ADR-118 C3: chief-of-staff agent host (conversation API, tools, push-to-talk).
     "crates/weftos-cos",
+    # Vendored snapshot of the Tapestry Bots host crates (see crates/vendor-tapestry-bots/VENDORED.md).
+    "crates/vendor-tapestry-bots/bot-proto",
+    "crates/vendor-tapestry-bots/bot-core",
+    "crates/vendor-tapestry-bots/bot-journal",
+    "crates/vendor-tapestry-bots/bot-paging",
+    "crates/vendor-tapestry-bots/bot-router",
+    "crates/vendor-tapestry-bots/bot-transcript",
+    "crates/vendor-tapestry-bots/bot-runner",
+    "crates/vendor-tapestry-bots/bot-host",
+    "crates/vendor-tapestry-bots/bot-hostd",
 ]
 exclude = [
     # Archived per ADR-051 (clawft-plugin-* fate). These crates are
