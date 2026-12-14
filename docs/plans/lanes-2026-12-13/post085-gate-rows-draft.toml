@@ -1,0 +1,237 @@
+# PROPOSED owner approval rows: post-085 landing (head d74ee0f8b on lane/post085-land, base a09e3ec8d = w2/rc-integration)
+# NOT applied. Append to config/diff-gate-approvals.toml yourself (agents never write that file).
+# Blobs are the file versions at d74ee0f8b. unsafe/net/process rows were hand-edited (post085 lane) to keep the blob AND
+# narrow the pattern to the finding keyword (owner D1 2026-11-21 patterns where one existed); all other rows are blob + "*".
+# Rows whose reason starts NEW CRATE / NEW DEP or says NOT covered need a real owner decision first. 29 rows.
+
+[[approval]]
+rule        = "net"
+path        = "crates/weftos-dash-reporter/src/http/client.rs"
+pattern     = 'reqwest::blocking::Client'
+blob        = "0b8310bbebfe37f4286555977c9bdebc0195830e"
+reason      = "8G dash reporter (NEW CRATE): reqwest clients for the dashboard heartbeat/actions API and the local Prometheus scrape; endpoints from config; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/weftos-dash-reporter/src/prom.rs"
+pattern     = 'reqwest::Client'
+blob        = "1e0fb5354fb3261b734e89461d4d6f59988230d4"
+reason      = "8G dash reporter (NEW CRATE): reqwest clients for the dashboard heartbeat/actions API and the local Prometheus scrape; endpoints from config; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/weftos-dash-reporter/tests/support/mod.rs"
+pattern     = 'TcpListener'
+blob        = "ee97a5d45514fe1fc68460f369e244ba8b06c6d6"
+reason      = "8G dash reporter tests: a std HTTP server on 127.0.0.1:0 only; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "tools/seed-drive-d1/src/overlay_rt_tests.rs"
+pattern     = 'TcpListener|TcpStream|std::net::'
+blob        = "6dfefaafd01b1852b1baa55fccc5c288af6a102c"
+reason      = "ADR-131 overlay runtime tests (owner D1 rows 2026-11-21): a std HTTP server on 127.0.0.1 only; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "tools/seed-drive-d1/src/test_bucket.rs"
+pattern     = 'TcpListener|TcpStream|std::net::'
+blob        = "e1d02b3b897890732ee4a47f33e342959993bede"
+reason      = "ADR-131 Windows drive tests (owner D1 rows 2026-11-21): a std loopback HTTP bucket on 127.0.0.1 only; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "tools/weftos-seed-store/src/client.rs"
+pattern     = 'ureq::'
+blob        = "6cec464dd82fbd3229c506533ae0a30dc2610b10"
+reason      = "ADR-131 seed client write path (owner D1 rows 2026-11-21): seed-server HTTP via ureq; cp --reflink, unshare for rootless job dirs, du with fixed argv and no shell; mknod overlay whiteout (0,0) in a unix-only path; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "tools/weftos-seed-store/src/gcs.rs"
+pattern     = 'ureq::'
+blob        = "b83aeae5689db54b7ecb7d42ddb2871096fe4587"
+reason      = "ADR-131 weftos-seed-store (owner D1 rows 2026-11-21): GCS/S3/seed-server HTTPS client and an RTT probe; endpoints come from the caller; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "tools/weftos-seed-store/src/gcsflow.rs"
+pattern     = 'ureq::|TcpStream|ToSocketAddrs|std::net::'
+blob        = "ed683bb7baae50b21e6ee9d2900980cc2d13fd21"
+reason      = "ADR-131 weftos-seed-store (owner D1 rows 2026-11-21): GCS/S3/seed-server HTTPS client and an RTT probe; endpoints come from the caller; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "tools/weftos-seed-store/src/s3.rs"
+pattern     = 'ureq::'
+blob        = "d30719aa0f66d790a64b0f56848c52c928443b76"
+reason      = "ADR-131 weftos-seed-store (owner D1 rows 2026-11-21): GCS/S3/seed-server HTTPS client and an RTT probe; endpoints come from the caller; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "tools/weftos-seed-store/tests/loopback_join.rs"
+pattern     = 'TcpListener|TcpStream'
+blob        = "b65d7d728455c131d527c63fef085239e9a9ad25"
+reason      = "ADR-131 loopback join test (owner D1 rows 2026-11-21): a std HTTP server on 127.0.0.1 only; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "Cargo.toml"
+pattern     = "*"
+blob        = "264173de0f7e2b603a91b316f4bad079065406b5"
+reason      = "NEW CRATE weftos-fusion-guard (c21 fusion guard, publish = true) as a workspace dependency; owner decision needed (new-crate); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/clawft-weave/Cargo.toml"
+pattern     = "*"
+blob        = "a5d2b5a54c314f5374378d2e8be7a058d7488c82"
+reason      = "NEW DEP subtle 2.6: constant-time digest comparison for RuView source tokens (ruview_source_token); owner decision needed; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/weftos-dash-reporter/Cargo.toml"
+pattern     = "*"
+blob        = "8fca33981c872a6995fa630b2d11a46fc8c0c5c9"
+reason      = "NEW CRATE weftos-dash-reporter (8G vsgrp heartbeat reporter) with an optional in-tree weftos-cogbus path dep; owner decision needed; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/weftos-sensor-pipeline/Cargo.toml"
+pattern     = "*"
+blob        = "2685d98df09db5985c4b9d28bca71aa66643e5a5"
+reason      = "NEW DEP: sensor pipeline depends on the new in-tree weftos-fusion-guard crate (c21 fusion guard); owner decision needed; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/seed-drive-d1/Cargo.toml"
+pattern     = "*"
+blob        = "dd7fc525191ae48177f4a24bd4e947a2da7280f2"
+reason      = "ADR-131 seed drive deps (owner D1 rows 2026-11-21: weftos-seed-store path dep, notify watcher, clap CLI, serde/serde_json state, ed25519-dalek layer signing, libc and unix-only xattr for the devtools feature); landed via integration/post-085 + Windows line; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/weftos-seed-store/Cargo.toml"
+pattern     = "*"
+blob        = "69fc5c9889ef46f6e3e138924354dca5c53e4e03"
+reason      = "ADR-131 weftos-seed-store deps (owner D1 rows 2026-11-21: serde/serde_json, sha3 SHAKE hashes, ed25519-dalek + rand_core signing, rusty-s3 signing, ureq rustls HTTPS, flate2 manifests, sha1 git tree check, sha2 fingerprints, base64, rayon, reflink-copy, url; xattr/libc unix-only); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "process"
+path        = "tools/seed-drive-d1/tests/process_drive.rs"
+pattern     = 'Command'
+blob        = "fc2dac4269e60d5a797c19328984a8a4cc48fd44"
+reason      = "ADR-131 process tests (owner D1 rows 2026-11-21): spawn the seed-drive-d1 test binary (CARGO_BIN_EXE) with fixed argv against a loopback store, no shell; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "process"
+path        = "tools/weftos-seed-store/src/client.rs"
+pattern     = 'Command|std::process'
+blob        = "6cec464dd82fbd3229c506533ae0a30dc2610b10"
+reason      = "ADR-131 seed client write path (owner D1 rows 2026-11-21): seed-server HTTP via ureq; cp --reflink, unshare for rootless job dirs, du with fixed argv and no shell; mknod overlay whiteout (0,0) in a unix-only path; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "process"
+path        = "tools/weftos-seed-store/src/fsx.rs"
+pattern     = 'std::process::Command::new\(&reg\)'
+blob        = "f9df6e66fc47a34105125872e582758c57a75063"
+reason      = "ADR-131 Windows long paths (owner D1 rows 2026-11-21): read LongPathsEnabled via System32 reg.exe query, fixed argv, no shell, fails closed; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "process"
+path        = "tools/weftos-seed-store/src/import.rs"
+pattern     = 'std::process::Command::new\("git"\)'
+blob        = "70e6c72f18fb192ed41e3c4da9fab56ffb9771a2"
+reason      = "RUP-8 seed-import (rup8/importer via integration/post-085): lists the worktree with git ls-files -z, fixed argv, no shell; NOT covered by the owner D1 rows, new owner call; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/examples/ruview_source_digest.rs"
+pattern     = "*"
+blob        = "1f667239c700139280b75ea4fbe36306d3bc8304"
+reason      = "c21: example that prints a RuView source token digest; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/cogbus_receipts.rs"
+pattern     = "*"
+blob        = "c075470c6de2e5158106392ce802db0a8c7f1c5b"
+reason      = "ADR-122 section 5 amendment (DRAFT): hash receipts of chosen cogbus readings on the chain; bounded sink, drops rather than blocks, off by default (w2/8g-chain-receipt-sinks 07a801936); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/daemon.rs"
+pattern     = "*"
+blob        = "daca1691b3a41c032c5ebbb6c01beed047a64851"
+reason      = "cogbus receipts: shutdown step drains the receipt sink into the chain before the kernel checkpoint (unix + placement only); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/lib.rs"
+pattern     = "*"
+blob        = "aa458f5a8f4468a5fea06360f525d3f507bfc097"
+reason      = "module declarations for cogbus_receipts (unix + placement) and ruview_source_token; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/ruview_source_token.rs"
+pattern     = "*"
+blob        = "0a7f027042e179cb2191e8b79a821987a8eb333f"
+reason      = "c21: per-source outbound tokens for RuView-bound sources (constant-time compare, 0600 token file check, redacted Debug); no in-tree caller yet; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/workload_place_rpc.rs"
+pattern     = "*"
+blob        = "827aacd472324638674f6976a3ae1d78dfc91b60"
+reason      = "cogbus receipts install after the broker is served (off unless [cogbus_receipts] enabled = true); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "unsafe"
+path        = "tools/seed-drive-d1/src/devtools.rs"
+pattern     = 'unsafe \{ libc::(kill|fsync)\('
+blob        = "756d720d54f51b3443b1acae691f364d93c38e16"
+reason      = "ADR-131 devtools feature only, off by default (owner D1 rows 2026-11-21): kill-point SIGKILL on self and fsync cost measurement; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "unsafe"
+path        = "tools/weftos-seed-store/src/client.rs"
+pattern     = 'unsafe \{ libc::mknod\('
+blob        = "6cec464dd82fbd3229c506533ae0a30dc2610b10"
+reason      = "ADR-131 seed client write path (owner D1 rows 2026-11-21): seed-server HTTP via ureq; cp --reflink, unshare for rootless job dirs, du with fixed argv and no shell; mknod overlay whiteout (0,0) in a unix-only path; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "unsafe"
+path        = "tools/weftos-seed-store/src/ring.rs"
+pattern     = 'unsafe \{ libc::fcntl\(f\.as_raw_fd\(\), libc::F_FULLFSYNC\)'
+blob        = "232c725428ba3fbaf8a58b73b56966e45c3c899f"
+reason      = "ADR-131 WAL/ring (owner D1 rows 2026-11-21): macOS F_FULLFSYNC, one fcntl on an owned fd; approval 2026-12-14"
+approved_by = "owner"
