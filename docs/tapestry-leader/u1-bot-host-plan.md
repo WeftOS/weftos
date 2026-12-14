@@ -1,8 +1,23 @@
 # U1: a bot host inside the WeftOS daemon (plan)
 
-Date: 2026-12-14. Branch `lane/weft-u1`, cut from `w2/rc-integration` (`4519fbd0b`). Status: **plan only, no code**.
-The slice below needs an owner decision (Q1) before any Rust is written; see "Why this stops at a plan".
-Nothing is pushed.
+Date: 2026-12-14. Branch `lane/weft-u1`, cut from `w2/rc-integration` (`4519fbd0b`). Nothing is pushed.
+
+**Update 2026-12-14 (after the owner's answers): S1 is built.** Decisions: form B, a vendored snapshot, a derived subkey, one host
+per daemon owned by the node identity, polling with resume, script model only, Admin required for the `ManageAgents` and `Admin`
+scope commands. Where the build differs from the text below:
+
+- The route takes `{ "body": <envelope> }` only. The method is `body.method` and must be a registered `mesh.bot.*` name. Any other
+  key beside `body` (`session`, `token`, `principal`) is refused.
+- The daemon overwrites `body.principal` with the owner (the node id) instead of refusing a different one; a caller scoped to a
+  project is refused in S1 (the host has one owner).
+- The vendored files are scanned by the diff gate (the "not scanned" note in section 8 was wrong). The net and process code of the
+  host (listener, TCP client, gateway client, `ps`/`kill` probe) was therefore removed from the snapshot; see
+  `crates/vendor-tapestry-bots/VENDORED.md`.
+- The feature is `tapestry-bots` (default on), and the file `tapestry-bot-host.json` takes `data_dir`, `cos` and `bots` only; the
+  owner, the model and the key are not the file's to set.
+- A stale `host.lock` from a dead host is cleared by the daemon before start (the vendored process table is inert).
+
+Q1 to Q8 below are answered except as listed in `u1-progress.md` under "Unconfirmed".
 
 Sources read: `docs/tapestry-leader/` (leader kind, project-only view, owner calls, RC verify),
 `docs/grok-build-fork/pdr-mesh-bots.md`, `docs/grok-build-fork/adr/gbf-002-mesh-bots-and-cos-top-bot.md`, the held branch
@@ -94,9 +109,8 @@ Behaviour:
    `BotHostHandle` (request sender plus a join handle). Failure to start is logged and the daemon keeps running with the feature off
    (a bot host must not stop the node).
 2. **Route** `mesh.bot.call` (one ext route, one handler; capability `Write`, the call's own scope is checked again inside):
-   params `{ "method": "<mesh.bot.* name>", "body": {..GW-19 envelope..} }`. The handler:
-   - takes the principal from the **verified caller**, rejects an envelope whose `principal` differs (typed identity-mismatch,
-     as GW-14/GW-20 already require);
+   params `{ "body": {..GW-19 envelope..} }` (built: the method is `body.method`). The handler:
+   - sets the envelope principal from the **verified caller** (built: overwritten with the owner, not refused);
    - sets `session = owner_client` only when the caller is the daemon's own user over the unix socket and holds `Admin`;
      otherwise `delegated` (so approvals and secrets cannot be answered by a delegated caller; the host already refuses them);
    - asks the gate with action `mesh.bot.<method>` and context `{source: "tapestry-bot", bot, method}`; `Deny`, `Defer`, no
