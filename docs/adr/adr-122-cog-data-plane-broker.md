@@ -3,6 +3,7 @@
 - **Status**: Accepted — implemented (2026-10-25: the owner asked to start B1, taking the recommended
   answer to each open question; see "Decisions on the open questions"). Card
   `venq-cog-broker-adr`; implementation on cards `venq-cogbus-b1` .. `b6`.
+- **Updated**: 2026-12-14 (the 2026-12-01 hash-receipts amendment to section 5 is Accepted by the owner; it was Draft)
 - **Updated**: 2026-12-11 (section 14 corrected after the fleet spike's cross-node relay findings: dialled seeds verified under enforce, credit-limited readings wait instead of dropping silently, subscribe-before-advert is held pending. See "Implementation status (2026-12-11)")
 - **Updated**: 2026-12-04 (ADR audit: B1 to B6 and S1 have all landed, not only B1 and B4; gap 6 and the one-hour B2 soak remain. See "Implementation status (2026-12-04)")
 - **Updated**: 2026-10-27 (section 14: the owner answered the five B6 questions, each cog declares its own mesh limits in `[mesh_limits]`, and open question 2 is approved); 2026-10-25 (B1 and B4 shipped; known gaps recorded with closing cards; section 12 adds service calls for the NPU service, card `d9272837`; gaps 2 and 3 closed in code, pending the owner-run host setup; B5 blob store, section 13; gaps 1, 4 and 5, sections 4b and 11)
@@ -243,7 +244,7 @@ For a container the broker still checks the peer uid, so the uid is recorded per
   (`cogbus.publish` / `cogbus.subscribe` as `GovernanceRequest` actions,
   `crates/clawft-kernel/src/governance.rs`) and lands in the node's activity log (ADR-120
   §5). Individual messages are not chain events.
-- *Draft amendment 2026-12-01 (below, "Amendment (2026-12-01, Draft): hash receipts of
+- *Accepted amendment 2026-12-01 (below, "Amendment (2026-12-01, Accepted 2026-12-14): hash receipts of
   chosen readings on the chain"): a node may opt in to chaining a hash receipt of each
   reading of a configured `(kind, schema)`. Bodies are still never chain events.*
 
@@ -868,13 +869,13 @@ Cross-node relay corrections from the fleet spike (3-node mesh, 2026-12-11; boar
 - **Built on `target-0.8.5`:** B1 and B4 (2026-10-25), B2 stream rings with reader policies (b67b8e6d4), B3 governance, activity log and `topics` report (13a78cc31; `dashboard_report_body.rs` attaches it), B5 blob store (fb8a6236e), B6a to B6e mesh topics under credits (73f29e98f, b98b02c8b, 6715a2db2, 2026-10-27), S1 service calls (`crates/weftos-cogbus/src/svc.rs`; used by `infer.vision`, 8830e65fc). The 2026-10-27 Updated line still reads as if only B1 and B4 had shipped.
 - **Still open:** gap 6 (blob-store review leftovers) in "Known gaps"; B2's done-when asks for an hour of 16 kHz PCM, and the recorded soak is 300 s (`tests/stream_soak.rs`); gaps 2 and 3 are closed in code but wait on the owner-run host setup.
 
-## Amendment (2026-12-01, Draft): hash receipts of chosen readings on the chain
+## Amendment (2026-12-01, Accepted 2026-12-14): hash receipts of chosen readings on the chain
 
-- **Status**: Draft. Not owner-approved beyond the request to make it. The owner's words, as
+- **Status**: Accepted (2026-12-14, owner, in a poll answer: "Mark Accepted now"). It was Draft from 2026-12-01, when the owner asked for it. The owner's words, as
   relayed by vsrgrp at 10:17 AM ET on 2026-12-01: "receipts, host-stats can get them too, run
   weaver and josh agreed, make the amendment". vsrgrp read "receipts" as hash receipts, not
   full values, which matches the recommendation in the 8G chain specs. Approval of this text
-  is still the owner's.
+  was the owner's to give and was given on 2026-12-14.
 - **Amends**: §5 ("Individual messages are not chain events") and §9 (built-in sinks, one
   per kind).
 - **Card / notes**: `reports/8g-weaver-chain-append-spec-20261201.md`,

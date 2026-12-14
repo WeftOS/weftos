@@ -24,6 +24,12 @@
 //! node daemon that places this binary as a cog. It is not the attach to
 //! vsgrp-cp.
 
+#[cfg(not(unix))]
+compile_error!(
+    "weftos-dash-reporter supports Unix hosts only: the node token file is created 0600 and \
+     checked with std::os::unix; a silent no-op on other platforms would weaken that check"
+);
+
 pub mod cards;
 pub mod config;
 pub mod heartbeat;
