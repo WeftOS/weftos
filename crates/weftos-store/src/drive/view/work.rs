@@ -291,18 +291,19 @@ impl ScopedView {
         let lay = self.lay.clone();
         let limits = self.spec.limits.limits();
         let mounts = self.spec.mounts();
+        let inc_root = lay.includes(&self.spec);
         let mut rep = RefreshReport::default();
-        tree::set_tree_mode(&lay.base(), false)?;
+        tree::set_tree_mode(&inc_root, false)?;
         let r = (|| -> Result<()> {
             for (i, inc) in self.spec.base.iter().enumerate() {
                 rep.repaired.extend(tree::repair(&lay.drive(i), &limits)?);
                 let d = sync_down_with(b, &lay.drive(i), &self.opts(true))?;
-                tree::mirror(&lay.drive(i), &lay.base(), &inc.at, &inc.prefix, &self.spec, &mounts, &mut rep.skipped)?;
+                tree::mirror(&lay.drive(i), &inc_root, &inc.at, &inc.prefix, &self.spec, &mounts, &mut rep.skipped)?;
                 rep.base.push(d);
             }
             Ok(())
         })();
-        let locked = tree::set_tree_mode(&lay.base(), true);
+        let locked = tree::set_tree_mode(&inc_root, true);
         r?;
         locked?;
         match self.spec.work.as_ref().map(|w| w.start) {
