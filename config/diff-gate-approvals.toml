@@ -3424,3 +3424,165 @@ pattern     = "*"
 blob        = "49f5347276c194b23eba0a6d5941613e29567156"
 reason      = "cogbus mesh relay fixes already on target-0.8.5 (never gated): reviewed file version; owner approval 2026-12-12"
 approved_by = "owner"
+
+# lane/mq-mesh and lane/mq-cogbus (RC merge c5f3ad865): owner approval 2026-12-14
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/boot.rs"
+pattern     = "*"
+blob        = "bf8af86fd7e080a233823aeee016591e20ef69c8"
+reason      = "mq-mesh lane (chain.rvf checkpoint verified with the node keys at boot, refuses past the ML-DSA-65 cutover; K6 experimental markings): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/chain.rs"
+pattern     = "*"
+blob        = "ac86bc47be2a5c5e5e228406123c5cdc700550a8"
+reason      = "mq-mesh lane (chain.rvf checkpoint verified with the node keys at boot, refuses past the ML-DSA-65 cutover; K6 experimental markings): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/lib.rs"
+pattern     = "*"
+blob        = "dc596348a9bf165707fa261af2baa4e3dbc087ab"
+reason      = "mq-mesh lane (chain.rvf checkpoint verified with the node keys at boot, refuses past the ML-DSA-65 cutover; K6 experimental markings): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_chain.rs"
+pattern     = "*"
+blob        = "8e88fb583acc9347525730a8ec4923cf4e2e760a"
+reason      = "mq-mesh lane (chain.rvf checkpoint verified with the node keys at boot, refuses past the ML-DSA-65 cutover; K6 experimental markings): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_framing.rs"
+pattern     = "*"
+blob        = "16e22fc9476903e649c1a2cfc791ac076c13bdfb"
+reason      = "mq-mesh lane (chain.rvf checkpoint verified with the node keys at boot, refuses past the ML-DSA-65 cutover; K6 experimental markings): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_kad.rs"
+pattern     = "*"
+blob        = "a6d9157dff08088ec80c3683e72f8463f710a2aa"
+reason      = "mq-mesh lane (chain.rvf checkpoint verified with the node keys at boot, refuses past the ML-DSA-65 cutover; K6 experimental markings): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_mdns.rs"
+pattern     = "*"
+blob        = "a2e0d957f8521b0551f0b5a2eb8cc46e80d28fd4"
+reason      = "mq-mesh lane (chain.rvf checkpoint verified with the node keys at boot, refuses past the ML-DSA-65 cutover; K6 experimental markings): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_process.rs"
+pattern     = "*"
+blob        = "0aadbbb9cd5d12c801808f5fdf9cfe5643b9bc1f"
+reason      = "mq-mesh lane (chain.rvf checkpoint verified with the node keys at boot, refuses past the ML-DSA-65 cutover; K6 experimental markings): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_service.rs"
+pattern     = "*"
+blob        = "8e75fc9212a62afcc0aa3b1b5d1e94f6e8725f21"
+reason      = "mq-mesh lane (chain.rvf checkpoint verified with the node keys at boot, refuses past the ML-DSA-65 cutover; K6 experimental markings): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_tree.rs"
+pattern     = "*"
+blob        = "2ab6de317b3be0ec4b8e49ca1adfe55dadaa2184"
+reason      = "mq-mesh lane (chain.rvf checkpoint verified with the node keys at boot, refuses past the ML-DSA-65 cutover; K6 experimental markings): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/quantum_braket.rs"
+pattern     = "*"
+blob        = "7bbd9722dc9747792b5c6e4cf383c7eaf08add80"
+reason      = "mq-cogbus lane (FU-5 credential Debug redaction, FU-10 verify_strict, FU-14 sealed stream shm, B6 follow-ups, svc.* admission policy): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/quantum_pasqal.rs"
+pattern     = "*"
+blob        = "942989249304dc666dab278d569571fdf40b973b"
+reason      = "mq-cogbus lane (FU-5 credential Debug redaction, FU-10 verify_strict, FU-14 sealed stream shm, B6 follow-ups, svc.* admission policy): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/cogbus_serve.rs"
+pattern     = "*"
+blob        = "d2213ec31383e1a1f5bc8b713ec23e092aadde59"
+reason      = "mq-cogbus lane (FU-5 credential Debug redaction, FU-10 verify_strict, FU-14 sealed stream shm, B6 follow-ups, svc.* admission policy): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/cogbus_cmd.rs"
+pattern     = "*"
+blob        = "e8d530f254f46c195381c22160f40fa9458d4d39"
+reason      = "mq-cogbus lane (FU-5 credential Debug redaction, FU-10 verify_strict, FU-14 sealed stream shm, B6 follow-ups, svc.* admission policy): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_ingest.rs"
+pattern     = "*"
+blob        = "909b67a8f6b6bb80a0ce0621cfa954da3062e929"
+reason      = "mq-cogbus lane (FU-5 credential Debug redaction, FU-10 verify_strict, FU-14 sealed stream shm, B6 follow-ups, svc.* admission policy): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/workload_place_rpc.rs"
+pattern     = "*"
+blob        = "59e657e88eed2a0eb626467b6d9cd8e17186ef79"
+reason      = "mq-cogbus lane (FU-5 credential Debug redaction, FU-10 verify_strict, FU-14 sealed stream shm, B6 follow-ups, svc.* admission policy): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "unsafe"
+path        = "crates/weftos-cogbus/src/stream/shm.rs"
+pattern     = 'let\ seals\ =\ check\(unsafe\ \{\ libc::fcntl\(fd\.as_raw_fd\(\),\ libc::F_GET_SEALS\)\ \}\)\?;'
+blob        = "41e62e84d4940be72998d845d581661c88348a2c"
+reason      = "FU-14 sealed stream shm (F_GET_SEALS check): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "unsafe"
+path        = "crates/weftos-cogbus/src/stream/tests.rs"
+pattern     = 'let\ raw\ =\ unsafe\ \{\ libc::memfd_create\(c"unsealed"\.as_ptr\(\),\ libc::MFD_CLOEXEC\)\ \};'
+blob        = "d80702c0fa807595ee970742fc56fafcddbf32b1"
+reason      = "FU-14 sealed stream shm (F_GET_SEALS check; test helper builds an unsealed memfd): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "unsafe"
+path        = "crates/weftos-cogbus/src/stream/tests.rs"
+pattern     = 'let\ fd\ =\ unsafe\ \{\ OwnedFd::from_raw_fd\(raw\)\ \};'
+blob        = "d80702c0fa807595ee970742fc56fafcddbf32b1"
+reason      = "FU-14 sealed stream shm (F_GET_SEALS check; test helper builds an unsealed memfd): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "unsafe"
+path        = "crates/weftos-cogbus/src/stream/tests.rs"
+pattern     = 'assert_eq!\(unsafe\ \{\ libc::ftruncate\(fd\.as_raw_fd\(\),\ 4096\)\ \},\ 0\);'
+blob        = "d80702c0fa807595ee970742fc56fafcddbf32b1"
+reason      = "FU-14 sealed stream shm (F_GET_SEALS check; test helper builds an unsealed memfd): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
