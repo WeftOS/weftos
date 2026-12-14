@@ -74,7 +74,9 @@ fn a_read_only_project_only_open_binds_the_project_read_only_and_says_so() {
     let s = r.call("status", json!({"root": root})).unwrap();
     let m = &s["manifest"];
     assert_eq!((s["form"].as_str(), s["read_only"].as_bool(), m["schema"].as_u64(), m["access"].as_str(), m.get("base")), (Some("project_only"), Some(true), Some(2), Some("read"), None), "{s}");
-    assert_eq!(m["binds"], json!([{"kind": "ro", "src": file(&root, "work"), "dest": "/work"}]), "{s}");
+    // The daemon binds the canonical path; on macOS the temp dir sits behind the /var -> /private/var link.
+    let canonical_work = std::fs::canonicalize(file(&root, "work")).unwrap();
+    assert_eq!(m["binds"], json!([{"kind": "ro", "src": canonical_work, "dest": "/work"}]), "{s}");
 
     // The write is refused where it is served: the files on disk, and publish, renew and resolve on the daemon.
     assert!(std::fs::write(file(&root, "work/a.txt"), "x").is_err() && std::fs::write(file(&root, "work/new.txt"), "x").is_err());
