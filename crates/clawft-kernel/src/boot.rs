@@ -1224,6 +1224,9 @@ impl<P: Platform> Kernel<P> {
                     None
                 };
 
+                // Set when the chain was restored from an RVF file, so its
+                // checkpoint signatures are verified once the keys are loaded.
+                let mut rvf_restored_from: Option<std::path::PathBuf> = None;
                 let cm = if let Some(ref ckpt_path) = chain_config.effective_checkpoint_path() {
                     let json_path = std::path::PathBuf::from(ckpt_path);
                     // Derive RVF path from JSON path: same directory, `.rvf` extension
@@ -1244,6 +1247,7 @@ impl<P: Platform> Kernel<P> {
                                         seq, chain_config.chain_id,
                                     ),
                                 ));
+                                rvf_restored_from = Some(rvf_path.clone());
                                 Arc::new(restored)
                             }
                             Err(e) => {
@@ -1330,11 +1334,30 @@ impl<P: Platform> Kernel<P> {
                 if let Some((key, key_path)) = signing_key
                     && let Some(inner) = Arc::get_mut(&mut cm)
                 {
+                    let key_ed_verifying = key.verifying_key();
                     inner.set_signing_key(key);
                     let pq_path = crate::chain_pq::pq_key_path_for(&key_path);
                     match crate::chain_pq::load_or_create_pq_key(&key_path) {
                         Ok((ml_key, created)) => {
                             let id = ml_key.verifying_key().key_id();
+                            if let Some(rvf) = rvf_restored_from.as_ref() {
+                                match crate::chain::ChainManager::verify_boot_checkpoint(
+                                    rvf,
+                                    &key_ed_verifying,
+                                    ml_key.verifying_key(),
+                                ) {
+                                    Ok(None) => {}
+                                    Ok(Some(note)) => {
+                                        warn!(path = %rvf.display(), %note, "chain checkpoint not verified");
+                                    }
+                                    Err(reason) => {
+                                        error!(%reason, "chain checkpoint signature check failed; refusing to boot");
+                                        return Err(KernelError::Boot(format!(
+                                            "chain checkpoint signature check failed: {reason}"
+                                        )));
+                                    }
+                                }
+                            }
                             inner.set_ml_dsa_key(ml_key);
                             boot_log.push(BootEvent::info(
                                 BootPhase::Services,

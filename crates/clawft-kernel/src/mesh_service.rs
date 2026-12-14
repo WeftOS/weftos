@@ -2,6 +2,17 @@
 //!
 //! Defines request/response types for querying a remote node's
 //! ServiceRegistry. Uses the ServiceApi pattern per K5 Symposium D13.
+//!
+//! # Status (card 64634cdf audit, 2026-11-16)
+//!
+//! **EXPERIMENTAL -- unwired.** `ServiceResolutionCache`,
+//! `RegistryQueryService` and the `CircuitState` breaker have no caller
+//! outside this module and the re-export (unit tests only). Remote service
+//! lookup in the daemon goes through `ClusterServiceRegistry`
+//! (`mesh_service_adv.rs`), not this request/response protocol.
+//!
+//! **Disposition:** keep as experimental until a cross-node resolve call site
+//! is chosen. Docs: `docs/research/k6-mesh-unwired-components-2026-11-16.md`.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

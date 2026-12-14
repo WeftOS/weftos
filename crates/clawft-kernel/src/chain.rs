@@ -3021,6 +3021,39 @@ impl ChainManager {
         Ok(verdict)
     }
 
+    /// Check the checkpoint signatures of a chain file this node just loaded,
+    /// against this node's own Ed25519 and ML-DSA-65 verifying keys.
+    ///
+    /// `load_from_rvf` only checks that footers are present. This is the
+    /// boot-time check (post-quantum audit F9). Past the ML-DSA-65 cutover
+    /// (a cutover event in the file, or a cutover record beside it) the
+    /// checkpoint must be [`Verdict::Valid`] with [`PqStatus::Verified`].
+    /// Before the cutover a legacy or foreign-signed file stays loadable, so
+    /// existing nodes keep booting, and the returned `Ok(Some(note))` says
+    /// why it was not verified. `Ok(None)` means fully verified.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal reason when the file is past its cutover and its
+    /// checkpoint does not verify under the node's keys.
+    pub fn verify_boot_checkpoint(
+        path: &Path,
+        ed_key: &VerifyingKey,
+        ml_key: &mldsa65::VerifyingKey,
+    ) -> Result<Option<String>, String> {
+        let data = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let past_cutover = crate::chain_pq::cutover_in_file(&data)?.is_some()
+            || crate::chain_pq::read_cutover_record(path)?.is_some();
+        match crate::chain_pq::verify_checkpoint(&data, ed_key, ml_key) {
+            Ok(Verdict::Valid(PqStatus::Verified)) => Ok(None),
+            other if past_cutover => Err(format!(
+                "checkpoint of {} is past the ML-DSA-65 cutover and did not verify under the node keys: {other:?}",
+                path.display()
+            )),
+            other => Ok(Some(format!("checkpoint not post-quantum verified: {other:?}"))),
+        }
+    }
+
     /// Record, beside the chain file at `rvf_path`, where this chain cut
     /// over to ML-DSA-65, so that a later load refuses a file without that
     /// cutover (ADR-129). Call it after saving the node's own chain file;

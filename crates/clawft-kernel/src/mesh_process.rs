@@ -2,6 +2,21 @@
 //!
 //! Tracks processes across all mesh nodes using last-writer-wins
 //! semantics. Each node gossips process summaries to peers.
+//!
+//! # Status (card 64634cdf audit, 2026-11-16)
+//!
+//! **EXPERIMENTAL -- unwired.** `DistributedProcessTable`, `CrdtGossipState`,
+//! `ConsistentHashRing`, `MetadataConsensus`/`ConsensusRole` and
+//! `ProcessAdvertisement` have no caller outside this module and the
+//! `clawft_kernel` / `weftos` re-exports (unit tests only). No daemon path
+//! gossips process adverts (`FrameType::ProcessAdvert` is never sent or
+//! sunk), and ADR-099 workload placement does not use them (it places through
+//! the governed `workload_ctl` plane and `ClusterServiceRegistry`).
+//!
+//! **Disposition:** keep as experimental; `ConsistentHashRing` is a removal
+//! candidate (owner call) because ADR-099 placement is governed, not hashed.
+//! ADR-040 describes the table as accepted design; it carries a status note.
+//! Docs: `docs/research/k6-mesh-unwired-components-2026-11-16.md`.
 
 use std::collections::HashMap;
 

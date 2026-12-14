@@ -3,6 +3,7 @@
 **Date**: 2026-03-26
 **Branch**: `feature/weftos-kernel-sprint`
 **Status**: Implementation Complete (Phase 1 -- Types, Traits, and Logic)
+**Updated**: 2026-11-16 (card 64634cdf). "Complete" means types and unit tests only. `MdnsDiscovery`, `KademliaDiscovery`, `DistributedProcessTable`, `CrdtGossipState`, `ConsistentHashRing`, `detect_chain_fork`, `compare_tree_roots`/`MerkleProof`, `ServiceResolutionCache` and the ChainSync/TreeSync/ServiceAdvert/ProcessAdvert/Heartbeat/JoinRequest/JoinResponse frame types are not called by the daemon. Per-component decisions: `docs/research/k6-mesh-unwired-components-2026-11-16.md`. Sections below that describe sync or gossip as running describe the design.
 
 ---
 
