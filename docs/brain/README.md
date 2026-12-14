@@ -38,7 +38,7 @@ Rust rewrite of the `nanobot` Python assistant — a single sub-10 MB binary
 a 6-stage pluggable pipeline. At the **kernel layer** it is a cognitive OS
 substrate (44 crates, ~175K lines): process supervision, post-quantum crypto,
 three-branch constitutional governance, WASM tool sandboxing, mesh networking
-(Kademlia/SWIM/Noise/QUIC/ML-KEM-768), an ExoChain dual-signed audit chain, and
+(Kademlia/SWIM/Noise/QUIC; no post-quantum key exchange), an ExoChain dual-signed audit chain, and
 an ECC cognitive substrate (CausalGraph + HNSW + DEMOCRITUS cognitive loop +
 Weaver modeler) whose memory is stored in **RVF** files. Kernel layers K0–K6 are
 complete; K8 (GUI) is in flight. The most recent work is an uncommitted

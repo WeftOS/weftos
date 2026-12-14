@@ -5,7 +5,7 @@ use cog_repo::RevokedKeys;
 
 use super::update_flow::{Opts, Outcome};
 use super::update_install::HIGHEST_KEY;
-use super::update_signature::{Trust, load_revocations, revocation_files};
+use super::update_signature::{ReleasePq, Trust, load_revocations, revocation_files};
 use super::update_test_support::{Rel, test_key};
 use super::update_tests::{Fake, OLD, World, no, run, version_of};
 
@@ -86,7 +86,7 @@ fn a_revoked_release_key_refuses_everything_with_out_of_band_advice() {
     let host = Fake::default();
     let mut ctx = w.ctx(w.weaver(), &host, &no);
     let key = test_key().verifying_key();
-    ctx.trust = Trust::Pinned { key, revoked: RevokedKeys::from_keys([hex::encode(key.to_bytes())]) };
+    ctx.trust = Trust::Pinned { key, revoked: RevokedKeys::from_keys([hex::encode(key.to_bytes())]), pq: ReleasePq::Unpinned };
     for opts in [Opts::default(), Opts { check: true, ..Opts::default() }] {
         let msg = run(&ctx, opts).0.unwrap_err().to_string();
         assert!(msg.contains("revoked") && msg.contains("out of band"), "{msg}");
@@ -140,7 +140,7 @@ fn a_user_level_revocation_is_honoured_from_inside_a_project_dir() {
 
     let host = Fake::default();
     let mut ctx = w.ctx(w.weaver(), &host, &no);
-    ctx.trust = Trust::Pinned { key, revoked };
+    ctx.trust = Trust::Pinned { key, revoked, pq: ReleasePq::Unpinned };
     assert!(run(&ctx, Opts::default()).0.unwrap_err().to_string().contains("revoked"));
     assert_eq!(w.versions(), OLD);
 
@@ -158,7 +158,7 @@ fn a_malformed_project_list_warns_and_does_not_block_but_a_malformed_user_list_d
     assert!(warnings[0].contains("ignoring the project revocation list"), "{warnings:?}");
     let host = Fake::default();
     let mut ctx = w.ctx(w.weaver(), &host, &no);
-    ctx.trust = Trust::Pinned { key: test_key().verifying_key(), revoked };
+    ctx.trust = Trust::Pinned { key: test_key().verifying_key(), revoked, pq: ReleasePq::Unpinned };
     let (r, out) = run(&ctx, Opts::default());
     assert!(matches!(r.unwrap(), Outcome::Installed { .. }), "{out}");
 

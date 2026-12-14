@@ -5,6 +5,7 @@
 **Updated**: 2026-12-07. Chain sync batches are dual-signed; see "Implementation status (2026-12-07, card 464631e6)". Earlier: 2026-12-04, status audited against the code; see "Implementation status (2026-12-04)" below.
 - **Updated**: 2026-10-30. **Finding: the ML-DSA-65 half is not post-quantum today.** In `weftos-rvf-crypto` 0.3.0 (`src/dual_sign.rs`), `MlDsa65Key` is an HMAC placeholder whose signing key equals its verify key (also noted at `crates/clawft-kernel/src/chain.rs:2766`). Anyone holding the "verify key" can forge the ML-DSA half. Ed25519 still gives classical authenticity. Fix tracked on the board (real FIPS 204 ML-DSA-65, for example via `pqcrypto-mldsa`, which ADR-128's T4 spike used).
 - **Updated**: 2026-10-30. **Fixed by [ADR-129](adr-129-upstream-rvf-and-real-ml-dsa.md)** (Proposed): real ML-DSA-65 in `crates/weftos-pq-sign`, a versioned suite tag on chain signatures, and legacy placeholder signatures accepted on Ed25519 only and never reported as post-quantum. The `pqcrypto-dilithium` and `weftos-rvf-crypto` `DualSignature` references below describe the old design.
+- **Updated**: 2026-11-14. **The mesh key exchange is not post-quantum.** The "ML-KEM-768 (hybrid)" row in the roadmap below was never built: `mesh_noise.rs` had a stand-in that derived its secret from public data. It is removed (card 262cfa0c), and mesh sessions are classical Noise only (see ADR-024).
 **Deciders**: K2 Symposium (D11), K5 Symposium Security Panel (D9, S5)
 **Depends-On**: ADR-025 (Ed25519 Node Identity), ADR-029 (weftos-rvf-crypto Fork Strategy)
 **Note (2026-04-28, WEFT-140)**: ADR-028 was previously shared with
@@ -45,7 +46,7 @@ The `DualSignature` type from `weftos-rvf-crypto` (version 0.3) provides the sig
 | Chain event signing | Ed25519 | ML-DSA-65 (dual) | Now (K5, this ADR) |
 | Node identity signing | Ed25519 | ML-DSA-65 (dual) | K6.0 |
 | Noise handshake DH | X25519 | -- | K6.1 |
-| Key exchange | X25519 | ML-KEM-768 (hybrid) | K6.4b |
+| Key exchange | X25519 | ML-KEM-768 (hybrid): not built, see the 2026-11-14 update | K6.4b (planned) |
 | Message signing | Ed25519 | ML-DSA-65 (optional) | K6.3 |
 
 ## Consequences

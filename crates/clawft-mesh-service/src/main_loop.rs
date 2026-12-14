@@ -196,13 +196,18 @@ fn load_key(state_dir: &Path) -> Result<(ed25519_dalek::SigningKey, bool), Start
     Ok((key, existed))
 }
 
-fn noise_config(cfg: &MeshServiceConfig) -> Option<Arc<NoiseConfig>> {
+pub(crate) fn noise_config(cfg: &MeshServiceConfig) -> Option<Arc<NoiseConfig>> {
     cfg.noise.then(|| {
         // The Noise static key is per boot: identity is bound by the box-key
         // signature over the handshake hash (admission), not by this key.
         let mut k = [0u8; 32];
         rand::rngs::OsRng.fill_bytes(&mut k);
-        Arc::new(NoiseConfig { pattern: NoisePattern::XX, local_private_key: k, remote_static_key: None })
+        Arc::new(NoiseConfig {
+            pattern: NoisePattern::XX,
+            local_private_key: k,
+            remote_static_key: None,
+            pq: cfg.noise_pq,
+        })
     })
 }
 

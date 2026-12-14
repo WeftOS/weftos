@@ -318,7 +318,13 @@ rvf-crypto = { version = "0.3", default-features = false, features = ["std", "ed
 rvf-wire = { version = "0.2" }
 
 # Post-quantum signatures (ADR-129): ML-DSA-65, FIPS 204 (RustCrypto, pure Rust).
-ml-dsa = { version = "0.1.1", default-features = false, features = ["alloc", "getrandom", "zeroize"] }
+# Exact pin, floor 0.1.3 (security release 2026-12-09; 0.1.2 added the
+# rejection-sampling error that weftos-pq-sign relies on). Bump deliberately.
+ml-dsa = { version = "=0.1.3", default-features = false, features = ["alloc", "getrandom", "zeroize"] }
+# Post-quantum KEM (ADR-024 amendment 2026-12-13): ML-KEM-768, FIPS 203
+# (RustCrypto, pure Rust, no build script). Exact pin; the same version Bot
+# Link's link-crypto uses. Mesh hybrid Noise suite (mesh_pq.rs).
+ml-kem = { version = "=0.3.8", default-features = false, features = ["alloc", "zeroize"] }
 
 # CBOR codec (ExoChain payload format)
 ciborium = "0.2"

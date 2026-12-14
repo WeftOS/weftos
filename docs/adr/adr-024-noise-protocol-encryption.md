@@ -2,7 +2,7 @@
 
 **Date**: 2026-04-03
 **Status**: Accepted — partially implemented
-**Updated**: 2026-12-07. Noise on by default with an explicit plaintext opt-out; see "Implementation status (2026-12-07, card 464631e6)". Earlier: 2026-12-04, status audited against the code; see "Implementation status (2026-12-04)" below.
+**Updated**: 2026-12-13. The ML-KEM-768 stand-in is removed and a real hybrid suite replaces it (`Noise_XXpsk3_25519_ChaChaPoly_SHA256` + ML-KEM-768 psk), off by default behind `kernel.mesh.noise_pq`; see "Amendment: hybrid post-quantum suite (2026-12-13)". 2026-12-07: Noise on by default with an explicit plaintext opt-out; see "Implementation status (2026-12-07, card 464631e6)". Earlier: 2026-12-04, status audited against the code; see "Implementation status (2026-12-04)" below.
 **Deciders**: K5 Symposium Security Panel (D3), Mesh Architecture Panel (M3)
 **Depends-On**: ADR-025 (Ed25519 Node Identity)
 
@@ -57,7 +57,7 @@ Browser nodes run WASM-compiled `snow` for Noise handshakes over WebSocket, sinc
 ### Neutral
 - ChaChaPoly removes any dependency on AES-NI hardware, making performance consistent across x86, ARM, and WASM targets
 - BLAKE2b as the Noise hash function is distinct from the SHAKE-256 used by ExoChain (coexistence documented in ADR-043)
-- The hybrid ML-KEM-768 post-quantum key exchange (K6.4b) runs inside the Noise-encrypted channel, not alongside it
+- The hybrid ML-KEM-768 post-quantum key exchange runs inside the Noise handshake as the psk of an XXpsk3 suite (amended 2026-12-13; the K6.4b plan of a separate step inside the encrypted channel was never built for real)
 
 ## Implementation status (2026-12-04)
 
@@ -85,3 +85,84 @@ Branch `w2/sec-transport`, not yet merged to `target-0.8.5`. Status stays "Accep
   `noise_key_path` is set, the ML-KEM-768 upgrade is a stub. The side listeners of
   `workload_host_serve` and `cog_ingest_serve` keep their own `noise` flag, which already
   defaulted to on.
+
+## Amendment: hybrid post-quantum suite (2026-12-13, cards 262cfa0c and 0901c6c3)
+
+Branch `lane/hard-pq`, not yet merged. Status stays "Accepted — partially implemented".
+
+**Removed.** `KemUpgradeProtocol::execute` derived its "ML-KEM-768" secret as
+SHA-256 of a constant and the peer's public key, which anyone can compute. It had
+no callers and never touched the Noise keys. It and `HybridKeyExchange` are gone;
+`WeftHandshake.kem_supported` stays on the wire for older nodes, is always sent
+`false`, and `negotiate_kem` never selects a KEM. A release-source test fails if
+the stand-in comes back.
+
+**Added: the hybrid suite** (`crates/clawft-kernel/src/mesh_pq.rs`,
+`NoiseChannel::initiate`/`respond` in `mesh_noise.rs`):
+
+```text
+Noise_XXpsk3_25519_ChaChaPoly_SHA256
+-> e,               payload "WPQ\x01" || ek    (fresh ML-KEM-768 key pair per handshake)
+<- e, ee, s, es,    payload "WPQ\x01" || ct    (encrypted; ct = Encaps(ek))
+-> s, se, psk       psk = HKDF-SHA256(salt = "weftos/mesh-noise/xxpsk3-mlkem768/v1",
+                                      ikm = ss, info = SHA-256(ek) || SHA-256(ct))
+```
+
+- Noise mixes the psk into the chaining key (`MixKeyAndHash`), so the transport keys
+  depend on X25519 *and* ML-KEM-768. A recorded session is safe unless both are
+  broken. `ek` and `ct` are handshake payloads, so they are in the handshake hash
+  that the signed `AdmitHello` covers, and they are bound into the psk.
+- This deviates from the card's sketch (`HKDF(handshake_hash, noise_export || ss)`
+  after the handshake): `snow` exposes no exporter or chaining key, and re-keying
+  from public values plus `ss` alone would drop the classical half. The psk route
+  is Noise's own mechanism for mixing an external secret and needs no extra round
+  trip.
+- Crate: RustCrypto `ml-kem` `=0.3.8` (pure Rust, no build script, exact pin; the
+  version Bot Link's `link-crypto` uses). Needs owner diff-gate rows.
+- Tests (`mesh_pq_tests.rs`): two NIST ACVP ML-KEM-768 encapsulation vectors; a
+  known answer for the psk combiner computed independently (Python `hmac`); psk
+  binds `ss`, `ek` and `ct`; with every X25519 key fixed, a different ML-KEM
+  secret changes the first transport ciphertext, using the same `responder_psk` /
+  `initiator_psk` helpers `NoiseChannel::{respond,initiate}` call (so a change to
+  the production psk path changes that test too); a wrong psk fails message three;
+  hybrid-to-hybrid and hybrid-to-classical-policy sessions over TCP report
+  `is_post_quantum()`; `required` refuses a classical dial; a hybrid dial answered
+  by an old classical responder (or an attacker who strips the offer) fails at
+  message two instead of falling back.
+
+**Policy and cutover** (`kernel.mesh.noise_pq`, `MeshNoisePq`):
+
+| Mode | Dials with | Answers |
+|---|---|---|
+| `classical` (default) | XX | XX and hybrid |
+| `hybrid` | hybrid, never retried as XX | XX and hybrid |
+| `required` | hybrid | hybrid only |
+
+1. Ship this build with the default everywhere: every node now answers the hybrid
+   suite, and nothing changes on the wire.
+2. When every node of a mesh runs it, set `noise_pq = "hybrid"`.
+3. Then `required`, so a classical dial (an attacker stripping the offer to force
+   a classical session) is refused.
+
+**Which listeners the policy reaches** (review fix, 2026-12-13). `noise_pq` is one
+policy for every Noise listener and dialer of a node:
+
+| Surface | Where the policy comes from | `required` also fails closed when |
+|---|---|---|
+| Main mesh listener and seed dials | `kernel.mesh.noise_pq` (`boot.rs`) | `noise = false` (`MeshConfig::transport_security` refuses it) |
+| cog-store owner listener and its dials to remote owners | `kernel.mesh.noise_pq`, via `cog_ingest_serve::start_on_bus` | `store_owner.noise = false`, or a remote route with `noise: false` |
+| workload-host listener and the placement connector | `kernel.mesh.noise_pq`, via `workload_place_rpc` | `noise: false` in `workload-host.json` |
+| Machine mesh service listener and seed dials | `noise_pq` in `mesh.toml` | `noise = false` (config validation) |
+
+The policy for the cog-store and workload-host surfaces is read from the kernel's
+mesh config, so one setting covers a daemon. The mesh service is a separate process
+with its own `mesh.toml`: set `noise_pq` there too. A listener that cannot take the
+policy because it carries no Noise (`noise = false`) is a boot error under
+`required`, never a silent plaintext listener. `mem://` links are in-process and
+carry no network traffic.
+
+**Not done yet.** No per-peer "post-quantum seen" pin (a responder in `hybrid`
+mode still accepts a classical dial from a peer that used the hybrid suite
+before); IK still never runs; the Noise static key is
+still not separate from the boot key file. The mesh e2e between two daemons in
+`hybrid` mode is not run yet.

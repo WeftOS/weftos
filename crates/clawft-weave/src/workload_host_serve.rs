@@ -23,7 +23,10 @@ use std::sync::Arc;
 
 use clawft_kernel::chain::ChainManager;
 use clawft_kernel::mesh_artifact::ArtifactExchange;
-use clawft_kernel::workload_ctl::{FactsSource, WorkloadHostService, listen_tcp, serve_listener};
+use clawft_kernel::mesh_noise::{MeshNoisePq, require_noise_for_pq};
+use clawft_kernel::workload_ctl::{
+    FactsSource, MAX_SESSIONS, WorkloadHostService, listen_tcp, serve_listener_pq,
+};
 use clawft_kernel::workload_governance::{NodeTrustTier, WorkloadGate};
 use clawft_kernel::workload_pkg::TrustAnchors;
 use clawft_kernel::workload_pkg::codec::hex_decode_exact;
@@ -236,16 +239,26 @@ pub fn local_host(p: HostParts<'_>) -> Result<WorkloadHostService, String> {
     Ok(svc)
 }
 
-/// Bind `cfg.listen` and serve `svc` in the background. Returns the bound
+/// Bind `cfg.listen` and serve `svc` in the background under the mesh
+/// post-quantum policy `pq` (`kernel.mesh.noise_pq`). Returns the bound
 /// address.
-pub async fn serve(cfg: &HostConfig, svc: Arc<WorkloadHostService>) -> Result<SocketAddr, String> {
+///
+/// # Errors
+/// `pq = required` with `noise = false` in the host config (a plaintext
+/// listener could not refuse classical handshakes), or a bind failure.
+pub async fn serve(
+    cfg: &HostConfig,
+    svc: Arc<WorkloadHostService>,
+    pq: MeshNoisePq,
+) -> Result<SocketAddr, String> {
+    require_noise_for_pq(cfg.noise, pq).map_err(|e| format!("workload-host {e}"))?;
     let listener = listen_tcp(&cfg.listen)
         .await
         .map_err(|e| format!("workload-host listen {}: {e}", cfg.listen))?;
     let bound = listener.local_addr().map_err(|e| e.to_string())?;
     let noise = cfg.noise;
     tokio::spawn(async move {
-        if let Err(e) = serve_listener(listener, svc, noise).await {
+        if let Err(e) = serve_listener_pq(listener, svc, noise, MAX_SESSIONS, pq).await {
             tracing::warn!(error = %e, "workload-host listener stopped");
         }
     });

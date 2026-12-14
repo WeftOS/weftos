@@ -123,6 +123,8 @@ dirs = { workspace = true }
 tempfile = { workspace = true }
 blake3 = { workspace = true, optional = true }
 ed25519-dalek = { workspace = true }
+# `weaver update` checks the Ed25519 + ML-DSA-65 release signature (.dsig).
+weftos-pq-sign = { workspace = true }
 libc = "0.2"
 # `weaver update` verifies releases with the COG-008 pinned WeaveLogic release key.
 cog-repo = { workspace = true }

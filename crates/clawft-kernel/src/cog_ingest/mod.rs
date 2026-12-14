@@ -33,6 +33,8 @@ pub mod vector_dir;
 mod tests;
 #[cfg(test)]
 mod tests_forward;
+#[cfg(test)]
+mod tests_pq;
 #[cfg(all(test, feature = "ecc"))]
 mod tests_persist;
 

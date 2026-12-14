@@ -543,11 +543,13 @@ mod tests {
             pattern: NoisePattern::XX,
             local_private_key: key_a,
             remote_static_key: None,
+            pq: crate::mesh_noise::MeshNoisePq::Classical,
         };
         let cfg_b = NoiseConfig {
             pattern: NoisePattern::XX,
             local_private_key: key_b,
             remote_static_key: None,
+            pq: crate::mesh_noise::MeshNoisePq::Classical,
         };
 
         let node_a = tokio::spawn(async move {

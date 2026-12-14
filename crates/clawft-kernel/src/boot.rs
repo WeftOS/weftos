@@ -836,6 +836,7 @@ impl<P: Platform> Kernel<P> {
                         pattern: crate::mesh_noise::NoisePattern::XX,
                         local_private_key: private_key,
                         remote_static_key: None,
+                        pq: mesh_config.noise_pq,
                     }))
                 } else {
                     None
@@ -3242,6 +3243,29 @@ mod tests {
         let rt = kernel.a2a_router().mesh_runtime().expect("mesh runtime");
         assert_eq!(rt.transport_security(), Some(MeshTransportSecurity::PlaintextOptOut));
         kernel.shutdown().await.unwrap();
+    }
+
+    /// `noise_pq = "required"` cannot refuse classical on a plaintext mesh,
+    /// so that combination fails boot rather than running plaintext.
+    #[cfg(all(feature = "native", feature = "mesh"))]
+    #[tokio::test]
+    async fn boot_refuses_required_post_quantum_with_plaintext() {
+        use clawft_types::config::{MeshConfig, MeshNoisePq};
+
+        let mut kconfig = test_kernel_config();
+        kconfig.mesh = Some(MeshConfig {
+            enabled: true,
+            listen_addr: "127.0.0.1:0".into(),
+            noise: false,
+            allow_plaintext: true,
+            noise_pq: MeshNoisePq::Required,
+            ..MeshConfig::default()
+        });
+        let err = Kernel::boot(test_config(), kconfig, Arc::new(NativePlatform::new()))
+            .await
+            .err()
+            .expect("required post-quantum over plaintext must not boot");
+        assert!(err.to_string().contains("noise_pq"), "{err}");
     }
 
     /// ADR-026: QUIC verifies no TLS certificate, so QUIC without Noise is

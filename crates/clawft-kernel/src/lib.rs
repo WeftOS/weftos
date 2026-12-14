@@ -473,6 +473,9 @@ pub mod mesh_mdns;
 pub mod mesh_mode;
 #[cfg(feature = "mesh")]
 pub mod mesh_noise;
+/// Hybrid post-quantum Noise suite: ML-KEM-768 secret as the XXpsk3 psk.
+#[cfg(feature = "mesh")]
+pub mod mesh_pq;
 #[cfg(feature = "mesh")]
 pub mod mesh_process;
 #[cfg(feature = "mesh")]

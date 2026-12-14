@@ -23,6 +23,7 @@ use clawft_kernel::artifact_store::ArtifactStore;
 use clawft_kernel::boot::Kernel;
 use clawft_kernel::chain::ChainManager;
 use clawft_kernel::mesh_artifact::{ArtifactExchange, ExchangeConfig};
+use clawft_kernel::mesh_noise::MeshNoisePq;
 use clawft_kernel::workload_ctl::msg::method;
 use clawft_kernel::workload_ctl::{
     CtlConfig, FactsSource, LifecyclePolicy, MeshConnector, PlaceOrder, PlacementControlPlane,
@@ -442,6 +443,16 @@ fn wire_facts_refresher(host: &WorkloadHostService, membership: Arc<clawft_kerne
     }));
 }
 
+/// `kernel.mesh.noise_pq` of this kernel (classical when no mesh is configured).
+async fn mesh_noise_pq(kernel: &Arc<RwLock<Kernel<NativePlatform>>>) -> MeshNoisePq {
+    let k = kernel.read().await;
+    k.kernel_config()
+        .mesh
+        .as_ref()
+        .map(|m| m.noise_pq)
+        .unwrap_or_default()
+}
+
 async fn build(
     kernel: &Arc<RwLock<Kernel<NativePlatform>>>,
 ) -> Result<Arc<PlacementControlPlane>, String> {
@@ -449,6 +460,7 @@ async fn build(
         .get()
         .ok_or("placement not initialised (no daemon key)")?;
     let dir = &boot.runtime_dir;
+    let pq = mesh_noise_pq(kernel).await;
     let k = kernel.read().await;
     let chain = k
         .chain_manager()
@@ -560,6 +572,7 @@ async fn build(
             Some(identity),
             Some(dir.join(crate::cog_ingest_serve::VECTOR_STORE_DIR)),
             Some(broker.clone()),
+            pq,
         )
         .await
         {
@@ -641,7 +654,7 @@ async fn build(
         }
         None => tracing::warn!("no home directory: project.fetch is not served on this node"),
     }
-    let conn = Arc::new(MeshConnector::new(true));
+    let conn = Arc::new(MeshConnector::new(true).with_noise_pq(pq));
     let local_addr = conn.register_local("local", local);
     let seeds = load_seeds(dir, gate.clone(), &chain)?;
     let plane =
@@ -1052,7 +1065,7 @@ pub async fn start_serving(
     PLANE.get_or_try_init(|| build(&kernel)).await?;
     let host = HOST.get().cloned().ok_or("workload-host was not built")?;
     let adv = host.advertisement();
-    let bound = serve(&cfg, host).await?;
+    let bound = serve(&cfg, host, mesh_noise_pq(&kernel).await).await?;
     let _ = SERVED.set(bound);
     tracing::info!(addr = %bound, advertise = %cfg.advertised(), node = %adv.node_id,
         methods = adv.methods.len(), "workload-host served");

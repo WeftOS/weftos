@@ -269,7 +269,7 @@ async fn daemon(bind: &str) -> (crate::cog_ingest_serve::IngestRuntime, Arc<Brok
     ))
     .unwrap();
     let broker = Arc::new(Broker::new(BrokerConfig::new("n")));
-    let rt = start_on_bus(&cfg, &SigningKey::from_bytes(&[9; 32]), None, None, Some(broker.clone())).await.unwrap();
+    let rt = start_on_bus(&cfg, &SigningKey::from_bytes(&[9; 32]), None, None, Some(broker.clone()), Default::default()).await.unwrap();
     let reg = Registrar::new(broker.clone(), Path::new("/run/test/cogbus.sock"))
         .with_store_sink(rt.store_sink.clone().unwrap());
     (rt, broker, reg)

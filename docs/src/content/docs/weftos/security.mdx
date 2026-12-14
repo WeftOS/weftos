@@ -21,7 +21,7 @@ The mesh listener defaults to loopback `127.0.0.1:9489` (CHANGELOG 0.8.4-rc.1); 
 
 ## Post-quantum pieces
 
-- **ML-KEM-768 key exchange: placeholder, not protection.** `mesh_noise.rs` defines `KemConfig`, a negotiation result and a `HybridKeyExchange`, and `WeftHandshake` carries a `kem_supported` flag (`mesh.rs`). The exchange step is a stand-in: `KemUpgrade::execute` derives the "post-quantum" secret as a SHA-256 of the string `ml-kem-768-simulated` plus the remote public key, and its own comment says a real implementation would use ML-KEM-768 encapsulate and decapsulate. Do not rely on it for quantum resistance. The classical Noise session (X25519, ChaCha20-Poly1305) is what protects mesh traffic.
+- **No post-quantum key exchange.** Mesh sessions are classical Noise XX only (X25519, ChaCha20-Poly1305), so recorded traffic is not protected against a future quantum attacker. An earlier ML-KEM-768 "upgrade" step in `mesh_noise.rs` derived its secret from public data; it had no callers and has been removed. Nodes send `WeftHandshake.kem_supported = false` and decline a `true` from an older peer (`negotiate_kem`). A real ML-KEM-768 hybrid is a future, owner-approved change.
 - **ML-DSA-65 chain signatures**: `ChainManager` can hold an ML-DSA-65 key next to the Ed25519 key and `dual_sign` events; the key is optional (`chain.rs`). See [ExoChain](/docs/weftos/exochain).
 
 ## Peer admission

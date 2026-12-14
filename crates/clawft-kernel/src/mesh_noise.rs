@@ -1,14 +1,22 @@
 //! Noise Protocol encryption for mesh transport (K6.1).
 //!
-//! Wraps raw [`MeshStream`] with Noise XX or IK handshake encryption.
-//! The actual `snow` integration is planned for a future milestone;
-//! this module provides the trait contract and a passthrough
-//! implementation for testing.
+//! Wraps raw [`MeshStream`] with a Noise handshake (`snow`), plus a
+//! plaintext passthrough for tests. Two suites:
+//!
+//! - classical `Noise_XX_25519_ChaChaPoly_SHA256`;
+//! - hybrid `Noise_XXpsk3_25519_ChaChaPoly_SHA256` with an ephemeral
+//!   ML-KEM-768 exchange whose secret is the psk ([`crate::mesh_pq`]).
+//!
+//! The dialing side picks the suite from [`NoiseConfig::pq`]; the answering
+//! side recognises it from the first message and answers either, unless the
+//! policy is [`MeshNoisePq::Required`], which refuses classical.
 
 use async_trait::async_trait;
+pub use clawft_types::config::MeshNoisePq;
 use serde::{Deserialize, Serialize};
 
 use crate::mesh::{MeshError, MeshStream};
+use crate::mesh_pq;
 
 /// Encrypted channel wrapping a raw mesh stream.
 ///
@@ -42,6 +50,13 @@ pub trait EncryptedChannel: Send + Sync + 'static {
         None
     }
 
+    /// Whether this session's keys include a post-quantum (ML-KEM-768)
+    /// secret, i.e. it ran the hybrid suite. `false` for classical Noise and
+    /// for plaintext.
+    fn is_post_quantum(&self) -> bool {
+        false
+    }
+
     /// Close the encrypted channel gracefully.
     async fn close(&mut self) -> Result<(), MeshError>;
 }
@@ -70,12 +85,29 @@ pub struct EncryptedPeer {
     pub remote_static_key: Vec<u8>,
     /// Handshake pattern used to establish the session.
     pub pattern: NoisePattern,
-    /// Whether a post-quantum KEM upgrade was negotiated.
+    /// Legacy placeholder from the removed post-handshake KEM upgrade
+    /// (card 262cfa0c); always `false`, and not a statement about the
+    /// session. Whether a session is post-quantum is
+    /// [`EncryptedChannel::is_post_quantum`] (the hybrid Noise suite,
+    /// [`crate::mesh_pq`]). Kept for serde compatibility with older
+    /// descriptors; a `true` read from one is discarded on deserialize,
+    /// never treated as protection.
+    #[serde(default, deserialize_with = "deserialize_never_upgraded")]
     pub kem_upgraded: bool,
     /// Wall-clock microseconds when the session was established.
     pub established_at_unix_us: u64,
     /// Peer socket address string (if known).
     pub address: Option<String>,
+}
+
+/// Read a `kem_upgraded` flag and discard it: the flag is a legacy
+/// placeholder, and an older descriptor's claim is never protection.
+fn deserialize_never_upgraded<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let _claimed = bool::deserialize(deserializer)?;
+    Ok(false)
 }
 
 impl EncryptedPeer {
@@ -108,20 +140,98 @@ pub struct NoiseConfig {
 
     /// Remote static public key (required for IK, optional for XX).
     pub remote_static_key: Option<[u8; 32]>,
+
+    /// Post-quantum policy: which suite to dial with, and whether to refuse
+    /// classical handshakes when answering.
+    pub pq: MeshNoisePq,
+}
+
+impl NoiseConfig {
+    /// Noise XX with a fresh random static key and the post-quantum policy
+    /// `pq`: what the side listeners (cog-store, workload-host) and their
+    /// connectors use, where identity is bound by signed requests and not by
+    /// the Noise static key.
+    pub fn ephemeral_xx(pq: MeshNoisePq) -> Self {
+        Self {
+            pattern: NoisePattern::XX,
+            local_private_key: rand::random(),
+            remote_static_key: None,
+            pq,
+        }
+    }
+}
+
+/// Refuse the combination "post-quantum required, transport plaintext".
+///
+/// `noise = false` leaves a listener without a handshake, so
+/// [`MeshNoisePq::Required`] could not refuse anything and would silently
+/// accept plaintext.
+///
+/// # Errors
+/// [`MeshError::Handshake`] when `pq` is [`MeshNoisePq::Required`] and
+/// `noise` is false.
+pub fn require_noise_for_pq(noise: bool, pq: MeshNoisePq) -> Result<(), MeshError> {
+    if !noise && pq == MeshNoisePq::Required {
+        return Err(MeshError::Handshake(
+            "kernel.mesh.noise_pq = \"required\" cannot be combined with a plaintext listener \
+             (noise = false)"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Which Noise suite a session ran.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NoiseSuite {
+    /// `Noise_XX_25519_ChaChaPoly_SHA256`.
+    Classical,
+    /// `Noise_XXpsk3_25519_ChaChaPoly_SHA256` + ML-KEM-768 psk.
+    HybridMlKem768,
+}
+
+fn pq_err(e: mesh_pq::PqError) -> MeshError {
+    MeshError::Handshake(e.to_string())
+}
+
+fn initiator_for(params: &str, config: &NoiseConfig) -> Result<snow::HandshakeState, MeshError> {
+    snow::Builder::new(
+        params
+            .parse()
+            .map_err(|e| MeshError::Handshake(format!("bad noise params: {e}")))?,
+    )
+    .local_private_key(&config.local_private_key)
+    .map_err(|e| MeshError::Handshake(format!("bad private key: {e}")))?
+    .build_initiator()
+    .map_err(|e| MeshError::Handshake(format!("build initiator: {e}")))
+}
+
+fn responder_for(params: &str, config: &NoiseConfig) -> Result<snow::HandshakeState, MeshError> {
+    snow::Builder::new(
+        params
+            .parse()
+            .map_err(|e| MeshError::Handshake(format!("bad noise params: {e}")))?,
+    )
+    .local_private_key(&config.local_private_key)
+    .map_err(|e| MeshError::Handshake(format!("bad private key: {e}")))?
+    .build_responder()
+    .map_err(|e| MeshError::Handshake(format!("build responder: {e}")))
 }
 
 // ── Snow-backed Noise Protocol implementation ───────────────────
 
 /// Real Noise Protocol encrypted channel using `snow`.
 ///
-/// Performs a Noise XX handshake over the underlying `MeshStream`,
-/// then encrypts/decrypts all subsequent messages using the established
-/// session keys. Uses `Noise_XX_25519_ChaChaPoly_SHA256`.
+/// Performs a Noise handshake over the underlying `MeshStream` (classical
+/// XX or the hybrid XXpsk3 + ML-KEM-768 suite, see the module docs), then
+/// encrypts/decrypts all subsequent messages using the session keys.
 pub struct NoiseChannel {
     stream: Box<dyn MeshStream>,
     transport: snow::TransportState,
     remote_static: Option<Vec<u8>>,
     handshake_hash: Vec<u8>,
+    suite: NoiseSuite,
 }
 
 impl NoiseChannel {
@@ -131,116 +241,157 @@ impl NoiseChannel {
         &self.handshake_hash
     }
 
-    /// Perform a Noise XX handshake as the initiator and return an encrypted channel.
+    /// The suite this session ran.
+    pub fn suite(&self) -> NoiseSuite {
+        self.suite
+    }
+
+    fn finish(
+        stream: Box<dyn MeshStream>,
+        handshake: snow::HandshakeState,
+        suite: NoiseSuite,
+        role: &str,
+    ) -> Result<Self, MeshError> {
+        let remote_static = handshake.get_remote_static().map(|k| k.to_vec());
+        let handshake_hash = handshake.get_handshake_hash().to_vec();
+        let transport = handshake
+            .into_transport_mode()
+            .map_err(|e| MeshError::Handshake(format!("transport mode: {e}")))?;
+        tracing::info!(?suite, role, "noise handshake complete");
+        Ok(Self {
+            stream,
+            transport,
+            remote_static,
+            handshake_hash,
+            suite,
+        })
+    }
+
+    /// Perform the handshake as the initiator, with the suite
+    /// [`NoiseConfig::pq`] selects. A hybrid dial to a classical-only
+    /// responder fails; it is never retried as classical.
     pub async fn initiate(
         mut stream: Box<dyn MeshStream>,
         config: &NoiseConfig,
     ) -> Result<Self, MeshError> {
-        let builder = snow::Builder::new(
-            "Noise_XX_25519_ChaChaPoly_SHA256"
-                .parse()
-                .map_err(|e| MeshError::Handshake(format!("bad noise params: {e}")))?,
-        )
-        .local_private_key(&config.local_private_key)
-        .map_err(|e| MeshError::Handshake(format!("bad private key: {e}")))?;
+        if config.pq == MeshNoisePq::Classical {
+            return Self::initiate_classical(stream, config).await;
+        }
+        let mut hs = initiator_for(mesh_pq::HYBRID_NOISE_PARAMS, config)?;
+        let mut buf = vec![0u8; 65535];
+        let kem = mesh_pq::KemEphemeral::generate();
+        let ek = kem.encapsulation_key();
 
-        let mut handshake = builder
-            .build_initiator()
-            .map_err(|e| MeshError::Handshake(format!("build initiator: {e}")))?;
+        // -> e, [MAGIC || ek]
+        let len = hs
+            .write_message(&mesh_pq::encode_offer(&ek), &mut buf)
+            .map_err(|e| MeshError::Handshake(format!("write msg 1: {e}")))?;
+        stream.send(&buf[..len]).await?;
 
+        // <- e, ee, s, es, [MAGIC || ct]
+        let msg = stream.recv().await?;
+        let len = hs.read_message(&msg, &mut buf).map_err(|e| {
+            MeshError::Handshake(format!(
+                "read msg 2 of the hybrid suite (a classical-only peer fails here): {e}"
+            ))
+        })?;
+        let ct = mesh_pq::parse_reply(&buf[..len]).map_err(pq_err)?.to_vec();
+        let psk = mesh_pq::initiator_psk(&kem, &ek, &ct).map_err(pq_err)?;
+        hs.set_psk(mesh_pq::PSK_LOCATION, &psk[..])
+            .map_err(|e| MeshError::Handshake(format!("set psk: {e}")))?;
+
+        // -> s, se, psk
+        let len = hs
+            .write_message(&[], &mut buf)
+            .map_err(|e| MeshError::Handshake(format!("write msg 3: {e}")))?;
+        stream.send(&buf[..len]).await?;
+        Self::finish(stream, hs, NoiseSuite::HybridMlKem768, "initiator")
+    }
+
+    async fn initiate_classical(
+        mut stream: Box<dyn MeshStream>,
+        config: &NoiseConfig,
+    ) -> Result<Self, MeshError> {
+        let mut hs = initiator_for(mesh_pq::CLASSICAL_NOISE_PARAMS, config)?;
         let mut buf = vec![0u8; 65535];
 
-        // XX pattern: initiator sends → responder sends → initiator sends
-
         // -> e
-        let len = handshake
+        let len = hs
             .write_message(&[], &mut buf)
             .map_err(|e| MeshError::Handshake(format!("write msg 1: {e}")))?;
         stream.send(&buf[..len]).await?;
 
         // <- e, ee, s, es
         let msg = stream.recv().await?;
-        handshake
-            .read_message(&msg, &mut buf)
+        hs.read_message(&msg, &mut buf)
             .map_err(|e| MeshError::Handshake(format!("read msg 2: {e}")))?;
 
         // -> s, se
-        let len = handshake
+        let len = hs
             .write_message(&[], &mut buf)
             .map_err(|e| MeshError::Handshake(format!("write msg 3: {e}")))?;
         stream.send(&buf[..len]).await?;
-
-        let remote_static = handshake.get_remote_static().map(|k| k.to_vec());
-        let handshake_hash = handshake.get_handshake_hash().to_vec();
-
-        let transport = handshake
-            .into_transport_mode()
-            .map_err(|e| MeshError::Handshake(format!("transport mode: {e}")))?;
-
-        tracing::info!("noise XX handshake complete (initiator)");
-
-        Ok(Self {
-            stream,
-            transport,
-            remote_static,
-            handshake_hash,
-        })
+        Self::finish(stream, hs, NoiseSuite::Classical, "initiator")
     }
 
-    /// Perform a Noise XX handshake as the responder and return an encrypted channel.
+    /// Perform the handshake as the responder. The suite follows the first
+    /// message: exactly [`mesh_pq::CLASSICAL_MSG1_LEN`] bytes is classical
+    /// XX (refused under [`MeshNoisePq::Required`]), anything longer is the
+    /// hybrid suite.
     pub async fn respond(
         mut stream: Box<dyn MeshStream>,
         config: &NoiseConfig,
     ) -> Result<Self, MeshError> {
-        let builder = snow::Builder::new(
-            "Noise_XX_25519_ChaChaPoly_SHA256"
-                .parse()
-                .map_err(|e| MeshError::Handshake(format!("bad noise params: {e}")))?,
-        )
-        .local_private_key(&config.local_private_key)
-        .map_err(|e| MeshError::Handshake(format!("bad private key: {e}")))?;
-
-        let mut handshake = builder
-            .build_responder()
-            .map_err(|e| MeshError::Handshake(format!("build responder: {e}")))?;
-
         let mut buf = vec![0u8; 65535];
 
-        // XX pattern: initiator sends → responder sends → initiator sends
+        // <- e [, MAGIC || ek]
+        let msg1 = stream.recv().await?;
+        let suite = if msg1.len() == mesh_pq::CLASSICAL_MSG1_LEN {
+            if config.pq == MeshNoisePq::Required {
+                return Err(MeshError::Handshake(
+                    "classical Noise handshake refused: kernel.mesh.noise_pq = \"required\"".into(),
+                ));
+            }
+            NoiseSuite::Classical
+        } else {
+            NoiseSuite::HybridMlKem768
+        };
 
-        // <- e
+        let mut hs = match suite {
+            NoiseSuite::Classical => {
+                let mut hs = responder_for(mesh_pq::CLASSICAL_NOISE_PARAMS, config)?;
+                hs.read_message(&msg1, &mut buf)
+                    .map_err(|e| MeshError::Handshake(format!("read msg 1: {e}")))?;
+                // -> e, ee, s, es
+                let len = hs
+                    .write_message(&[], &mut buf)
+                    .map_err(|e| MeshError::Handshake(format!("write msg 2: {e}")))?;
+                stream.send(&buf[..len]).await?;
+                hs
+            }
+            NoiseSuite::HybridMlKem768 => {
+                let mut hs = responder_for(mesh_pq::HYBRID_NOISE_PARAMS, config)?;
+                let len = hs
+                    .read_message(&msg1, &mut buf)
+                    .map_err(|e| MeshError::Handshake(format!("read msg 1 (hybrid): {e}")))?;
+                let ek = mesh_pq::parse_offer(&buf[..len]).map_err(pq_err)?.to_vec();
+                let (ct, psk) = mesh_pq::responder_psk(&ek).map_err(pq_err)?;
+                hs.set_psk(mesh_pq::PSK_LOCATION, &psk[..])
+                    .map_err(|e| MeshError::Handshake(format!("set psk: {e}")))?;
+                // -> e, ee, s, es, [MAGIC || ct]
+                let len = hs
+                    .write_message(&mesh_pq::encode_reply(&ct), &mut buf)
+                    .map_err(|e| MeshError::Handshake(format!("write msg 2: {e}")))?;
+                stream.send(&buf[..len]).await?;
+                hs
+            }
+        };
+
+        // <- s, se [, psk]
         let msg = stream.recv().await?;
-        handshake
-            .read_message(&msg, &mut buf)
-            .map_err(|e| MeshError::Handshake(format!("read msg 1: {e}")))?;
-
-        // -> e, ee, s, es
-        let len = handshake
-            .write_message(&[], &mut buf)
-            .map_err(|e| MeshError::Handshake(format!("write msg 2: {e}")))?;
-        stream.send(&buf[..len]).await?;
-
-        // <- s, se
-        let msg = stream.recv().await?;
-        handshake
-            .read_message(&msg, &mut buf)
+        hs.read_message(&msg, &mut buf)
             .map_err(|e| MeshError::Handshake(format!("read msg 3: {e}")))?;
-
-        let remote_static = handshake.get_remote_static().map(|k| k.to_vec());
-        let handshake_hash = handshake.get_handshake_hash().to_vec();
-
-        let transport = handshake
-            .into_transport_mode()
-            .map_err(|e| MeshError::Handshake(format!("transport mode: {e}")))?;
-
-        tracing::info!("noise XX handshake complete (responder)");
-
-        Ok(Self {
-            stream,
-            transport,
-            remote_static,
-            handshake_hash,
-        })
+        Self::finish(stream, hs, suite, "responder")
     }
 }
 
@@ -272,6 +423,10 @@ impl EncryptedChannel for NoiseChannel {
 
     fn handshake_hash(&self) -> Option<&[u8]> {
         Some(&self.handshake_hash)
+    }
+
+    fn is_post_quantum(&self) -> bool {
+        self.suite == NoiseSuite::HybridMlKem768
     }
 
     async fn close(&mut self) -> Result<(), MeshError> {
@@ -414,134 +569,74 @@ impl KeyRotationState {
     }
 }
 
-// ── Post-quantum KEM types and hybrid handshake protocol ──────────
+// ── Legacy post-handshake KEM negotiation (WeftHandshake) ────────
+//
+// The post-quantum exchange lives inside the Noise handshake (the hybrid
+// suite, `crate::mesh_pq`); `EncryptedChannel::is_post_quantum` reports
+// it. The old post-handshake "upgrade" negotiated through
+// `WeftHandshake.kem_supported` derived its secret from public data (card
+// 262cfa0c) and is removed; the field stays on the wire for older nodes,
+// and nothing below ever selects a KEM.
 
-/// Post-quantum Key Encapsulation Mechanism (KEM) configuration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// What this node sends as [`crate::mesh::WeftHandshake::kem_supported`].
+/// Always `false`: no post-handshake KEM exists. Post-quantum protection is
+/// negotiated by the Noise suite, not by this flag.
+pub const KEM_SUPPORTED: bool = false;
+
+/// KEM capability as one peer advertises it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct KemConfig {
-    /// Whether this node supports ML-KEM-768.
+    /// Whether the peer advertises KEM support. A `true` from a remote
+    /// peer is only an offer, and this build declines it.
     pub kem_supported: bool,
-    /// KEM public key (1184 bytes for ML-KEM-768).
+    /// Advertised KEM public key, if any. This build never uses it.
     pub kem_public_key: Option<Vec<u8>>,
 }
 
+impl KemConfig {
+    /// This node's KEM capability: unsupported, no key.
+    pub fn local() -> Self {
+        Self {
+            kem_supported: KEM_SUPPORTED,
+            kem_public_key: None,
+        }
+    }
+}
+
 /// Result of KEM capability negotiation between two peers.
+///
+/// No variant means post-quantum protection: this negotiation covers only the
+/// legacy post-handshake `WeftHandshake.kem_supported` flag, which no build
+/// acts on. The real exchange is the hybrid Noise suite
+/// ([`crate::mesh_pq`]), reported by [`EncryptedChannel::is_post_quantum`].
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KemNegotiationResult {
-    /// Both sides support KEM -- full PQ protection.
-    BothSupported,
-    /// One side lacks KEM -- graceful fallback to classical.
-    GracefulDegradation,
-    /// Neither supports KEM -- classical only.
+    /// A KEM was offered (by an older or misconfigured peer) and declined.
+    /// The session stays classical Noise.
+    #[serde(alias = "GracefulDegradation")]
+    Declined,
+    /// No KEM was offered. The session is classical Noise.
     ClassicalOnly,
 }
 
+impl KemNegotiationResult {
+    /// Whether the session has post-quantum protection. Always `false`.
+    pub fn is_post_quantum(self) -> bool {
+        false
+    }
+}
+
 /// Negotiate KEM capability between two peers.
-pub fn negotiate_kem(local: &KemConfig, remote: &KemConfig) -> KemNegotiationResult {
-    match (local.kem_supported, remote.kem_supported) {
-        (true, true) => KemNegotiationResult::BothSupported,
-        (true, false) | (false, true) => KemNegotiationResult::GracefulDegradation,
-        (false, false) => KemNegotiationResult::ClassicalOnly,
-    }
-}
-
-/// Result of a hybrid key exchange (classical Noise XX + optional ML-KEM-768).
-#[derive(Debug, Clone)]
-pub struct HybridKeyExchange {
-    /// Classical shared secret (from Noise XX X25519 DH).
-    pub classical_secret: Vec<u8>,
-    /// Post-quantum shared secret (from ML-KEM-768, if both sides support).
-    pub pq_secret: Option<Vec<u8>>,
-    /// Final combined key: SHA-256(classical || pq || "weftos-hybrid-kem-v1").
-    pub final_key: Vec<u8>,
-    /// Whether PQ was used.
-    pub pq_active: bool,
-}
-
-impl HybridKeyExchange {
-    /// Combine classical and PQ secrets into a final hybrid key.
-    ///
-    /// The combination is: `SHA-256(classical || pq || "weftos-hybrid-kem-v1")`.
-    /// When `pq` is `None`, the domain tag still differentiates the output
-    /// from a raw classical key.
-    pub fn combine(classical: Vec<u8>, pq: Option<Vec<u8>>) -> Self {
-        use sha2::{Digest, Sha256};
-        let mut hasher = Sha256::new();
-        hasher.update(&classical);
-        if let Some(ref pq_s) = pq {
-            hasher.update(pq_s);
-        }
-        hasher.update(b"weftos-hybrid-kem-v1");
-        let final_key = hasher.finalize().to_vec();
-
-        Self {
-            pq_active: pq.is_some(),
-            classical_secret: classical,
-            pq_secret: pq,
-            final_key,
-        }
-    }
-}
-
-/// KEM upgrade protocol: runs after Noise XX handshake completes,
-/// before sync streams are opened.
 ///
-/// When both peers support ML-KEM-768, the upgrade must complete
-/// before any sync stream traffic begins, protecting against
-/// store-now-decrypt-later attacks.
-pub struct KemUpgradeProtocol {
-    /// Local KEM config.
-    pub local: KemConfig,
-    /// Remote KEM config (from WeftHandshake).
-    pub remote: KemConfig,
-    /// Negotiation result.
-    pub result: KemNegotiationResult,
-}
-
-impl KemUpgradeProtocol {
-    /// Create a new KEM upgrade protocol from local and remote configs.
-    pub fn new(local: KemConfig, remote: KemConfig) -> Self {
-        let result = negotiate_kem(&local, &remote);
-        Self {
-            local,
-            remote,
-            result,
-        }
-    }
-
-    /// Whether sync streams should wait for KEM to complete.
-    ///
-    /// Returns `true` when both sides support KEM, meaning the
-    /// PQ key exchange MUST finish before any sync traffic flows.
-    pub fn requires_upgrade(&self) -> bool {
-        self.result == KemNegotiationResult::BothSupported
-    }
-
-    /// Execute the KEM exchange, combining the classical Noise secret
-    /// with the post-quantum shared secret (when both sides support it).
-    ///
-    /// In the current placeholder implementation, the PQ secret is
-    /// derived deterministically from the remote KEM public key.
-    /// A real implementation would use ML-KEM-768 encapsulate/decapsulate.
-    pub fn execute(&self, classical_secret: Vec<u8>) -> HybridKeyExchange {
-        match self.result {
-            KemNegotiationResult::BothSupported => {
-                // In real impl: ML-KEM-768 encapsulate/decapsulate.
-                // Placeholder: derive PQ secret from remote public key.
-                let pq_secret = {
-                    use sha2::{Digest, Sha256};
-                    let mut h = Sha256::new();
-                    h.update(b"ml-kem-768-simulated");
-                    if let Some(ref pk) = self.remote.kem_public_key {
-                        h.update(pk);
-                    }
-                    h.finalize().to_vec()
-                };
-                HybridKeyExchange::combine(classical_secret, Some(pq_secret))
-            }
-            _ => HybridKeyExchange::combine(classical_secret, None),
-        }
+/// Never selects a KEM. An offer from either side, including a `true`
+/// `kem_supported` from a node running an older build, is declined, and
+/// the session keys come from the Noise handshake alone.
+pub fn negotiate_kem(local: &KemConfig, remote: &KemConfig) -> KemNegotiationResult {
+    if local.kem_supported || remote.kem_supported {
+        KemNegotiationResult::Declined
+    } else {
+        KemNegotiationResult::ClassicalOnly
     }
 }
 
@@ -651,7 +746,7 @@ mod tests {
             node_id: "node-a".into(),
             remote_static_key: vec![1, 2, 3, 4],
             pattern: NoisePattern::XX,
-            kem_upgraded: true,
+            kem_upgraded: false,
             established_at_unix_us: 1_700_000_000_000_000,
             address: Some("127.0.0.1:9489".into()),
         };
@@ -660,7 +755,7 @@ mod tests {
         assert_eq!(restored.node_id, "node-a");
         assert_eq!(restored.remote_static_key, vec![1, 2, 3, 4]);
         assert_eq!(restored.pattern, NoisePattern::XX);
-        assert!(restored.kem_upgraded);
+        assert!(!restored.kem_upgraded);
         assert_eq!(restored.established_at_unix_us, 1_700_000_000_000_000);
         assert_eq!(restored.address.as_deref(), Some("127.0.0.1:9489"));
     }
@@ -671,6 +766,7 @@ mod tests {
             pattern: NoisePattern::XX,
             local_private_key: [0x42; 32],
             remote_static_key: None,
+            pq: MeshNoisePq::Classical,
         };
         assert_eq!(cfg.pattern, NoisePattern::XX);
         assert_eq!(cfg.local_private_key, [0x42; 32]);
@@ -680,6 +776,7 @@ mod tests {
             pattern: NoisePattern::IK,
             local_private_key: [1; 32],
             remote_static_key: Some([2; 32]),
+            pq: MeshNoisePq::Classical,
         };
         assert_eq!(cfg_ik.pattern, NoisePattern::IK);
         assert_eq!(cfg_ik.remote_static_key, Some([2; 32]));
@@ -789,200 +886,167 @@ mod tests {
         assert!(result.is_err());
     }
 
-    // ── KEM negotiation and hybrid handshake tests ───────────────
+    // ── Legacy post-handshake KEM: removed (card 262cfa0c) ───
 
-    #[test]
-    fn kem_negotiation_both_supported() {
-        let local = KemConfig {
+    fn offer() -> KemConfig {
+        KemConfig {
             kem_supported: true,
             kem_public_key: Some(vec![0xAA; 1184]),
-        };
-        let remote = KemConfig {
-            kem_supported: true,
-            kem_public_key: Some(vec![0xBB; 1184]),
-        };
-        assert_eq!(
-            negotiate_kem(&local, &remote),
-            KemNegotiationResult::BothSupported,
-        );
+        }
+    }
+
+    /// The non-test part of this module (everything before the first
+    /// `#[cfg(test)]`), i.e. what a release build compiles.
+    fn release_source() -> &'static str {
+        let src = include_str!("mesh_noise.rs");
+        let cut = src.find("#[cfg(test)]").expect("test section present");
+        &src[..cut]
     }
 
     #[test]
-    fn kem_negotiation_graceful_degradation() {
-        // Local supports, remote does not.
-        let local = KemConfig {
-            kem_supported: true,
-            kem_public_key: Some(vec![0xAA; 1184]),
-        };
-        let remote = KemConfig {
-            kem_supported: false,
-            kem_public_key: None,
-        };
-        assert_eq!(
-            negotiate_kem(&local, &remote),
-            KemNegotiationResult::GracefulDegradation,
-        );
-
-        // Remote supports, local does not.
-        assert_eq!(
-            negotiate_kem(&remote, &local),
-            KemNegotiationResult::GracefulDegradation,
-        );
+    fn release_build_has_no_simulated_kem() {
+        let release = release_source();
+        for needle in [
+            concat!("simu", "lated"),
+            concat!("KemUpgrade", "Protocol"),
+            concat!("HybridKey", "Exchange"),
+            concat!("Both", "Supported"),
+        ] {
+            assert!(
+                !release.contains(needle),
+                "release code of mesh_noise.rs still contains {needle:?}"
+            );
+        }
     }
 
     #[test]
-    fn kem_negotiation_classical_only() {
-        let local = KemConfig {
-            kem_supported: false,
-            kem_public_key: None,
-        };
-        let remote = KemConfig {
-            kem_supported: false,
-            kem_public_key: None,
-        };
-        assert_eq!(
-            negotiate_kem(&local, &remote),
-            KemNegotiationResult::ClassicalOnly,
-        );
+    fn local_config_never_offers_kem() {
+        const { assert!(!KEM_SUPPORTED) };
+        let local = KemConfig::local();
+        assert!(!local.kem_supported);
+        assert!(local.kem_public_key.is_none());
     }
 
     #[test]
-    fn hybrid_key_exchange_with_pq() {
-        let classical = vec![0x01; 32];
-        let pq = vec![0x02; 32];
-        let hke = HybridKeyExchange::combine(classical.clone(), Some(pq.clone()));
-
-        assert!(hke.pq_active, "PQ should be active");
-        assert_eq!(hke.classical_secret, classical);
-        assert_eq!(hke.pq_secret.as_ref().unwrap(), &pq);
-        assert_eq!(hke.final_key.len(), 32, "SHA-256 output is 32 bytes");
-
-        // Final key should differ from classical-only derivation.
-        let classical_only = HybridKeyExchange::combine(classical.clone(), None);
-        assert_ne!(
-            hke.final_key, classical_only.final_key,
-            "hybrid key must differ from classical-only key"
-        );
+    fn negotiation_never_selects_pq_when_both_offer() {
+        let result = negotiate_kem(&offer(), &offer());
+        assert_eq!(result, KemNegotiationResult::Declined);
+        assert!(!result.is_post_quantum());
     }
 
     #[test]
-    fn hybrid_key_exchange_classical_only() {
-        let classical = vec![0x01; 32];
-        let hke = HybridKeyExchange::combine(classical.clone(), None);
-
-        assert!(!hke.pq_active, "PQ should not be active");
-        assert!(hke.pq_secret.is_none());
-        assert_eq!(hke.final_key.len(), 32);
+    fn negotiation_declines_a_remote_offer() {
+        for (l, r) in [(KemConfig::local(), offer()), (offer(), KemConfig::local())] {
+            let result = negotiate_kem(&l, &r);
+            assert_eq!(result, KemNegotiationResult::Declined);
+            assert!(!result.is_post_quantum());
+        }
     }
 
     #[test]
-    fn kem_upgrade_requires_upgrade_when_both_support() {
-        let local = KemConfig {
-            kem_supported: true,
-            kem_public_key: Some(vec![0xAA; 1184]),
-        };
-        let remote = KemConfig {
-            kem_supported: true,
-            kem_public_key: Some(vec![0xBB; 1184]),
-        };
-        let protocol = KemUpgradeProtocol::new(local, remote);
-        assert!(
-            protocol.requires_upgrade(),
-            "must require upgrade when both sides support KEM"
-        );
-        assert_eq!(protocol.result, KemNegotiationResult::BothSupported);
+    fn negotiation_classical_only_without_offers() {
+        let result = negotiate_kem(&KemConfig::local(), &KemConfig::default());
+        assert_eq!(result, KemNegotiationResult::ClassicalOnly);
+        assert!(!result.is_post_quantum());
     }
 
     #[test]
-    fn kem_upgrade_no_upgrade_when_degraded() {
-        let local = KemConfig {
-            kem_supported: true,
-            kem_public_key: Some(vec![0xAA; 1184]),
-        };
-        let remote = KemConfig {
-            kem_supported: false,
-            kem_public_key: None,
-        };
-        let protocol = KemUpgradeProtocol::new(local, remote);
-        assert!(
-            !protocol.requires_upgrade(),
-            "should not require upgrade with graceful degradation"
-        );
-    }
-
-    #[test]
-    fn kem_upgrade_before_sync_streams() {
-        // Both sides support KEM: requires_upgrade is true and execute
-        // produces a hybrid key with PQ active.
-        let local = KemConfig {
-            kem_supported: true,
-            kem_public_key: Some(vec![0xAA; 1184]),
-        };
-        let remote = KemConfig {
-            kem_supported: true,
-            kem_public_key: Some(vec![0xBB; 1184]),
-        };
-        let protocol = KemUpgradeProtocol::new(local, remote);
-        assert!(protocol.requires_upgrade());
-
-        let classical_secret = vec![0xCC; 32];
-        let hke = protocol.execute(classical_secret.clone());
-
-        assert!(hke.pq_active, "PQ must be active after KEM upgrade");
-        assert!(hke.pq_secret.is_some(), "PQ secret must be present");
-        assert_eq!(hke.final_key.len(), 32);
-
-        // Classical-only fallback produces different key.
-        let classical_only = HybridKeyExchange::combine(classical_secret, None);
-        assert_ne!(
-            hke.final_key, classical_only.final_key,
-            "hybrid final key must differ from classical-only"
-        );
-    }
-
-    #[test]
-    fn kem_upgrade_classical_fallback() {
-        // When degraded, execute produces classical-only key.
-        let local = KemConfig {
-            kem_supported: false,
-            kem_public_key: None,
-        };
-        let remote = KemConfig {
-            kem_supported: false,
-            kem_public_key: None,
-        };
-        let protocol = KemUpgradeProtocol::new(local, remote);
-        assert!(!protocol.requires_upgrade());
-
-        let classical_secret = vec![0xCC; 32];
-        let hke = protocol.execute(classical_secret);
-
-        assert!(!hke.pq_active);
-        assert!(hke.pq_secret.is_none());
-    }
-
-    #[test]
-    fn kem_config_serde_roundtrip() {
-        let cfg = KemConfig {
-            kem_supported: true,
-            kem_public_key: Some(vec![0x42; 1184]),
-        };
-        let json = serde_json::to_string(&cfg).unwrap();
-        let restored: KemConfig = serde_json::from_str(&json).unwrap();
-        assert!(restored.kem_supported);
-        assert_eq!(restored.kem_public_key.unwrap().len(), 1184);
-    }
-
-    #[test]
-    fn kem_negotiation_result_serde_roundtrip() {
+    fn kem_negotiation_result_serde() {
         for result in [
-            KemNegotiationResult::BothSupported,
-            KemNegotiationResult::GracefulDegradation,
+            KemNegotiationResult::Declined,
             KemNegotiationResult::ClassicalOnly,
         ] {
             let json = serde_json::to_string(&result).unwrap();
             let restored: KemNegotiationResult = serde_json::from_str(&json).unwrap();
             assert_eq!(restored, result);
         }
+        // An older value reads as Declined; the old PQ claim does not parse.
+        let old: KemNegotiationResult = serde_json::from_str("\"GracefulDegradation\"").unwrap();
+        assert_eq!(old, KemNegotiationResult::Declined);
+        assert!(serde_json::from_str::<KemNegotiationResult>("\"BothSupported\"").is_err());
+    }
+
+    #[test]
+    fn old_descriptor_claiming_kem_upgrade_reads_as_not_upgraded() {
+        let json = r#"{"node_id":"n","remote_static_key":[1],"pattern":"XX",
+            "kem_upgraded":true,"established_at_unix_us":1,"address":null}"#;
+        let peer: EncryptedPeer = serde_json::from_str(json).unwrap();
+        assert!(
+            !peer.kem_upgraded,
+            "an old PQ claim must not survive deserialize"
+        );
+        // A descriptor without the field also parses.
+        let json = r#"{"node_id":"n","remote_static_key":[1],"pattern":"XX",
+            "established_at_unix_us":1,"address":null}"#;
+        let peer: EncryptedPeer = serde_json::from_str(json).unwrap();
+        assert!(!peer.kem_upgraded);
+    }
+
+    /// Mixed-version interop: an older node completes Noise XX and then
+    /// sends a `WeftHandshake` with `kem_supported: true` (the wire shape
+    /// at d45a9751b). The new node declines, and both ends keep the same
+    /// Noise-only session: the old upgrade never re-keyed the transport,
+    /// so its key schedule was this one too.
+    #[tokio::test]
+    async fn new_node_declines_old_node_kem_offer_and_session_works() {
+        use crate::mesh::WeftHandshake;
+        use crate::mesh_test_support::connected_pair;
+
+        fn cfg() -> NoiseConfig {
+            let kp = snow::Builder::new("Noise_XX_25519_ChaChaPoly_SHA256".parse().unwrap())
+                .generate_keypair()
+                .unwrap();
+            NoiseConfig {
+                pattern: NoisePattern::XX,
+                local_private_key: kp.private.try_into().unwrap(),
+                remote_static_key: None,
+                pq: MeshNoisePq::Classical,
+            }
+        }
+
+        let (a, b) = connected_pair().await.unwrap();
+        let (old_cfg, new_cfg) = (cfg(), cfg());
+        let (old, new) = tokio::join!(
+            NoiseChannel::initiate(Box::new(a), &old_cfg),
+            NoiseChannel::respond(Box::new(b), &new_cfg),
+        );
+        let (mut old, mut new) = (old.unwrap(), new.unwrap());
+        assert_eq!(old.handshake_hash(), new.handshake_hash());
+
+        // The old node's handshake payload, as JSON on the wire.
+        let old_hs = br#"{"node_id":"old","governance_genesis_hash":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"governance_version":"0.8.4","capabilities":0,"kem_supported":true,"chain_seq":0,"supported_sync_streams":[]}"#;
+        old.send_encrypted(old_hs).await.unwrap();
+        let got = new.recv_encrypted().await.unwrap();
+        let remote: WeftHandshake = serde_json::from_slice(&got).unwrap();
+        let remote_kem = KemConfig {
+            kem_supported: remote.kem_supported,
+            kem_public_key: None,
+        };
+        let result = negotiate_kem(&KemConfig::local(), &remote_kem);
+        assert_eq!(result, KemNegotiationResult::Declined);
+        assert!(!result.is_post_quantum());
+
+        // The new node's reply still parses on the old shape (field present, false).
+        let reply = WeftHandshake {
+            node_id: "new".into(),
+            governance_genesis_hash: [0; 32],
+            governance_version: "0.8.5".into(),
+            capabilities: 0,
+            kem_supported: KemConfig::local().kem_supported,
+            chain_seq: 0,
+            supported_sync_streams: vec![],
+        };
+        new.send_encrypted(&serde_json::to_vec(&reply).unwrap())
+            .await
+            .unwrap();
+        let back: serde_json::Value =
+            serde_json::from_slice(&old.recv_encrypted().await.unwrap()).unwrap();
+        assert_eq!(back["kem_supported"], serde_json::Value::Bool(false));
+
+        // Traffic flows both ways on the Noise-only session.
+        old.send_encrypted(b"sync").await.unwrap();
+        assert_eq!(new.recv_encrypted().await.unwrap(), b"sync");
+        new.send_encrypted(b"ack").await.unwrap();
+        assert_eq!(old.recv_encrypted().await.unwrap(), b"ack");
     }
 }

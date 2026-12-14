@@ -52,6 +52,7 @@ fn noise(seed: u8) -> Arc<NoiseConfig> {
         pattern: NoisePattern::XX,
         local_private_key: [seed; 32],
         remote_static_key: None,
+        pq: crate::mesh_noise::MeshNoisePq::Classical,
     })
 }
 fn id(key: &DialIdentity) -> String {

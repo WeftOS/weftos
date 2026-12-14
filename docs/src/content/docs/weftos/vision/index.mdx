@@ -160,8 +160,8 @@ project:
    event.
 
 4. **A nervous system** -- Encrypted peer-to-peer mesh networking across
-   heterogeneous devices. Noise Protocol handshakes. Hybrid ML-KEM-768 +
-   X25519 key exchange for post-quantum protection. Static seed peers,
+   heterogeneous devices. Noise Protocol handshakes (X25519; no
+   post-quantum key exchange yet). Static seed peers,
    mDNS LAN discovery, Kademlia DHT for WAN. SWIM heartbeats.
 
 5. **A growth instinct** -- The Weaver. A cognitive modeler that uses all
@@ -262,7 +262,8 @@ format packages agent deployments with capability wiring.
 ### For Air-Gapped / Classified (1 day)
 
 Isolated cluster with no external network access. Local Ollama inference.
-Post-quantum encryption on all internal mesh links. ExoChain provides
+Noise encryption on all internal mesh links (classical; no post-quantum
+key exchange yet). ExoChain provides
 cryptographic audit trail for compliance.
 
 ---
@@ -311,7 +312,7 @@ available at the time.
 ### Open
 
 - Real embedding models need the off-by-default `onnx-embeddings` feature and staged model files; without them the provider falls back to a mock (`crates/clawft-kernel/src/embedding.rs`, `select_embedding_provider`)
-- The post-quantum key exchange in the mesh handshake is a placeholder (`mesh_noise.rs`, `KemUpgrade::execute`)
+- There is no post-quantum key exchange in the mesh; the placeholder step was removed (`mesh_noise.rs`, card 262cfa0c). A real ML-KEM-768 hybrid needs an owner-approved crate
 - Many architecture decision records are still Proposed (ADR-062 to 069, 084 to 087, 106, 113 to 120)
 - Several egui apps began as stubs (`crates/clawft-gui-egui/src/apps/mod.rs`)
 
@@ -334,7 +335,7 @@ available at the time.
 | Constitutional governance | 3-branch + effect vectors | None | Manual process | None |
 | Self-evolving model | Weaver + 3-mode loop | Static embeddings | None | None |
 | Platform targets | 7 (native + WASM + edge) | Cloud | Desktop | Cloud + CLI |
-| Post-quantum encryption | ML-KEM-768 hybrid | TLS | SSH | None |
+| Post-quantum encryption | None yet (ML-KEM-768 hybrid planned) | TLS | SSH | None |
 | Edge deployment | ARM64, 3-10ms/tick | Cloud-dependent | Local | Cloud-dependent |
 | Mesh networking | P2P with auto-discovery | Client-server | None | None |
 

@@ -60,6 +60,7 @@ impl Node {
             pattern: NoisePattern::XX,
             local_private_key: [seed.wrapping_add(100); 32],
             remote_static_key: None,
+            pq: crate::mesh_noise::MeshNoisePq::Classical,
         });
         let gate: Arc<dyn AdmissionGate> = Arc::new(CryptoGate::new(
             GENESIS,

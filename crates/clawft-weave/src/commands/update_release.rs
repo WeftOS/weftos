@@ -268,12 +268,12 @@ fn fetch_text(src: &Source, url: &str, scratch: &Path) -> anyhow::Result<String>
 /// [`Trust::Skip`], verify it against the signed hash list for its tag. A
 /// missing or bad signature fails here, before anything else is believed.
 pub fn fetch_latest(src: &Source, triple: &str, scratch: &Path, trust: &Trust) -> anyhow::Result<Release> {
-    if let Trust::Pinned { key, revoked } = trust {
+    if let Trust::Pinned { key, revoked, .. } = trust {
         signature::check_not_revoked(key, revoked)?;
     }
     let text = fetch_text(src, &src.manifest_url(), scratch)?;
     let mut rel = parse_manifest(&text, triple)?;
-    let Trust::Pinned { key, .. } = trust else {
+    let Trust::Pinned { key, pq, .. } = trust else {
         return Ok(rel);
     };
     let missing = |what: &str| format!("release {} has no {what}; refusing an unsigned release", rel.tag);
@@ -281,7 +281,16 @@ pub fn fetch_latest(src: &Source, triple: &str, scratch: &Path, trust: &Trust) -
         .with_context(|| missing(signature::SIGNED_DOC))?;
     let sig = fetch_text(src, &src.asset_url(&rel.tag, signature::SIGNATURE), scratch)
         .with_context(|| missing(signature::SIGNATURE))?;
-    let signed = signature::verify(doc.as_bytes(), &sig, key)?;
+    // A fetch failure counts as "no .dsig"; verify_release refuses that once
+    // the ML-DSA-65 half is required.
+    let dsig = pq
+        .wants_dual()
+        .then(|| fetch_text(src, &src.asset_url(&rel.tag, signature::DUAL_SIGNATURE), scratch).ok())
+        .flatten();
+    let (signed, warning) = signature::verify_release(doc.as_bytes(), &sig, dsig.as_deref(), key, pq)?;
+    if let Some(w) = warning {
+        eprintln!("{w}");
+    }
     if signed.tag != rel.tag {
         bail!("signed release is for {}, but the manifest says {}", signed.tag, rel.tag);
     }

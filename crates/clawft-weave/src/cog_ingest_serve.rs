@@ -61,6 +61,7 @@ use clawft_kernel::cog_ingest::{
     LocalForwarder, MeshForwarder, OwnerConnector, RateBudget, StaticRouter, StoreOwnerService,
     ProjectDirectory, TokenRegistry, VectorDirectory, owner, valid_project_id,
 };
+use clawft_kernel::mesh_noise::MeshNoisePq;
 use clawft_kernel::workload_ctl::listen_tcp;
 use clawft_kernel::workload_pkg::codec::hex_decode_exact;
 use ed25519_dalek::SigningKey;
@@ -151,6 +152,32 @@ impl Drop for IngestRuntime {
     }
 }
 
+/// Refuse a cog-store link without Noise under `noise_pq = required`: the
+/// policy would otherwise pass over a plaintext link in silence.
+fn require_noise_links(cfg: &IngestConfig, pq: MeshNoisePq) -> Result<(), String> {
+    if pq != MeshNoisePq::Required {
+        return Ok(());
+    }
+    if cfg.store_owner.as_ref().is_some_and(|s| !s.noise) {
+        return Err(
+            "kernel.mesh.noise_pq = \"required\" cannot be combined with a \
+                    cog-store listener without Noise (store_owner.noise = false)"
+                .into(),
+        );
+    }
+    if let Some(o) = cfg.routes.iter().find_map(|r| match &r.owner {
+        Owner::Remote(o) if !o.noise => Some(o),
+        _ => None,
+    }) {
+        return Err(format!(
+            "kernel.mesh.noise_pq = \"required\" cannot be combined with the cog-store \
+             link to {} without Noise",
+            o.node
+        ));
+    }
+    Ok(())
+}
+
 /// Start the bridge and, if configured, the owner service for the node
 /// owning `key`. A bridge that cannot bind does not fail the daemon: the
 /// runtime comes back with disabled hooks and `bridge_error` (the owner
@@ -174,19 +201,27 @@ pub async fn start_in(
     projects_dir: Option<Arc<dyn ProjectDirectory>>,
     store_dir: Option<PathBuf>,
 ) -> Result<IngestRuntime, String> {
-    start_on_bus(cfg, key, projects_dir, store_dir, None).await
+    start_on_bus(cfg, key, projects_dir, store_dir, None, MeshNoisePq::default()).await
 }
 
 /// [`start_in`], with the bridge publishing on `bus` and the broker's store
 /// sink writing every `store.vector` reading (ADR-122 section 9).
+///
+/// `pq` is the mesh post-quantum policy (`kernel.mesh.noise_pq`) for the
+/// cog-store listener and its dials to remote owners: `hybrid` and `required`
+/// dial the hybrid Noise suite, and `required` refuses classical handshakes
+/// on the listener. `required` also refuses a cog-store link configured
+/// without Noise, which could not meet it.
 pub async fn start_on_bus(
     cfg: &IngestConfig,
     key: &SigningKey,
     projects_dir: Option<Arc<dyn ProjectDirectory>>,
     store_dir: Option<PathBuf>,
     bus: Option<Arc<weftos_cogbus::Broker>>,
+    pq: MeshNoisePq,
 ) -> Result<IngestRuntime, String> {
     cfg.validate()?;
+    require_noise_links(cfg, pq)?;
     let node_id = clawft_kernel::node_id_from_pubkey(&key.verifying_key().to_bytes());
     let routes: Vec<Route> = if cfg.routes.is_empty() {
         vec![Route {
@@ -219,7 +254,7 @@ pub async fn start_on_bus(
 
     let mut router = StaticRouter::new();
     let mut controllers: HashMap<String, HashSet<String>> = HashMap::new();
-    let connector = Arc::new(OwnerConnector::new(true));
+    let connector = Arc::new(OwnerConnector::new(true).with_noise_pq(pq));
     for r in &routes {
         let fwd: Arc<dyn Forwarder> = match &r.owner {
             Owner::Local(_) => Arc::new(LocalForwarder::new(node_id.clone(), local_dir.clone())),
@@ -229,7 +264,7 @@ pub async fn start_on_bus(
                     connector.clone()
                 } else {
                     tracing::warn!(owner = %o.node, "cog-store link without Noise: batches travel in clear (signed, not encrypted)");
-                    Arc::new(OwnerConnector::new(false))
+                    Arc::new(OwnerConnector::new(false).with_noise_pq(pq))
                 };
                 Arc::new(MeshForwarder::new(key.clone(), &o.node, owner_key, &o.addr, c))
             }
@@ -272,7 +307,7 @@ pub async fn start_on_bus(
         owner_addr = Some(listener.local_addr().map_err(|e| e.to_string())?);
         let noise = s.noise;
         owner_task = Some(tokio::spawn(async move {
-            if let Err(e) = owner::serve_listener(listener, svc, noise).await {
+            if let Err(e) = owner::serve_listener_pq(listener, svc, noise, pq).await {
                 tracing::warn!(error = %e, "cog-store listener stopped");
             }
         }));

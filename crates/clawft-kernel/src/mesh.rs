@@ -143,7 +143,10 @@ pub struct WeftHandshake {
     /// Bitmap of supported capabilities.
     pub capabilities: u32,
 
-    /// Whether this node supports post-quantum KEM.
+    /// Post-quantum KEM offer. This build sends `false`
+    /// ([`crate::mesh_noise::KEM_SUPPORTED`]) and declines a `true` from an
+    /// older peer: there is no post-quantum key exchange. The field stays
+    /// on the wire because older nodes require it when they parse.
     pub kem_supported: bool,
 
     /// Chain head sequence number.

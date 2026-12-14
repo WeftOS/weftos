@@ -60,6 +60,8 @@ mesh = [
     "dep:tokio-tungstenite",
     "dep:futures-util",
     "dep:snow",
+    "dep:ml-kem",
+    "dep:hkdf",
 ]
 # WEFT-118 / ADR-026: QUIC (quinn) mesh transport. Heavy dep tree
 # (rustls/ring); opt-out with `--no-default-features --features mesh`
@@ -164,6 +166,10 @@ half = { workspace = true, optional = true }
 tokio-tungstenite = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
 snow = { workspace = true, optional = true }
+# Hybrid post-quantum Noise suite (mesh_pq.rs): ML-KEM-768 secret mixed in
+# as the Noise psk through HKDF-SHA256.
+ml-kem = { workspace = true, optional = true }
+hkdf = { workspace = true, optional = true }
 quinn = { workspace = true, optional = true }
 rcgen = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }

@@ -97,6 +97,8 @@ mod tests_unload_intent;
 #[cfg(test)]
 mod tests_peers;
 #[cfg(test)]
+mod tests_pq;
+#[cfg(test)]
 mod tests_reconcile;
 #[cfg(test)]
 mod tests_restart;
@@ -140,5 +142,5 @@ pub use plane_seed::{SEED_ROUTE, StorePinOrder};
 pub use refusal_budget::RefusalBudget;
 pub use transport::{
     CtlConnector, MAX_SESSIONS, MEM_SCHEME, MeshConnector, listen_tcp, serve_listener,
-    serve_listener_with,
+    serve_listener_pq, serve_listener_with,
 };

@@ -59,6 +59,7 @@ async fn node(seed: u8, mode: MeshAdmissionMode) -> Node {
         pattern: NoisePattern::XX,
         local_private_key: kp.private.try_into().unwrap(),
         remote_static_key: None,
+        pq: crate::mesh_noise::MeshNoisePq::Classical,
     });
     assert_eq!(noise_static_public(&noise.local_private_key).unwrap().to_vec(), kp.public);
     let listener = crate::mesh_tcp::TcpTransport.listen("127.0.0.1:0").await.unwrap();

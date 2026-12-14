@@ -325,6 +325,7 @@ async fn server(gate: Arc<dyn AdmissionGate>, noise: bool) -> Server {
             pattern: NoisePattern::XX,
             local_private_key: kp.private.clone().try_into().unwrap(),
             remote_static_key: None,
+            pq: crate::mesh_noise::MeshNoisePq::Classical,
         })
     });
     let rt = Arc::new(rt);
@@ -346,6 +347,7 @@ impl Client {
                 pattern: NoisePattern::XX,
                 local_private_key: kp.private.clone().try_into().unwrap(),
                 remote_static_key: None,
+                pq: crate::mesh_noise::MeshNoisePq::Classical,
             };
             let ch = NoiseChannel::initiate(stream, &cfg).await.unwrap();
             Self { ch: Box::new(ch), static_pub: kp.public }
