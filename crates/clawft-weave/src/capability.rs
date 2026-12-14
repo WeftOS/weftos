@@ -119,6 +119,8 @@ pub fn required_capability(method: &str) -> Capability {
         "agent.stop" => Capability::Write,
         "agent.restart" => Capability::Write,
         "agent.send" => Capability::Write,
+        // U1: the embedded Tapestry bot host; admin commands are re-checked inside.
+        "mesh.bot.call" => Capability::Write,
         "node.register" => Capability::Write,
         "memory.delete" => Capability::Write,
         "substrate.publish" => Capability::Write,

@@ -3909,6 +3909,10 @@ pub async fn run(
     #[cfg(all(feature = "placement", unix))]
     crate::workload_leader::stop_for_exit(&shutdown).await;
 
+    // The embedded Tapestry bot host ends within its own bound; a host that hangs is abandoned.
+    #[cfg(all(feature = "tapestry-bots", unix))]
+    crate::mesh_bot_host::stop_for_exit(&shutdown).await;
+
     // Stop stream-window anchors so they flush their final windows
     // before the chain manager shuts down.
     #[cfg(feature = "exochain")]

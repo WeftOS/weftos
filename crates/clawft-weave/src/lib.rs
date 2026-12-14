@@ -372,6 +372,15 @@ pub mod workload_computer;
 /// `tapestry-leaders.json`: the `tapestry-leader` kind on this node (engine-shape option B).
 #[cfg(all(feature = "placement", unix))]
 pub mod workload_leader;
+/// The Tapestry bot host embedded in the daemon (U1): `tapestry-bot-host.json`, the host thread, the gate and the chain events.
+#[cfg(all(feature = "tapestry-bots", unix))]
+pub mod mesh_bot_host;
+/// The host's in-process backend: derived keys, stale-lock clearing, the host thread.
+#[cfg(all(feature = "tapestry-bots", unix))]
+pub mod mesh_bot_backend;
+/// The `mesh.bot.call` extension route.
+#[cfg(all(feature = "tapestry-bots", unix))]
+pub mod mesh_bot_rpc;
 /// Operator policy files for placement (mesh-placement-12).
 #[cfg(all(feature = "placement", unix))]
 pub mod workload_place_policy;
