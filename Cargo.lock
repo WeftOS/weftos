@@ -803,6 +803,127 @@ dependencies = [
 ]
 
 [[package]]
+name = "bot-core"
+version = "0.1.0"
+dependencies = [
+ "bot-proto",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "bot-host"
+version = "0.1.0"
+dependencies = [
+ "bot-core",
+ "bot-journal",
+ "bot-paging",
+ "bot-proto",
+ "bot-router",
+ "bot-runner",
+ "bot-transcript",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "bot-hostd"
+version = "0.1.0"
+dependencies = [
+ "bot-core",
+ "bot-host",
+ "bot-journal",
+ "bot-proto",
+ "bot-router",
+ "bot-runner",
+ "bot-transcript",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "bot-journal"
+version = "0.1.0"
+dependencies = [
+ "bot-proto",
+ "chacha20poly1305 0.10.1",
+ "ed25519-dalek",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "bot-paging"
+version = "0.1.0"
+dependencies = [
+ "bot-journal",
+ "ruvector-diskann",
+ "rvf-runtime",
+ "rvf-types",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "bot-proto"
+version = "1.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "bot-router"
+version = "0.1.0"
+dependencies = [
+ "bot-core",
+ "bot-proto",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "bot-runner"
+version = "0.1.0"
+dependencies = [
+ "bot-core",
+ "bot-journal",
+ "bot-paging",
+ "bot-proto",
+ "bot-router",
+ "bot-transcript",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "bot-transcript"
+version = "0.1.0"
+dependencies = [
+ "bot-core",
+ "bot-journal",
+ "bot-proto",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "bstr"
 version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2263,6 +2384,10 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "blake3",
+ "bot-host",
+ "bot-hostd",
+ "bot-journal",
+ "bot-proto",
  "chrono",
  "clap",
  "clawft-bvh",

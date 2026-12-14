@@ -481,9 +481,12 @@ async fn build(
         Arc::new(move || p) as clawft_kernel::licence::PostureFn
     };
     let kgate = k.governance_gate().cloned();
-    // ADR-122 section 5 amendment (draft): hash receipts of chosen cogbus
+    // ADR-122 section 5 amendment (accepted): hash receipts of chosen cogbus
     // readings go on this chain; the RVF checkpoint beside the kernel's.
     let receipt_ckpt = k.kernel_config().chain.clone().unwrap_or_default().effective_checkpoint_path();
+    // U1: the embedded bot host asks the same governance gate before it serves a call.
+    #[cfg(feature = "tapestry-bots")]
+    let bot_gate = kgate.clone();
     // ADR-122 B3: the broker decides with the same rules (no chain event).
     let bus_rules = effective.clone().or_else(|| {
         kgate.as_ref().and_then(|g| g.governance_snapshot()).map(|s| (s.rules, s.risk_threshold, s.human_approval_required))
@@ -647,6 +650,14 @@ async fn build(
     // ones the journal did not bring back.
     if let Some(l) = &leaders {
         crate::workload_leader::place_configured(&local, &boot.key, &chain, &l.leaders).await;
+    }
+    // U1: the Tapestry bot host, only when `tapestry-bot-host.json` asks for it. A refused file
+    // or a host that does not start is logged and the daemon runs without it.
+    #[cfg(feature = "tapestry-bots")]
+    match crate::mesh_bot_host::start_at_boot(dir, &boot.key.to_bytes(), &id, &chain, bot_gate).await {
+        Ok(true) => tracing::info!("tapestry bot host started"),
+        Ok(false) => {}
+        Err(e) => tracing::warn!(error = %e, "tapestry bot host not started"),
     }
     // ADR-122 gap 5: a cog the broker stopped on the bus is stopped here too.
     bus_activity.set_stop_hook(crate::cogbus_serve::stop_hook(Arc::downgrade(&local)));

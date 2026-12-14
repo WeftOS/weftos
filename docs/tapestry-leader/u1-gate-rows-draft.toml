@@ -1,0 +1,155 @@
+# PROPOSED owner approval rows: U1 bot host (head c50908a97 on w2/rc-integration)
+# NOT applied. Append to config/diff-gate-approvals.toml yourself (agents never write that file).
+# Blobs are the file versions at c50908a97. 19 rows.
+
+[[approval]]
+rule        = "include"
+path        = "crates/vendor-tapestry-bots/bot-proto/src/command.rs"
+pattern     = "*"
+blob        = "6595ca617dee456d8b49fce9ccf568c054060e15"
+reason      = "vendored snapshot, unchanged upstream line: a doc attribute built with concat! from a literal, no file inclusion (U1 bot host, owner decision 2026-12-14 to vendor)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/clawft-weave/Cargo.toml"
+pattern     = "*"
+blob        = "38064a46a27b821b78e24528dd8a12c669ab13f9"
+reason      = "path dependencies on four vendored bot crates behind the default-on tapestry-bots feature (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/vendor-tapestry-bots/bot-core/Cargo.toml"
+pattern     = "*"
+blob        = "b96e184c5fade1ad3bab9dbe137c02d57e534c09"
+reason      = "new workspace member: vendored Tapestry bot host crate, path and registry dependencies already in Cargo.lock at the same versions except the relaxed rvf-runtime requirement (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/vendor-tapestry-bots/bot-host/Cargo.toml"
+pattern     = "*"
+blob        = "8346455541262ae252383a5c111d233c2c5fe138"
+reason      = "new workspace member: vendored Tapestry bot host crate, path and registry dependencies already in Cargo.lock at the same versions except the relaxed rvf-runtime requirement (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/vendor-tapestry-bots/bot-hostd/Cargo.toml"
+pattern     = "*"
+blob        = "2f6b8351eedbcb462d6e418e522d9156b46caea1"
+reason      = "new workspace member: vendored Tapestry bot host crate, path and registry dependencies already in Cargo.lock at the same versions except the relaxed rvf-runtime requirement (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/vendor-tapestry-bots/bot-journal/Cargo.toml"
+pattern     = "*"
+blob        = "da16938951dafd1b5ca53899495a8634c94fcc73"
+reason      = "new workspace member: vendored Tapestry bot host crate, path and registry dependencies already in Cargo.lock at the same versions except the relaxed rvf-runtime requirement (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/vendor-tapestry-bots/bot-paging/Cargo.toml"
+pattern     = "*"
+blob        = "4dd2a90926fc9c297818fa3e81e8b3b67a171100"
+reason      = "new workspace member: vendored Tapestry bot host crate, path and registry dependencies already in Cargo.lock at the same versions except the relaxed rvf-runtime requirement (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/vendor-tapestry-bots/bot-proto/Cargo.toml"
+pattern     = "*"
+blob        = "5500063dbaeabb23e184f7c96e895585137b8554"
+reason      = "new workspace member: vendored Tapestry bot host crate, path and registry dependencies already in Cargo.lock at the same versions except the relaxed rvf-runtime requirement (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/vendor-tapestry-bots/bot-router/Cargo.toml"
+pattern     = "*"
+blob        = "83b3558de67acb8dfc4e77fc0797f258e70afeef"
+reason      = "new workspace member: vendored Tapestry bot host crate, path and registry dependencies already in Cargo.lock at the same versions except the relaxed rvf-runtime requirement (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/vendor-tapestry-bots/bot-runner/Cargo.toml"
+pattern     = "*"
+blob        = "dd8b0750b2a6af389bd15aad89d229f2a9e96cef"
+reason      = "new workspace member: vendored Tapestry bot host crate, path and registry dependencies already in Cargo.lock at the same versions except the relaxed rvf-runtime requirement (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/vendor-tapestry-bots/bot-transcript/Cargo.toml"
+pattern     = "*"
+blob        = "cee833fbc226a32f2e933624b5a8de044e19968c"
+reason      = "new workspace member: vendored Tapestry bot host crate, path and registry dependencies already in Cargo.lock at the same versions except the relaxed rvf-runtime requirement (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/capability.rs"
+pattern     = "*"
+blob        = "1b38dab49840f8e29d9ee4d34089451128f58772"
+reason      = "mesh.bot.call capability entry, Write (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/daemon.rs"
+pattern     = "*"
+blob        = "87c5b4f1de5491c383609e77a4f5b3edfe68a009"
+reason      = "stop the bot host as a bounded shutdown step (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/lib.rs"
+pattern     = "*"
+blob        = "619c06f245300b1fd77a81fc60ba8d4401b6b7a1"
+reason      = "module declarations for the embedded bot host (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/mesh_bot_backend.rs"
+pattern     = "*"
+blob        = "7a0f20f11f7d40e8d656dca8a0c13a2da0547f0c"
+reason      = "embedded bot host: host thread, derived keys, stale-lock clearing (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/mesh_bot_host.rs"
+pattern     = "*"
+blob        = "934cdd0016e3e69ddfd909c9c2bd014f3380e3a7"
+reason      = "embedded bot host: operator file, caller identity overwrite, gate check, chain event (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/mesh_bot_rpc.rs"
+pattern     = "*"
+blob        = "aaeec6996f2d2ea68a5c462ddc60acc6f384d445"
+reason      = "embedded bot host: the mesh.bot.call extension route handler (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/rpc_ext.rs"
+pattern     = "*"
+blob        = "dff1706d18241a6adb4b72cb39d5c8e79ccb6493"
+reason      = "mesh.bot.call route entry in both route tables (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/workload_place_rpc.rs"
+pattern     = "*"
+blob        = "e3419a8b999d44d687fb1c4f7c7dfbc7eeccdcf5"
+reason      = "start the bot host at boot when its operator file exists; the governance gate is cloned for it (U1 bot host)"
+approved_by = "owner"

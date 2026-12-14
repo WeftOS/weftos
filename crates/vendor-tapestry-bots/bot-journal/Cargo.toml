@@ -1,0 +1,27 @@
+[package]
+name = "bot-journal"
+version = "0.1.0"
+description = "Per-bot chain journal, content-addressed blobs, GC, salvage and recovery (spec 13), with the CN-20 sealed set and blob scan."
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.95"
+publish = false
+
+[dependencies]
+bot-proto = { path = "../bot-proto" }
+chacha20poly1305 = "0.10.1"
+ed25519-dalek = "2.2.0"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.149"
+sha2 = { version = "0.10.9", features = ["std"] }
+thiserror = "2.0.18"
+unicode-normalization = "0.1.26"
+
+[lib]
+# The vendored crates carry their upstream unit tests, which need dev-dependencies this snapshot
+# does not take; they are run in the source repository (see VENDORED.md).
+test = false
+doctest = false
+
+[lints.rust]
+unsafe_code = "forbid"

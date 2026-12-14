@@ -41,7 +41,7 @@ features = ["tract-embeddings"]
 wasmtime-project = ["placement"]
 # WEFT-497: removed empty `agent-core-chat` cutover flag after D3 soak.
 # `agent.chat` always dispatches via `clawft-service-agent::AgentService`.
-default = ["cluster", "ecc", "exochain", "mesh", "placement"]
+default = ["cluster", "ecc", "exochain", "mesh", "placement", "tapestry-bots"]
 cluster = ["clawft-kernel/cluster"]
 ecc = ["clawft-kernel/ecc", "dep:blake3"]
 exochain = ["clawft-kernel/exochain", "dep:exo-resource-tree", "dep:rvf-types"]
@@ -61,6 +61,10 @@ tract-embeddings = ["clawft-kernel/tract-embeddings", "clawft-core/tract-embeddi
 # mesh). Off by default: it adds a git dependency (xai-tool-protocol from the
 # WeftOS grok-build fork) that needs the owner's diff-gate approval.
 computer-hub = ["dep:weft-computer-hub"]
+# U1 (owner decision 2026-12-14): the Tapestry bot host embedded in the daemon.
+# Linked by default, started only when `tapestry-bot-host.json` exists in the
+# runtime directory (see `mesh_bot_host`).
+tapestry-bots = ["placement", "dep:bot-host", "dep:bot-hostd", "dep:bot-journal", "dep:bot-proto"]
 # Stub installers for the `shared.*` services (integration tests only).
 test-support = ["clawft-kernel/test-support"]
 
@@ -96,6 +100,11 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml = { workspace = true }
 weftos-leaf-types = { path = "../weftos-leaf-types", features = ["std"] }
+# U1: vendored snapshot of the Tapestry bot host (crates/vendor-tapestry-bots/VENDORED.md).
+bot-host = { path = "../vendor-tapestry-bots/bot-host", optional = true }
+bot-hostd = { path = "../vendor-tapestry-bots/bot-hostd", optional = true }
+bot-journal = { path = "../vendor-tapestry-bots/bot-journal", optional = true }
+bot-proto = { path = "../vendor-tapestry-bots/bot-proto", optional = true }
 # WEFT-720 / ADR-056 Phase E: BVH spatial CLI + E2E scaffold.
 clawft-bvh = { path = "../clawft-bvh" }
 # ADR-121 O3: the `agent.install` action renders the embedded agent packages (and digests them).

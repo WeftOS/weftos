@@ -747,6 +747,14 @@ const ROUTES: &[ExtRoute] = &[
         capability: Capability::Read,
         handler: crate::mesh_local_rpc::handle,
     },
+    // U1: the embedded Tapestry bot host. `Write` is the floor; the handler
+    // reads the caller's resolved capabilities for the admin commands.
+    #[cfg(all(feature = "tapestry-bots", unix))]
+    ExtRoute {
+        prefix: "mesh.bot.call",
+        capability: Capability::Write,
+        handler: crate::mesh_bot_rpc::handle,
+    },
 ];
 #[cfg(test)]
 const ROUTES: &[ExtRoute] = &[
@@ -1157,6 +1165,14 @@ const ROUTES: &[ExtRoute] = &[
         prefix: "mesh.unregister",
         capability: Capability::Read,
         handler: crate::mesh_local_rpc::handle,
+    },
+    // U1: the embedded Tapestry bot host. `Write` is the floor; the handler
+    // reads the caller's resolved capabilities for the admin commands.
+    #[cfg(all(feature = "tapestry-bots", unix))]
+    ExtRoute {
+        prefix: "mesh.bot.call",
+        capability: Capability::Write,
+        handler: crate::mesh_bot_rpc::handle,
     },
     ExtRoute {
         prefix: "rpc_ext.test.",
