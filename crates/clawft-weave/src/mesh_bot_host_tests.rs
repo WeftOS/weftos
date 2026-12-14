@@ -494,7 +494,7 @@ fn stale_lock_of_a_dead_host_is_cleared_and_a_live_one_is_not() {
     // This process, and its parent, are alive: the lock stays and the start is refused.
     write(u64::from(std::process::id()));
     assert!(clear_stale_lock(&lock).is_err());
-    write(u64::from(std::os::unix::process::parent_id()));
+    write(u64::try_from(nix::unistd::getppid().as_raw()).unwrap());
     assert!(clear_stale_lock(&lock).is_err());
     assert!(lock.exists());
 

@@ -121,7 +121,7 @@ impl Policy {
 ///
 /// # Errors
 ///
-/// The file is unsafe (mode, owner), unreadable, or says something this host refuses.
+/// The file has the wrong mode or owner, cannot be read, or says something this host refuses.
 pub fn load_policy(dir: &Path) -> Result<Option<Policy>, String> {
     let policy: Option<Policy> = crate::workload_place_policy::parse(dir, FILE)?;
     if let Some(p) = &policy {
