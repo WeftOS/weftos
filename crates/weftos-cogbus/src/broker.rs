@@ -96,7 +96,8 @@ struct State {
     topics: BTreeMap<(String, String), Topic>,
     subs: BTreeMap<u64, Sub>,
     next_sub: u64,
-    sinks: HashMap<String, SinkSlot>,
+    /// Built-in sinks keyed on `(kind, schema)` (sink.rs).
+    sinks: HashMap<(String, String), SinkSlot>,
     svc: svc::Svc,
     /// Declared message rate per (instance, kind), msgs/s.
     rates: HashMap<(String, String), f64>,

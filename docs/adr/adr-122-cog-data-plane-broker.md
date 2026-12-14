@@ -243,6 +243,9 @@ For a container the broker still checks the peer uid, so the uid is recorded per
   (`cogbus.publish` / `cogbus.subscribe` as `GovernanceRequest` actions,
   `crates/clawft-kernel/src/governance.rs`) and lands in the node's activity log (ADR-120
   §5). Individual messages are not chain events.
+- *Draft amendment 2026-12-01 (below, "Amendment (2026-12-01, Draft): hash receipts of
+  chosen readings on the chain"): a node may opt in to chaining a hash receipt of each
+  reading of a configured `(kind, schema)`. Bodies are still never chain events.*
 
 ### 6. Reader policies
 
@@ -864,3 +867,68 @@ Cross-node relay corrections from the fleet spike (3-node mesh, 2026-12-11; boar
 
 - **Built on `target-0.8.5`:** B1 and B4 (2026-10-25), B2 stream rings with reader policies (b67b8e6d4), B3 governance, activity log and `topics` report (13a78cc31; `dashboard_report_body.rs` attaches it), B5 blob store (fb8a6236e), B6a to B6e mesh topics under credits (73f29e98f, b98b02c8b, 6715a2db2, 2026-10-27), S1 service calls (`crates/weftos-cogbus/src/svc.rs`; used by `infer.vision`, 8830e65fc). The 2026-10-27 Updated line still reads as if only B1 and B4 had shipped.
 - **Still open:** gap 6 (blob-store review leftovers) in "Known gaps"; B2's done-when asks for an hour of 16 kHz PCM, and the recorded soak is 300 s (`tests/stream_soak.rs`); gaps 2 and 3 are closed in code but wait on the owner-run host setup.
+
+## Amendment (2026-12-01, Draft): hash receipts of chosen readings on the chain
+
+- **Status**: Draft. Not owner-approved beyond the request to make it. The owner's words, as
+  relayed by vsrgrp at 10:17 AM ET on 2026-12-01: "receipts, host-stats can get them too, run
+  weaver and josh agreed, make the amendment". vsrgrp read "receipts" as hash receipts, not
+  full values, which matches the recommendation in the 8G chain specs. Approval of this text
+  is still the owner's.
+- **Amends**: §5 ("Individual messages are not chain events") and §9 (built-in sinks, one
+  per kind).
+- **Card / notes**: `reports/8g-weaver-chain-append-spec-20261201.md`,
+  `reports/8g-host-metrics-dual-schema-spec-20261201.md`.
+
+**Change to §5.** Individual messages are still not chain events, with one opt-in
+exception. A node operator may name `(kind, schema)` pairs in `[cogbus_receipts]` of the
+daemon's `weave.toml`. For each reading of those pairs, a built-in **chain-receipt sink** in
+the daemon appends one **hash receipt** to the node's own chain, in process:
+
+- source `cogbus.receipt`, kind `<schema>.receipt`;
+- payload: `v`, `body_sha256` (SHA-256 of the compact JSON body as the broker holds it),
+  `prev_body_sha256` (the previous receipted body on the same topic), `topic`, `schema`,
+  `source_id`, `node_id`, `instance_id`, `project_id` when set, the broker `seq`, `t_ns`,
+  `recv_ns`, and, when the body carries them, `collected_at` and the split marker `part`.
+- **Never the body.** Values on the chain would need their own amendment, with a retention
+  and privacy decision.
+
+Rules that do not change:
+- A cog never calls `chain.append` or any chain method. It publishes as before; the daemon,
+  which owns both the broker and the chain, writes the receipt.
+- Receipts are **off by default**. With no section, or `enabled = false`, no sink is added
+  and nothing reaches the chain.
+- The sink never slows a publisher. The broker hands readings over with a non-blocking send
+  into a bounded queue (`queue`, default 256); when it is full, the reading is dropped for
+  the sink and counted on the topic. The append runs off the async workers, so a slow chain
+  only fills the queue. A drop shows as a `seq` gap between receipts.
+- The chain is made durable on its own timer (`persist_interval_secs`, default 900 s) and
+  once at shutdown, after the queues are drained. A crash loses at most one interval of
+  receipts, which the `seq` gap shows.
+- Governance decisions and the activity log are unchanged (§5, §10).
+
+**Change to §9 (sink keying).** Built-in sinks are keyed on `(kind, schema)`, not on kind
+alone. A second sink on the same kind is allowed when its schema differs, and a sink for
+schema S on kind K only receives readings from K-topics whose schema is S. The topic table is
+**not** changed: a topic is still `(kind, source_id)`, with one schema and one writer
+(§2, "one instance writes a topic"), and subscribe matching is unchanged. The existing sinks
+(`store.vector`/`store.vector.v1` and `telemetry`/`telemetry.v1`) keep their behaviour.
+
+**First use (8G, vsrgrp).** Both on kind `host.metrics`, with different source ids, so the
+topics do not collide:
+
+| `(kind, schema)` | topic | writer |
+|---|---|---|
+| `host.metrics`, `vsrgrp.metrics.v1` | `host.metrics/8g` | reporter cog, `--source-id=8g --ours=none` |
+| `host.metrics`, `telemetry.v1` | `host.metrics/8g-host` | host-stats cog, `--source-id 8g-host`, profile `host-stats.v1` |
+
+**Costs and limits.** About 400 B a receipt; at 15 s per topic, two topics come to about
+5 to 6 MB a day before compression. Each durable save rewrites the whole chain file, and no
+rotation or retention exists yet. Revisit at about 30 days. A receipt proves what the
+broker received and when. It does not let a third party recompute the hash from a heartbeat
+copy, because the heartbeat block is built separately.
+
+**Implementation.** `crates/weftos-cogbus/src/sink.rs` (keying),
+`crates/clawft-weave/src/cogbus_receipts.rs` (sink, config, persist), wired in
+`workload_place_rpc.rs` beside the broker install and in the daemon shutdown sequence.
+Branch `w2/8g-chain-receipt-sinks`, local only.

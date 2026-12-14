@@ -1,0 +1,38 @@
+[package]
+name = "weftos-dash-reporter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Small user-space WeftOS dashboard reporter: raw Prometheus readings (vsrgrp.metrics.v1) on the node heartbeat report."
+
+[[bin]]
+name = "weft-dash-reporter"
+path = "src/main.rs"
+
+[features]
+default = []
+# Optional, NOT the attach to vsgrp-cp: publish the same vsrgrp.metrics.v1
+# block as a cogbus reading (ADR-122, topic host.metrics/<source_id>) when the
+# reporter is placed as a cog by a node daemon. Off by default.
+cogbus = ["dep:weftos-cogbus"]
+
+[dependencies]
+clawft-types = { workspace = true }
+weftos-cogbus = { path = "../weftos-cogbus", optional = true }
+tokio = { workspace = true }
+# The heartbeat (primary path) uses the blocking client; Prometheus reads use async.
+reqwest = { workspace = true, features = ["blocking"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+anyhow = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[[test]]
+name = "mesh_publish"
+required-features = ["cogbus"]

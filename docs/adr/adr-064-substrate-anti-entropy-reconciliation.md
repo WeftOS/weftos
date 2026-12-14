@@ -1,9 +1,13 @@
 # ADR-064: Fail-closed anti-entropy reconciliation for cross-node substrate sync
 
 **Date**: 2026-07-03
-**Status**: Proposed
-**Updated**: 2026-12-04
-**Deciders**: Substrate/mesh security review 2026-07-03 (AgentBBS pattern study)
+**Status**: Accepted (2026-12-04, owner, verbal in a working session). Not
+implemented in this repository: no digest, reconcile or snapshot code was found
+at `0a4443c90`. See "Status update 2026-12-04" below.
+**Updated**: 2026-12-04. Status moved from Proposed to Accepted on the owner's
+statement; what the code does and does not hold is recorded at the foot.
+**Deciders**: Substrate/mesh security review 2026-07-03 (AgentBBS pattern study);
+accepted by the owner 2026-12-04
 **Depends-On**: ADR-063 (substrate signed envelope), ADR-025 (Ed25519 node
 identity), ADR-028 (ML-DSA dual signing), ADR-022 (ExoChain audit),
 ADR-039 (SWIM failure detection), ADR-040 (LWW-CRDT process table)
@@ -15,9 +19,10 @@ ADR-066 (capability tokens gate who may sync a subtree)
 ADR-063 makes a single substrate write self-authenticating. It says nothing
 about **convergence**: how two daemons that each hold part of the substrate
 tree bring their views into agreement after a partition, a reboot, or a late
-join. Today `crates/clawft-substrate` has no cross-node sync at all — the
-`mesh` adapter (`src/mesh.rs`) only *reads* `cluster.status` / `cluster.nodes`
-from the local daemon, and the substrate map is per-process.
+join. When this ADR was written (2026-07-03), `crates/clawft-substrate` had no
+cross-node sync at all — the `mesh` adapter (`src/mesh.rs`) only *read*
+`cluster.status` / `cluster.nodes` from the local daemon, and the substrate map
+was per-process. The status update at the foot records the state on 2026-12-04.
 
 The mesh is explicitly heading toward multi-node substrate:
 JOURNALED-NODE-ESP32.md §8 colocates node and Actor state in the substrate;
@@ -196,6 +201,46 @@ by forging the original author's signature over altered bytes).
   path-ownership makes cross-author conflict impossible for owned subtrees.
   Rejected in favor of reusing the ADR-040 LWW discipline.
 
+## Status update 2026-12-04
+
+**Accepted by the owner.** On 2026-12-04 the owner said, in a working session
+relayed to the doc lane: "ADR-064 needs to be updated, this works well". That
+statement is the authority for the Accepted status. The owner's report that it
+runs well across machines is recorded as his report; it was not verified here.
+
+**The decision is not implemented in this repository.** Checked at
+`0a4443c90` (branch `target-0.8.5`), after `git fetch --all`:
+
+- `git grep -E 'SubstrateDigest|SubstrateReconcile|SubstrateSnapshot|substrate\.sync\.' HEAD -- crates`
+  returns no files. None of the three payloads and none of the
+  `substrate.sync.*` ExoChain events exist.
+- `git grep -E 'apply_signed|EnvelopeId' HEAD -- crates` returns no files. The
+  ADR-063 signed envelope this protocol reconciles is not built either (ADR-063
+  is still Proposed).
+- Searching every local and remote-tracking ref for `SubstrateDigest`,
+  `SubstrateReconcile` or `anti.entropy` under `crates/` finds nothing.
+  `git log --all -S SubstrateDigest` finds one commit, `98c1a4691`, the commit
+  that added this ADR.
+- `crates/clawft-substrate/src/mesh.rs` still opens with "Polls the existing
+  `cluster.status` and `cluster.nodes` RPC verbs." The Context paragraph above
+  still describes that crate.
+- The ADR-128 publication spike, `docs/research/adr128-t4-publication-2026-10-30.md`
+  line 11, says: "The substrate (ADR-064 sync, real envelopes) is not exercised".
+
+**What does carry substrate data between nodes today** is narrower than this
+ADR. The kernel's mesh admission lets an admitted leaf node publish only under
+its own prefix: `screen_frame` in `crates/clawft-kernel/src/mesh_serve.rs`
+(lines 382–394 at `0a4443c90`) drops a leaf envelope outside
+`substrate/<id>/`. It came in with `615105566` (2026-10-02) and first shipped in
+v0.8.2. That is one-way publish with path ownership. It has no digest,
+reconcile, snapshot or fail-closed batch step.
+
+**Open:** which mechanism the owner observed working across machines. It may
+be one of the paths above, or code outside this repository. Until that is
+named, every rule in the Decision section above stays unbuilt, including the
+three payloads, fail-closed batch verification, egress-only trust and the
+egress PII scrub.
+
 ## References
 
 - **AgentBBS** (github.com/ruvnet/AgentBBS) — **FSL-1.1-MIT** licensed (from
@@ -218,7 +263,7 @@ by forging the original author's signature over altered bytes).
 
 ## Implementation status (2026-12-04)
 
-Still Proposed, and still not built. Nothing syncs substrate state between
+Accepted by the owner on 2026-12-04 (see Status update 2026-12-04), and still not built. Nothing syncs substrate state between
 nodes, and it has not run between two real machines. Checked on
 `target-0.8.5` (workspace 0.8.5-rc.2; rc.1 is the latest tag).
 

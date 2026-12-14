@@ -1,0 +1,33 @@
+# OPTIONAL path only (feature `cogbus`), NOT the attach to vsgrp-cp: weft-dash-reporter as a
+# native cog of a WeftOS node daemon (ADR-100, ADR-122). The primary path is the heartbeat;
+# see run-8g-reporter.sh.
+# Pack (MaxBook or CI, not on 8G):
+#   weaver workload pack --cog-dir crates/weftos-dash-reporter/deploy \
+#     --bin x86_64=<weft-dash-reporter built with --features cogbus> \
+#     --out <pkgdir> --key <operator workload key>
+# Place on 8G (only after Mathew's go; see the runbook in the closeout report):
+#   weaver workload place <pkgdir> --mode listener --arg=cogbus --arg=--source-id=8g --arg=--ours=none
+
+[cog]
+id = "weft-dash-reporter"
+version = "0.1.0"
+interfaces = []
+
+[resources]
+# Target RSS is under 30 MB; the cap leaves headroom for one tick.
+ram_mb = 64
+cpu_pct = 10
+
+# Raw Prometheus instant readings, one message per tick (two or more only when a tick is split).
+[[outputs]]
+topic = "host.metrics"
+schema = "vsrgrp.metrics.v1"
+class = "reading"
+rate = "8/min"
+
+# What a remote subscriber (the photo-gallery hub) may take from host.metrics/8g.
+[mesh_limits]
+readings_per_min = 60
+bytes_per_sec = 65536
+subscriptions_per_peer = 2
+credit_timeout_s = 60

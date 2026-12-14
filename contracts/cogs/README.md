@@ -259,6 +259,29 @@ broker (`blob_get`). It carries no common fields.
 | `media_type` | string | `type/subtype`, lower-case, e.g. `image/png` |
 | `expires_ms` | u64 | Unix milliseconds after which the store may drop the bytes |
 
+### `vsrgrp.metrics.v1` (reading)
+
+Raw-ish instant readings of one host's local Prometheus, one message per collection
+tick (vsrgrp 8G stats discovery, sections 7 and 8). The publisher runs a named registry
+of PromQL queries as written and sends each instant vector unchanged: no `rate()`, no
+unit conversion, no aggregation, no downsampling. The graph derives every view. Like
+`infer.v1` it carries no common fields in the body: the cogbus delivery holds
+`source_id`, `node_id`, `t_ns` and `seq`. Producer: `crates/weftos-dash-reporter`. Its primary
+transport is not cogbus: the same block rides the node heartbeat as `report.metrics`
+(vsgrp-cp `docs/OBSERVABILITY.md` section 3); the cogbus reading is optional. Sample times
+satisfy `0 < t < 253402300800`.
+
+| Field | Type | Rule |
+|-------|------|------|
+| `schema` | string | `vsrgrp.metrics.v1` |
+| `collected_at` | string | RFC 3339 UTC start of the tick |
+| `cadence_s` | u32 | configured tick, 1..=86400 |
+| `prometheus` | string | source Prometheus URL, at most 256 chars |
+| `ours` | object | `config` (operator setting, e.g. `6,7`), `resolved_as` (`aip_index` or `bus_id`), `bus_ids` (persisted PCI addresses, at most 16) |
+| `readings` | map | registry name (`[a-z][a-z0-9_.]*`, at most 64) to `{unit, samples}`; at most 64 names, 256 samples each; a sample is `{labels, t, v}` with `t` the Prometheus sample time (Unix seconds) and `v` the raw finite value |
+| `errors` | list | `{name, message}` for queries that failed; such a name is absent from `readings` |
+| `part` | object | optional `{index, count}` when one tick is split over several messages |
+
 ### `event.v1` (reading)
 
 Something a cog noticed that a person or another cog should hear about: not a stream of values

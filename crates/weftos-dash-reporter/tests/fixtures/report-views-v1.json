@@ -1,0 +1,47 @@
+{
+  "schema": "vsrgrp.views.v1",
+  "generated_at": "2026-11-25T23:15:00Z",
+  "source": "8G Prometheus via vsrgrp.metrics.v1 (reporter history)",
+  "windows": {"1m": 60.0, "5m": 300.0, "1h": 3600.0},
+  "cards": {
+    "0000:cd:00.0": {
+      "set": "ours",
+      "attrs": {"index": "6", "module_id": "5", "numa": "1", "socket": "1", "serial": "AO02011218"},
+      "series": {
+        "util": {
+          "unit": "percent",
+          "raw": "card.util",
+          "windows": {
+            "1m": {"provenance": "REAL", "at": 1795646224.81, "from": 1795646164.81, "n": 5, "min": 0.0, "max": 13.0, "mean": 6.2, "last": 13.0},
+            "5m": {"provenance": "REAL", "at": 1795646224.81, "from": 1795645924.81, "n": 21, "min": 0.0, "max": 13.0, "mean": 4.857, "last": 13.0},
+            "1h": {"provenance": "INCOMPLETE", "at": 1795646224.81, "covered_s": 900.0}
+          }
+        }
+      }
+    },
+    "0000:19:00.0": {
+      "set": "other",
+      "attrs": {"index": "0", "module_id": "2", "numa": "0", "socket": "0", "serial": "AN51002261"},
+      "series": {
+        "power": {
+          "unit": "watts",
+          "raw": "card.power.other",
+          "windows": {
+            "1m": {"provenance": "REAL", "at": 1795646224.81, "from": 1795646164.81, "n": 5, "min": 70.0, "max": 87.0, "mean": 77.4, "last": 77.0},
+            "5m": {"provenance": "INCOMPLETE", "at": 1795646224.81, "covered_s": 180.0},
+            "1h": {"provenance": "INCOMPLETE", "at": 1795646224.81, "covered_s": 180.0}
+          }
+        }
+      }
+    }
+  },
+  "runs": [
+    {"source": "bench.run", "provenance": "REAL", "at": 1795646224.81,
+     "labels": {"owner": "matt", "run_id": "run8-nextfp8-tp2-filebkt-20261125T220339Z", "served_name": "qwen3-coder-next-fp8", "tp": "2", "cards": "6,7", "warmup": "false", "state": "running", "container": "matt-8g-bench"},
+     "active": 1.0},
+    {"source": "vllm.up", "provenance": "REAL", "at": 1795646224.81,
+     "labels": {"owner": "josh", "container": "step5p1", "run_id": "unknown", "served_name": "step5", "tp": "4", "instance": "127.0.0.1:8201"},
+     "up": 1.0}
+  ],
+  "errors": [{"name": "card.temp.other", "message": "no samples this tick"}]
+}

@@ -1,0 +1,24 @@
+# OPTIONAL, LATER: systemd --user unit for weft-dash-reporter on 8G.
+# NEEDS LINGERING (`loginctl enable-linger matt`), which needs Mathew's go; matt has
+# Linger=no today, so a user unit dies at logout. Not installed, not enabled.
+# Starting the reporter and issuing the token both wait on Mathew's own go.
+[Unit]
+Description=WeftOS dashboard reporter (8G -> vsgrp-cp heartbeat with report.metrics)
+After=network-online.target
+
+[Service]
+Type=simple
+# The two values below are TBD from Mathew; the token file must be mode 0600.
+Environment=WEFT_DASH_TOKEN_FILE=%h/.config/weft-dash-reporter/node.token
+Environment=WEFT_DASH_NODE_ID=00000000-0000-0000-0000-000000000000
+Environment=WEFT_DASH_INSTALLATION_ID=vsrgrp
+Environment=WEFT_DASH_OURS=none
+# No-claim (WEFT_DASH_OURS=none): no ours.json, every card reported as other. No NUMA pin.
+ExecStart=%h/.local/bin/weft-dash-reporter run
+Restart=on-failure
+RestartSec=30
+# Exit 2 = config / no token: do not loop on it.
+RestartPreventExitStatus=2
+
+[Install]
+WantedBy=default.target

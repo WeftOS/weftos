@@ -270,6 +270,8 @@ pub mod display_rpc;
 #[cfg(feature = "mesh")]
 pub mod leaf_floor_rpc;
 pub mod dashboard_token;
+/// Per-source outbound tokens for RuView-bound sources (ported from RuView C21, dcb0ec87).
+pub mod ruview_source_token;
 pub mod dashboard_workspaces;
 // ADR-116 R1: the tailnet router inside the user daemon.
 pub mod router_cfg;
@@ -421,6 +423,9 @@ pub mod cogbus_ingest;
 #[cfg(all(feature = "placement", unix))]
 pub mod cogbus_mesh;
 pub mod cogbus_npu_facts;
+/// Hash receipts of chosen cogbus `(kind, schema)` readings on the chain (ADR-122 section 5 amendment, draft).
+#[cfg(all(feature = "placement", unix))]
+pub mod cogbus_receipts;
 /// cogbus governance: kernel rules plus `cogbus-policy.json` grants and denies (ADR-122 B3).
 #[cfg(all(feature = "placement", unix))]
 pub mod cogbus_policy;
