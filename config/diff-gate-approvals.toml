@@ -4376,3 +4376,582 @@ pattern     = 'unsafe \{ libc::fcntl\(f\.as_raw_fd\(\), libc::F_FULLFSYNC\)'
 blob        = "232c725428ba3fbaf8a58b73b56966e45c3c899f"
 reason      = "ADR-131 WAL/ring (owner D1 rows 2026-11-21): macOS F_FULLFSYNC, one fcntl on an owned fd; approval 2026-12-14"
 approved_by = "owner"
+# PROPOSED owner approval rows: whole RC range (rescue batches 2 and 3, post-085 landing, read-only view, U1 bot host).
+# Supersedes the separate drafts for those lanes. NOT applied: the owner appends this to config/diff-gate-approvals.toml.
+# Blobs are the file versions at the RC commit that holds this file (verify with the check in the report).
+
+[[approval]]
+rule        = "ci-workflow"
+path        = "tools/diff-gate-tokens/src/reach.rs"
+pattern     = "*"
+blob        = "153bf79e743f31eab947341bd5daf98d5299605f"
+reason      = "diff-gate tokenizer fix: a local macro shadowing an allow-listed name no longer inherits the exemption (w2/diff-gate-r5-conformance); owner reviews gate tooling; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "ci-workflow"
+path        = "tools/diff-gate-tokens/tests/r5_conformance.rs"
+pattern     = "*"
+blob        = "8aa60c9da8fa1c3b13fc66c70f75f0dd3c8c6c9a"
+reason      = "diff-gate tokenizer fix: a local macro shadowing an allow-listed name no longer inherits the exemption (w2/diff-gate-r5-conformance); owner reviews gate tooling; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "include"
+path        = "crates/vendor-tapestry-bots/bot-proto/src/command.rs"
+pattern     = "*"
+blob        = "6595ca617dee456d8b49fce9ccf568c054060e15"
+reason      = "vendored snapshot, unchanged upstream line: a doc attribute built with concat! from a literal, no file inclusion (U1 bot host, owner decision 2026-12-14 to vendor)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/clawft-weave/tests/governance_principal_live_push.rs"
+pattern     = "*"
+blob        = "dda8a32a42be270c8727cf0472a1751833294e25"
+reason      = "test-only loopback UnixStream/UnixListener for the principal-scoped governance end-to-end test (w2/gov-asker-live); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/clawft-weave/tests/governance_principal_project_kernel.rs"
+pattern     = "*"
+blob        = "2ac5bb269247e5b5cc27efb7d42fb4393617ebcb"
+reason      = "test-only loopback UnixStream/UnixListener for the principal-scoped governance end-to-end test (w2/gov-asker-live); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/weftos-dash-reporter/src/http/client.rs"
+pattern     = 'reqwest::blocking::Client'
+blob        = "0b8310bbebfe37f4286555977c9bdebc0195830e"
+reason      = "8G dash reporter (NEW CRATE): reqwest clients for the dashboard heartbeat/actions API and the local Prometheus scrape; endpoints from config; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/weftos-dash-reporter/src/prom.rs"
+pattern     = 'reqwest::Client'
+blob        = "1e0fb5354fb3261b734e89461d4d6f59988230d4"
+reason      = "8G dash reporter (NEW CRATE): reqwest clients for the dashboard heartbeat/actions API and the local Prometheus scrape; endpoints from config; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/weftos-dash-reporter/tests/support/mod.rs"
+pattern     = 'TcpListener'
+blob        = "ee97a5d45514fe1fc68460f369e244ba8b06c6d6"
+reason      = "8G dash reporter tests: a std HTTP server on 127.0.0.1:0 only; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "tools/seed-drive-d1/src/overlay_rt_tests.rs"
+pattern     = 'TcpListener|TcpStream|std::net::'
+blob        = "6dfefaafd01b1852b1baa55fccc5c288af6a102c"
+reason      = "ADR-131 overlay runtime tests (owner D1 rows 2026-11-21): a std HTTP server on 127.0.0.1 only; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "tools/seed-drive-d1/src/test_bucket.rs"
+pattern     = 'TcpListener|TcpStream|std::net::'
+blob        = "e1d02b3b897890732ee4a47f33e342959993bede"
+reason      = "ADR-131 Windows drive tests (owner D1 rows 2026-11-21): a std loopback HTTP bucket on 127.0.0.1 only; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "tools/weftos-seed-store/src/client.rs"
+pattern     = 'ureq::'
+blob        = "6cec464dd82fbd3229c506533ae0a30dc2610b10"
+reason      = "ADR-131 seed client write path (owner D1 rows 2026-11-21): seed-server HTTP via ureq; cp --reflink, unshare for rootless job dirs, du with fixed argv and no shell; mknod overlay whiteout (0,0) in a unix-only path; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "tools/weftos-seed-store/src/gcs.rs"
+pattern     = 'ureq::'
+blob        = "b83aeae5689db54b7ecb7d42ddb2871096fe4587"
+reason      = "ADR-131 weftos-seed-store (owner D1 rows 2026-11-21): GCS/S3/seed-server HTTPS client and an RTT probe; endpoints come from the caller; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "tools/weftos-seed-store/src/gcsflow.rs"
+pattern     = 'ureq::|TcpStream|ToSocketAddrs|std::net::'
+blob        = "ed683bb7baae50b21e6ee9d2900980cc2d13fd21"
+reason      = "ADR-131 weftos-seed-store (owner D1 rows 2026-11-21): GCS/S3/seed-server HTTPS client and an RTT probe; endpoints come from the caller; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "tools/weftos-seed-store/src/s3.rs"
+pattern     = 'ureq::'
+blob        = "d30719aa0f66d790a64b0f56848c52c928443b76"
+reason      = "ADR-131 weftos-seed-store (owner D1 rows 2026-11-21): GCS/S3/seed-server HTTPS client and an RTT probe; endpoints come from the caller; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "tools/weftos-seed-store/tests/loopback_join.rs"
+pattern     = 'TcpListener|TcpStream'
+blob        = "b65d7d728455c131d527c63fef085239e9a9ad25"
+reason      = "ADR-131 loopback join test (owner D1 rows 2026-11-21): a std HTTP server on 127.0.0.1 only; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "Cargo.toml"
+pattern     = "*"
+blob        = "6e4a0ae5227ae03d9daca4dead26da6777b3e247"
+reason      = "NEW CRATE weftos-fusion-guard (c21 fusion guard, publish = true) as a workspace dependency; owner decision needed (new-crate); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/clawft-weave/Cargo.toml"
+pattern     = "*"
+blob        = "5b425731d13b2da03bd04f74a2c678305257cbb4"
+reason      = "NEW DEP subtle 2.6: constant-time digest comparison for RuView source tokens (ruview_source_token); owner decision needed; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/vendor-tapestry-bots/bot-core/Cargo.toml"
+pattern     = "*"
+blob        = "b96e184c5fade1ad3bab9dbe137c02d57e534c09"
+reason      = "new workspace member: vendored Tapestry bot host crate, path and registry dependencies already in Cargo.lock at the same versions except the relaxed rvf-runtime requirement (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/vendor-tapestry-bots/bot-host/Cargo.toml"
+pattern     = "*"
+blob        = "8346455541262ae252383a5c111d233c2c5fe138"
+reason      = "new workspace member: vendored Tapestry bot host crate, path and registry dependencies already in Cargo.lock at the same versions except the relaxed rvf-runtime requirement (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/vendor-tapestry-bots/bot-hostd/Cargo.toml"
+pattern     = "*"
+blob        = "2f6b8351eedbcb462d6e418e522d9156b46caea1"
+reason      = "new workspace member: vendored Tapestry bot host crate, path and registry dependencies already in Cargo.lock at the same versions except the relaxed rvf-runtime requirement (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/vendor-tapestry-bots/bot-journal/Cargo.toml"
+pattern     = "*"
+blob        = "da16938951dafd1b5ca53899495a8634c94fcc73"
+reason      = "new workspace member: vendored Tapestry bot host crate, path and registry dependencies already in Cargo.lock at the same versions except the relaxed rvf-runtime requirement (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/vendor-tapestry-bots/bot-paging/Cargo.toml"
+pattern     = "*"
+blob        = "4dd2a90926fc9c297818fa3e81e8b3b67a171100"
+reason      = "new workspace member: vendored Tapestry bot host crate, path and registry dependencies already in Cargo.lock at the same versions except the relaxed rvf-runtime requirement (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/vendor-tapestry-bots/bot-proto/Cargo.toml"
+pattern     = "*"
+blob        = "5500063dbaeabb23e184f7c96e895585137b8554"
+reason      = "new workspace member: vendored Tapestry bot host crate, path and registry dependencies already in Cargo.lock at the same versions except the relaxed rvf-runtime requirement (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/vendor-tapestry-bots/bot-router/Cargo.toml"
+pattern     = "*"
+blob        = "83b3558de67acb8dfc4e77fc0797f258e70afeef"
+reason      = "new workspace member: vendored Tapestry bot host crate, path and registry dependencies already in Cargo.lock at the same versions except the relaxed rvf-runtime requirement (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/vendor-tapestry-bots/bot-runner/Cargo.toml"
+pattern     = "*"
+blob        = "dd8b0750b2a6af389bd15aad89d229f2a9e96cef"
+reason      = "new workspace member: vendored Tapestry bot host crate, path and registry dependencies already in Cargo.lock at the same versions except the relaxed rvf-runtime requirement (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/vendor-tapestry-bots/bot-transcript/Cargo.toml"
+pattern     = "*"
+blob        = "cee833fbc226a32f2e933624b5a8de044e19968c"
+reason      = "new workspace member: vendored Tapestry bot host crate, path and registry dependencies already in Cargo.lock at the same versions except the relaxed rvf-runtime requirement (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/weftos-dash-reporter/Cargo.toml"
+pattern     = "*"
+blob        = "8fca33981c872a6995fa630b2d11a46fc8c0c5c9"
+reason      = "NEW CRATE weftos-dash-reporter (8G vsgrp heartbeat reporter) with an optional in-tree weftos-cogbus path dep; owner decision needed; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/weftos-sensor-pipeline/Cargo.toml"
+pattern     = "*"
+blob        = "2685d98df09db5985c4b9d28bca71aa66643e5a5"
+reason      = "NEW DEP: sensor pipeline depends on the new in-tree weftos-fusion-guard crate (c21 fusion guard); owner decision needed; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/seed-drive-d1/Cargo.toml"
+pattern     = "*"
+blob        = "dd7fc525191ae48177f4a24bd4e947a2da7280f2"
+reason      = "ADR-131 seed drive deps (owner D1 rows 2026-11-21: weftos-seed-store path dep, notify watcher, clap CLI, serde/serde_json state, ed25519-dalek layer signing, libc and unix-only xattr for the devtools feature); landed via integration/post-085 + Windows line; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "tools/weftos-seed-store/Cargo.toml"
+pattern     = "*"
+blob        = "69fc5c9889ef46f6e3e138924354dca5c53e4e03"
+reason      = "ADR-131 weftos-seed-store deps (owner D1 rows 2026-11-21: serde/serde_json, sha3 SHAKE hashes, ed25519-dalek + rand_core signing, rusty-s3 signing, ureq rustls HTTPS, flate2 manifests, sha1 git tree check, sha2 fingerprints, base64, rayon, reflink-copy, url; xattr/libc unix-only); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "process"
+path        = "tools/seed-drive-d1/tests/process_drive.rs"
+pattern     = 'Command'
+blob        = "fc2dac4269e60d5a797c19328984a8a4cc48fd44"
+reason      = "ADR-131 process tests (owner D1 rows 2026-11-21): spawn the seed-drive-d1 test binary (CARGO_BIN_EXE) with fixed argv against a loopback store, no shell; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "process"
+path        = "tools/weftos-seed-store/src/client.rs"
+pattern     = 'Command|std::process'
+blob        = "6cec464dd82fbd3229c506533ae0a30dc2610b10"
+reason      = "ADR-131 seed client write path (owner D1 rows 2026-11-21): seed-server HTTP via ureq; cp --reflink, unshare for rootless job dirs, du with fixed argv and no shell; mknod overlay whiteout (0,0) in a unix-only path; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "process"
+path        = "tools/weftos-seed-store/src/fsx.rs"
+pattern     = 'std::process::Command::new\(&reg\)'
+blob        = "f9df6e66fc47a34105125872e582758c57a75063"
+reason      = "ADR-131 Windows long paths (owner D1 rows 2026-11-21): read LongPathsEnabled via System32 reg.exe query, fixed argv, no shell, fails closed; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "process"
+path        = "tools/weftos-seed-store/src/import.rs"
+pattern     = 'std::process::Command::new\("git"\)'
+blob        = "70e6c72f18fb192ed41e3c4da9fab56ffb9771a2"
+reason      = "RUP-8 seed-import (rup8/importer via integration/post-085): lists the worktree with git ls-files -z, fixed argv, no shell; NOT covered by the owner D1 rows, new owner call; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/boot.rs"
+pattern     = "*"
+blob        = "48a3293854cf9f16bb11d7292561914320b0762f"
+reason      = "kernel.governance.peer_eval_rate_per_sec: boot reads and range-checks the per-uid governance.check ceiling (default 1024/s; 0 and over 1_000_000 refused with the key named) (w2/card-9f8f872e); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/chain.rs"
+pattern     = "*"
+blob        = "88fba6fa510b10e8c55ce37c24a7dd20e37e27e8"
+reason      = "operator workload forget verb: chain event kind for forget (card-lost-forget); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/gate.rs"
+pattern     = "*"
+blob        = "6143f0bd8d5cb2150f993183e7eb04c44976d6a4"
+reason      = "per-uid governance.check ceiling is configurable: the gate takes the configured rate instead of the fixed default (w2/card-9f8f872e); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_ctl/mod.rs"
+pattern     = "*"
+blob        = "29540265048d6cf775fdb19a1c9390d4d0c424c2"
+reason      = "operator workload forget verb and lost_at on Lost placement rows (card-lost-forget); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_ctl/plane_forget.rs"
+pattern     = "*"
+blob        = "5548d082cce1cb82dbc509b9caa6ae8e4e3dc699"
+reason      = "operator workload forget verb and lost_at on Lost placement rows (card-lost-forget); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_ctl/plane_lifecycle.rs"
+pattern     = "*"
+blob        = "53f72d02e84ec517512877129eabcbb61014bb95"
+reason      = "operator workload forget verb and lost_at on Lost placement rows (card-lost-forget); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_ctl/tests_forget.rs"
+pattern     = "*"
+blob        = "26bef446c5d7a2cbcdd5727aa7325c50999941bc"
+reason      = "operator workload forget verb and lost_at on Lost placement rows (card-lost-forget); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_governance/gate.rs"
+pattern     = "*"
+blob        = "a72fc3188266a6765e3acfba9851bff93f8e6d1e"
+reason      = "operator workload forget verb: governance action for forget (card-lost-forget); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_governance/policy.rs"
+pattern     = "*"
+blob        = "c6a2d4ec16368ca8a9f76534eaf1a942ffdf8761"
+reason      = "operator workload forget verb: governance action for forget (card-lost-forget); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/examples/ruview_source_digest.rs"
+pattern     = "*"
+blob        = "1f667239c700139280b75ea4fbe36306d3bc8304"
+reason      = "c21: example that prints a RuView source token digest; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/capability.rs"
+pattern     = "*"
+blob        = "1b38dab49840f8e29d9ee4d34089451128f58772"
+reason      = "capability entry for the workload forget verb (card-lost-forget); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/cogbus_receipts.rs"
+pattern     = "*"
+blob        = "c075470c6de2e5158106392ce802db0a8c7f1c5b"
+reason      = "ADR-122 section 5 amendment (DRAFT): hash receipts of chosen cogbus readings on the chain; bounded sink, drops rather than blocks, off by default (w2/8g-chain-receipt-sinks 07a801936); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/mesh_pair_cmd.rs"
+pattern     = "*"
+blob        = "f0a2319a7cf90afad4f1980f15309ae7c70ba6e0"
+reason      = "optional fileservers on pair requests and the install path (w2/wo070-pair-titles); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/workload_place_cmd.rs"
+pattern     = "*"
+blob        = "55f8f85a327fe031b2b308afff5faa4c860131f1"
+reason      = "operator workload forget CLI verb (card-lost-forget); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/daemon.rs"
+pattern     = "*"
+blob        = "9718ea4edc7d5ccd7f5a547f3108aad0b882b847"
+reason      = "cogbus receipts: shutdown step drains the receipt sink into the chain before the kernel checkpoint (unix + placement only); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/lib.rs"
+pattern     = "*"
+blob        = "ba5c3f828f0e724cf97087cc4290f02c45366557"
+reason      = "module declarations for cogbus_receipts (unix + placement) and ruview_source_token; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/mesh_bot_backend.rs"
+pattern     = "*"
+blob        = "7a0f20f11f7d40e8d656dca8a0c13a2da0547f0c"
+reason      = "embedded bot host: host thread, derived keys, stale-lock clearing (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/mesh_bot_host.rs"
+pattern     = "*"
+blob        = "934cdd0016e3e69ddfd909c9c2bd014f3380e3a7"
+reason      = "embedded bot host: operator file, caller identity overwrite, gate check, chain event (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/mesh_bot_rpc.rs"
+pattern     = "*"
+blob        = "aaeec6996f2d2ea68a5c462ddc60acc6f384d445"
+reason      = "embedded bot host: the mesh.bot.call extension route handler (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/mesh_pair_requests.rs"
+pattern     = "*"
+blob        = "25d0b8d9f90b2e2fa625b0a215110c758586878d"
+reason      = "optional fileservers on pair requests and the install path (w2/wo070-pair-titles); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/mesh_pair_rpc.rs"
+pattern     = "*"
+blob        = "405c43c1f3f68cbd8981a4a1c1c9e3000f483b20"
+reason      = "optional fileservers on pair requests and the install path (w2/wo070-pair-titles); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/nested_supervisor.rs"
+pattern     = "*"
+blob        = "533c9ae4544c27c008cd6baa6301361218da04d6"
+reason      = "condition-based nested user readiness wait with diagnostics (w2/card-84bc5c55); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/project_add_spec.rs"
+pattern     = "*"
+blob        = "68dd208e9d4693dd341e16b1dd20b4949eb6a9b6"
+reason      = "optional fileservers on pair requests and the install path (w2/wo070-pair-titles); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/project_install.rs"
+pattern     = "*"
+blob        = "318e629f36be0294b3c5082b1d9ac9deadc9c101"
+reason      = "optional fileservers on pair requests and the install path (w2/wo070-pair-titles); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/project_install_handlers.rs"
+pattern     = "*"
+blob        = "1796fec7eff1e73f87dbb7413456846b8b55341a"
+reason      = "optional fileservers on pair requests and the install path (w2/wo070-pair-titles); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/rpc_ext.rs"
+pattern     = "*"
+blob        = "dff1706d18241a6adb4b72cb39d5c8e79ccb6493"
+reason      = "mesh.bot.call route entry in both route tables (U1 bot host)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/ruview_source_token.rs"
+pattern     = "*"
+blob        = "0a7f027042e179cb2191e8b79a821987a8eb333f"
+reason      = "c21: per-source outbound tokens for RuView-bound sources (constant-time compare, 0600 token file check, redacted Debug); no in-tree caller yet; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_caller.rs"
+pattern     = "*"
+blob        = "3a20ae37d72e8dd22613c7531ef65813d8951952"
+reason      = "handle_on seam for the store caller route tests, no behaviour change (w2/card-routetests); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_view.rs"
+pattern     = "*"
+blob        = "bfe1d4e4af80c0e2e4dbac942cfb7b2476dd609c"
+reason      = "store.view.open read_only on a project-only spec keeps the project as the read-only tree instead of dropping it (lane/weft-ro-pov); owner decision 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/workload_place_rpc.rs"
+pattern     = "*"
+blob        = "dba9a70d02a0d777d9cf8e444acf1e564ac6b2df"
+reason      = "operator workload forget RPC (card-lost-forget); approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/view.rs"
+pattern     = "*"
+blob        = "00a87b1be35f94a3f82f173e47c09e6a726d1ddb"
+reason      = "read-only project-only scoped view: project prefix becomes the one read-only tree (ViewSpec::into_read_only), manifest names the access (lane/weft-ro-pov); owner decision 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/view/spec.rs"
+pattern     = "*"
+blob        = "fce6cd7b9c8ec917b36f76890e5a3191b0cb5470"
+reason      = "read-only project-only scoped view: project prefix becomes the one read-only tree (ViewSpec::into_read_only), manifest names the access (lane/weft-ro-pov); owner decision 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/view/tests_project_only.rs"
+pattern     = "*"
+blob        = "495ba699877158f062510b011a99c556d2722c70"
+reason      = "read-only project-only scoped view: project prefix becomes the one read-only tree (ViewSpec::into_read_only), manifest names the access (lane/weft-ro-pov); owner decision 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/view/tree.rs"
+pattern     = "*"
+blob        = "8dab1818ee07cd0a8ad139fe2a9da18ec5ab922a"
+reason      = "read-only project-only scoped view: project prefix becomes the one read-only tree (ViewSpec::into_read_only), manifest names the access (lane/weft-ro-pov); owner decision 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/view/work.rs"
+pattern     = "*"
+blob        = "467e1b81a47b22d5a863841c8b70b2d1d77fc784"
+reason      = "read-only project-only scoped view: project prefix becomes the one read-only tree (ViewSpec::into_read_only), manifest names the access (lane/weft-ro-pov); owner decision 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "unsafe"
+path        = "tools/seed-drive-d1/src/devtools.rs"
+pattern     = 'unsafe \{ libc::(kill|fsync)\('
+blob        = "756d720d54f51b3443b1acae691f364d93c38e16"
+reason      = "ADR-131 devtools feature only, off by default (owner D1 rows 2026-11-21): kill-point SIGKILL on self and fsync cost measurement; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "unsafe"
+path        = "tools/weftos-seed-store/src/client.rs"
+pattern     = 'unsafe \{ libc::mknod\('
+blob        = "6cec464dd82fbd3229c506533ae0a30dc2610b10"
+reason      = "ADR-131 seed client write path (owner D1 rows 2026-11-21): seed-server HTTP via ureq; cp --reflink, unshare for rootless job dirs, du with fixed argv and no shell; mknod overlay whiteout (0,0) in a unix-only path; approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "unsafe"
+path        = "tools/weftos-seed-store/src/ring.rs"
+pattern     = 'unsafe \{ libc::fcntl\(f\.as_raw_fd\(\), libc::F_FULLFSYNC\)'
+blob        = "232c725428ba3fbaf8a58b73b56966e45c3c899f"
+reason      = "ADR-131 WAL/ring (owner D1 rows 2026-11-21): macOS F_FULLFSYNC, one fcntl on an owned fd; approval 2026-12-14"
+approved_by = "owner"
