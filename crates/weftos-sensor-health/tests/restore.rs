@@ -1,5 +1,7 @@
 //! Restart: restore from the last stored record per sensor. Fail closed, never credit silence.
 
+#![cfg(feature = "serde")]
+
 mod common;
 
 use common::kit::{Kit, THREE, registry, sid, vote};

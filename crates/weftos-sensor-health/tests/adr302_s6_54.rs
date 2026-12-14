@@ -2,6 +2,8 @@
 //! warning-grade in v1. Only `Persistent` groups count toward M, so a sensor whose intermediate
 //! lanes do not reach the vote stays `Clear` and `Contributes`, with a lane warning.
 
+#![cfg(feature = "serde")]
+
 mod common;
 
 use common::kit::{Kit, THREE, registry, sid, vote};

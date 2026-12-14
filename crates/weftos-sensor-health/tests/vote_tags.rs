@@ -1,6 +1,8 @@
 //! ADR-302 Am.1 section 6, owner call (2026-11-22): "any sensor reading can carry tags". A vote may
 //! carry its producer's common-cause tags; an unregistered producer is registered from them.
 
+#![cfg(feature = "serde")]
+
 mod common;
 
 use common::kit::{Kit, pid, sid, vote};

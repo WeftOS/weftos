@@ -1,6 +1,8 @@
 //! Rust-review fixes: the record carries the full lane vector, so restore does not turn a
 //! lone-dissent warning into Persistent; group names in records are canonical, not positional.
 
+#![cfg(feature = "serde")]
+
 mod common;
 
 use common::kit::{Kit, THREE, pid, registry, sid, vote};

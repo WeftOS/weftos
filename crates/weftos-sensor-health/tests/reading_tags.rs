@@ -1,6 +1,8 @@
 //! ADR-302 Am.1 section 6, owner call (2026-11-22): the 5.4 side effects and other caveats are
 //! visible as `sensor-health:` tags on the reading and on the health record.
 
+#![cfg(feature = "serde")]
+
 mod common;
 
 use common::kit::{Kit, THREE, registry, sid, vote};

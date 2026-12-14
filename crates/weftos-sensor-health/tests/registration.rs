@@ -1,6 +1,8 @@
 //! Rust-review fixes: registering after the first vote re-derives at once; N counts only lanes
 //! that contributed; fan-out entries live for their own sensor's window; evidence is capped.
 
+#![cfg(feature = "serde")]
+
 mod common;
 
 use common::g;
