@@ -26,7 +26,7 @@ Compressed size is typically ~30–40 MB; supported architectures are
 | Single-arch only | No | arm64 is first-class (Apple Silicon hosts, ARM cloud). |
 
 CI: `.github/workflows/release-docker.yml` — per-arch digests, then
-`docker buildx imagetools create` for `latest` and `vX.Y.Z`.
+`docker buildx imagetools create` for `X.Y.Z`, plus `latest` on a stable release.
 
 Local: `Dockerfile` at the repo root (same self-contained multi-stage).
 Kernel-only variant: `crates/clawft-kernel/Dockerfile.alpine` (builds
@@ -60,13 +60,14 @@ kernel reachability on `/api/health` (ADR-102 D1). Set
 
 | Tag         | Contents                                            |
 |-------------|-----------------------------------------------------|
-| `latest`    | Most recent release (rolls forward on every release)|
+| `latest`    | Most recent stable release (never a release candidate)|
 | `X.Y.Z`     | Pinned release, no leading `v` (e.g. `0.8.4`)       |
 
 The workflow tags the image with the tag name minus its `v`
 (`VERSION="${TAG#v}"` in `release-docker.yml`). It runs after any successful
-`Release` run on a version tag and does not exclude release candidates, so
-`latest` can point at a pre-release. Pin to a version in production.
+`Release` run on a version tag. Only a plain `X.Y.Z` tag moves `latest`; a
+pre-release such as `v0.8.5-rc.1` gets only its own `0.8.5-rc.1` tag. Pin to a
+version in production.
 
 ## Configuration
 
