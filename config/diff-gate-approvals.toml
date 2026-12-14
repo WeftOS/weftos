@@ -3586,3 +3586,194 @@ pattern     = 'assert_eq!\(unsafe\ \{\ libc::ftruncate\(fd\.as_raw_fd\(\),\ 4096
 blob        = "d80702c0fa807595ee970742fc56fafcddbf32b1"
 reason      = "FU-14 sealed stream shm (F_GET_SEALS check; test helper builds an unsealed memfd): reviewed file version; owner approval 2026-12-14"
 approved_by = "owner"
+# PROPOSED owner approval rows for lane/hard-pq (merged locally into w2/rc-integration, 624b3a681)
+# NOT applied. Review, then append to config/diff-gate-approvals.toml yourself (agents never write that file).
+# Blobs are the file versions at the RC tip 624b3a681. Verify with DIFF_GATE_OWNER_APPROVED=1 scripts/diff-gate.sh --base 91bf8bd2c --head HEAD
+# (expected OK once the rows are committed). Review report: docs/plans/lanes-2026-12-13/progress-hard-pq.md.
+# What the lane does: ADR-024 amendment, real ML-KEM-768 hybrid Noise suite behind kernel.mesh.noise_pq (required mode now reaches every listener),
+# dual Ed25519+ML-DSA-65 weaver update verification (.dsig v3 + verify_strict .sig), simulated ML-KEM removed, lettre bump.
+# The two new-dep rows add ml-kem =0.3.8 (RustCrypto, FIPS 203, no build script, same pin as Bot Link link-crypto); the ml-dsa =0.1.3 bump is a version change, not a new entry.
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/boot.rs"
+pattern     = "*"
+blob        = "0d4e413f04fdf84033a96cf7afc785368779c100"
+reason      = "hard-pq lane (hybrid ML-KEM-768 Noise suite, required-mode reach, dual-signed weaver update): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/cog_ingest/mod.rs"
+pattern     = "*"
+blob        = "9b57db0f23b315527467fde991e58cfbf3c30414"
+reason      = "hard-pq lane (hybrid ML-KEM-768 Noise suite, required-mode reach, dual-signed weaver update): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/cog_ingest/owner.rs"
+pattern     = "*"
+blob        = "0d9cb4eb796f5fe72028b33e20cb6e9c36cc2de4"
+reason      = "hard-pq lane (hybrid ML-KEM-768 Noise suite, required-mode reach, dual-signed weaver update): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/cog_ingest/tests_pq.rs"
+pattern     = "*"
+blob        = "875f2c2c6c1719a3b64b02411805ebabd6ef82f5"
+reason      = "hard-pq lane (hybrid ML-KEM-768 Noise suite, required-mode reach, dual-signed weaver update): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/lib.rs"
+pattern     = "*"
+blob        = "b69bb7e872b12444f764ba4f62120367318e7063"
+reason      = "hard-pq lane (hybrid ML-KEM-768 Noise suite, required-mode reach, dual-signed weaver update): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh.rs"
+pattern     = "*"
+blob        = "2f4f875fecc040045f2ad29e288b2774ea4349ae"
+reason      = "hard-pq lane (hybrid ML-KEM-768 Noise suite, required-mode reach, dual-signed weaver update): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_noise.rs"
+pattern     = "*"
+blob        = "ff24dae475303576d1c9498ad7b50066c2dbf61e"
+reason      = "hard-pq lane (hybrid ML-KEM-768 Noise suite, required-mode reach, dual-signed weaver update): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_pq.rs"
+pattern     = "*"
+blob        = "d1e4fd40f8a4ec4412806bcf5bde4ab7d612f9b8"
+reason      = "hard-pq lane (hybrid ML-KEM-768 Noise suite, required-mode reach, dual-signed weaver update): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_ctl/mod.rs"
+pattern     = "*"
+blob        = "55d453e9999cc4f58633e2cf07725342e7387e33"
+reason      = "hard-pq lane (hybrid ML-KEM-768 Noise suite, required-mode reach, dual-signed weaver update): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_ctl/tests_pq.rs"
+pattern     = "*"
+blob        = "2dd387d162e12c2f8a6cef4466d60452328881e9"
+reason      = "hard-pq lane (hybrid ML-KEM-768 Noise suite, required-mode reach, dual-signed weaver update): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_ctl/transport.rs"
+pattern     = "*"
+blob        = "4446dc7f2081182715765b29b9192e3f3c01eed6"
+reason      = "hard-pq lane (hybrid ML-KEM-768 Noise suite, required-mode reach, dual-signed weaver update): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-mesh-service/src/config.rs"
+pattern     = "*"
+blob        = "8e25a94934eaaaf2efe00ad463048f7b6f625ec3"
+reason      = "hard-pq lane (hybrid ML-KEM-768 Noise suite, required-mode reach, dual-signed weaver update): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-mesh-service/src/main_loop.rs"
+pattern     = "*"
+blob        = "bf86a788fb7dc50aa307bcc013012efde5306df4"
+reason      = "hard-pq lane (hybrid ML-KEM-768 Noise suite, required-mode reach, dual-signed weaver update): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/cog_ingest_serve.rs"
+pattern     = "*"
+blob        = "210c12adcde84a47c1e6b46233473d0a1667b292"
+reason      = "hard-pq lane (hybrid ML-KEM-768 Noise suite, required-mode reach, dual-signed weaver update): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/update_release.rs"
+pattern     = "*"
+blob        = "dbb0e4095ca3ff69fef2f710eb9967b1d05bb267"
+reason      = "hard-pq lane (hybrid ML-KEM-768 Noise suite, required-mode reach, dual-signed weaver update): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/update_signature.rs"
+pattern     = "*"
+blob        = "091eade9859fcca0c3eda51b254954acf769dd81"
+reason      = "hard-pq lane (hybrid ML-KEM-768 Noise suite, required-mode reach, dual-signed weaver update): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/update_test_support.rs"
+pattern     = "*"
+blob        = "5b80e4e83ff7cf97fb864eeeeef7cfe59e11ebfe"
+reason      = "hard-pq lane (hybrid ML-KEM-768 Noise suite, required-mode reach, dual-signed weaver update): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/update_tests_rollback.rs"
+pattern     = "*"
+blob        = "5428dc1a09a9503612c559555ebc6b772f1c4ac7"
+reason      = "hard-pq lane (hybrid ML-KEM-768 Noise suite, required-mode reach, dual-signed weaver update): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/update_tests_signature.rs"
+pattern     = "*"
+blob        = "59e0188c3812195277296cfeb668cc96d9ccb791"
+reason      = "hard-pq lane (hybrid ML-KEM-768 Noise suite, required-mode reach, dual-signed weaver update): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/workload_host_serve.rs"
+pattern     = "*"
+blob        = "6687b0f4214cb7f2e21db45f27f66c19d9e91f4a"
+reason      = "hard-pq lane (hybrid ML-KEM-768 Noise suite, required-mode reach, dual-signed weaver update): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/workload_place_rpc.rs"
+pattern     = "*"
+blob        = "a74ce0dd9bc7c8e6ff7ff2533ff50c1a2a83085d"
+reason      = "hard-pq lane (hybrid ML-KEM-768 Noise suite, required-mode reach, dual-signed weaver update): reviewed file version; owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "Cargo.toml"
+pattern     = '(^|[^-[:alnum:]])ml-kem([[:space:]]*=|\])'
+blob        = "4f7e1c6497c7cd8383d9cf644552a8c288b462ee"
+reason      = "hard-pq lane, ADR-024 amendment 2026-12-13: workspace pin: ml-kem =0.3.8 (FIPS 203, RustCrypto, no build script); owner approval 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/clawft-kernel/Cargo.toml"
+pattern     = '(^|[^-[:alnum:]])ml-kem([[:space:]]*=|\])'
+blob        = "c158bea24d1d8a53759481006d75af40a4ce5130"
+reason      = "hard-pq lane, ADR-024 amendment 2026-12-13: clawft-kernel: optional ml-kem for the hybrid Noise suite (mesh_pq.rs); owner approval 2026-12-14"
+approved_by = "owner"
