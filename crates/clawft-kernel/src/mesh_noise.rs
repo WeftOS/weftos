@@ -491,6 +491,20 @@ pub fn noise_static_public(private: &[u8; 32]) -> Option<[u8; 32]> {
     dh.pubkey().try_into().ok()
 }
 
+/// The Noise static private key from the bytes of a key file: the first
+/// 32 bytes. A file shorter than 32 bytes is an error.
+pub fn noise_private_key_from_bytes(bytes: &[u8]) -> Result<[u8; 32], MeshError> {
+    bytes
+        .get(..32)
+        .and_then(|k| <[u8; 32]>::try_from(k).ok())
+        .ok_or_else(|| {
+            MeshError::Handshake(format!(
+                "noise key file is {} bytes; a Noise static private key needs 32",
+                bytes.len()
+            ))
+        })
+}
+
 /// Create an encrypted channel for a mesh connection.
 ///
 /// When `noise_config` is `Some`, performs a real Noise XX handshake.
@@ -1048,5 +1062,26 @@ mod tests {
         assert_eq!(new.recv_encrypted().await.unwrap(), b"sync");
         new.send_encrypted(b"ack").await.unwrap();
         assert_eq!(old.recv_encrypted().await.unwrap(), b"ack");
+    }
+
+    #[test]
+    fn noise_key_file_shorter_than_32_bytes_is_an_error() {
+        for len in [0usize, 1, 16, 31] {
+            let err = noise_private_key_from_bytes(&vec![7u8; len])
+                .expect_err("short key file must be an error, not a panic");
+            let msg = err.to_string();
+            assert!(
+                msg.contains("32") && msg.contains(&len.to_string()),
+                "{msg}"
+            );
+        }
+    }
+
+    #[test]
+    fn noise_key_file_uses_first_32_bytes() {
+        let mut bytes = vec![1u8; 32];
+        assert_eq!(noise_private_key_from_bytes(&bytes).unwrap(), [1u8; 32]);
+        bytes.extend_from_slice(&[9u8; 32]);
+        assert_eq!(noise_private_key_from_bytes(&bytes).unwrap(), [1u8; 32]);
     }
 }

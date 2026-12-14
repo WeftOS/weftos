@@ -823,9 +823,13 @@ impl<P: Platform> Kernel<P> {
                             rand::thread_rng().fill_bytes(&mut key);
                             key.to_vec()
                         });
-                        let mut arr = [0u8; 32];
-                        arr.copy_from_slice(&key_bytes[..32.min(key_bytes.len())]);
-                        arr
+                        crate::mesh_noise::noise_private_key_from_bytes(&key_bytes).map_err(
+                            |e| {
+                                KernelError::Boot(format!(
+                                    "kernel.mesh.noise_key_path {key_path}: {e}"
+                                ))
+                            },
+                        )?
                     } else {
                         let mut key = [0u8; 32];
                         use rand::RngCore;
@@ -3312,6 +3316,35 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains(&addr), "error should name the address: {msg}");
         assert!(msg.contains("another kernel"), "error should name the cause: {msg}");
+    }
+
+    /// A Noise key file shorter than 32 bytes fails boot with a clear
+    /// error instead of panicking in `copy_from_slice` (card 262cfa0c review).
+    #[cfg(all(feature = "native", feature = "mesh"))]
+    #[tokio::test]
+    async fn boot_fails_on_short_noise_key_file() {
+        use clawft_types::config::MeshConfig;
+
+        let dir = tempfile::tempdir().unwrap();
+        let key = dir.path().join("noise.key");
+        std::fs::write(&key, [7u8; 16]).unwrap();
+
+        let mut kconfig = test_kernel_config();
+        kconfig.mesh = Some(MeshConfig {
+            enabled: true,
+            transport: "tcp".into(),
+            listen_addr: "127.0.0.1:0".into(),
+            noise: true,
+            noise_key_path: Some(key.display().to_string()),
+            ..MeshConfig::default()
+        });
+        let err = Kernel::boot(test_config(), kconfig, Arc::new(NativePlatform::new()))
+            .await
+            .err()
+            .expect("boot must fail on a short noise key file");
+        let msg = err.to_string();
+        assert!(msg.contains("noise_key_path"), "error should name the key: {msg}");
+        assert!(msg.contains("16 bytes"), "error should give the length: {msg}");
     }
 
     /// A wildcard leaf bind without `leaf_listen_any` fails boot, naming the key.
