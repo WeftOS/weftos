@@ -81,6 +81,17 @@ impl ViewForm {
     }
 }
 
+/// What a session may do to the tree it is given. Written in the manifest of a
+/// [`ViewForm::ProjectOnly`] view only; the older form is told apart by its binds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewAccess {
+    /// The project tree is writable and published back under the single-writer lease.
+    Write,
+    /// The project tree is bound read-only: no lease, publish refused.
+    Read,
+}
+
 /// What a session may see and change. Derived by the daemon from the governance decision, never
 /// by the session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,6 +176,40 @@ impl ViewSpec {
         self.form == ViewForm::ProjectOnly
     }
 
+    /// [`ViewAccess::Write`] when the spec has a work tree, else [`ViewAccess::Read`].
+    pub fn access(&self) -> ViewAccess {
+        if self.work.is_some() { ViewAccess::Write } else { ViewAccess::Read }
+    }
+
+    /// What the manifest records: the access of a project-only view, nothing for the older form.
+    pub(crate) fn manifest_access(&self) -> Option<ViewAccess> {
+        self.project_only().then(|| self.access())
+    }
+
+    /// Does a manifest's `access` agree with this spec? Exactly, except that a writable project-only
+    /// manifest written before `access` existed (it names none) still loads: that view is writable.
+    /// A read-only view never loads from a manifest that is silent or says `write`.
+    pub(crate) fn accepts_access(&self, found: Option<ViewAccess>) -> bool {
+        let want = self.manifest_access();
+        found == want || (found.is_none() && want == Some(ViewAccess::Write))
+    }
+
+    /// The read-only form of this spec, for an open that asks for `read_only`. The older form drops
+    /// its work tree. A project-only view has no `base`, so its project prefix becomes the one
+    /// read-only tree (the work `start` only describes how writes are staged, so it is dropped with
+    /// them). A spec that names no project view is returned as is and left for [`ViewSpec::validate`].
+    #[must_use]
+    pub fn into_read_only(mut self) -> Self {
+        // `work` is taken first: for the older form that is the whole change (no work tree), and
+        // a project-only spec that cannot be converted gets it back.
+        match (self.project_only(), self.work.take()) {
+            (true, Some(w)) if self.base.is_empty() => self.base = vec![Include { prefix: w.prefix, at: String::new() }],
+            (true, Some(w)) => self.work = Some(w),
+            _ => {}
+        }
+        self
+    }
+
     /// The manifest schema this spec's view writes.
     pub fn schema(&self) -> u32 {
         if self.project_only() { PROJECT_ONLY_SCHEMA } else { VIEW_SCHEMA }
@@ -192,23 +237,26 @@ impl ViewSpec {
         })
     }
 
-    /// A project-only spec shows exactly one project tree. Every other shape is refused rather than
-    /// quietly narrowed: the owner call is that the sandbox never sees anything else.
+    /// A project-only spec shows exactly one project tree: writable (`work`, no `base`) or read-only
+    /// (one `base` include at the top, no `work`). Every other shape is refused rather than quietly
+    /// narrowed: the owner call is that the sandbox never sees anything else.
     fn validate_project_only(&self) -> Result<()> {
-        if !self.base.is_empty() {
-            return Err(bad("a project-only view takes no base include"));
-        }
         if !self.mount_points.is_empty() {
             return Err(bad("a project-only view has no base/ to hold mount points"));
         }
-        let Some(w) = &self.work else {
-            return Err(bad("a project-only view needs exactly one project view (work)"));
+        let prefix = match (self.base.as_slice(), &self.work) {
+            ([], Some(w)) => &w.prefix,
+            ([inc], None) if inc.at.is_empty() => &inc.prefix,
+            ([inc], None) => return Err(bad(format!("a read-only project tree is not placed under a path, not {:?}", inc.at))),
+            (_, Some(_)) => return Err(bad("a project-only view takes no base include")),
+            ([], None) => return Err(bad("a project-only view needs exactly one project view (work)")),
+            _ => return Err(bad("a read-only project-only view takes exactly one project tree")),
         };
-        if w.prefix.starts_with('/') || norm_prefix(&w.prefix).is_empty() {
-            return Err(bad(format!("a project-only view needs a non-empty relative project prefix, not {:?}", w.prefix)));
+        if prefix.starts_with('/') || norm_prefix(prefix).is_empty() {
+            return Err(bad(format!("a project-only view needs a non-empty relative project prefix, not {prefix:?}")));
         }
-        if is_control_key(&self.bucket, norm_prefix(&w.prefix).trim_end_matches('/')) {
-            return Err(bad(format!("project prefix {:?} is store control state", w.prefix)));
+        if is_control_key(&self.bucket, norm_prefix(prefix).trim_end_matches('/')) {
+            return Err(bad(format!("project prefix {prefix:?} is store control state")));
         }
         Ok(())
     }
@@ -299,6 +347,11 @@ pub struct ViewManifest {
     /// Written only for `project_only` (schema 2).
     #[serde(default, skip_serializing_if = "ViewForm::is_legacy")]
     pub form: ViewForm,
+    /// Written only for `project_only`: `write` (a work tree, bound read-write or as an overlay) or
+    /// `read` (one tree, bound read-only, no lease). A launcher that does not read it still binds
+    /// what `binds` says, which is read-only for `read`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<ViewAccess>,
     pub work: Option<PathBuf>,
     pub work_start: Option<WorkStart>,
     /// In order: the base first, then the work tree.

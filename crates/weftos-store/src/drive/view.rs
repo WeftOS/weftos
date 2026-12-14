@@ -10,6 +10,8 @@
 //!   Directories 0555, files 0444. Bound read-only, as `/` or under a chroot path. On the Mac (no
 //!   bwrap) the modes are advisory: the owner can change them back, and [`ScopedView::status`]
 //!   reports a changed base file as tampered.
+//! - `work/` of a read-only project-only view ([`ViewAccess::Read`]): the one project tree, mirrored
+//!   like `base/` (0555/0444, no lease) and bound read-only at `/work`. It has no `base/`.
 //! - `work/`: the session's writable tree, bound at `/work`. [`WorkStart::Clone`]: a clone of the
 //!   work prefix, bound read-write. [`WorkStart::Empty`]: an empty overlayfs upper over `lower/`;
 //!   the upper is the change set.
@@ -48,7 +50,7 @@ mod tests_fail;
 mod tests_project_only;
 
 pub use lease::{LEASE_PREFIX, LEASE_SKEW_MS, Lease, LeaseBody, lease_key};
-pub use spec::{Bind, Include, LeaseInfo, RefreshEndpoint, ViewForm, ViewLimits, ViewManifest, ViewSpec, WorkSpec, WorkStart, is_control_key};
+pub use spec::{Bind, Include, LeaseInfo, RefreshEndpoint, ViewAccess, ViewForm, ViewLimits, ViewManifest, ViewSpec, WorkSpec, WorkStart, is_control_key};
 pub use work::{PublishReport, RefreshReport, WorkChange};
 
 pub const VIEW_SCHEMA: u32 = 1;
@@ -131,6 +133,11 @@ impl Layout {
     }
     pub(crate) fn base(&self) -> PathBuf {
         self.0.join(BASE_DIR)
+    }
+    /// Where the spec's read-only includes are mirrored: `base/`, except in a read-only project-only
+    /// view, whose one tree is `work/` (bound read-only at `/work`; it has no `base/`).
+    pub(crate) fn includes(&self, spec: &ViewSpec) -> PathBuf {
+        if spec.project_only() && spec.work.is_none() { self.work() } else { self.base() }
     }
     pub(crate) fn work(&self) -> PathBuf {
         self.0.join(WORK_DIR)
@@ -339,12 +346,13 @@ impl ScopedView {
             fill(&lay.work_drive(), &w.prefix, false, rep)?;
         }
         let mounts = spec.mounts();
+        let inc_root = lay.includes(&spec);
         if !spec.project_only() {
             std::fs::create_dir_all(lay.base())?;
         }
         for (i, inc) in spec.base.iter().enumerate() {
             let mut sk = Vec::new();
-            let (n, bytes) = tree::mirror(&lay.drive(i), &lay.base(), &inc.at, &inc.prefix, &spec, &mounts, &mut sk)?;
+            let (n, bytes) = tree::mirror(&lay.drive(i), &inc_root, &inc.at, &inc.prefix, &spec, &mounts, &mut sk)?;
             rep.files += n;
             rep.bytes += bytes;
             rep.skipped.extend(sk.into_iter().map(|s| (inc.prefix.clone(), s)));
@@ -368,7 +376,7 @@ impl ScopedView {
             }
             rep.skipped.extend(sk.into_iter().map(|s| (w.prefix.clone(), s)));
         }
-        tree::set_tree_mode(&lay.base(), true)?;
+        tree::set_tree_mode(&inc_root, true)?;
         self.manifest = tree::manifest(&spec, &lay, self.lease.as_ref());
         self.save_manifest()
     }
@@ -390,7 +398,7 @@ impl ScopedView {
         };
         let manifest: ViewManifest = serde_json::from_slice(&read(&lay.manifest())?)?;
         let spec: ViewSpec = serde_json::from_slice(&read(&lay.spec())?)?;
-        if manifest.schema != spec.schema() || manifest.form != spec.form || manifest.spec_hash != spec.hash() || manifest.root != root {
+        if manifest.schema != spec.schema() || manifest.form != spec.form || !spec.accepts_access(manifest.access) || manifest.spec_hash != spec.hash() || manifest.root != root {
             return Err(ViewError::NotAView(format!("{}: manifest does not match its spec or root", root.display())));
         }
         let lease = match spec.work {

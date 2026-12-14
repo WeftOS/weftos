@@ -441,6 +441,8 @@ pub(crate) fn manifest(spec: &ViewSpec, lay: &Layout, l: Option<&Lease>) -> View
         Some(WorkStart::Empty) => {
             binds.push(Bind::Overlay { lower: lay.lower(), upper: lay.work(), workdir: lay.ovl_workdir(), dest })
         }
+        // The read-only project tree of a project-only view: the one bind, read-only, at the same place.
+        None if project_only => binds.push(Bind::Ro { src: lay.work(), dest }),
         None => {}
     }
     let now = now_ms();
@@ -449,6 +451,7 @@ pub(crate) fn manifest(spec: &ViewSpec, lay: &Layout, l: Option<&Lease>) -> View
         root: lay.root().to_path_buf(),
         base: (!project_only).then(|| lay.base()),
         form: spec.form,
+        access: spec.manifest_access(),
         work: spec.work.as_ref().map(|_| lay.work()),
         work_start: spec.work.as_ref().map(|w| w.start),
         binds,

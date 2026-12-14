@@ -22,7 +22,9 @@
 //! claim verbs either).
 //!
 //! A spec may carry `form: "project_only"`: the sandbox gets the one project tree and no root image
-//! (manifest schema 2, no `base`). Every refusal of that form is `spec`, no new code. The old
+//! (manifest schema 2, no `base`). Every refusal of that form is `spec`, no new code. With `read_only`
+//! the project tree is the one read-only tree (bound read-only at `/work`, no lease, `access: "read"` in
+//! the manifest); publish, renew and resolve on it are `read_only`. The old
 //! base-plus-project form still opens and its reply carries a `warnings` entry saying it is deprecated.
 //!
 //! Every refusal with a stable class carries an [`ErrorCode`](crate::store_error::ErrorCode): the RPC's
@@ -220,7 +222,8 @@ fn publish_json(r: &weftos_store::drive::view::PublishReport) -> Value {
     v
 }
 
-/// The spec the call carries, bound to the store `name` names. `read_only` drops the work tree.
+/// The spec the call carries, bound to the store `name` names. `read_only` drops the work tree; a
+/// project-only spec keeps its project as the one read-only tree ([`ViewSpec::into_read_only`]).
 fn build_spec(p: &P, name: &StoreName) -> Result<ViewSpec, Fail> {
     let spec_err = |m: String| Fail::coded(ErrorCode::Spec, m);
     let mut m = match p.spec.clone() {
@@ -236,7 +239,7 @@ fn build_spec(p: &P, name: &StoreName) -> Result<ViewSpec, Fail> {
     }
     let mut spec: ViewSpec = serde_json::from_value(Value::Object(m)).map_err(|e| spec_err(format!("bad view spec: {e}")))?;
     if p.read_only {
-        spec.work = None;
+        spec = spec.into_read_only();
     }
     Ok(spec)
 }

@@ -1,0 +1,51 @@
+# PROPOSED owner approval rows: read-only project-only view (head d98cbe86b on w2/rc-integration)
+# NOT applied. Append to config/diff-gate-approvals.toml yourself (agents never write that file).
+# Blobs are the file versions at d98cbe86b. 6 rows.
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_view.rs"
+pattern     = "*"
+blob        = "bfe1d4e4af80c0e2e4dbac942cfb7b2476dd609c"
+reason      = "store.view.open read_only on a project-only spec keeps the project as the read-only tree instead of dropping it (lane/weft-ro-pov); owner decision 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/view.rs"
+pattern     = "*"
+blob        = "00a87b1be35f94a3f82f173e47c09e6a726d1ddb"
+reason      = "read-only project-only scoped view: project prefix becomes the one read-only tree (ViewSpec::into_read_only), manifest names the access (lane/weft-ro-pov); owner decision 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/view/spec.rs"
+pattern     = "*"
+blob        = "fce6cd7b9c8ec917b36f76890e5a3191b0cb5470"
+reason      = "read-only project-only scoped view: project prefix becomes the one read-only tree (ViewSpec::into_read_only), manifest names the access (lane/weft-ro-pov); owner decision 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/view/tests_project_only.rs"
+pattern     = "*"
+blob        = "495ba699877158f062510b011a99c556d2722c70"
+reason      = "read-only project-only scoped view: project prefix becomes the one read-only tree (ViewSpec::into_read_only), manifest names the access (lane/weft-ro-pov); owner decision 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/view/tree.rs"
+pattern     = "*"
+blob        = "8dab1818ee07cd0a8ad139fe2a9da18ec5ab922a"
+reason      = "read-only project-only scoped view: project prefix becomes the one read-only tree (ViewSpec::into_read_only), manifest names the access (lane/weft-ro-pov); owner decision 2026-12-14"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/view/work.rs"
+pattern     = "*"
+blob        = "467e1b81a47b22d5a863841c8b70b2d1d77fc784"
+reason      = "read-only project-only scoped view: project prefix becomes the one read-only tree (ViewSpec::into_read_only), manifest names the access (lane/weft-ro-pov); owner decision 2026-12-14"
+approved_by = "owner"

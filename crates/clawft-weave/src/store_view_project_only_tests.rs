@@ -49,7 +49,65 @@ fn project_only_refusals_are_the_spec_code_and_create_nothing() {
         assert_eq!(e.code, Some(ErrorCode::Spec), "case {i}: {}", e.msg);
         assert!(!Path::new(&root).exists(), "case {i}");
     }
-    // `read_only` would drop the one project view, which this form requires.
-    let e = run_kinded(&r.svc, "store.view.open", json!({"name": r.name, "root": r.root("ro"), "read_only": true, "spec": po_spec(json!({"prefix": "proj/"}))}), &g).unwrap_err();
+    // A read-only open of a project-only spec with no project view has nothing to show.
+    let e = run_kinded(&r.svc, "store.view.open", json!({"name": r.name, "root": r.root("ro"), "read_only": true, "spec": json!({"form": "project_only"})}), &g).unwrap_err();
     assert_eq!(e.code, Some(ErrorCode::Spec), "{}", e.msg);
+    assert!(!Path::new(&r.root("ro")).exists());
+}
+
+#[test]
+fn a_read_only_project_only_open_binds_the_project_read_only_and_says_so() {
+    let r = rig();
+    let g = Guard::none();
+    let root = r.root("ro");
+    // `start: empty` only describes how writes are staged; a read-only view has none, so it is not refused.
+    for (i, work) in [json!({"prefix": "proj/"}), json!({"prefix": "proj/", "start": "empty"})].into_iter().enumerate() {
+        let root = r.root(&format!("ro{i}"));
+        let o = r.call("open", json!({"name": r.name, "root": root, "read_only": true, "spec": po_spec(work)})).unwrap();
+        assert_eq!((o["form"].as_str(), o["read_only"].as_bool(), o["files"].as_u64(), o["warnings"].as_array().map(Vec::len)), (Some("project_only"), Some(true), Some(2), Some(0)), "{o}");
+        assert_eq!(o["lease"], Value::Null, "{o}");
+        assert_eq!(std::fs::read_to_string(file(&root, "work/a.txt")).unwrap(), "alpha");
+        assert!(!file(&root, "base").exists());
+        r.call("close", json!({"name": r.name, "root": root, "discard": true})).unwrap();
+    }
+    r.call("open", json!({"name": r.name, "root": root, "read_only": true, "spec": po_spec(json!({"prefix": "proj/"}))})).unwrap();
+    let s = r.call("status", json!({"root": root})).unwrap();
+    let m = &s["manifest"];
+    assert_eq!((s["form"].as_str(), s["read_only"].as_bool(), m["schema"].as_u64(), m["access"].as_str(), m.get("base")), (Some("project_only"), Some(true), Some(2), Some("read"), None), "{s}");
+    assert_eq!(m["binds"], json!([{"kind": "ro", "src": file(&root, "work"), "dest": "/work"}]), "{s}");
+
+    // The write is refused where it is served: the files on disk, and publish, renew and resolve on the daemon.
+    assert!(std::fs::write(file(&root, "work/a.txt"), "x").is_err() && std::fs::write(file(&root, "work/new.txt"), "x").is_err());
+    for (verb, params) in [
+        ("publish", json!({"name": r.name, "root": root})),
+        ("renew", json!({"name": r.name, "root": root})),
+        ("resolve", json!({"name": r.name, "root": root, "path": "a.txt", "keep": "local"})),
+    ] {
+        let e = run_kinded(&r.svc, &format!("store.view.{verb}"), params, &g).unwrap_err();
+        assert_eq!((e.code, e.msg.contains("no work tree")), (Some(ErrorCode::ReadOnly), true), "{verb}: {}", e.msg);
+    }
+    assert_eq!(r.text("proj/a.txt").as_deref(), Some("alpha"));
+    assert_eq!(r.text("proj/new.txt"), None);
+
+    // A refresh brings the store's change in and the tree stays read-only; a close needs no lease.
+    r.seed("proj/a.txt", "alpha v2");
+    r.call("refresh", json!({"root": root, "name": r.name})).unwrap();
+    assert_eq!(std::fs::read_to_string(file(&root, "work/a.txt")).unwrap(), "alpha v2");
+    assert!(std::fs::write(file(&root, "work/a.txt"), "x").is_err());
+    let c = r.call("close", json!({"name": r.name, "root": root, "publish": true})).unwrap();
+    assert_eq!((c["lease_released"].clone(), c["root_removed"].as_bool(), c["published"].clone()), (Value::Null, Some(true), Value::Null), "{c}");
+}
+
+#[test]
+fn a_writable_project_only_open_and_the_old_read_only_open_are_unchanged() {
+    let r = rig();
+    let w = r.call("open", json!({"name": r.name, "root": r.root("w"), "spec": po_spec(json!({"prefix": "proj/"}))})).unwrap();
+    assert_eq!((w["form"].as_str(), w["read_only"].as_bool()), (Some("project_only"), Some(false)), "{w}");
+    assert!(w["lease"]["id"].is_string(), "{w}");
+    assert_eq!(r.call("status", json!({"root": r.root("w")})).unwrap()["manifest"]["access"].as_str(), Some("write"));
+    // The old form with `read_only`: the work tree dropped, the base kept, bound at / as before.
+    let o = r.call("open", json!({"name": r.name, "root": r.root("old"), "spec": spec(), "read_only": true})).unwrap();
+    assert_eq!((o["form"].as_str(), o["read_only"].as_bool(), o["files"].as_u64()), (Some("base_plus_work"), Some(true), Some(1)), "{o}");
+    let m = &r.call("status", json!({"root": r.root("old")})).unwrap()["manifest"];
+    assert_eq!((m["schema"].as_u64(), m.get("access"), m.get("form"), m["binds"][0]["dest"].as_str()), (Some(1), None, None, Some("/")), "{m}");
 }
