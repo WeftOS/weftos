@@ -332,7 +332,7 @@ fn prepare_with(base: &Path, retry_after: std::time::Duration) -> Result<(), Cgr
 }
 
 /// Test seam: drop the cached outcome for `base` so the next launch retries.
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) fn forget_setup(base: &Path) {
     let mut guard = SETUP.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(map) = guard.as_mut() {

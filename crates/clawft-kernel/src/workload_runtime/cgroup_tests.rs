@@ -6,9 +6,11 @@
 
 use super::*;
 use std::path::PathBuf;
+#[cfg(target_os = "linux")]
 use crate::workload_runtime::supervise::{LaunchSpec, ProcLimits, Supervised};
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
 fn sh(script: &str, limits: ProcLimits) -> LaunchSpec {
     LaunchSpec {
         program: "/bin/sh".into(),

@@ -430,7 +430,7 @@ impl Supervised {
     }
 
     /// The instance cgroup directory, when there is one.
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn cgroup_dir(&self) -> Option<std::path::PathBuf> {
         self.cgroup.as_ref().map(|c| c.dir().to_path_buf())
     }
@@ -574,17 +574,21 @@ pub(crate) mod tests_join_override {
         }
     }
     /// Spawn attempts on this thread since the last [`reset_spawns`].
+    #[cfg(target_os = "linux")]
     pub(crate) fn spawns() -> u32 {
         SPAWNS.with(Cell::get)
     }
     /// The instance cgroup the most recent attempt on this thread used.
+    #[cfg(target_os = "linux")]
     pub(crate) fn last_dir() -> Option<PathBuf> {
         LAST_DIR.with(|d| d.borrow().clone())
     }
+    #[cfg(target_os = "linux")]
     pub(crate) fn reset_spawns() {
         SPAWNS.with(|n| n.set(0));
         LAST_DIR.with(|d| *d.borrow_mut() = None);
     }
+    #[cfg(target_os = "linux")]
     pub(crate) fn set(p: &str) {
         NEXT.with(|n| *n.borrow_mut() = Some(p.into()));
     }
