@@ -1,0 +1,14 @@
+[package]
+name = "weftos-weave-wire"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = true
+description = "Wire types of the WeftOS weave socket: the line framing and the request and result shapes of governance.check, chain.get, chain.get_range, chain.append, chain.checkpoint, agent.sources and agent.directory. serde only; no WeftOS runtime crate, no I/O."
+readme = "README.md"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }

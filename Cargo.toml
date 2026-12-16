@@ -93,6 +93,8 @@ members = [
     "crates/weft-licence-wire",
     # Std-only durable write helper (unique temp file, fsync, rename, directory fsync).
     "crates/weftos-fsutil",
+    # Wire shapes of the weave socket (line framing, chain.*, governance.check, agent.*); serde only.
+    "crates/weftos-weave-wire",
     # ADR-106 phase 2: the Seed-side licence proxy (own binary, user and unit).
     "crates/weft-licence",
     # 8G (vsrgrp) dashboard reporter: curated Prometheus block to vsgrp-cp /api/nodes/* (own binary, user unit).

@@ -2458,6 +2458,7 @@ dependencies = [
  "weftos-release",
  "weftos-scene-builder",
  "weftos-store",
+ "weftos-weave-wire",
 ]
 
 [[package]]
@@ -12678,6 +12679,14 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "weftos-weave-wire"
+version = "0.8.5-rc.2"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

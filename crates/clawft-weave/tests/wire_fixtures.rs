@@ -292,7 +292,12 @@ fn success_fixtures_have_the_shape_a_real_chain_produces() {
     same_shape(&serde_json::to_value(tail).unwrap(), &result_of("chain.tail.response"), "tail");
 
     let detail = clawft_kernel::chain_coverage::event_detail(&cm, ev.sequence, false).expect("event 1");
-    same_shape(&serde_json::to_value(detail).unwrap(), &result_of("chain.get.response"), "get");
+    let detail_json = serde_json::to_value(detail).unwrap();
+    same_shape(&detail_json, &result_of("chain.get.response"), "get");
+    // The shared wire crate (W2) reads what the real daemon code writes.
+    let shared: weftos_weave_wire::chain::EventDetail =
+        serde_json::from_value(detail_json.clone()).expect("shared EventDetail reads the real chain.get result");
+    assert_eq!(serde_json::to_value(&shared).unwrap(), detail_json, "chain.get: not stable through the shared type");
     assert!(clawft_kernel::chain_coverage::event_detail(&cm, 9, false).is_none());
 
     let v = cm.verify_integrity();
@@ -310,4 +315,41 @@ fn success_fixtures_have_the_shape_a_real_chain_produces() {
     cp["signed"] = false.into();
     cp["reason"] = "no checkpoint path configured; nothing was signed".into();
     same_shape(&cp, &result_of("chain.checkpoint.response"), "checkpoint");
+    let shared: weftos_weave_wire::chain::CheckpointResult =
+        serde_json::from_value(cp.clone()).expect("shared CheckpointResult reads the real chain.checkpoint result");
+    assert_eq!(serde_json::to_value(&shared).unwrap(), cp, "chain.checkpoint: not stable through the shared type");
+}
+
+/// The shared wire crate's params and `chain.append` types write exactly what the daemon's own
+/// types write (W2): same JSON from both sides.
+#[test]
+fn shared_wire_crate_matches_the_daemon_types() {
+    use weftos_weave_wire::chain as w;
+    let real = serde_json::to_value(ChainGetParams { sequence: 4, signatures: false }).unwrap();
+    let shared = serde_json::to_value(w::GetParams { sequence: 4, signatures: false }).unwrap();
+    assert_eq!(real, shared);
+    let real = serde_json::to_value(clawft_weave::protocol::ChainGetRangeParams {
+        from: 1,
+        to: 3,
+        limit: Some(2),
+        signatures: true,
+    })
+    .unwrap();
+    let shared = serde_json::to_value(w::GetRangeParams { from: 1, to: 3, limit: Some(2), signatures: true }).unwrap();
+    assert_eq!(real, shared);
+    let rec = w::WitnessRecord {
+        kind: "k".into(),
+        entries: vec!["e".into()],
+        hash_before: "a".into(),
+        hash_after: "b".into(),
+        ts: "2026-11-07T12:00:00+00:00".into(),
+    };
+    let real: ChainAppendParams = serde_json::from_value(
+        serde_json::to_value(w::AppendParams { source: "tapestry".into(), record: rec.clone() }).unwrap(),
+    )
+    .expect("the daemon reads the shared chain.append params");
+    assert_eq!((real.source.as_str(), real.record.kind.as_str()), ("tapestry", "k"));
+    let res = ChainAppendResult { sequence: 1, chain_id: 0, hash: "h".into(), source: "s".into(), kind: "k".into() };
+    let back: w::AppendResult = serde_json::from_value(serde_json::to_value(&res).unwrap()).unwrap();
+    assert_eq!((back.sequence, back.chain_id, back.hash.as_str()), (1, 0, "h"));
 }
