@@ -1,0 +1,22 @@
+# CODEOWNERS for WeftOS/weftos.
+#
+# Why this file exists: the diff gate (scripts/diff-gate.sh, run by
+# .github/workflows/diff-gate.yml) judges a diff against a trusted commit on a protected
+# branch. The workflow file itself is read from the commit under review, so a change to it,
+# to the gate or to the approvals data must be reviewed by the owner. See
+# docs/development/diff-gate.md ("Known limits").
+#
+# GitHub reads this file from the base branch of each pull request, so it must be present on
+# master and every target-* branch. It only blocks a merge when the branch ruleset sets
+# "require review from code owners" (proposal: scratch/mathew-proposal-20261115-github-protection.md).
+# The last matching pattern wins; every pattern below names the same owner.
+
+# CI, release and repository automation (workflows, release notes config, this file).
+/.github/                              @aepod
+
+# The diff gate: script, its tests, its approvals and owner ledger, its documentation.
+/scripts/diff-gate.sh                  @aepod
+/scripts/tests/diff-gate*              @aepod
+/config/diff-gate-approvals.toml       @aepod
+/config/diff-gate-owner-ledger.toml    @aepod
+/docs/development/diff-gate.md         @aepod

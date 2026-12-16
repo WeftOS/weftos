@@ -172,10 +172,10 @@ impl PasqalBackend {
 
     async fn get_token(&self) -> Result<String, QuantumError> {
         let mut slot = self.token.lock().await;
-        if let Some(t) = slot.as_ref() {
-            if t.is_valid() {
-                return Ok(t.access_token.clone());
-            }
+        if let Some(t) = slot.as_ref()
+            && t.is_valid()
+        {
+            return Ok(t.access_token.clone());
         }
 
         let secret = self

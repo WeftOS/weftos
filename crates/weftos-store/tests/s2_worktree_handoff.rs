@@ -138,6 +138,14 @@ fn windows_hostile_names_are_refused_on_every_platform() {
         "a/GIT~1/config",
         "a/gitatt~1",
         "x/CONIN$",
+        ".claude/settings.json",
+        "a/.vscode/tasks.json",
+        ".Cursor/mcp.json",
+        "x/.idea/workspace.xml",
+        ".tapestry",
+        "CLAUDE~1/settings.json",
+        "a/vscode~1",
+        "TAPEST~1/x",
     ] {
         assert!(is_dangerous_path(p), "{p}");
     }
@@ -148,6 +156,11 @@ fn windows_hostile_names_are_refused_on_every_platform() {
         "docs/auxiliary.md",
         "src/lib.rs",
         "docs/a.b.md",
+        "docs/claude.md",
+        "src/idea.rs",
+        ".claudeignore",
+        "a/.vscode-test/x",
+        "notes/.tapestry.md",
     ] {
         assert!(!is_dangerous_path(p), "{p}");
     }

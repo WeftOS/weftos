@@ -219,6 +219,8 @@ def main():
     parser.add_argument("--runner", type=Path, required=True)
     parser.add_argument("--guest", type=Path, required=True)
     parser.add_argument("--state-root", type=Path, required=True)
+    parser.add_argument("--weave-launch", type=Path, help="wasmtime-launch.json written by weave's launch path at launcher depth 2 "
+                        "(test launch_file_for_the_real_runner); when given, the nested step runs the runner on it")
     parser.add_argument("--startup-timeout", type=int, default=STARTUP, help="seconds a runner may take to compile and answer")
     args = parser.parse_args()
     STARTUP = args.startup_timeout
@@ -308,6 +310,7 @@ def main():
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(parent.project_pk)).verify(
             bytes.fromhex(sig), b"weftos-wasm-project-handshake-v1\n" + nonce.encode() + b"\n" + canonical(h))
         assert h["artifact_sha256"] == artifact_hash and h["pid"] == p.pid
+        assert h["depth"] == 1, "top-level leaf must report depth 1"
         assert h["socket"] == str(run / "kernel.sock")
         assert h["root_sha256"] == hashlib.sha256(os.fsencode(root)).hexdigest()
         # Locks refuse a second runner; first remains responsive.
@@ -392,6 +395,44 @@ def main():
         p = start(dict(config, lifetime_secs=2))
         ready(p)
         assert p.wait(timeout=8) != 0
+        # Nested leaf: launched by a depth-1 nested daemon, so depth 2 under that
+        # instance (the lineage the supervisor writes into the launch file; see
+        # the weave test launch_writes_the_launching_daemons_lineage_*). The
+        # runner reports it in the status and in the signed handshake, never
+        # the depth-1/"user" lineage.
+        p = start(dict(config, depth=2, parent="inst-1"))
+        ready(p)
+        status = wire_call(run / "kernel.sock", dict(method="kernel.status"))["result"]
+        assert (status["depth"], status["parent"]) == (2, "inst-1"), status
+        nested_nonce = secrets.token_hex(32)
+        nh = wire_call(run / "kernel.sock", dict(method="kernel.handshake", params=dict(challenge=nested_nonce)))["result"]
+        nsig = nh.pop("guest_sig")
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(parent.project_pk)).verify(
+            bytes.fromhex(nsig), b"weftos-wasm-project-handshake-v1\n" + nested_nonce.encode() + b"\n" + canonical(nh))
+        assert (nh["depth"], nh["parent"]) == (2, "inst-1") and nh["pid"] == p.pid, nh
+        stop(p)
+        if args.weave_launch is not None:
+            # Chain: the file weave's real launch path wrote for a depth-2 nested
+            # launcher. Only machine-specific fields (paths, hashes, keys, policy,
+            # limits) are swapped for this fixture's; adapter, project_id, depth and
+            # parent are weave's own, so a launcher that writes the wrong lineage
+            # (e.g. a hard-coded depth 1/"user") is reported by the runner and fails here.
+            wl = json.loads(args.weave_launch.read_text())
+            assert set(wl) == set(config), ("launch schema drift", sorted(set(wl) ^ set(config)))
+            kept = ("adapter", "project_id", "depth", "parent")
+            chained = dict(config, **{k: wl[k] for k in kept})
+            p = start(chained)
+            ready(p)
+            status = wire_call(run / "kernel.sock", dict(method="kernel.status"))["result"]
+            cn = secrets.token_hex(32)
+            ch = wire_call(run / "kernel.sock", dict(method="kernel.handshake", params=dict(challenge=cn)))["result"]
+            csig = ch.pop("guest_sig")
+            Ed25519PublicKey.from_public_bytes(bytes.fromhex(parent.project_pk)).verify(
+                bytes.fromhex(csig), b"weftos-wasm-project-handshake-v1\n" + cn.encode() + b"\n" + canonical(ch))
+            # A depth-2 launcher (instance inst-2) launches a depth-3 leaf under inst-2.
+            assert (status["depth"], status["parent"]) == (3, "inst-2"), ("weave launch lineage", status)
+            assert (ch["depth"], ch["parent"]) == (3, "inst-2") and ch["pid"] == p.pid, ch
+            stop(p)
         p = start()
         ready(p)
         # Revocation is out of the guest's writable preopen and kills the runner.

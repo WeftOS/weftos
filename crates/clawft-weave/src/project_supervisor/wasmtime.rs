@@ -182,6 +182,24 @@ fn stage(path: &Path, bytes: &[u8], executable: bool) -> Result<()> {
     }
     Ok(())
 }
+/// Depth and parent a Wasmtime leaf reports. A leaf launched by the top-level
+/// user daemon is depth 1 under `"user"`. A leaf launched by a nested daemon
+/// (`weave.nested`, depth N) is depth N+1 under that nested instance's id. This
+/// is reporting only; it grants no spawn authority.
+pub(super) fn lineage(launcher: Option<&clawft_types::config::nested::NestedInstance>) -> (u32, String) {
+    match launcher {
+        Some(n) => (n.depth.saturating_add(1), n.id.clone()),
+        None => (1, "user".into()),
+    }
+}
+#[cfg(all(unix, feature = "exochain"))]
+fn launcher_lineage() -> (u32, String) {
+    lineage(crate::nested_boot::active().map(|c| &c.instance))
+}
+#[cfg(not(all(unix, feature = "exochain")))]
+fn launcher_lineage() -> (u32, String) {
+    lineage(None)
+}
 /// Consume the parent's expiring nonce and build the runner's exact core ABI launch.
 /// Called after write_run_files and before spawning; never inherits HOME or PATH.
 pub fn launch(
@@ -189,6 +207,17 @@ pub fn launch(
     spec: &clawft_kernel::workload_runtime::ChildSpec,
     run: &Path,
     user: &str,
+) -> Result<(PathBuf, PathBuf)> {
+    launch_with_lineage(cfg, spec, run, user, launcher_lineage())
+}
+/// `launch` with the leaf's (depth, parent) given, so a test can drive the real
+/// launch path as a nested daemon without a process-global boot contract.
+fn launch_with_lineage(
+    cfg: &SupervisorConfig,
+    spec: &clawft_kernel::workload_runtime::ChildSpec,
+    run: &Path,
+    user: &str,
+    (depth, parent): (u32, String),
 ) -> Result<(PathBuf, PathBuf)> {
     let c = OperatorConfig::load(cfg, &spec.root)?;
     private(run, true)?;
@@ -239,7 +268,7 @@ pub fn launch(
     write_private(&run.join(RECEIPT), &serde_json::to_vec(&r).map_err(|e| e.to_string())?)?;
     let config = json!({"adapter":ADAPTER,"artifact":artifact,"artifact_sha256":c.artifact_sha256,
         "project_root":spec.root,"parent_socket":cfg.parent_socket,"runtime_dir":run,"project_id":spec.project_id,
-        "user_pubkey":user,"spawn_nonce":spawn.nonce,"parent_policy":parent_policy,"depth":1,"parent":"user",
+        "user_pubkey":user,"spawn_nonce":spawn.nonce,"parent_policy":parent_policy,"depth":depth,"parent":parent,
         "lifetime_fuel":c.lifetime_fuel,"memory_bytes":c.memory_bytes,"lifetime_secs":c.lifetime_secs});
     let path = run.join("wasmtime-launch.json");
     write_private(&path, &serde_json::to_vec(&config).map_err(|e| e.to_string())?)?;

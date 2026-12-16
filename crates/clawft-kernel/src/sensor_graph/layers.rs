@@ -46,13 +46,14 @@ impl Linear {
     pub fn forward(&self, x: &[f32]) -> Vec<f32> {
         debug_assert_eq!(x.len(), self.in_dim);
         let mut y = self.b.clone();
-        for o in 0..self.out_dim {
+        let x = &x[..self.in_dim];
+        for (o, yo) in y.iter_mut().enumerate() {
             let row = o * self.in_dim;
-            let mut acc = y[o];
-            for i in 0..self.in_dim {
-                acc += self.w[row + i] * x[i];
+            let mut acc = *yo;
+            for (wv, xv) in self.w[row..row + self.in_dim].iter().zip(x) {
+                acc += wv * xv;
             }
-            y[o] = acc;
+            *yo = acc;
         }
         y
     }
@@ -72,19 +73,20 @@ impl Linear {
         debug_assert_eq!(dw.len(), self.w.len());
         debug_assert_eq!(db.len(), self.b.len());
 
-        for o in 0..self.out_dim {
-            db[o] += dy[o];
+        let x = &x[..self.in_dim];
+        for (o, (dbo, &dyo)) in db.iter_mut().zip(dy).enumerate() {
+            *dbo += dyo;
             let row = o * self.in_dim;
-            for i in 0..self.in_dim {
-                dw[row + i] += dy[o] * x[i];
+            for (dwv, xv) in dw[row..row + self.in_dim].iter_mut().zip(x) {
+                *dwv += dyo * xv;
             }
         }
 
         let mut dx = vec![0.0f32; self.in_dim];
-        for o in 0..self.out_dim {
+        for (o, &dyo) in dy.iter().enumerate() {
             let row = o * self.in_dim;
-            for i in 0..self.in_dim {
-                dx[i] += self.w[row + i] * dy[o];
+            for (dxv, wv) in dx.iter_mut().zip(&self.w[row..row + self.in_dim]) {
+                *dxv += wv * dyo;
             }
         }
         dx
@@ -92,11 +94,13 @@ impl Linear {
 
     /// SGD step with optional L2 weight decay on `w`.
     pub fn sgd_step(&mut self, dw: &[f32], db: &[f32], lr: f32, weight_decay: f32) {
-        for i in 0..self.w.len() {
-            self.w[i] -= lr * (dw[i] + weight_decay * self.w[i]);
+        let dw = &dw[..self.w.len()];
+        for (wv, dwv) in self.w.iter_mut().zip(dw) {
+            *wv -= lr * (dwv + weight_decay * *wv);
         }
-        for i in 0..self.b.len() {
-            self.b[i] -= lr * db[i];
+        let db = &db[..self.b.len()];
+        for (bv, dbv) in self.b.iter_mut().zip(db) {
+            *bv -= lr * dbv;
         }
     }
 }
@@ -206,10 +210,8 @@ impl GraphSageLayer {
         x_self: &[f32],
         x_agg: &[f32],
         dy: &[f32],
-        dw_self_w: &mut [f32],
-        dw_self_b: &mut [f32],
-        dw_neigh_w: &mut [f32],
-        dw_neigh_b: &mut [f32],
+        (dw_self_w, dw_self_b): (&mut [f32], &mut [f32]),
+        (dw_neigh_w, dw_neigh_b): (&mut [f32], &mut [f32]),
     ) -> (Vec<f32>, Vec<f32>) {
         let a = self.w_self.forward(x_self);
         let b = self.w_neigh.forward(x_agg);

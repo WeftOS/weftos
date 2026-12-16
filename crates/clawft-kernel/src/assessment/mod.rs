@@ -400,39 +400,39 @@ impl AssessmentService {
 
             // Tree-sitter analysis for Rust files
             #[cfg(feature = "treesitter")]
-            if ext == "rs" {
-                if let Ok(tree) = clawft_plugin_treesitter::analysis::parse_source(
+            if ext == "rs"
+                && let Ok(tree) = clawft_plugin_treesitter::analysis::parse_source(
                     &content,
                     clawft_plugin_treesitter::types::Language::Rust,
-                ) {
-                    let symbols = clawft_plugin_treesitter::analysis::extract_symbols(
-                        &tree,
-                        &content,
-                        clawft_plugin_treesitter::types::Language::Rust,
-                    );
-                    summary.symbols_extracted += symbols.len();
+                )
+            {
+                let symbols = clawft_plugin_treesitter::analysis::extract_symbols(
+                    &tree,
+                    &content,
+                    clawft_plugin_treesitter::types::Language::Rust,
+                );
+                summary.symbols_extracted += symbols.len();
 
-                    let metrics = clawft_plugin_treesitter::analysis::calculate_complexity(
-                        &tree,
-                        &content,
-                        clawft_plugin_treesitter::types::Language::Rust,
-                    );
-                    for func in &metrics.functions {
-                        total_complexity_sum += func.complexity as f64;
-                        complexity_count += 1;
-                        if func.complexity > 10 {
-                            summary.complexity_warnings += 1;
-                            ts_findings.push(Finding {
-                                severity: "warning".into(),
-                                category: "complexity".into(),
-                                file: _rel_str.clone(),
-                                line: Some(func.start_line),
-                                message: format!(
-                                    "Function '{}' has cyclomatic complexity {}",
-                                    func.name, func.complexity
-                                ),
-                            });
-                        }
+                let metrics = clawft_plugin_treesitter::analysis::calculate_complexity(
+                    &tree,
+                    &content,
+                    clawft_plugin_treesitter::types::Language::Rust,
+                );
+                for func in &metrics.functions {
+                    total_complexity_sum += func.complexity as f64;
+                    complexity_count += 1;
+                    if func.complexity > 10 {
+                        summary.complexity_warnings += 1;
+                        ts_findings.push(Finding {
+                            severity: "warning".into(),
+                            category: "complexity".into(),
+                            file: _rel_str.clone(),
+                            line: Some(func.start_line),
+                            message: format!(
+                                "Function '{}' has cyclomatic complexity {}",
+                                func.name, func.complexity
+                            ),
+                        });
                     }
                 }
             }

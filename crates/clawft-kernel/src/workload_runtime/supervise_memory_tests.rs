@@ -4,12 +4,14 @@
 
 use super::*;
 
+#[cfg(target_os = "linux")]
 fn python() -> Option<&'static str> {
     ["/usr/bin/python3", "/usr/local/bin/python3"]
         .into_iter()
         .find(|p| std::path::Path::new(p).exists())
 }
 
+#[cfg(target_os = "linux")]
 fn spec_sh(script: &str, limits: ProcLimits) -> LaunchSpec {
     LaunchSpec {
         program: "/bin/sh".into(),
@@ -23,6 +25,7 @@ fn spec_sh(script: &str, limits: ProcLimits) -> LaunchSpec {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn spec_py(py: &str, code: &str, limits: ProcLimits) -> LaunchSpec {
     LaunchSpec {
         program: py.into(),

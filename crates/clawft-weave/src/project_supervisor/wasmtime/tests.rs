@@ -151,3 +151,82 @@ fn a_symlinked_or_widened_kernel_log_is_refused() {
     std::os::unix::fs::symlink("/etc/hosts", &log).unwrap();
     assert!(validate_log(&run).is_err());
 }
+
+#[test]
+fn leaf_lineage_follows_launching_depth() {
+    use clawft_types::config::nested::NestedInstance;
+    // Top-level user daemon: depth 1 under "user".
+    assert_eq!(lineage(None), (1, "user".to_string()));
+    // A leaf under a depth-N nested daemon is depth N+1 and names that daemon.
+    for n in [1u32, 2, 5] {
+        let inst = NestedInstance { id: format!("inst-{n}"), parent: "k".into(), depth: n };
+        assert_eq!(lineage(Some(&inst)), (n + 1, format!("inst-{n}")));
+    }
+}
+
+/// Drives the real `launch` path (operator config, pinned artifacts, spawn file,
+/// parent policy) and returns the `wasmtime-launch.json` the runner would read.
+fn launch_json(launcher: Option<u32>) -> Value {
+    use clawft_types::config::nested::NestedInstance;
+    let f = fixture();
+    let base = f._t.path().canonicalize().unwrap();
+    let opt = base.join("opt");
+    fs::create_dir_all(&opt).unwrap();
+    let (runner, guest) = (opt.join("runner"), opt.join("guest.wasm"));
+    fs::write(&runner, b"runner-bytes").unwrap();
+    fs::write(&guest, b"guest-bytes").unwrap();
+    for p in [&runner, &guest] {
+        fs::set_permissions(p, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let text = config_json(|s| s)
+        .replace(&"a".repeat(64), &digest(b"runner-bytes"))
+        .replace(&"b".repeat(64), &digest(b"guest-bytes"))
+        .replace("/opt/weftos/runner", runner.to_str().unwrap())
+        .replace("/opt/weftos/guest.wasm", guest.to_str().unwrap());
+    write_config(&f, &text, 0o600);
+    fs::create_dir_all(&f.cfg.run_root).unwrap();
+    fs::set_permissions(&f.cfg.run_root, fs::Permissions::from_mode(0o700)).unwrap();
+    let id = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    let run = f.cfg.run_root.join(id);
+    preflight(&f.cfg, &f.root, &run).unwrap();
+    let user = "c".repeat(64);
+    let spawn = SpawnFile::new("d".repeat(64), f.cfg.parent_socket.clone(), user.clone(), "e".repeat(32),
+        id.into(), f.root.clone(), None, state::now_unix());
+    spawn.write(&run.join("spawn.json")).unwrap();
+    write_private(&run.join(clawft_types::runtime_paths::PARENT_POLICY_FILE), b"{}").unwrap();
+    let spec = clawft_kernel::workload_runtime::ChildSpec {
+        adapter: ADAPTER.into(), project_id: id.into(), root: f.root.clone(), key_id: "e".repeat(32), cert_serial: 1,
+    };
+    let lineage = match launcher {
+        Some(d) => lineage(Some(&NestedInstance { id: format!("inst-{d}"), parent: "k".into(), depth: d })),
+        None => lineage(None),
+    };
+    let (_, path) = launch_with_lineage(&f.cfg, &spec, &run, &user, lineage).unwrap();
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+
+#[test]
+fn launch_writes_the_launching_daemons_lineage_into_the_runner_config() {
+    let top = launch_json(None);
+    assert_eq!((top["depth"].as_u64(), top["parent"].as_str()), (Some(1), Some("user")));
+    // A leaf launched by a depth-1 nested daemon is depth 2 under that instance;
+    // under a depth-2 daemon it is depth 3. This is the file the runner reads.
+    let d2 = launch_json(Some(1));
+    assert_eq!((d2["depth"].as_u64(), d2["parent"].as_str()), (Some(2), Some("inst-1")));
+    let d3 = launch_json(Some(2));
+    assert_eq!((d3["depth"].as_u64(), d3["parent"].as_str()), (Some(3), Some("inst-2")));
+}
+
+/// Emits, for the real-runner chain step in `scripts/test-wasm-project.py`, the
+/// launch file weave writes for a leaf launched by a depth-2 nested daemon.
+/// Without `WEFTOS_WEAVE_LAUNCH_OUT` it only checks the lineage (the runner chain
+/// is a separate build, so it cannot be called from here).
+#[test]
+fn launch_file_for_the_real_runner() {
+    let launched = launch_json(Some(2));
+    // Written before asserting, so the runner chain can be exercised on a wrong file too.
+    if let Some(out) = std::env::var_os("WEFTOS_WEAVE_LAUNCH_OUT") {
+        fs::write(out, serde_json::to_vec(&launched).unwrap()).unwrap();
+    }
+    assert_eq!((launched["depth"].as_u64(), launched["parent"].as_str()), (Some(3), Some("inst-2")));
+}

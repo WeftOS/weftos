@@ -241,10 +241,8 @@ impl KstemitModel {
             &x_self,
             &x_agg,
             &dh_s,
-            &mut dws_w,
-            &mut dws_b,
-            &mut dwn_w,
-            &mut dwn_b,
+            (&mut dws_w, &mut dws_b),
+            (&mut dwn_w, &mut dwn_b),
         );
 
         // physics proj

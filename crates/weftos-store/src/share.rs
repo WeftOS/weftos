@@ -395,15 +395,23 @@ pub fn is_secret_path(path: &str) -> bool {
         || name == "board-token"
 }
 
-/// Path segments that must never be written by a fetch: VCS control dirs and files that make a
-/// later git/shell command in the destination run attacker-chosen code.
+/// Editor and agent config trees: an editor or agent that opens the destination runs what they
+/// name (tasks and launch configs, hooks, MCP servers, run configurations). The same five
+/// directories are the workspace part of Tapestry's protected floor (`WORKSPACE_PROTECTED_SUBPATHS`,
+/// owner decision 2026-11-25), so a scoped view neither fetches nor publishes them.
+pub const EDITOR_AGENT_DIRS: &[&str] = &[".claude", ".cursor", ".idea", ".tapestry", ".vscode"];
+
+/// Path segments that must never be written by a fetch: VCS control dirs, editor and agent config
+/// trees ([`EDITOR_AGENT_DIRS`]) and files that make a later git/shell command, editor or agent
+/// in the destination run attacker-chosen code.
 pub fn is_dangerous_path(rel: &str) -> bool {
     rel.split('/').any(|seg| {
         let s = seg.to_ascii_lowercase();
         matches!(
             s.as_str(),
             ".git" | ".gitattributes" | ".gitmodules" | ".hg" | ".svn" | ".envrc" | ".wt"
-        ) || seg.starts_with(".wt-") // the follower's own control files (`.wt-index.json`, temp files)
+        ) || EDITOR_AGENT_DIRS.contains(&s.as_str())
+            || seg.starts_with(".wt-") // the follower's own control files (`.wt-index.json`, temp files)
             || seg.contains(':')
             || seg.len() > 200
             || is_windows_hostile(seg)
@@ -427,12 +435,17 @@ fn is_windows_hostile(seg: &str) -> bool {
         && (stem.starts_with("COM") || stem.starts_with("LPT"))
         && stem.as_bytes()[3].is_ascii_digit()
         && stem.as_bytes()[3] != b'0');
-    // 8.3 short-name aliases of the dangerous names (GIT~1, GITATT~1, GITMOD~1).
+    // 8.3 short-name aliases of the dangerous names (GIT~1, GITATT~1, GITMOD~1, CLAUDE~1,
+    // CURSOR~1, IDEA~1, TAPEST~1, VSCODE~1): the leading dot is dropped and the stem cut to six.
     let lower = seg.to_ascii_lowercase();
     reserved
         || lower.starts_with("git~")
         || lower.starts_with("gitatt~")
         || lower.starts_with("gitmod~")
+        || EDITOR_AGENT_DIRS.iter().any(|dir| {
+            let stem: String = dir.trim_start_matches('.').chars().take(6).collect();
+            lower.starts_with(&format!("{stem}~"))
+        })
 }
 
 /// Where a path lands under `dest`, refusing traversal and symlinked parents.
