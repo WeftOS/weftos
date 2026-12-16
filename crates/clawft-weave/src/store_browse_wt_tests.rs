@@ -16,7 +16,7 @@ const ULID: &str = "01JBXK2M3N4P5Q6R7S8T9V0W1X";
 const SLUG: &str = "feat-x";
 const BIG: usize = (weftos_store::follower_browse::MAX_GET_BYTES as usize) + 1;
 
-fn wt() -> String {
+pub(super) fn wt() -> String {
     format!("weftos://local/projects/{ULID}/worktrees/{SLUG}/store")
 }
 
@@ -83,7 +83,7 @@ fn publish(r: &Rig, slug: &str) {
     r.svc.grant(&name, Principal::parse(ANN).unwrap(), Access::Read, "test").unwrap();
 }
 
-fn world() -> Rig {
+pub(super) fn world() -> Rig {
     let r = rig(&[]);
     publish(&r, SLUG);
     r
@@ -94,7 +94,7 @@ fn rules() -> weftos_store::StoreName {
 }
 
 /// Both rule forms, exactly as the contract writes them.
-fn full_policy() -> crate::store_browse_policy::Policy {
+pub(super) fn full_policy() -> crate::store_browse_policy::Policy {
     let _ = rules();
     policy(json!([
         {"principal": ANN, "store": PROJ, "prefixes": ["worktrees/"]},
@@ -106,11 +106,11 @@ fn ls_tree(r: &Rig, pol: &crate::store_browse_policy::Policy, p: Value) -> Resul
     ls_with(&r.store, pol, &off, &lsp(p))
 }
 
-fn get_tree(r: &Rig, pol: &crate::store_browse_policy::Policy, p: Value) -> Result<Value, BrowseError> {
+pub(super) fn get_tree(r: &Rig, pol: &crate::store_browse_policy::Policy, p: Value) -> Result<Value, BrowseError> {
     get_with(&r.store, pol, &off, &getp(p))
 }
 
-fn acts(r: &Rig) -> Vec<String> {
+pub(super) fn acts(r: &Rig) -> Vec<String> {
     r.reg.activity().query(None, 500).into_iter().filter(|a| a.caller_node == ANN).map(|a| format!("{:?} {}", a.caller_user, a.outcome)).collect()
 }
 

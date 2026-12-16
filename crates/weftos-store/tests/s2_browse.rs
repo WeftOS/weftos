@@ -268,3 +268,38 @@ fn browse_only_ever_reads_the_entry_meta_manifest_and_tree() {
     }
     assert!(s.reads.borrow().iter().any(|(_, k)| *k == a));
 }
+
+/// `served_object` is the daemon adapter's pin (store.browse). It must name exactly the object
+/// `browse_get` reads for a servable path, and nothing for a path `browse_get` refuses, under the
+/// same manifest; otherwise the adapter would either break a legitimate read or allow a wrong one.
+#[test]
+fn served_object_is_exactly_the_object_browse_get_reads() {
+    use weftos_store::follower_browse::served_object;
+    let m = MemBackend::new();
+    publish(&m, "rooms", &[("docs/a.md", b"# A\n"), ("b.txt", b"b"), ("c/d.txt", b"b")], &[]);
+    let mut man = read_manifest(&m, "w-rooms").unwrap().unwrap();
+    for (p, body) in [(".claude/settings.json", &b"{}"[..]), (".env", b"K=V"), ("sub/id_rsa", b"k"), ("B.TXT", b"case")] {
+        let f = FileEntry { path: p.into(), size: body.len() as u64, sha256: sha256_hex(body), generation: Some(man.generation) };
+        m.put("w-rooms", &man.object_key(&f), body).unwrap();
+        man.files.push(f);
+    }
+    let bytes = serde_json::to_vec(&man).unwrap();
+    m.put("w-rooms", MANIFEST_KEY, &bytes).unwrap();
+    for p in ["docs/a.md", "b.txt", "c/d.txt", ".claude/settings.json", ".env", "sub/id_rsa", "B.TXT", "missing.txt", "docs"] {
+        let s = Spy { inner: &m, reads: RefCell::new(vec![]) };
+        let got = browse_get(&s, PR, "rooms", p, 99);
+        let objects: Vec<String> = s.reads.borrow().iter().filter(|(b, k)| b == "w-rooms" && k.starts_with(OBJ_PREFIX)).map(|(_, k)| k.clone()).collect();
+        match served_object(&bytes, p) {
+            Some((k, sha)) => {
+                assert!(got.is_ok(), "{p}: {got:?}");
+                assert!(objects.iter().all(|o| *o == k) && !objects.is_empty(), "{p}: pinned {k}, read {objects:?}");
+                assert_eq!(got.unwrap().sha256, sha, "{p}");
+            }
+            None => {
+                assert!(got.is_err(), "{p} is served but not pinned");
+                assert!(objects.is_empty(), "{p}: read {objects:?}");
+            }
+        }
+    }
+    assert!(served_object(b"not a manifest", "b.txt").is_none());
+}

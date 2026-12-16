@@ -209,6 +209,19 @@ fn servable(m: &TreeManifest) -> Vec<&FileEntry> {
         .collect()
 }
 
+/// The one object a [`browse_get`] of `path` may read under the manifest stored as `manifest`,
+/// with the SHA-256 its bytes must have: `(object, sha256)`.
+///
+/// `None` when the bytes are not a manifest this build reads or `path` is not a servable entry of
+/// it (unlisted, dangerous, secret-looking, a case-collision loser). It applies the same rules
+/// [`browse_get`] applies, so a daemon-side adapter can pin its reads to exactly the object the
+/// library is entitled to ask for, without trusting the library to ask for nothing else.
+pub fn served_object(manifest: &[u8], path: &str) -> Option<(String, String)> {
+    let m = crate::share::parse_manifest(manifest).ok()?;
+    let f = servable(&m).into_iter().find(|f| f.path == path)?;
+    Some((m.object_key(f), f.sha256.clone()))
+}
+
 fn titles(m: &TreeManifest) -> HashMap<&str, &str> {
     m.docs.iter().filter_map(|d| Some((d.path.as_str(), d.title.as_deref()?))).collect()
 }
