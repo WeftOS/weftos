@@ -1,0 +1,66 @@
+name: Nightly (weftos-ci)
+
+# The full workspace regression, once a day and on demand, on the weftos-ci host in the CI container
+# (scripts/ci/run-in-container.sh). Pull requests run targeted tests only (pr-gates.yml, test-linux);
+# the owner rule of 2026-11-07 keeps the full workspace suite for a release or this nightly.
+#
+# Runs on a schedule and by hand only, never on pull_request, so no fork code can reach the self-hosted
+# runner from this file. Read-only token, no secrets. Setup: docs/deployment/weftos-ci-runner.md.
+
+on:
+  schedule:
+    # 04:41 UTC daily, offset from the fuzz nightly (06:17) and other schedules
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  full-test:
+    name: Workspace tests (full)
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: scripts/ci/run-in-container.sh --job nightly-test --timeout 14000 -- scripts/build.sh test --no-fail-fast
+
+  clippy:
+    name: Clippy (workspace, warnings as errors)
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: scripts/ci/run-in-container.sh --job nightly-clippy -- scripts/build.sh clippy
+
+  check:
+    name: Check (feature matrix, wasm32 kernel gates)
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: scripts/ci/run-in-container.sh --job nightly-check -- scripts/build.sh check
+
+  cargo-audit:
+    name: cargo audit
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: scripts/ci/run-in-container.sh --job nightly-audit -c 'scripts/ci/ensure-cargo-tool.sh cargo-audit 0.22.2 && scripts/build.sh audit'

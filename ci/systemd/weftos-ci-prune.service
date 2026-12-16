@@ -1,0 +1,10 @@
+# Disk hygiene for the weftos-ci host: stale per-job target volumes, old run logs, stopped containers.
+# Paired with weftos-ci-prune.timer. Preview first: scripts/ci/prune-ci-root.sh (no flag = dry run).
+[Unit]
+Description=Prune weftos-ci runner scratch (target volumes, logs, stopped containers)
+
+[Service]
+Type=oneshot
+# %h is the CI user's home. The runner checkout of weftos is any one of the repo copies; the script is
+# self-contained, so point at a stable copy (see the guide, "Cleanup").
+ExecStart=%h/ci-runner/bin/prune-ci-root.sh --apply

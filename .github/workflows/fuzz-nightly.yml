@@ -4,6 +4,10 @@
 # fixed wall-clock budget so the job stays CI-friendly. Crashes fail the job
 # and upload libFuzzer artifacts for triage.
 #
+# Runs on the weftos-ci host in the CI fuzz image (nightly toolchain, cargo-fuzz, clang pinned in
+# ci/containers/Containerfile.fuzz) through scripts/ci/run-in-container.sh. Fork PRs never reach the
+# self-hosted runner: the job guard skips them (see docs/deployment/weftos-ci-runner.md).
+#
 # Manual: Actions → "Fuzz (nightly bounded)" → Run workflow.
 # Local:  see crates/clawft-core/fuzz/README.md
 
@@ -29,6 +33,9 @@ on:
       - "crates/clawft-types/src/routing.rs"
       - ".github/workflows/fuzz-nightly.yml"
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   # Default bound; workflow_dispatch may override via inputs.
@@ -37,9 +44,13 @@ env:
 jobs:
   fuzz:
     name: fuzz ${{ matrix.target }}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 45
+    # Never run fork PR code on the self-hosted runner.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
         target:
           - routing_config_parsing
@@ -50,49 +61,37 @@ jobs:
           - tool_permission_glob
           - escalation_chain
           - budget_persistence
+    env:
+      CI_IMAGE: localhost/tapestry/build:1.95-ci-wasm-fuzz
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install nightly + rust-src (libfuzzer-sys)
-        uses: dtolnay/rust-toolchain@nightly
         with:
-          components: rust-src
-
-      - name: Install clang (libFuzzer)
-        run: sudo apt-get update && sudo apt-get install -y clang
-
-      - name: Cache cargo fuzz
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            crates/clawft-core/fuzz/target
-          key: ${{ runner.os }}-fuzz-${{ matrix.target }}-${{ hashFiles('crates/clawft-core/fuzz/Cargo.toml', 'Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-fuzz-${{ matrix.target }}-
-            ${{ runner.os }}-fuzz-
-
-      - name: Install cargo-fuzz
-        run: cargo install cargo-fuzz --locked
+          persist-credentials: false
 
       - name: Run ${{ matrix.target }} (bounded)
-        working-directory: crates/clawft-core
+        env:
+          FUZZ_TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          echo "Running ${{ matrix.target }} for ${FUZZ_MAX_TOTAL_TIME}s"
-          cargo +nightly fuzz run "${{ matrix.target }}" -- \
-            -max_total_time="${FUZZ_MAX_TOTAL_TIME}" \
-            -max_len=8192 \
-            -timeout=10
+          echo "Running ${FUZZ_TARGET} for ${FUZZ_MAX_TOTAL_TIME}s"
+          scripts/ci/run-in-container.sh --job "fuzz-${FUZZ_TARGET}" --env FUZZ_TARGET --env FUZZ_MAX_TOTAL_TIME -c '
+            set -euo pipefail
+            cd crates/clawft-core
+            rc=0
+            cargo +nightly fuzz run "$FUZZ_TARGET" --target-dir /target/fuzz -- \
+              -max_total_time="$FUZZ_MAX_TOTAL_TIME" -max_len=8192 -timeout=10 || rc=$?
+            if [ "$rc" -ne 0 ]; then
+              mkdir -p "$CI_OUT/fuzz-$FUZZ_TARGET"
+              cp -r "fuzz/artifacts/$FUZZ_TARGET/." "$CI_OUT/fuzz-$FUZZ_TARGET/" 2>/dev/null || true
+              echo "RC fuzz-$FUZZ_TARGET $rc"
+            fi
+            exit "$rc"'
 
       - name: Upload crash artifacts
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: fuzz-artifacts-${{ matrix.target }}
-          path: |
-            crates/clawft-core/fuzz/artifacts/${{ matrix.target }}/
-            crates/clawft-core/fuzz/corpus/${{ matrix.target }}/
+          path: ${{ runner.temp }}/ci-out/fuzz-${{ matrix.target }}/
           if-no-files-found: ignore
           retention-days: 14

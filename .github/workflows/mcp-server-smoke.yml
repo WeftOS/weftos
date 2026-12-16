@@ -43,51 +43,26 @@ jobs:
   smoke:
     name: tools/list + tools/call round-trip
     needs: diff-gate
-    runs-on: ubuntu-latest
+    # weftos-ci, in the CI container; not for fork pull requests (public repo: docs/deployment/weftos-ci-runner.md).
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo
-        uses: actions/cache@v4
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-mcp-smoke-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-mcp-smoke-
+          persist-credentials: false
 
-      - name: Build weft binary
-        run: scripts/build.sh native-debug --features services
-
-      - name: Locate binary
-        id: bin
+      - name: Build the weft binary, then smoke-test mcp-server
         run: |
-          set -euo pipefail
-          BIN="$(find target/debug -maxdepth 2 -type f -name 'weft' -executable | head -1)"
-          if [ -z "$BIN" ]; then
-            echo "weft binary not found under target/debug" >&2
-            exit 1
-          fi
-          echo "bin=$BIN" >> "$GITHUB_OUTPUT"
-          echo "Using $BIN"
-          "$BIN" --version || true
-
-      - name: Smoke-test mcp-server (initialize + tools/list + tools/call)
-        env:
-          WEFT_BIN: ${{ steps.bin.outputs.bin }}
-        run: |
-          set -euo pipefail
-          python3 scripts/ci/mcp_smoke.py
-
-      - name: Smoke-test mcp-server stateless (server/discover + _meta, no initialize)
-        env:
-          WEFT_BIN: ${{ steps.bin.outputs.bin }}
-        run: |
-          set -euo pipefail
-          python3 scripts/ci/mcp_smoke_stateless.py
+          scripts/ci/run-in-container.sh -c '
+            set -euo pipefail
+            scripts/build.sh native-debug --features services
+            BIN="$CARGO_TARGET_DIR/debug/weft"
+            if [ ! -x "$BIN" ]; then echo "weft binary not found at $BIN" >&2; exit 1; fi
+            echo "Using $BIN"
+            "$BIN" --version || true
+            export WEFT_BIN="$BIN"
+            # initialize + tools/list + tools/call
+            python3 scripts/ci/mcp_smoke.py
+            # stateless: server/discover + _meta, no initialize
+            python3 scripts/ci/mcp_smoke_stateless.py'

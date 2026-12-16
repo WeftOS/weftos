@@ -3034,8 +3034,15 @@ cmd_gate() {
             check_kernel_wasm_no_mesh
     else
         printf "\n${BOLD}[%2d/%d]${NC} %s\n" 15 "$total" "kernel WASM no-mesh (wasm32-unknown-unknown)"
-        skip "wasm32-unknown-unknown target not installed"
-        skipped=$((skipped + 1))
+        if [ "${CI:-}" = true ]; then
+            # A CI run (the wrapper and GitHub set CI=true) always has the target. A skip there would hide the
+            # gate: this check was never run on the release candidate branch when node_pq broke the build.
+            fail "wasm32-unknown-unknown target not installed (a CI run must have it)"
+            failed=$((failed + 1))
+        else
+            skip "wasm32-unknown-unknown target not installed"
+            skipped=$((skipped + 1))
+        fi
     fi
 
     # 16. WEFT-56 — explicit pipeline-pass: focused clawft-core pipeline

@@ -1,16 +1,33 @@
 name: PR Gates
 
+# Where this runs (owner decision 2026-12-16): the jobs run on the weftos-ci host (self-hosted runner,
+# label `weftos-ci`), every build and test step inside the CI container through
+# scripts/ci/run-in-container.sh. Setup and operations: docs/deployment/weftos-ci-runner.md.
+#
+# SECURITY: WeftOS/weftos is a PUBLIC repo. A self-hosted runner must never run code from a fork. Every
+# self-hosted job below carries the guard
+#     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+# so a fork pull request skips them and gets the hosted `fork-pr-lint` job instead (no secrets, read-only
+# token, no build scripts run). The workflow runs with `contents: read`; no job passes a credential into a
+# container. Pair this with the repo setting "Require approval for all outside collaborators"
+# (docs/deployment/weftos-ci-runner.md, section "Fork pull requests").
+#
+# Jobs that stay on GitHub-hosted runners, and why:
+#   test-cross-os         macOS and Windows matrix (other OS than the Linux host)
+#   browser-wasm-tests    headless Chrome + chromedriver install and a Docker nginx smoke of the harness
+#   smoke-test            builds and runs a Docker image (needs a Docker daemon)
+#   vscode-panel-build    Electron under xvfb (apt packages, a display) for the extension e2e
+#   fork-pr-lint, gates-summary   deliberately off the self-hosted box
+
 on:
   pull_request:
     branches: [main, master]
   # WEFT-674: these gates used to be pull_request-ONLY. Because work lands on
   # long-lived feature branches that often have no open PR, the gates never ran
   # against current code. Measured 2026-07-29: the browser-WASM target fails with
-  # 15 errors — 10 `future cannot be sent between threads safely` (WEFT-663),
-  # 4 cascading E0282, and 1 E0433 `could not find hermes in clawft_llm`
-  # (WEFT-672, a newer independent break) — all while a declared "hard gate"
-  # existed and was green, because it was never invoked. A gate that only fires
-  # at merge protects only the merge moment, which this workflow rarely reaches.
+  # 15 errors, all while a declared "hard gate" existed and was green, because it
+  # was never invoked. A gate that only fires at merge protects only the merge
+  # moment, which this workflow rarely reaches.
   push:
     branches:
       - master
@@ -19,16 +36,19 @@ on:
       - 'fix/**'
       - 'chore/**'
       - 'docs/**'
-      # N25 (owner 2026-11-13): work lands on target-<version> branches; without this the
-      # gates (diff gate, reference drift, wasm, clippy, tests) never ran on them.
+      # N25 (owner 2026-11-13): work lands on target-<version> branches.
       - 'target-*'
+      # 2026-12-16: the release candidate branches (w2/rc-integration and kin) matched none of the
+      # patterns above, so the node_pq build break on the RC never met a gate. See
+      # docs/plans/lanes-2026-12-13/ci-progress.md, "Owner question 8".
+      - 'w*/rc-*'
+      - 'release/**'
     paths-ignore:
       # Planning notes are not code and cannot break a build. Everything else —
       # including docs/ and *.md — still triggers, because pr-gates.yml has a
       # docs-build job that must run precisely when docs change.
       - '.planning/**'
-  # Lets anyone run the full gate on demand from the Actions tab, which is the
-  # escape hatch when a branch pattern above doesn't match.
+  # Lets anyone run the full gate on demand from the Actions tab.
   workflow_dispatch:
 
 env:
@@ -38,9 +58,8 @@ env:
 
 concurrency:
   # `github.head_ref` is ONLY set for pull_request events — it is empty on push.
-  # Left as-is, every push run would collapse into the single group "pr-" and
-  # cancel every other branch's run. Key on the PR number when there is one and
-  # the full ref otherwise, so PR runs and per-branch push runs stay isolated.
+  # Key on the PR number when there is one and the full ref otherwise, so PR runs
+  # and per-branch push runs stay isolated.
   group: pr-gates-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
@@ -57,46 +76,117 @@ jobs:
       pull-requests: read
     uses: ./.github/workflows/diff-gate.yml
 
+  # Fork pull requests never reach the self-hosted jobs. This hosted job is their lint-only check: the lockfile
+  # must be consistent. (Not rustfmt: the tree is not rustfmt-clean, so a format check would fail every fork pull
+  # request.) The runner is GitHub-hosted and throwaway, the token is read-only and not left in the checkout.
+  fork-pr-lint:
+    name: Fork PR lint (hosted)
+    needs: diff-gate
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Cargo.lock is consistent
+        run: cargo metadata --locked --format-version 1 > /dev/null
+
   # -------------------------------------------------------------------
-  # Lint: clippy with warnings-as-errors
+  # Lint: clippy with warnings-as-errors (scripts/build.sh clippy, --workspace --all-targets -D warnings)
   # -------------------------------------------------------------------
   clippy:
     name: Clippy lint
     needs: diff-gate
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
-
-      - name: Cache cargo
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-clippy-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-clippy-
-
+          persist-credentials: false
       - name: Run clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: scripts/ci/run-in-container.sh -- scripts/build.sh clippy
 
   # -------------------------------------------------------------------
-  # Test: workspace suite on Linux + lightweight cross-OS matrix
-  # (WEFT-457).
-  #
-  # Linux remains the primary shipping target and runs the full
-  # workspace. macOS + Windows run a scoped package set so platform-
-  # specific regressions (named pipes, path/FS, errno shims) fail the
-  # PR without tripling CI minutes on a full workspace compile.
-  # fail-fast: false so every OS reports its own status.
+  # Cargo Check: scripts/build.sh check = workspace check, the launcher feature set, the per-package
+  # kernel feature matrix (check-kernel-features), the wasm-bindgen pin, and the kernel wasm32 gates.
   # -------------------------------------------------------------------
-  test:
+  check:
+    name: Cargo Check
+    needs: diff-gate
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: scripts/ci/run-in-container.sh -- scripts/build.sh check
+
+  # -------------------------------------------------------------------
+  # Kernel feature matrix, per package. A workspace `cargo check` unifies features across every member
+  # (clawft-weave turns `native` on for clawft-kernel), so code that names a native-only module outside
+  # its cfg compiles in a workspace check and breaks the per-package build. This job runs
+  # `cargo check -p clawft-kernel --no-default-features`, the same with `--features native`, and
+  # `cargo check -p clawft-cli`, each on its own (scripts/build.sh check-kernel-features). It is the
+  # guard that would have gone red on the RC for node_pq (commit 03e965c17 fixed it).
+  # -------------------------------------------------------------------
+  kernel-features:
+    name: Kernel feature matrix (per package)
+    needs: diff-gate
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: scripts/ci/run-in-container.sh -- scripts/build.sh check-kernel-features
+      - name: check-mesh-only and check-launcher feature sets
+        run: |
+          scripts/ci/run-in-container.sh -c 'scripts/build.sh check-mesh-only && scripts/build.sh check-launcher'
+
+  # -------------------------------------------------------------------
+  # Test: targeted tests on the Linux host. The crates this change touches (scripts/ci/affected-crates.py)
+  # plus the platform-sensitive foundation crates. The whole workspace runs in nightly.yml and on
+  # workflow_dispatch of that workflow, not on every push (owner rule 2026-11-07: no full workspace
+  # suite except for a release or a nightly).
+  # -------------------------------------------------------------------
+  test-linux:
+    name: Test suite (weftos-ci, targeted)
+    needs: diff-gate
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Pick the comparison base
+        id: base
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          b="${PR_BASE:-$PUSH_BEFORE}"
+          if [ -z "$b" ] || printf '%s' "$b" | grep -Eqx '0+' || ! git cat-file -e "$b^{commit}" 2>/dev/null; then b="$(git rev-parse HEAD~1 2>/dev/null || git rev-parse HEAD)"; fi
+          echo "sha=$b" >> "$GITHUB_OUTPUT"
+      - name: Run tests for the touched crates
+        env:
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+        run: |
+          scripts/ci/run-in-container.sh --env BASE_SHA -c '
+            pkgs="$(python3 -I scripts/ci/affected-crates.py --base "$BASE_SHA" | tr "\n" " ")"
+            echo "targeted crates: $pkgs"
+            scripts/build.sh test $pkgs --no-fail-fast'
+
+  # macOS + Windows run a scoped package set so platform-specific regressions (named pipes, path/FS,
+  # errno shims) fail the PR (WEFT-457). Hosted: the self-hosted box is Linux.
+  test-cross-os:
     name: Test suite (${{ matrix.os }})
     needs: diff-gate
     runs-on: ${{ matrix.os }}
@@ -104,8 +194,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            suite: full
           - os: macos-latest
             suite: light
           - os: windows-latest
@@ -138,11 +226,6 @@ jobs:
 
       # bash is available on windows-latest (Git Bash) and keeps the
       # matrix step identical across OSes.
-      - name: Run tests (full workspace)
-        if: matrix.suite == 'full'
-        shell: bash
-        run: cargo test --workspace
-
       - name: Run tests (cross-OS light)
         if: matrix.suite == 'light'
         shell: bash
@@ -159,240 +242,136 @@ jobs:
             -p clawft-cow-memory
 
   # -------------------------------------------------------------------
-  # WASM size gate: assert <300KB raw, <120KB gzipped
+  # WASM size gate: assert <300KB raw, <120KB gzipped. Needs `bc` (tools image).
   # -------------------------------------------------------------------
   wasm-size:
     name: WASM size gate
     needs: diff-gate
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 90
+    env:
+      CI_IMAGE: localhost/tapestry/build:1.95-ci-wasm-tools
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-wasip2
-
-      - name: Ensure WASM target installed
-        run: rustup target add wasm32-wasip2
-
-      - name: Cache cargo
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-wasm-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-wasm-
-
-      - name: Install binaryen
+          persist-credentials: false
+      - name: Build WASM binary and run the size gate
         run: |
-          sudo apt-get update
-          sudo apt-get install -y binaryen bc
-
-      - name: Build WASM binary
-        run: cargo build --target $WASM_TARGET --profile release-wasm -p clawft-wasm
-
-      - name: WASM size gate
-        run: |
-          WASM_BINARY="target/wasm32-wasip2/release-wasm/clawft_wasm.wasm"
-          chmod +x scripts/bench/wasm-size-gate.sh
-          bash scripts/bench/wasm-size-gate.sh "$WASM_BINARY" 300 120
+          scripts/ci/run-in-container.sh -c '
+            cargo build --target wasm32-wasip2 --profile release-wasm -p clawft-wasm
+            bash scripts/bench/wasm-size-gate.sh "$CARGO_TARGET_DIR/wasm32-wasip2/release-wasm/clawft_wasm.wasm" 300 120'
 
   # -------------------------------------------------------------------
   # Binary size: assert the release `weft` binary stays under the budget.
   #
-  # Budget history (evidence is in the commit message that set 21 MB): the
-  # original 10 MB limit (Feb 2026) was already below the first release
-  # (v0.1.0, 10.83 MB), and the job is red in every pr-gates run listed
-  # since 2026-03-27. The binary is ~19.45 MB now (run 47561962308), so the
-  # limit is 21 MB:
-  # ~8% headroom, a ratchet. Lower it when the binary shrinks; raise it
-  # only with a `cargo bloat --crates` breakdown in the commit message.
+  # Budget history (evidence is in the commit message that set 21 MB): the original 10 MB limit (Feb 2026)
+  # was already below the first release (v0.1.0, 10.83 MB). The binary is ~19.45 MB now, so the limit is
+  # 21 MB: ~8% headroom, a ratchet. Lower it when the binary shrinks; raise it only with a
+  # `cargo bloat --crates` breakdown in the commit message.
   # -------------------------------------------------------------------
   binary-size:
     name: Binary size check
     needs: diff-gate
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo
-        uses: actions/cache@v4
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-release-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-release-
-
-      - name: Build release binary
-        run: cargo build --release --bin weft
-
-      - name: Check binary size
+          persist-credentials: false
+      - name: Build the release binary and check its size
         run: |
-          BINARY="target/release/weft"
-          SIZE_BYTES=$(wc -c < "$BINARY")
-          SIZE_MB=$(echo "scale=2; $SIZE_BYTES / 1048576" | bc)
-          echo "Binary size: ${SIZE_MB} MB (${SIZE_BYTES} bytes)"
-
-          MAX_SIZE=$((21 * 1048576))  # 21 MB
-          if [ "$SIZE_BYTES" -gt "$MAX_SIZE" ]; then
-            echo "::error::Binary size ${SIZE_MB} MB exceeds 21 MB limit"
-            exit 1
-          fi
-          echo "Binary size within limit."
-
+          scripts/ci/run-in-container.sh -c '
+            cargo build --release --bin weft
+            BINARY="$CARGO_TARGET_DIR/release/weft"
+            SIZE_BYTES=$(wc -c < "$BINARY")
+            SIZE_MB=$(awk "BEGIN { printf \"%.2f\", $SIZE_BYTES / 1048576 }")
+            echo "Binary size: ${SIZE_MB} MB (${SIZE_BYTES} bytes)"
+            {
+              echo "## Binary Size Report"; echo
+              echo "| Metric | Value |"; echo "|--------|-------|"
+              echo "| Size | ${SIZE_MB} MB |"; echo "| Budget | 21 MB |"
+            } > "$CI_OUT/binary-size-summary.md"
+            MAX_SIZE=$((21 * 1048576))
+            if [ "$SIZE_BYTES" -gt "$MAX_SIZE" ]; then
+              echo "::error::Binary size ${SIZE_MB} MB exceeds 21 MB limit"
+              exit 1
+            fi
+            echo "Binary size within limit."'
       - name: Post size summary
         if: always()
         run: |
-          BINARY="target/release/weft"
-          if [ -f "$BINARY" ]; then
-            SIZE_BYTES=$(wc -c < "$BINARY")
-            SIZE_MB=$(echo "scale=2; $SIZE_BYTES / 1048576" | bc)
-            echo "## Binary Size Report" >> "$GITHUB_STEP_SUMMARY"
-            echo "" >> "$GITHUB_STEP_SUMMARY"
-            echo "| Metric | Value |" >> "$GITHUB_STEP_SUMMARY"
-            echo "|--------|-------|" >> "$GITHUB_STEP_SUMMARY"
-            echo "| Size | ${SIZE_MB} MB |" >> "$GITHUB_STEP_SUMMARY"
-            echo "| Budget | 21 MB |" >> "$GITHUB_STEP_SUMMARY"
-          fi
+          f="$RUNNER_TEMP/ci-out/binary-size-summary.md"
+          if [ -f "$f" ]; then cat "$f" >> "$GITHUB_STEP_SUMMARY"; fi
 
   # -------------------------------------------------------------------
   # Browser WASM: compilation check for wasm32-unknown-unknown
   #
-  # HARD GATE (WEFT-447). The historical "skip on failure" behaviour
-  # was retired once BW1 / browser feature flags landed. Any regression
-  # that breaks the browser-target build must fail this job. There is
+  # HARD GATE (WEFT-447). Any regression that breaks the browser-target build must fail this job. There is
   # no warning fallback — see docs/deployment/release.md "CI gates".
   # -------------------------------------------------------------------
   wasm-browser-check:
     name: Browser WASM check
     needs: diff-gate
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      # rust-toolchain.toml pins the channel, so cargo runs on that pin and
-      # not on the `stable` the action just installed. A target the action
-      # adds to `stable` is invisible to the pin (E0463 can't find crate
-      # for `core`). Add it to the toolchain cargo will actually use.
-      - name: Ensure WASM target installed (on the pinned toolchain)
-        run: rustup target add wasm32-unknown-unknown
-
-      - name: Cache cargo
-        uses: actions/cache@v4
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-wasm-browser-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-wasm-browser-
-
+          persist-credentials: false
       - name: Check browser WASM compilation (hard gate)
-        run: cargo check --target wasm32-unknown-unknown -p clawft-wasm --no-default-features --features browser
-
+        run: scripts/ci/run-in-container.sh -- cargo check --target wasm32-unknown-unknown -p clawft-wasm --no-default-features --features browser
       - name: Verify native still works
-        run: cargo check --workspace
+        run: scripts/ci/run-in-container.sh -- cargo check --workspace
 
   # -------------------------------------------------------------------
-  # WEFT-398: native wasmtime plugin host crate (split from clawft-wasm).
-  # Host code must keep compiling/testing independently of the browser
-  # cdylib; compat re-export via clawft-wasm --features wasm-plugins.
+  # WEFT-398: native wasmtime plugin host crate (split from clawft-wasm). Host code must keep
+  # compiling/testing independently of the browser cdylib; compat re-export via
+  # clawft-wasm --features wasm-plugins.
   # -------------------------------------------------------------------
   wasm-host-check:
     name: WASM host crate (clawft-wasm-host)
     needs: diff-gate
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo
-        uses: actions/cache@v4
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-wasm-host-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-wasm-host-
-
-      # Test binaries refuse to resolve a real runtime root (the guard in
-      # clawft-types); pin one under the runner's temp dir.
-      - name: Pin test runtime dir
-        shell: bash
+          persist-credentials: false
+      - name: Test clawft-wasm-host and check the wasm-plugins re-export
         run: |
-          mkdir -p "$RUNNER_TEMP/weftos-test-runtime"
-          echo "WEFTOS_RUNTIME_DIR=$RUNNER_TEMP/weftos-test-runtime" >> "$GITHUB_ENV"
-
-      - name: Test clawft-wasm-host
-        run: cargo test -p clawft-wasm-host
-
-      - name: Check clawft-wasm wasm-plugins re-export
-        run: cargo check -p clawft-wasm --features wasm-plugins
+          scripts/ci/run-in-container.sh -c 'cargo test -p clawft-wasm-host && cargo check -p clawft-wasm --features wasm-plugins'
 
   # -------------------------------------------------------------------
-  # Kernel WASM no-mesh: clawft-kernel on wasm32-unknown-unknown with
-  # every default feature OFF (including mesh). HARD GATE (WEFT-114).
+  # Kernel WASM no-mesh: clawft-kernel on wasm32-unknown-unknown with every default feature OFF
+  # (including mesh). HARD GATE (WEFT-114).
   #
-  # Default features pull mesh (native transports). Without this gate,
-  # non-browser code can land in the kernel default feature set and
-  # only surface when a browser consumer tries to build. Local twin:
-  #   scripts/build.sh check
-  #   (or: cargo check -p clawft-kernel --target wasm32-unknown-unknown
-  #         --no-default-features)
+  # Default features pull mesh (native transports). Without this gate, non-browser code can land in the
+  # kernel default feature set and only surface when a browser consumer tries to build. Local twin:
+  # gate check 15 in `scripts/build.sh gate`, and `scripts/build.sh check`.
+  #
+  # Why this job was silent on the RC (owner question 8, 2026-12-16): the command is right and fails on the
+  # node_pq break (E0433, reproduced at e5212f387). The job never ran: `needs: diff-gate`, and the diff
+  # gate failed on every push to target-* since 2026-11-13, which GitHub reports as `skipped` for this
+  # job, not red; the RC branch matched no push filter; and the repo has no required checks. This
+  # workflow now has gates-summary (fails on a skipped or failed job) and the RC branch filter.
   # -------------------------------------------------------------------
   wasm-kernel-no-mesh:
     name: Kernel WASM check (no mesh)
     needs: diff-gate
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      # rust-toolchain.toml pins the channel, so cargo runs on that pin and
-      # not on the `stable` the action just installed. A target the action
-      # adds to `stable` is invisible to the pin (E0463 can't find crate
-      # for `core`). Add it to the toolchain cargo will actually use.
-      - name: Ensure WASM target installed (on the pinned toolchain)
-        run: rustup target add wasm32-unknown-unknown
-
-      - name: Cache cargo
-        uses: actions/cache@v4
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-wasm-kernel-no-mesh-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-wasm-kernel-no-mesh-
-
-      # Documented entrypoint: scripts/build.sh check (runs this after
-      # workspace check). CI invokes the cargo form directly so the job
-      # stays focused and does not re-run the full native workspace check.
+          persist-credentials: false
       - name: Check clawft-kernel wasm32-unknown-unknown --no-default-features
-        run: cargo check -p clawft-kernel --target wasm32-unknown-unknown --no-default-features
+        run: scripts/ci/run-in-container.sh -- cargo check --locked -p clawft-kernel --target wasm32-unknown-unknown --no-default-features
 
-  # -------------------------------------------------------------------
   # Browser WASM regression suite (WEFT-388 / M5-A) + duration gate
   # and harness docker smoke (WEFT-408 / P6.7).
   #
@@ -510,51 +489,24 @@ jobs:
   # -------------------------------------------------------------------
   # Browser WASM bundle size gate (WEFT-389 / M5-A).
   #
-  # Builds the release-wasm bundle, runs `wasm-bindgen` glue, and
-  # checks the post-bindgen `_bg.wasm` against a documented budget.
-  # Fails on regression. Budget rationale + revision protocol live in
-  # `docs/architecture/wasm-bundle-size.md`.
+  # Builds the release-wasm bundle, runs `wasm-bindgen` glue (wasm-bindgen-cli is in the image, pinned to
+  # Cargo.lock), and checks the post-bindgen `_bg.wasm` against a documented budget. Budget rationale +
+  # revision protocol live in `docs/architecture/wasm-bundle-size.md`. Needs `bc` (tools image).
   # -------------------------------------------------------------------
   browser-wasm-bundle-size:
     name: Browser WASM bundle size
     needs: diff-gate
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 90
+    env:
+      CI_IMAGE: localhost/tapestry/build:1.95-ci-wasm-tools
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      # rust-toolchain.toml pins the channel, so cargo runs on that pin and
-      # not on the `stable` the action just installed. A target the action
-      # adds to `stable` is invisible to the pin (E0463 can't find crate
-      # for `core`). Add it to the toolchain cargo will actually use.
-      - name: Ensure WASM target installed (on the pinned toolchain)
-        run: rustup target add wasm32-unknown-unknown
-
-      - name: Cache cargo
-        uses: actions/cache@v4
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-wasm-bundle-size-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-wasm-bundle-size-
-
-      - name: Install wasm-bindgen-cli
-        run: |
-          if ! command -v wasm-bindgen >/dev/null 2>&1; then
-            cargo install --locked wasm-bindgen-cli --version 0.2.130
-          fi
-          wasm-bindgen --version
-
-      - name: Build browser WASM bundle
-        run: scripts/build.sh browser
-
-      - name: Run bundle-size gate
-        run: scripts/build.sh bundle-size
+          persist-credentials: false
+      - name: Build the browser WASM bundle and run the bundle-size gate
+        run: scripts/ci/run-in-container.sh -c 'scripts/build.sh browser && scripts/build.sh bundle-size'
 
   # -------------------------------------------------------------------
   # Voice: feature compilation check
@@ -562,562 +514,275 @@ jobs:
   voice-feature-check:
     name: Voice feature check
     needs: diff-gate
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo
-        uses: actions/cache@v4
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-voice-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-voice-
-
+          persist-credentials: false
       - name: Check voice feature compilation
-        run: |
-          # This check will start passing once VS1.1 (voice dependencies) is complete.
-          if cargo check --features voice -p clawft-plugin 2>/dev/null; then
-            echo "Voice feature check passed"
-          else
-            echo "::warning::Voice feature check skipped (feature not yet implemented)"
-          fi
+        run: scripts/ci/run-in-container.sh -- cargo check --features voice -p clawft-plugin
 
   # -------------------------------------------------------------------
   # Experimental attention (eml-core) feature gate — WEFT-55.
   #
-  # `experimental-attention` is OFF by default on eml-core. Default
-  # workspace check/test jobs never compile ToyEmlAttention,
-  # BaselineAttention, or the attention_* examples, so regressions
-  # under the flag would be silent. This job:
-  #
-  #   1. cargo check -p eml-core --features experimental-attention
-  #   2. cargo check the bench examples (attention_gate, attention_compare)
-  #   3. cargo test --lib under the feature (unit-level smoke; ~10s)
-  #
-  # We intentionally do NOT run `cargo run --example attention_gate`
-  # here: that go/no-go gate hardcodes ~15k CD trials and is a research
-  # criterion, not a PR-latency smoke. Compile + unit tests catch
-  # regressions; re-run the full gate locally when changing attention
-  # training:
-  #   cargo run -p eml-core --example attention_gate --features experimental-attention
+  # `experimental-attention` is OFF by default on eml-core, so default workspace jobs never compile
+  # ToyEmlAttention, BaselineAttention, or the attention_* examples. This job checks the crate and the
+  # bench examples under the feature and runs the lib unit tests (~10s). It does NOT run the
+  # `attention_gate` go/no-go research example (~15k CD trials); re-run that locally when changing
+  # attention training.
   # -------------------------------------------------------------------
   experimental-attention:
     name: Experimental attention feature
     needs: diff-gate
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo
-        uses: actions/cache@v4
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-exp-attention-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-exp-attention-
-
-      - name: Check eml-core with experimental-attention
-        run: cargo check -p eml-core --features experimental-attention
-
-      - name: Check attention_gate example
-        run: cargo check -p eml-core --example attention_gate --features experimental-attention
-
-      - name: Check attention_compare example
-        run: cargo check -p eml-core --example attention_compare --features experimental-attention
-
-      # Test binaries refuse to resolve a real runtime root (the guard in
-      # clawft-types); pin one under the runner's temp dir.
-      - name: Pin test runtime dir
-        shell: bash
+          persist-credentials: false
+      - name: Check and unit-test eml-core with experimental-attention
         run: |
-          mkdir -p "$RUNNER_TEMP/weftos-test-runtime"
-          echo "WEFTOS_RUNTIME_DIR=$RUNNER_TEMP/weftos-test-runtime" >> "$GITHUB_ENV"
-
-      - name: Unit-test attention modules (feature-gated smoke)
-        # Filter "attention" matches attention::* and baseline_attention::*.
-        run: cargo test -p eml-core --features experimental-attention --lib attention
+          scripts/ci/run-in-container.sh -c '
+            cargo check -p eml-core --features experimental-attention
+            cargo check -p eml-core --example attention_gate --features experimental-attention
+            cargo check -p eml-core --example attention_compare --features experimental-attention
+            cargo test -p eml-core --features experimental-attention --lib attention'
 
   # -------------------------------------------------------------------
-  # graphify vision-extract feature gate — WEFT-381.
-  #
-  # `vision-extract` is OFF by default on clawft-graphify. Default
-  # workspace check/test jobs never compile vision_extract.rs or the
-  # e2e fixture under tests/fixtures/, so regressions under the flag
-  # would be silent. This job:
-  #
-  #   1. cargo check -p clawft-graphify --features vision-extract
-  #   2. cargo test  -p clawft-graphify --features vision-extract
-  #      (unit tests + tests/vision_extract_e2e.rs with mock vision)
-  #
-  # Mock vision only — no real Claude / network. Sub-second.
+  # graphify feature gates (WEFT-381 vision-extract, lang-all, full): features that no default job compiles.
   # -------------------------------------------------------------------
   graphify-vision-extract:
     name: graphify vision-extract feature
     needs: diff-gate
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo
-        uses: actions/cache@v4
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-vision-extract-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-vision-extract-
+          persist-credentials: false
+      - run: |
+          scripts/ci/run-in-container.sh -c '
+            cargo check -p clawft-graphify --features vision-extract
+            cargo test -p clawft-graphify --features vision-extract'
 
-      - name: Check clawft-graphify with vision-extract
-        run: cargo check -p clawft-graphify --features vision-extract
-
-      # Test binaries refuse to resolve a real runtime root (the guard in
-      # clawft-types); pin one under the runner's temp dir.
-      - name: Pin test runtime dir
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/weftos-test-runtime"
-          echo "WEFTOS_RUNTIME_DIR=$RUNNER_TEMP/weftos-test-runtime" >> "$GITHUB_ENV"
-
-      - name: Test vision_extract path (unit + e2e fixture, mock vision)
-        run: cargo test -p clawft-graphify --features vision-extract
-
-  # -------------------------------------------------------------------
-  # graphify lang-all feature gate.
-  #
-  # The per-language extractors (python/js/ts/rust/go/java/c/cpp/ruby/
-  # csharp) are each behind a lang-* feature and are NOT compiled by the
-  # default jobs, so a grammar/ABI regression would be silent. This job:
-  #
-  #   1. cargo check -p clawft-graphify --all-targets --features lang-all
-  #   2. cargo test  -p clawft-graphify --features lang-all
-  #
-  # tree-sitter-c-sharp is pinned =0.23.1 (grammar ABI 14; 0.23.5 is ABI
-  # 15 and tree-sitter 0.24 cannot load it). The C# tests run here.
-  # -------------------------------------------------------------------
+  # tree-sitter-c-sharp is pinned =0.23.1 (grammar ABI 14; 0.23.5 is ABI 15 and tree-sitter 0.24 cannot load it).
   graphify-lang-all:
     name: graphify lang-all feature
     needs: diff-gate
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo
-        uses: actions/cache@v4
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-graphify-lang-all-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-graphify-lang-all-
+          persist-credentials: false
+      - run: |
+          scripts/ci/run-in-container.sh -c '
+            cargo check -p clawft-graphify --all-targets --features lang-all
+            cargo test -p clawft-graphify --features lang-all'
 
-      - name: Check clawft-graphify with lang-all
-        run: cargo check -p clawft-graphify --all-targets --features lang-all
-
-      # Test binaries refuse to resolve a real runtime root (the guard in
-      # clawft-types); pin one under the runner's temp dir.
-      - name: Pin test runtime dir
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/weftos-test-runtime"
-          echo "WEFTOS_RUNTIME_DIR=$RUNNER_TEMP/weftos-test-runtime" >> "$GITHUB_ENV"
-
-      - name: Test clawft-graphify with lang-all
-        run: cargo test -p clawft-graphify --features lang-all
-
-  # -------------------------------------------------------------------
-  # graphify full feature gate.
-  #
-  # `full` is the superset (all extractors, domains, exports, mcp,
-  # kernel-bridge, http-client, rdf-ingest). Nothing else compiles it,
-  # so cross-feature breakage would be silent. This job:
-  #
-  #   1. cargo check -p clawft-graphify --all-targets --features full
-  #   2. cargo test  -p clawft-graphify --features full
-  # -------------------------------------------------------------------
   graphify-full:
     name: graphify full feature
     needs: diff-gate
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo
-        uses: actions/cache@v4
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-graphify-full-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-graphify-full-
-
-      - name: Check clawft-graphify with full
-        run: cargo check -p clawft-graphify --all-targets --features full
-
-      # Test binaries refuse to resolve a real runtime root (the guard in
-      # clawft-types); pin one under the runner's temp dir.
-      - name: Pin test runtime dir
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/weftos-test-runtime"
-          echo "WEFTOS_RUNTIME_DIR=$RUNNER_TEMP/weftos-test-runtime" >> "$GITHUB_ENV"
-
-      - name: Test clawft-graphify with full
-        run: cargo test -p clawft-graphify --features full
+          persist-credentials: false
+      - run: |
+          scripts/ci/run-in-container.sh -c '
+            cargo check -p clawft-graphify --all-targets --features full
+            cargo test -p clawft-graphify --features full'
 
   # -------------------------------------------------------------------
-  # Optional ONNX feature gate — WO-202 follow-up.
-  #
-  # `ort` is an optional dependency behind clawft-voice-onnx/-tts/-talk
-  # `onnx` and clawft-kernel `onnx-embeddings`, so no default-feature job
-  # compiles it. A lock refresh moved `ort` rc.12 -> rc.15 (a prerelease
-  # requirement floats on `cargo update`), which broke every one of those
-  # builds with E0061 while this workflow stayed green. This job:
-  #
-  #   1. cargo check --all-targets on the three voice crates with `onnx`
-  #   2. cargo check --all-targets on clawft-kernel with `onnx-embeddings`
-  #   3. tests for the same feature sets (scripts/build.sh test; kernel
-  #      narrowed to the embedding tests)
-  #
-  # No model download: the real-model tests are `#[ignore]`d (voice) or skip
-  # without the `real-embedder-tests` feature (kernel), which is not enabled
-  # here. `ort` itself fetches its ONNX Runtime binary at build time.
-  # Not covered here: the libasound features (audio, bridge, live-audio) and
-  # meson-based webrtc-aec, which need system packages.
+  # Optional ONNX feature gate — WO-202 follow-up. `ort` is an optional dependency behind
+  # clawft-voice-onnx/-tts/-talk `onnx` and clawft-kernel `onnx-embeddings`, so no default-feature job
+  # compiles it. No model download: the real-model tests are `#[ignore]`d (voice) or skip without the
+  # `real-embedder-tests` feature (kernel). `ort` fetches its ONNX Runtime binary at build time (network).
+  # Not covered: libasound features (audio, bridge, live-audio) and meson-based webrtc-aec, which need
+  # system packages (image 1.95-ci-wasm-audio).
   # -------------------------------------------------------------------
   onnx-features:
     name: ONNX optional features
     needs: diff-gate
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo
-        uses: actions/cache@v4
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-onnx-features-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-onnx-features-
-
-      - name: Check voice crates with onnx
-        run: cargo check --all-targets -p clawft-voice-onnx -p clawft-voice-tts -p clawft-voice-talk --features onnx
-
-      - name: Check clawft-kernel with onnx-embeddings
-        run: cargo check --all-targets -p clawft-kernel --features onnx-embeddings
-
-      # scripts/build.sh test pins an isolated test runtime itself.
-      - name: Test voice crates with onnx
-        run: scripts/build.sh test clawft-voice-onnx clawft-voice-tts clawft-voice-talk --features onnx --no-fail-fast
-
-      # The kernel lib suite is ~3800 tests and 4+ minutes; only the embedding
-      # modules (embedding*, embedding_support) see the onnx-embeddings code.
-      - name: Test clawft-kernel embeddings with onnx-embeddings
-        run: scripts/build.sh test clawft-kernel --features onnx-embeddings --filter embedding --no-fail-fast
+          persist-credentials: false
+      - name: Check and test the onnx feature sets
+        run: |
+          scripts/ci/run-in-container.sh -c '
+            cargo check --all-targets -p clawft-voice-onnx -p clawft-voice-tts -p clawft-voice-talk --features onnx
+            cargo check --all-targets -p clawft-kernel --features onnx-embeddings
+            scripts/build.sh test clawft-voice-onnx clawft-voice-tts clawft-voice-talk --features onnx --no-fail-fast
+            scripts/build.sh test clawft-kernel --features onnx-embeddings --filter embedding --no-fail-fast'
 
   # -------------------------------------------------------------------
-  # UI: lint and type-check (when ui/ directory exists)
+  # UI: lint and type-check (when clawft-ui/ exists). clawft-ui is an npm project; `test:unit` uses
+  # node --experimental-strip-types, which needs Node 22 (the image has 22). The npm cache lives on the
+  # shared /cargo volume.
   # -------------------------------------------------------------------
   ui-check:
     name: UI lint and type-check
     needs: diff-gate
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-
-      - name: Check if UI directory exists
-        id: check-ui
-        run: |
-          if [ -d "clawft-ui" ] && [ -f "clawft-ui/package.json" ]; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::clawft-ui directory not found, skipping UI checks"
-          fi
-
-      # clawft-ui is an npm project (package-lock.json; no pnpm-lock.yaml, and
-      # `test:unit` uses node --experimental-strip-types, which needs Node 22).
-      - name: Setup Node.js
-        if: steps.check-ui.outputs.exists == 'true'
-        uses: actions/setup-node@v4
         with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: clawft-ui/package-lock.json
-
-      - name: Install dependencies
-        if: steps.check-ui.outputs.exists == 'true'
-        run: cd clawft-ui && npm ci --no-audit --no-fund
-
-      - name: Lint
-        if: steps.check-ui.outputs.exists == 'true'
-        run: cd clawft-ui && npm run lint
-
-      # `tsc -b` type-checks both project references (tsconfig.app.json and
-      # tsconfig.node.json, both noEmit).
-      - name: Type check
-        if: steps.check-ui.outputs.exists == 'true'
-        run: cd clawft-ui && npx tsc -b
-
-      - name: Test
-        if: steps.check-ui.outputs.exists == 'true'
-        run: cd clawft-ui && npm run test:unit
+          persist-credentials: false
+      - name: Install, lint, type-check, test
+        run: |
+          if [ ! -f clawft-ui/package.json ]; then echo "::notice::clawft-ui directory not found, skipping UI checks"; exit 0; fi
+          scripts/ci/run-in-container.sh --env npm_config_cache=/cargo/npm-cache -c '
+            cd clawft-ui
+            npm ci --no-audit --no-fund
+            npm run lint
+            npx tsc -b
+            npm run test:unit'
 
   # -------------------------------------------------------------------
-  # Cargo Audit: fail on new RustSec advisories.
-  # The ignore list lives only in CARGO_AUDIT_IGNORES in scripts/build.sh
-  # (this job runs `scripts/build.sh audit`). See:
-  #   .planning/reviews/0.7.0-release-gate/audit-findings/cargo-audit-cold-run-2026-04-28.md
+  # Cargo Audit: fail on new RustSec advisories. The ignore list lives only in CARGO_AUDIT_IGNORES in
+  # scripts/build.sh (this job runs `scripts/build.sh audit`); rationale in docs/security/cargo-audit-residual.md.
+  # cargo-audit is installed once into the shared /cargo volume.
   # -------------------------------------------------------------------
   cargo-audit:
     name: Cargo audit
     needs: diff-gate
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo-audit binary
-        id: cache-cargo-audit
-        uses: actions/cache@v4
         with:
-          path: ~/.cargo/bin/cargo-audit
-          key: ${{ runner.os }}-cargo-audit-bin-v0.22.1
-
-      - name: Install cargo-audit
-        if: steps.cache-cargo-audit.outputs.cache-hit != 'true'
-        run: cargo install --locked cargo-audit --version ^0.22
-
-      - name: Run cargo audit
-        # One ignore list: CARGO_AUDIT_IGNORES in scripts/build.sh (rationale in
-        # docs/security/cargo-audit-residual.md). Do not duplicate it here.
-        run: scripts/build.sh audit
+          persist-credentials: false
+      - run: |
+          scripts/ci/run-in-container.sh -c '
+            scripts/ci/ensure-cargo-tool.sh cargo-audit 0.22.2
+            scripts/build.sh audit'
 
   # -------------------------------------------------------------------
-  # npm Audit (WEFT-598): fail on critical/high in product npm lockfiles.
-  # Mirrors scripts/build.sh npm-audit. Residual moderates under the
-  # ruflo/@claude-flow/cli pin are documented in
-  # docs/security/npm-audit-residual.md and do not fail this job.
+  # npm Audit (WEFT-598): fail on critical/high in product npm lockfiles. Mirrors scripts/build.sh
+  # npm-audit. Residual moderates are documented in docs/security/npm-audit-residual.md.
   # -------------------------------------------------------------------
   npm-audit:
     name: npm audit (critical/high)
     needs: diff-gate
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
         with:
-          node-version: '20'
-
-      - name: npm audit (clawft-ui, root, docs/src)
-        run: scripts/build.sh npm-audit
+          persist-credentials: false
+      - run: scripts/ci/run-in-container.sh --env npm_config_cache=/cargo/npm-cache -- scripts/build.sh npm-audit
 
   # -------------------------------------------------------------------
-  # Agent Directory (AD-1/AD-2): agents/ package standard, catalog, and
-  # confidentiality leak check. See
-  # docs/research/agent-directory/design.md and its ADR. Local twin:
-  # scripts/build.sh gate checks 17-19.
+  # Agent Directory (AD-1/AD-2): agents/ package standard, catalog, and confidentiality leak check. See
+  # docs/research/agent-directory/design.md. Local twin: scripts/build.sh gate checks 17-19.
   # -------------------------------------------------------------------
   agents-gate:
     name: Agent directory (validate, catalog, leak check)
     needs: diff-gate
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
         with:
-          node-version: '20'
-
-      - name: Validate agents/ packages (AD-1)
-        run: scripts/build.sh agents-validate
-
-      - name: agents/catalog.json is up to date (AD-1)
-        run: scripts/build.sh agents-catalog --check
-
-      - name: agents/ confidentiality leak check (AD-2)
-        run: scripts/build.sh agents-leak-check
+          persist-credentials: false
+      - run: |
+          scripts/ci/run-in-container.sh -c '
+            scripts/build.sh agents-validate
+            scripts/build.sh agents-catalog --check
+            scripts/build.sh agents-leak-check'
 
   # -------------------------------------------------------------------
-  # Cargo Check: fast workspace-wide compilation check
-  # -------------------------------------------------------------------
-  check:
-    name: Cargo Check
-    needs: diff-gate
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-check-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-check-
-
-      - run: cargo check --workspace
-
-  # -------------------------------------------------------------------
-  # Assessment: run weft assess on PR changes
+  # Assessment: run weft assess on PR changes. The `::warning` annotations the command prints reach the
+  # runner log through the wrapper.
   # -------------------------------------------------------------------
   assess:
     name: Assessment
     needs: diff-gate
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           fetch-depth: 0
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-assess-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Build weft CLI
-        run: cargo build --release --bin weft
-
-      - name: Initialize assessment
-        run: target/release/weft assess init --force
-
-      - name: Run assessment
-        run: target/release/weft assess run --scope ci --format github-annotations
+      - run: |
+          scripts/ci/run-in-container.sh -c '
+            cargo build --release --bin weft
+            "$CARGO_TARGET_DIR/release/weft" assess init --force
+            "$CARGO_TARGET_DIR/release/weft" assess run --scope ci --format github-annotations'
 
   # -------------------------------------------------------------------
   # Doc drift: the generated CLI reference (docs/reference/cli.md and the
-  # clawft/cli-reference-{weaver,weft}.mdx pages) must match the built
-  # binaries' --help, and every weaver/weft command in the verified docs
-  # must exist. Regenerate with `scripts/build.sh gen-cli-reference`.
+  # clawft/cli-reference-{weaver,weft}.mdx pages) must match the built binaries' --help, and every
+  # weaver/weft command in the verified docs must exist. Regenerate with `scripts/build.sh gen-cli-reference`.
   # -------------------------------------------------------------------
   cli-reference-drift:
     name: CLI reference drift
     needs: diff-gate
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo
-        uses: actions/cache@v4
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-debug-cli-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-debug-cli-
-
-      - name: Build weft and weaver (debug)
-        run: scripts/build.sh native-debug
-
-      - name: Generated CLI reference matches the binaries
-        run: scripts/build.sh check-cli-reference
-
-      - name: RPC reference matches the dispatch tables
-        run: scripts/build.sh check-rpc-reference
-
-      - name: Documented commands exist
-        run: scripts/build.sh check-doc-commands
+          persist-credentials: false
+      - run: |
+          # The reference checks read target/debug/{weaver,weft}; in the container the build goes to /target.
+          scripts/ci/run-in-container.sh -c '
+            ln -sfn "$CARGO_TARGET_DIR" target
+            scripts/build.sh native-debug
+            scripts/build.sh check-cli-reference
+            scripts/build.sh check-rpc-reference
+            scripts/build.sh check-doc-commands'
 
   # -------------------------------------------------------------------
-  # Docs build (WEFT-448).
-  #
-  # Compiles the Fumadocs Next.js site so MDX syntax errors block
-  # merge. Triggered only when docs/src/** or this workflow change,
-  # because a full Next build is slow on cold caches.
+  # Docs build (WEFT-448): compiles the Fumadocs Next.js site so MDX syntax errors block merge. Runs the
+  # build only when docs/src/** or this workflow changed (a full Next build is slow on cold caches).
   # -------------------------------------------------------------------
   docs-build:
     name: Docs site build
     needs: diff-gate
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          persist-credentials: false
+          fetch-depth: 0
       - name: Detect docs changes
         id: filter
-        uses: dorny/paths-filter@v3
-        with:
-          filters: |
-            docs:
-              - 'docs/src/**'
-              - '.github/workflows/pr-gates.yml'
-
-      - name: Setup Node.js
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: echo "docs=$(scripts/ci/paths-changed.sh "$BASE" 'docs/src/**' '.github/workflows/pr-gates.yml')" >> "$GITHUB_OUTPUT"
+      - name: Install docs dependencies and build the site
         if: steps.filter.outputs.docs == 'true'
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: docs/src/package-lock.json
-
-      - name: Install docs dependencies
-        if: steps.filter.outputs.docs == 'true'
-        run: cd docs/src && npm ci
-
-      - name: Build docs site
-        if: steps.filter.outputs.docs == 'true'
-        run: cd docs/src && npm run build
-
+        run: |
+          scripts/ci/run-in-container.sh --env npm_config_cache=/cargo/npm-cache -c '
+            cd docs/src
+            npm ci
+            npm run build'
       - name: Skip notice
         if: steps.filter.outputs.docs != 'true'
         run: echo "No docs/src changes — skipping docs build."
 
-  # -------------------------------------------------------------------
   # Integration smoke test (WEFT-550).
   #
   # Builds the Docker image, starts `weft gateway`, and probes the
@@ -1128,7 +793,7 @@ jobs:
   smoke-test:
     name: Integration smoke test
     runs-on: ubuntu-latest
-    needs: [diff-gate, test]
+    needs: [diff-gate, test-cross-os]
     steps:
       - uses: actions/checkout@v4
 
@@ -1186,7 +851,6 @@ jobs:
           docker stop weft-smoke 2>/dev/null || true
           docker rm   weft-smoke 2>/dev/null || true
 
-  # -------------------------------------------------------------------
   # VSCode dev-panel build (WEFT-485 / M6-B).
   #
   # Runs only when a PR touches the egui crate or the panel extension —
@@ -1299,65 +963,117 @@ jobs:
         run: echo "::notice::No panel-relevant paths touched — skipping wasm + tsc gate."
 
   # -------------------------------------------------------------------
-  # weftos-design audit — ws08 0.8.0 desktop wave
-  #
-  # Two gates:
-  #   1. Theme drift ratchet — `Color32::from_rgb` outside theming.rs
-  #      can decrease but never increase past the recorded baseline.
-  #   2. Surface contract — every TOML in clawft-app/fixtures and
-  #      clawft-surface/fixtures audited against DESIGN.md §3 / §5
-  #      (D-NS01 unknown primitive, D-FG01 ui://foreign without
-  #      graduation TODO, D-EM01 missing empty/loading/offline states).
-  #
-  # Skip when the PR doesn't touch the GUI crate, fixtures, the skill,
-  # or DESIGN.md / tokens.md — these gates are useless on unrelated PRs.
+  # weftos-design audit — ws08 0.8.0 desktop wave. Two gates: the theme drift ratchet (`Color32::from_rgb`
+  # outside theming.rs can decrease but never increase past the recorded baseline) and the surface contract
+  # (every TOML in clawft-app/fixtures and clawft-surface/fixtures audited against DESIGN.md §3 / §5).
+  # Skipped when the change does not touch the GUI crate, fixtures, the skill, or DESIGN.md.
   # -------------------------------------------------------------------
   weftos-design:
     name: weftos-design audit
     needs: diff-gate
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-
-      - name: Detect relevant changes
-        uses: dorny/paths-filter@v3
-        id: filter
         with:
-          filters: |
-            design:
-              - 'crates/clawft-gui-egui/src/**'
-              - 'crates/clawft-app/fixtures/**'
-              - 'crates/clawft-surface/fixtures/**'
-              - 'docs/DESIGN.md'
-              - '.claude/skills/weftos-design/**'
-              - '.planning/weftos-design/**'
-
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Detect relevant changes
+        id: filter
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          echo "design=$(scripts/ci/paths-changed.sh "$BASE" \
+            'crates/clawft-gui-egui/src/**' 'crates/clawft-app/fixtures/**' 'crates/clawft-surface/fixtures/**' \
+            'docs/DESIGN.md' '.claude/skills/weftos-design/**' '.planning/weftos-design/**')" >> "$GITHUB_OUTPUT"
       - name: Audit theme (color drift ratchet)
         if: steps.filter.outputs.design == 'true'
         run: |
-          bash .claude/skills/weftos-design/scripts/audit-theme.sh \
-            --baseline .planning/weftos-design/baseline-color-drift.txt
-
+          scripts/ci/run-in-container.sh -c '
+            bash .claude/skills/weftos-design/scripts/audit-theme.sh --baseline .planning/weftos-design/baseline-color-drift.txt'
       - name: Audit fixtures (surface contract)
         if: steps.filter.outputs.design == 'true'
         run: |
-          fails=0
-          for f in crates/clawft-surface/fixtures/*.toml \
-                   crates/clawft-app/fixtures/*.toml; do
-            [ -f "$f" ] || continue
-            if ! bash .claude/skills/weftos-design/scripts/audit-surface.sh "$f"; then
-              fails=$((fails+1))
-            fi
-          done
-          # During Phase 3 the existing weftos-admin.toml carries 3
-          # known D-EM01 violations tracked under WEFT-589. Allow a
-          # fixed allowance until that ticket lands; tighten once the
-          # admin app graduates.
-          if [ "$fails" -gt 1 ]; then
-            echo "::error::weftos-design surface audit: $fails fixture(s) failed (allowance: 1)"
-            exit 1
-          fi
-
+          scripts/ci/run-in-container.sh -c '
+            fails=0
+            for f in crates/clawft-surface/fixtures/*.toml crates/clawft-app/fixtures/*.toml; do
+              [ -f "$f" ] || continue
+              if ! bash .claude/skills/weftos-design/scripts/audit-surface.sh "$f"; then fails=$((fails+1)); fi
+            done
+            # During Phase 3 the existing weftos-admin.toml carries 3 known D-EM01 violations tracked
+            # under WEFT-589. Allow a fixed allowance until that ticket lands.
+            if [ "$fails" -gt 1 ]; then
+              echo "::error::weftos-design surface audit: $fails fixture(s) failed (allowance: 1)"
+              exit 1
+            fi'
       - name: Skip notice
         if: steps.filter.outputs.design != 'true'
         run: echo "::notice::No design-relevant paths touched — skipping audit."
+
+  # -------------------------------------------------------------------
+  # One result for branch protection. A skipped job counts as a failure here, because the diff gate
+  # failing makes every compile job `skipped`, which looks neutral in the checks list and let the
+  # node_pq break on the RC go unseen (owner question 8). The only legitimate skips are the
+  # self-hosted jobs of a fork pull request, which get fork-pr-lint instead. Require THIS check.
+  # Hosted on purpose: it runs no repository code.
+  # -------------------------------------------------------------------
+  gates-summary:
+    name: PR gates summary
+    if: always()
+    needs:
+      - diff-gate
+      - fork-pr-lint
+      - clippy
+      - check
+      - kernel-features
+      - test-linux
+      - test-cross-os
+      - wasm-size
+      - binary-size
+      - wasm-browser-check
+      - wasm-host-check
+      - wasm-kernel-no-mesh
+      - browser-wasm-tests
+      - browser-wasm-bundle-size
+      - voice-feature-check
+      - experimental-attention
+      - graphify-vision-extract
+      - graphify-lang-all
+      - graphify-full
+      - onnx-features
+      - ui-check
+      - cargo-audit
+      - npm-audit
+      - agents-gate
+      - assess
+      - cli-reference-drift
+      - docs-build
+      - smoke-test
+      - vscode-panel-build
+      - weftos-design
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Every gate passed (none failed, cancelled or silently skipped)
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          set -euo pipefail
+          bad=0
+          while IFS=$'\t' read -r job result; do
+            case "$result" in
+              success) ;;
+              skipped)
+                # fork-pr-lint runs only for forks; on a fork PR the self-hosted jobs skip by design.
+                if [ "$job" = fork-pr-lint ] && [ "$IS_FORK" != true ]; then continue; fi
+                if [ "$IS_FORK" = true ] && [ "$job" != diff-gate ] && [ "$job" != fork-pr-lint ] && [ "$job" != test-cross-os ] \
+                   && [ "$job" != browser-wasm-tests ] && [ "$job" != smoke-test ] && [ "$job" != vscode-panel-build ]; then continue; fi
+                echo "::error::$job was skipped (a failed upstream job, usually the diff gate)"; bad=1 ;;
+              *) echo "::error::$job: $result"; bad=1 ;;
+            esac
+          done < <(printf '%s' "$NEEDS" | jq -r 'to_entries[] | "\(.key)\t\(.value.result)"')
+          exit "$bad"

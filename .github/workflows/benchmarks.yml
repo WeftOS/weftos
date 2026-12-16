@@ -30,45 +30,37 @@ jobs:
   benchmark:
     name: Run benchmarks & regression check
     needs: diff-gate
-    runs-on: ubuntu-latest
+    # weftos-ci, in the CI container (tools image: bc). Not for fork pull requests. Numbers from a shared
+    # 6-slot host are noisier than a dedicated runner; the regression step is continue-on-error, as before.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 120
+    # pull-requests: write is for the comment step only; the container never receives the token.
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      CI_IMAGE: localhost/tapestry/build:1.95-ci-wasm-tools
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo
-        uses: actions/cache@v4
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-bench-${{ hashFiles('**/Cargo.lock') }}
+          persist-credentials: false
 
-      - name: Build release binary
-        run: cargo build --release
-
-      - name: Install benchmark dependencies
-        run: sudo apt-get update && sudo apt-get install -y jq bc
-
-      - name: Run benchmarks
+      - name: Build, run the benchmarks, save the results
         run: |
-          chmod +x scripts/bench/*.sh
-          bash scripts/bench/run-all.sh target/release/weft
-
-      - name: Save benchmark results
-        run: |
-          bash scripts/bench/save-results.sh target/release/weft bench-results.json
+          scripts/ci/run-in-container.sh -c '
+            cargo build --release
+            BIN="$CARGO_TARGET_DIR/release/weft"
+            chmod +x scripts/bench/*.sh
+            bash scripts/bench/run-all.sh "$BIN"
+            bash scripts/bench/save-results.sh "$BIN" "$CI_OUT/bench-results.json"'
 
       - name: Check for regressions
         id: regression
         continue-on-error: true
         run: |
-          bash scripts/bench/regression-check.sh \
-            bench-results.json \
-            scripts/bench/baseline.json \
-            10
+          scripts/ci/run-in-container.sh -c '
+            bash scripts/bench/regression-check.sh "$CI_OUT/bench-results.json" scripts/bench/baseline.json 10'
 
       - name: Comment on PR if regression detected
         if: steps.regression.outcome == 'failure' && github.event_name == 'pull_request'
@@ -78,7 +70,7 @@ jobs:
             const fs = require('fs');
             let results = '{}';
             try {
-              results = fs.readFileSync('bench-results.json', 'utf8');
+              results = fs.readFileSync(process.env.RUNNER_TEMP + '/ci-out/bench-results.json', 'utf8');
             } catch (e) {
               results = 'Could not read results file.';
             }
@@ -121,5 +113,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: benchmark-results
-          path: bench-results.json
+          path: ${{ runner.temp }}/ci-out/bench-results.json
           retention-days: 30

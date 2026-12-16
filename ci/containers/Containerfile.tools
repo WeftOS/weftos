@@ -1,0 +1,11 @@
+# localhost/tapestry/build:1.95-ci-wasm-tools  (NEW, not on the host until `build.sh tools` runs)
+# The live default image has no `bc`, `wasm-opt`, `zip` or GNU `time` (/usr/bin/time, which scripts/bench/memory-usage.sh needs). Several WeftOS job scripts need them
+# (scripts/bench/wasm-size-gate.sh, scripts/build/wasm-opt.sh, scripts/bench/*.sh) and the CI user
+# cannot apt-get at run time. Layered on the live image, so it changes nothing there.
+# Jobs that need these tools set CI_IMAGE to this tag; the wrapper fails loudly when the tag is missing
+# (a missing `bc` can make a size gate pass on empty numbers, so there is no silent fallback).
+FROM localhost/tapestry/build:1.95-ci-wasm
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends bc binaryen zip time \
+    && rm -rf /var/lib/apt/lists/* \
+    && bc --version | head -1 && wasm-opt --version && /usr/bin/time --version

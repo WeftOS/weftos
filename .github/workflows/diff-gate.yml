@@ -18,13 +18,20 @@ permissions:
 jobs:
   diff-gate:
     name: Pre-build diff gate
-    runs-on: ubuntu-latest
+    # A pull request from a fork runs on a GitHub-hosted runner, never on the self-hosted weftos-ci host
+    # (docs/deployment/weftos-ci-runner.md, "Fork pull requests"). Everything else runs on weftos-ci.
+    # The gate is bash + git + gh and runs natively, not in the CI container: the CI image has no `gh`,
+    # which the `diff-gate-approved` label lookup needs. It executes only scripts/diff-gate.sh taken from a
+    # protected commit; it runs no code from the checkout under review.
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && fromJSON('["ubuntu-latest"]') || fromJSON('["self-hosted","weftos-ci"]') }}
+    timeout-minutes: 20
     permissions:
       contents: read
       pull-requests: read
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Run diff gate

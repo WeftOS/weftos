@@ -1,0 +1,6 @@
+# actionlint config for the workflows in .github/workflows (declares the self-hosted runner label).
+#   podman run --rm -v "$PWD":/repo:ro -w /repo docker.io/rhysd/actionlint:1.7.7 \
+#       -no-color -config-file ci/actionlint.yaml .github/workflows/*.yml
+self-hosted-runner:
+  labels:
+    - weftos-ci

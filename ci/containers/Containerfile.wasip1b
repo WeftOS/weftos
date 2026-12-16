@@ -1,0 +1,11 @@
+# localhost/tapestry/build:1.95-ci-wasip1b
+# wasm32-wasip1 and aarch64 targets, clippy and rustfmt, a `1.95` toolchain alias (so
+# `+1.95` and rust-toolchain.toml channel = "1.95" resolve to the installed 1.95.0), and
+# python3-cryptography (a build helper the Tapestry release scripts use).
+# Reconstructed from `podman history` of the live image; there was no Containerfile on the host for this layer.
+FROM localhost/tapestry/build:1.95-ci
+RUN rustup target add wasm32-wasip1 aarch64-unknown-linux-gnu --toolchain 1.95.0 \
+    && rustup component add clippy rustfmt --toolchain 1.95.0 \
+    && ln -s 1.95.0-x86_64-unknown-linux-gnu /usr/local/rustup/toolchains/1.95-x86_64-unknown-linux-gnu \
+    && apt-get update && apt-get install -y --no-install-recommends python3-cryptography \
+    && rm -rf /var/lib/apt/lists/*

@@ -1,0 +1,12 @@
+# localhost/tapestry/build:1.95-ci-wasm-fuzz  (NEW, not on the host until `build.sh fuzz` runs)
+# Nightly Rust (pinned by date) with rust-src and cargo-fuzz, for .github/workflows/fuzz-nightly.yml.
+# libFuzzer needs clang, which the base image already has. The pinned date is the rustc the
+# fuzz job runs; move it deliberately, not by floating `nightly`.
+FROM localhost/tapestry/build:1.95-ci-wasm
+ARG NIGHTLY=nightly-2026-12-10
+ARG CARGO_FUZZ_VERSION=0.13.1
+RUN rustup toolchain install ${NIGHTLY} --profile minimal --component rust-src \
+    && ln -s ${NIGHTLY}-x86_64-unknown-linux-gnu /usr/local/rustup/toolchains/nightly-x86_64-unknown-linux-gnu \
+    && cargo +1.95.0 install cargo-fuzz --version ${CARGO_FUZZ_VERSION} --locked \
+    && rm -rf /usr/local/cargo/registry /usr/local/cargo/git \
+    && rustc +nightly --version && cargo fuzz --version

@@ -9,8 +9,11 @@
 
 name: Docs Assets Publish
 
+# Where this runs (2026-12-16): the build (browser WASM when run by hand, and the RVF knowledge base) runs
+# on the weftos-ci host in the CI container with a read-only token; the publish to the CDN release stays on a
+# GitHub-hosted runner with the write token and runs nothing but packaging and scripts/release/cdn-snapshot.sh.
 permissions:
-  contents: write
+  contents: read
 
 on:
   workflow_run:
@@ -36,9 +39,13 @@ env:
   CDN_RETAIN: "10"
 
 jobs:
-  publish-assets:
-    name: Publish WASM + KB to CDN release
-    runs-on: ubuntu-latest
+  build-assets:
+    name: Build WASM + KB (weftos-ci)
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
     # Only act on a successful push run from this repository's own branch:
     # never on runs triggered from forks (CodeQL actions/artifact-poisoning).
     if: >-
@@ -54,7 +61,6 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
 
-      # ── Resolve publish SHA ─────────────────────────────────────
       - name: Resolve CDN snapshot SHA
         id: sha
         env:
@@ -66,19 +72,16 @@ jobs:
           if ! printf '%s' "$FULL" | grep -Eq '^[0-9a-f]{40}$'; then
             echo "::error::unexpected commit sha '$FULL'"; exit 1
           fi
-          SHORT="${FULL:0:12}"
           echo "full=$FULL" >> "$GITHUB_OUTPUT"
-          echo "short=$SHORT" >> "$GITHUB_OUTPUT"
-          echo "CDN snapshot SHA: $SHORT ($FULL)"
+          echo "short=${FULL:0:12}" >> "$GITHUB_OUTPUT"
 
-      # ── Download browser WASM artifact ──────────────────────────
       - name: Download browser-wasm-pkg artifact
         if: github.event_name != 'workflow_dispatch'
         uses: actions/download-artifact@v4
         with:
           name: browser-wasm-pkg
-          # Outside the checkout, so the artifact cannot overwrite scripts the
-          # job runs; only the expected files are copied in below.
+          # Outside the checkout, so the artifact cannot overwrite scripts the job runs;
+          # only the expected files are copied in below.
           path: ${{ runner.temp }}/browser-pkg-untrusted
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -88,55 +91,96 @@ jobs:
         env:
           SRC: ${{ runner.temp }}/browser-pkg-untrusted
         run: |
-          mkdir -p browser-pkg
+          mkdir -p "$RUNNER_TEMP/ci-out/browser-pkg"
           for f in clawft_wasm_bg.wasm clawft_wasm.js; do
             if [ ! -f "$SRC/$f" ] || [ -L "$SRC/$f" ]; then
               echo "::error::artifact is missing a regular $f"; exit 1
             fi
-            cp "$SRC/$f" "browser-pkg/$f"
+            cp "$SRC/$f" "$RUNNER_TEMP/ci-out/browser-pkg/$f"
           done
 
       - name: Download WASM from release (manual trigger)
         if: github.event_name == 'workflow_dispatch' && !inputs.skip_wasm
         run: |
-          mkdir -p browser-pkg
-          curl -fsSL "https://github.com/${{ github.repository }}/releases/download/cdn-assets/clawft_wasm_bg.wasm" -o browser-pkg/clawft_wasm_bg.wasm
-          curl -fsSL "https://github.com/${{ github.repository }}/releases/download/cdn-assets/clawft_wasm.js" -o browser-pkg/clawft_wasm.js
+          mkdir -p "$RUNNER_TEMP/ci-out/browser-pkg"
+          curl -fsSL "https://github.com/${{ github.repository }}/releases/download/cdn-assets/clawft_wasm_bg.wasm" -o "$RUNNER_TEMP/ci-out/browser-pkg/clawft_wasm_bg.wasm" || rm -f "$RUNNER_TEMP/ci-out/browser-pkg/clawft_wasm_bg.wasm"
+          curl -fsSL "https://github.com/${{ github.repository }}/releases/download/cdn-assets/clawft_wasm.js" -o "$RUNNER_TEMP/ci-out/browser-pkg/clawft_wasm.js" || rm -f "$RUNNER_TEMP/ci-out/browser-pkg/clawft_wasm.js"
 
-      - name: Build browser WASM (manual trigger, no existing release)
-        if: github.event_name == 'workflow_dispatch' && !inputs.skip_wasm && hashFiles('browser-pkg/clawft_wasm_bg.wasm') == ''
+      # Builds the browser WASM only on a manual run that found no existing release asset, then the KB.
+      # wasm-bindgen-cli in the image is pinned to the lockfile (scripts/build.sh check-wasm-bindgen-pin).
+      - name: Build browser WASM (manual, no existing release) and the knowledge base
+        env:
+          WANT_WASM: ${{ github.event_name == 'workflow_dispatch' && !inputs.skip_wasm }}
         run: |
-          rustup target add wasm32-unknown-unknown
-          cargo install wasm-bindgen-cli --version 0.2.130 --locked
-          cargo build --target wasm32-unknown-unknown --profile release-wasm \
-            -p clawft-wasm --no-default-features --features browser
-          mkdir -p browser-pkg
-          wasm-bindgen target/wasm32-unknown-unknown/release-wasm/clawft_wasm.wasm \
-            --out-dir browser-pkg --target web --no-typescript
+          scripts/ci/run-in-container.sh --env WANT_WASM -c '
+            set -euo pipefail
+            if [ "$WANT_WASM" = true ] && [ ! -f "$CI_OUT/browser-pkg/clawft_wasm_bg.wasm" ]; then
+              cargo build --target wasm32-unknown-unknown --profile release-wasm -p clawft-wasm --no-default-features --features browser
+              mkdir -p "$CI_OUT/browser-pkg"
+              wasm-bindgen "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release-wasm/clawft_wasm.wasm" --out-dir "$CI_OUT/browser-pkg" --target web --no-typescript
+            fi
+            cargo build --release --manifest-path tools/build-kb/Cargo.toml
+            "$CARGO_TARGET_DIR/release/build-kb" --repo-root . --docs-dir docs/src/content/docs --docs-dir docs --output "$CI_OUT/weftos-docs.rvf"'
 
-      # ── Build RVF knowledge base ────────────────────────────────
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo (build-kb)
-        uses: actions/cache@v4
+      - name: Upload the built assets for the publish job
+        uses: actions/upload-artifact@v4
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            tools/build-kb/target
-          key: ${{ runner.os }}-cargo-build-kb-${{ hashFiles('tools/build-kb/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-build-kb-
+          name: docs-assets-bundle
+          path: ${{ runner.temp }}/ci-out/
+          retention-days: 2
+          if-no-files-found: error
 
-      - name: Build knowledge base
+  publish-assets:
+    name: Publish WASM + KB to CDN release
+    needs: build-assets
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # Only act on a successful push run from this repository's own branch:
+    # never on runs triggered from forks (CodeQL actions/artifact-poisoning).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Resolve CDN snapshot SHA
+        id: sha
+        env:
+          EVENT: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          OWN_SHA: ${{ github.sha }}
         run: |
-          cargo build --release --manifest-path tools/build-kb/Cargo.toml
-          tools/build-kb/target/release/build-kb \
-            --repo-root . \
-            --docs-dir docs/src/content/docs \
-            --docs-dir docs \
-            --output weftos-docs.rvf
+          if [ "$EVENT" = "workflow_run" ]; then FULL="$RUN_SHA"; else FULL="$OWN_SHA"; fi
+          if ! printf '%s' "$FULL" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::unexpected commit sha '$FULL'"; exit 1
+          fi
+          echo "full=$FULL" >> "$GITHUB_OUTPUT"
+          echo "short=${FULL:0:12}" >> "$GITHUB_OUTPUT"
+
+      - name: Download the built assets
+        uses: actions/download-artifact@v4
+        with:
+          name: docs-assets-bundle
+          path: ${{ runner.temp }}/bundle-untrusted
+
+      # Only the expected regular files come out of the bundle, into the checkout.
+      - name: Take only the expected files from the bundle
+        env:
+          SRC: ${{ runner.temp }}/bundle-untrusted
+          SKIP_WASM: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_wasm }}
+        run: |
+          take() { if [ ! -f "$SRC/$1" ] || [ -L "$SRC/$1" ]; then echo "::error::bundle is missing a regular $1"; exit 1; fi; mkdir -p "$(dirname "$2")"; cp "$SRC/$1" "$2"; }
+          take weftos-docs.rvf weftos-docs.rvf
+          if [ "$SKIP_WASM" != true ]; then
+            take browser-pkg/clawft_wasm_bg.wasm browser-pkg/clawft_wasm_bg.wasm
+            take browser-pkg/clawft_wasm.js browser-pkg/clawft_wasm.js
+          fi
 
       # ── Package assets ──────────────────────────────────────────
       - name: Package WASM bundle

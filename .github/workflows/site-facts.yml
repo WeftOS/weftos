@@ -9,6 +9,9 @@
 #            `weftos-release` repository_dispatch to WeftOS/.github so the org
 #            profile refreshes at once (it also refreshes daily on its own).
 #
+# Where it runs (2026-12-16): `check` runs on the weftos-ci host in a container; `publish` holds a
+# write token and uploads a release asset, so it stays on a GitHub-hosted runner.
+#
 # The README and facts.json in the tree are never committed by automation (no
 # bot pushes to the release branches); the check job is what keeps them current.
 #
@@ -50,22 +53,27 @@ permissions:
 
 jobs:
   check:
-    if: github.event_name != 'workflow_run'
-    runs-on: ubuntu-latest
+    # Runs on the weftos-ci host in the CI container (Node 22 is in the image). The GitHub token
+    # does not enter the container: gen-facts treats it as optional (unauthenticated API reads).
+    # Fork PRs never reach the self-hosted runner.
+    if: >-
+      github.event_name != 'workflow_run' &&
+      (github.event_name != 'pull_request' ||
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          persist-credentials: false
       - name: Check facts are current
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: scripts/build.sh gen-facts --check
+        run: scripts/ci/run-in-container.sh --job site-facts -c 'scripts/build.sh gen-facts --check'
 
   publish:
     if: >-
       github.event_name == 'workflow_run' &&
       github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
       startsWith(github.event.workflow_run.head_branch, 'v')
     runs-on: ubuntu-latest
     permissions:

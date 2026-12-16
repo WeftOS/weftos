@@ -1,0 +1,84 @@
+# Proposed diff-gate approval rows for the weftos-ci container CI change.
+# NOT applied. Written by lane ci-weftos-ci on 2026-12-16 for the owner to review and append to
+# config/diff-gate-approvals.toml. The lane never writes that file.
+#
+# Scope: base 90f20dc8d, head = the lane tip that contains these workflow blobs (see git log of
+# lane/ci-weftos-ci). Each row is blob-scoped: it covers exactly the file content committed on the branch.
+# Any later edit to one of these workflows changes the blob and needs a fresh row.
+#
+# pr-gates.yml also changed, but it already has an UNSCOPED ci-workflow row (owner approval 2026-11-13,
+# onnx-features and graphify jobs, pattern "*", no blob), so the gate reports it as approved. If you want it
+# narrowed to this content, add a blob row for it (blob: 45488b26410d7ec5443ed6d88d0cfdd7b66bac6c).
+# Release workflows (release*.yml, publish-crates.yml) are untouched.
+
+[[approval]]
+rule        = "ci-workflow"
+path        = ".github/workflows/benchmarks.yml"
+pattern     = "*"
+blob        = "abe8e0ab1bb2a5062e60f9340a4f4c0caeb79614"
+reason      = "runs the benchmark job on the weftos-ci host through scripts/ci/run-in-container.sh (no network, no secrets); checkout without persisted credentials; fork PR guard"
+approved_by = "owner"
+
+[[approval]]
+rule        = "ci-workflow"
+path        = ".github/workflows/diff-gate.yml"
+pattern     = "*"
+blob        = "608b0d75dee829e78108e41ef2ba30d312408d6f"
+reason      = "diff gate runs natively on the weftos-ci host for same-repo events and on a hosted runner for fork pull requests; read-only permissions; checkout without persisted credentials"
+approved_by = "owner"
+
+[[approval]]
+rule        = "ci-workflow"
+path        = ".github/workflows/docs-assets.yml"
+pattern     = "*"
+blob        = "c2d3b5aa15f0be01739b2126094a8010d8706546"
+reason      = "build-assets job runs in the container on weftos-ci; the publish-assets job stays on a hosted runner with the credentials"
+approved_by = "owner"
+
+[[approval]]
+rule        = "ci-workflow"
+path        = ".github/workflows/fuzz-nightly.yml"
+pattern     = "*"
+blob        = "57f3f698d5fbe584927242dbd1d85a4a25f70888"
+reason      = "nightly fuzz run on weftos-ci in the fuzz image through the wrapper (no network, no secrets)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "ci-workflow"
+path        = ".github/workflows/mcp-server-smoke.yml"
+pattern     = "*"
+blob        = "b2992c78e50d2a3997d930f082b1807f00e57d5b"
+reason      = "mcp smoke test moved to weftos-ci through the wrapper; fork PR guard; read-only permissions"
+approved_by = "owner"
+
+[[approval]]
+rule        = "ci-workflow"
+path        = ".github/workflows/nightly.yml"
+pattern     = "*"
+blob        = "eb3ad1a00cb1acaae3d7e812dee4d2ce40a6242f"
+reason      = "NEW scheduled workflow: nightly full test, clippy, check and cargo-audit on weftos-ci through the wrapper (owner decision D9: delete the file if unwanted)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "ci-workflow"
+path        = ".github/workflows/site-facts.yml"
+pattern     = "*"
+blob        = "23eb3fbfe02f95d9371282ded9915111eb0f85a4"
+reason      = "facts build moved to weftos-ci through the wrapper; the publish job stays hosted with its token"
+approved_by = "owner"
+
+[[approval]]
+rule        = "ci-workflow"
+path        = ".github/workflows/wasm-browser.yml"
+pattern     = "*"
+blob        = "ee044baa137f1c20008720d45c0b7cb7f313eebc"
+reason      = "browser wasm build and size gate moved to weftos-ci through the wrapper; the release job stays hosted"
+approved_by = "owner"
+
+[[approval]]
+rule        = "ci-workflow"
+path        = ".github/workflows/wasm-build.yml"
+pattern     = "*"
+blob        = "373d8f3f2cd7903ef848ab985dea4dbb8ff4f452"
+reason      = "wasm build, optimize and size gate moved to weftos-ci through the wrapper; fork PR guard"
+approved_by = "owner"

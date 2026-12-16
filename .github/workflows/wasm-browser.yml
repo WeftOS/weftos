@@ -9,11 +9,12 @@
 
 name: Browser WASM
 
+# Where this runs (2026-12-16): pushes and pull requests build on the weftos-ci host in the CI container
+# (job build-browser-wasm). TAG builds stay on a GitHub-hosted runner (job build-browser-wasm-release) with
+# the write, attestation and release-upload steps exactly as before: provenance for a release asset must
+# come from a hosted runner, and the release token never goes near the self-hosted box.
 permissions:
-  contents: write
-  actions: read
-  id-token: write
-  attestations: write
+  contents: read
 
 on:
   push:
@@ -57,7 +58,64 @@ jobs:
   build-browser-wasm:
     name: Build browser WASM + wasm-bindgen
     needs: diff-gate
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      CI_IMAGE: localhost/tapestry/build:1.95-ci-wasm-tools
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # wasm-bindgen-cli is in the image, pinned to the Cargo.lock wasm-bindgen
+      # (`scripts/build.sh check-wasm-bindgen-pin` fails on drift).
+      - name: Build browser WASM, JS glue, VERSION.json, size budget
+        run: |
+          scripts/ci/run-in-container.sh -c '
+            set -euo pipefail
+            cargo build --target wasm32-unknown-unknown --profile release-wasm -p clawft-wasm --no-default-features --features browser
+            WASM_FILE="$CARGO_TARGET_DIR/wasm32-unknown-unknown/release-wasm/clawft_wasm.wasm"
+            PKG_DIR="$CI_OUT/browser-pkg"
+            mkdir -p "$PKG_DIR"
+            wasm-bindgen "$WASM_FILE" --out-dir "$PKG_DIR" --target web
+            scripts/release/package-wasm-artifact.sh write-version \
+              --kind browser --target wasm32-unknown-unknown --out-dir "$PKG_DIR" \
+              --tag "$GITHUB_REF_NAME" --git-sha "$GITHUB_SHA" --name "clawft-browser-wasm"
+            # WEFT-455: post-bindgen size budget, same as `scripts/build.sh bundle-size`.
+            bash scripts/bench/check-bundle-size.sh "$PKG_DIR/clawft_wasm_bg.wasm"'
+
+      - name: Summary
+        if: always()
+        run: |
+          D="$RUNNER_TEMP/ci-out/browser-pkg"
+          echo "## Browser WASM" >> "$GITHUB_STEP_SUMMARY"
+          echo "| File | Size |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|------|------|" >> "$GITHUB_STEP_SUMMARY"
+          for f in "$D"/*; do
+            [ -f "$f" ] || continue
+            echo "| $(basename "$f") | $(awk -v b="$(wc -c < "$f")" 'BEGIN { printf "%.1f", b / 1024 }') KB |" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Upload browser WASM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-wasm-pkg
+          path: ${{ runner.temp }}/ci-out/browser-pkg/
+          retention-days: 90
+
+  build-browser-wasm-release:
+    name: Build browser WASM + publish (tag, hosted)
+    needs: diff-gate
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
 
