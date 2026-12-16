@@ -38,6 +38,7 @@ use crate::dashboard_actions::{Action, ActionHandler, ActionOutcome};
 use crate::store_browse_path as path;
 use crate::store_browse_policy::Policy;
 use crate::store_browse_store::BrowseStore;
+use crate::store_browse_wt as wt;
 
 /// List a folder of a store (or, with no `store`, the stores and roots the principal may browse).
 pub const LS_KIND: &str = "store.browse.ls";
@@ -78,6 +79,10 @@ pub struct LsPayload {
     pub limit: Option<usize>,
     #[serde(default)]
     pub folders: bool,
+    /// On a project store: list its shared worktrees instead of its objects (WO-069). Needs a
+    /// `worktrees/` rule on that store. No `prefix`; `after` is the last slug of the previous page.
+    #[serde(default)]
+    pub worktrees: bool,
 }
 
 /// `store.browse.get` payload.
@@ -103,18 +108,18 @@ pub struct BrowseError {
 }
 
 impl BrowseError {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self { code, message: message.into(), roots: None }
     }
 }
 
-type R<T> = Result<T, BrowseError>;
+pub(crate) type R<T> = Result<T, BrowseError>;
 
 fn invalid(m: impl Into<String>) -> BrowseError {
     BrowseError::new("invalid_payload", m)
 }
 
-fn from_store(e: StoreError) -> BrowseError {
+pub(crate) fn from_store(e: StoreError) -> BrowseError {
     let code = match &e {
         StoreError::Refused(_) => "refused",
         StoreError::UnknownStore(_) | StoreError::Backend(BackendError::NoBucket(_)) => "unknown_store",
@@ -140,7 +145,7 @@ fn store_name(s: &str) -> R<StoreName> {
 }
 
 /// Policy says no: refuse, and put the refusal in the store's activity log as the principal.
-fn deny(store: &BrowseStore, policy: &Policy, p: &Principal, name: &StoreName, asked: &str) -> BrowseError {
+pub(crate) fn deny(store: &BrowseStore, policy: &Policy, p: &Principal, name: &StoreName, asked: &str) -> BrowseError {
     // Reason first: the activity log keeps only the start of an outcome.
     let why = format!("store-browse.json: {p} may not browse {asked:?} in {name}");
     store.record_refusal(p, name, asked, why.clone());
@@ -149,7 +154,7 @@ fn deny(store: &BrowseStore, policy: &Policy, p: &Principal, name: &StoreName, a
 
 /// Refuse a backend whose head and list read object bytes (the local file backend), before
 /// anything is read: there one remote `ls` would read every byte under the prefix.
-fn cheap_backend(store: &BrowseStore) -> R<()> {
+pub(crate) fn cheap_backend(store: &BrowseStore) -> R<()> {
     if store.cheap_metadata() {
         return Ok(());
     }
@@ -159,12 +164,17 @@ fn cheap_backend(store: &BrowseStore) -> R<()> {
     ))
 }
 
-fn json_len(v: &Value) -> usize {
+pub(crate) fn json_len(v: &Value) -> usize {
     serde_json::to_string(v).map_or(usize::MAX, |s| s.len())
 }
 
-/// `store.browse.ls`.
+/// `store.browse.ls`, with the registry-signing settings read from the environment (the daemon).
 pub fn ls(store: &BrowseStore, policy: &Policy, p: &LsPayload) -> R<Value> {
+    ls_with(store, policy, &wt::env_sign, p)
+}
+
+/// [`ls`] with the registry-signing settings given by `sign`, so a test can fix them.
+pub fn ls_with(store: &BrowseStore, policy: &Policy, sign: wt::SignSrc<'_>, p: &LsPayload) -> R<Value> {
     let principal = who(&p.principal)?;
     let Some(store_arg) = &p.store else {
         // The stores this principal has rules for. Reads nothing from a store.
@@ -197,6 +207,16 @@ pub fn ls(store: &BrowseStore, policy: &Policy, p: &LsPayload) -> R<Value> {
         Some(n) => n.min(MAX_LIMIT),
         None => DEFAULT_LIMIT,
     };
+    if p.worktrees {
+        if prefix.is_empty() && matches!(name, StoreName::Project { .. }) {
+            return wt::ls_registry(store, policy, sign, &principal, &name, p.after.as_deref(), limit);
+        }
+        return Err(invalid("worktrees lists a project store's worktrees: no prefix"));
+    }
+    if matches!(name, StoreName::Worktree { .. }) {
+        // A worktree store is only ever read through the follower library (WO-069), never raw.
+        return wt::ls_tree(store, policy, sign, &principal, &name, &prefix, p.after.as_deref(), limit);
+    }
     if !policy.allows(&principal, &name, &prefix) {
         return Err(deny(store, policy, &principal, &name, &prefix));
     }
@@ -248,14 +268,14 @@ pub fn ls(store: &BrowseStore, policy: &Policy, p: &LsPayload) -> R<Value> {
 }
 
 /// Printable text: valid UTF-8 with no control character but tab, newline and carriage return.
-fn printable(b: &[u8]) -> Option<&str> {
+pub(crate) fn printable(b: &[u8]) -> Option<&str> {
     let s = std::str::from_utf8(b).ok()?;
     s.chars().all(|c| !c.is_control() || matches!(c, '\t' | '\n' | '\r')).then_some(s)
 }
 
 /// `[start, end)` of `data` from `offset`, at most `len` bytes, moved onto UTF-8 boundaries when
 /// the bytes there are UTF-8 (a start inside a character moves forward, an end inside one back).
-fn window(data: &[u8], offset: usize, len: usize) -> (usize, usize) {
+pub(crate) fn window(data: &[u8], offset: usize, len: usize) -> (usize, usize) {
     let mut start = offset.min(data.len());
     for _ in 0..3 {
         if start < data.len() && (data[start] & 0xC0) == 0x80 {
@@ -272,8 +292,13 @@ fn window(data: &[u8], offset: usize, len: usize) -> (usize, usize) {
     (start, end)
 }
 
-/// `store.browse.get`.
+/// `store.browse.get`, with the registry-signing settings read from the environment (the daemon).
 pub fn get(store: &BrowseStore, policy: &Policy, p: &GetPayload) -> R<Value> {
+    get_with(store, policy, &wt::env_sign, p)
+}
+
+/// [`get`] with the registry-signing settings given by `sign`.
+pub fn get_with(store: &BrowseStore, policy: &Policy, sign: wt::SignSrc<'_>, p: &GetPayload) -> R<Value> {
     let principal = who(&p.principal)?;
     let name = store_name(&p.store)?;
     path::object(&p.object).map_err(|e| BrowseError::new("invalid_path", e))?;
@@ -282,6 +307,9 @@ pub fn get(store: &BrowseStore, policy: &Policy, p: &GetPayload) -> R<Value> {
         Some(n) => n.min(MAX_LENGTH),
         None => DEFAULT_LENGTH,
     };
+    if matches!(name, StoreName::Worktree { .. }) {
+        return wt::get_tree(store, policy, sign, &principal, &name, &p.object, p.offset.unwrap_or(0), length);
+    }
     if !policy.allows(&principal, &name, &p.object) {
         return Err(deny(store, policy, &principal, &name, &p.object));
     }
@@ -448,3 +476,7 @@ mod action_tests;
 #[cfg(test)]
 #[path = "store_browse_fix_tests.rs"]
 mod fix_tests;
+
+#[cfg(test)]
+#[path = "store_browse_wt_tests.rs"]
+mod wt_tests;

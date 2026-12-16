@@ -112,7 +112,7 @@ fn the_browse_module_reaches_the_store_only_through_the_read_view() {
     let mut mods: Vec<&str> = browse.match_indices("crate::").map(|(i, _)| browse[i + 7..].split(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap()).collect();
     mods.sort_unstable();
     mods.dedup();
-    let allowed = ["dashboard_actions", "store_browse_path", "store_browse_policy", "store_browse_store", "workload_place_rpc"];
+    let allowed = ["dashboard_actions", "store_browse_path", "store_browse_policy", "store_browse_store", "store_browse_wt", "workload_place_rpc"];
     for m in &mods {
         assert!(allowed.contains(m), "store_browse.rs reaches crate::{m}, which is not on the read-only allow-list");
     }
