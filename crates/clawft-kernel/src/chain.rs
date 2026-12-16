@@ -1636,6 +1636,7 @@ impl ChainManager {
         let fresh = chain.events.len() == 1 && chain.events[0].kind == "genesis";
         match covered_through {
             Some(c) => {
+                wal.mark_covered(c);
                 if let Some(first) = recovered.first()
                     && first.sequence > c + 1
                 {

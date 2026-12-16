@@ -238,7 +238,7 @@ fn many_concurrent_appends_share_syncs_and_every_ack_is_durable() {
         t.join().unwrap();
     }
     let syncs = cm.inner_sync_count() - base_syncs;
-    assert!(syncs >= 1 && syncs < 640, "syncs {syncs} for 640 appends");
+    assert!((1..640).contains(&syncs), "syncs {syncs} for 640 appends");
     assert!(cm.verify_integrity().valid);
 }
 
@@ -323,4 +323,20 @@ fn latency_report() {
         "LATENCY 16 writers, ack after fsync: {:.0} appends/s, {} syncs for {} appends",
         N as f64 / secs, c.inner_sync_count(), N
     );
+}
+
+#[test]
+fn restart_from_a_checkpoint_with_an_empty_log_attaches_and_is_durable() {
+    let p = paths();
+    {
+        let cm = ChainManager::new(0, 1000);
+        append_n(&cm, 4);
+        cm.save_to_rvf(&p.rvf).unwrap();
+    }
+    let cm = ChainManager::load_from_rvf(&p.rvf, 1000).unwrap();
+    let c = cm.head_sequence();
+    cm.attach_wal(&p.wal, &p.rvf, Some(c)).unwrap();
+    assert_eq!(cm.durable_sequence(), Some(c));
+    let s = cm.append("t", "k", None).sequence;
+    cm.wait_durable(s, WAIT).unwrap();
 }

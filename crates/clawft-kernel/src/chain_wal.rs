@@ -336,6 +336,13 @@ impl ChainWal {
         }
     }
 
+    /// Events through `head` are held by a checkpoint file: they count as durable.
+    pub fn mark_covered(&self, head: u64) {
+        let mut s = self.shared.lock();
+        s.queued_next = s.queued_next.max(head + 1);
+        s.durable_next = s.durable_next.max(head + 1);
+    }
+
     /// True when `path` is the checkpoint file this log is paired with.
     pub fn is_paired_with(&self, path: &Path) -> bool {
         self.paired == path
