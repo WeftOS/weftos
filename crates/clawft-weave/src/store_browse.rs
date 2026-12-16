@@ -215,7 +215,7 @@ pub fn ls_with(store: &BrowseStore, policy: &Policy, sign: wt::SignSrc<'_>, p: &
     }
     if matches!(name, StoreName::Worktree { .. }) {
         // A worktree store is only ever read through the follower library (WO-069), never raw.
-        return wt::ls_tree(store, policy, sign, &principal, &name, &prefix, p.after.as_deref(), limit);
+        return wt::ls_tree(&wt::Ctx { store, policy, sign, who: &principal, name: &name }, &prefix, p.after.as_deref(), limit);
     }
     if !policy.allows(&principal, &name, &prefix) {
         return Err(deny(store, policy, &principal, &name, &prefix));
@@ -308,7 +308,7 @@ pub fn get_with(store: &BrowseStore, policy: &Policy, sign: wt::SignSrc<'_>, p: 
         None => DEFAULT_LENGTH,
     };
     if matches!(name, StoreName::Worktree { .. }) {
-        return wt::get_tree(store, policy, sign, &principal, &name, &p.object, p.offset.unwrap_or(0), length);
+        return wt::get_tree(&wt::Ctx { store, policy, sign, who: &principal, name: &name }, &p.object, p.offset.unwrap_or(0), length);
     }
     if !policy.allows(&principal, &name, &p.object) {
         return Err(deny(store, policy, &principal, &name, &p.object));

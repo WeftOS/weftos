@@ -47,6 +47,16 @@ use crate::store_worktree::{SignCfg, trust_json, trusted_entries};
 /// in a test.
 pub type SignSrc<'a> = &'a dyn Fn() -> Result<SignCfg, String>;
 
+/// The request context every tree-view call shares: store, policy, signing source, caller, target.
+#[derive(Clone, Copy)]
+pub struct Ctx<'a> {
+    pub store: &'a BrowseStore,
+    pub policy: &'a Policy,
+    pub sign: SignSrc<'a>,
+    pub who: &'a Principal,
+    pub name: &'a StoreName,
+}
+
 /// The environment's registry-signing configuration.
 pub fn env_sign() -> Result<SignCfg, String> {
     SignCfg::from_env()
@@ -269,7 +279,8 @@ fn entry_value(e: &BrowseEntry) -> Value {
 }
 
 /// `store.browse.ls` on a worktree store: one level of the shared tree, folders first.
-pub fn ls_tree(store: &BrowseStore, policy: &Policy, sign: SignSrc<'_>, who: &Principal, name: &StoreName, prefix: &str, after: Option<&str>, limit: usize) -> R<Value> {
+pub fn ls_tree(c: &Ctx<'_>, prefix: &str, after: Option<&str>, limit: usize) -> R<Value> {
+    let Ctx { store, policy, sign, who, name } = *c;
     let asked = format!("{TREE_PREFIX}{prefix}");
     let o = open(store, policy, sign, who, name, Some(prefix), LS_KIND, &asked)?;
     require_trusted(&o, store, name, &asked)?;
@@ -307,7 +318,8 @@ pub fn ls_tree(store: &BrowseStore, policy: &Policy, sign: SignSrc<'_>, who: &Pr
 }
 
 /// `store.browse.get` on a worktree store: one tree file, a window of at most `length` bytes.
-pub fn get_tree(store: &BrowseStore, policy: &Policy, sign: SignSrc<'_>, who: &Principal, name: &StoreName, object: &str, offset: u64, length: u64) -> R<Value> {
+pub fn get_tree(c: &Ctx<'_>, object: &str, offset: u64, length: u64) -> R<Value> {
+    let Ctx { store, policy, sign, who, name } = *c;
     let asked = format!("{TREE_PREFIX}{object}");
     let o = open(store, policy, sign, who, name, Some(object), GET_KIND, &asked)?;
     require_trusted(&o, store, name, &asked)?;
