@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily prune of weftos-ci runner scratch
+
+[Timer]
+OnCalendar=*-*-* 03:20:00
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

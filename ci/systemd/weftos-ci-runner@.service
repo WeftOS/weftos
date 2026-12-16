@@ -1,0 +1,30 @@
+# systemd --user template unit: one GitHub Actions runner process per instance.
+#   systemctl --user enable --now weftos-ci-runner@weftos-1.service
+# The instance name is the runner's directory under ~/actions-runners/ (for example weftos-1, tapestry-3).
+# Install: cp ci/systemd/weftos-ci-runner@.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+# See docs/deployment/weftos-ci-runner.md.
+[Unit]
+Description=GitHub Actions runner %i (weftos-ci)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/actions-runners/%i
+ExecStart=%h/actions-runners/%i/run.sh
+# Podman needs the user's runtime dir and the rootless storage; both exist for a lingering user.
+Environment=XDG_RUNTIME_DIR=%t
+# The diff gate runs natively on the host (not in a container) and needs cargo (rustup) and gh on PATH.
+Environment=PATH=%h/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# A stop (or a WSL shutdown) asks the runner to exit, then the wrapper's trap kills its container.
+KillMode=control-group
+KillSignal=SIGTERM
+TimeoutStopSec=120
+Restart=always
+RestartSec=15
+# A runner is not a build tool: keep it from taking the host down when a job leaks memory.
+MemoryHigh=2G
+TasksMax=infinity
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,19 @@
+# localhost/tapestry/build:1.95-ci-wasm  (the default CI image)
+# Adds wasm32-wasip2, wasm32-unknown-unknown, wasm-bindgen-cli (= the wasm-bindgen version in
+# Cargo.lock) and Node 22 LTS to 1.95-ci-wasip1b. Same content as ~/ci-jobs/Containerfile.wasm on the host.
+#
+# Bump the literal wasm-bindgen-cli version in the cargo install line together with the lockfile (it is a literal on purpose, so the pin check can read it): `scripts/build.sh check-wasm-bindgen-pin`
+# (WeftOS) fails on drift, and ci/containers/build.sh --check-pins compares it to Cargo.lock.
+# Bump NODE_VERSION and NODE_SHA256 together (sha256 of node-v<ver>-linux-x64.tar.xz from nodejs.org SHASUMS256.txt).
+FROM localhost/tapestry/build:1.95-ci-wasip1b
+ARG NODE_VERSION=22.23.4
+ARG NODE_SHA256=1805bcd35e6815559bd2eb97db438d3fdb0eb3a5e6a977b7c1badca76337e9ce
+RUN rustup target add --toolchain 1.95.0 wasm32-wasip2 wasm32-unknown-unknown
+RUN cargo install wasm-bindgen-cli --version 0.2.130 --locked \
+    && rm -rf /usr/local/cargo/registry /usr/local/cargo/git
+RUN apt-get update && apt-get install -y --no-install-recommends xz-utils ca-certificates curl \
+    && curl -fsSLO https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz \
+    && echo "${NODE_SHA256}  node-v${NODE_VERSION}-linux-x64.tar.xz" | sha256sum -c - \
+    && tar -xJf node-v${NODE_VERSION}-linux-x64.tar.xz -C /usr/local --strip-components=1 --no-same-owner \
+    && rm node-v${NODE_VERSION}-linux-x64.tar.xz && rm -rf /var/lib/apt/lists/* \
+    && node -v && npm -v && wasm-bindgen --version

@@ -1,0 +1,10 @@
+# localhost/tapestry/build:1.95
+# The Rust 1.95 trixie image plus protoc, cmake, clang and pkg-config.
+# Reconstructed from `podman history` of the live image on the weftos-ci host
+# (layer "apt-get install protobuf-compiler cmake clang pkg-config"); the upstream base
+# is pinned by digest in ci/containers/README.md and build.sh (RUST_BASE).
+ARG RUST_BASE=docker.io/library/rust:1.95-trixie
+FROM ${RUST_BASE}
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends protobuf-compiler cmake clang pkg-config \
+    && rm -rf /var/lib/apt/lists/*

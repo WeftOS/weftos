@@ -30,99 +30,55 @@ jobs:
   wasm-build:
     name: Build, optimize & gate WASM binary
     needs: diff-gate
-    runs-on: ubuntu-latest
+    # weftos-ci, in the CI container (tools image: bc, wasm-opt). Not for fork pull requests.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, weftos-ci]
+    timeout-minutes: 90
+    env:
+      CI_IMAGE: localhost/tapestry/build:1.95-ci-wasm-tools
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      # rust-toolchain.toml pins the channel; add the target to that
-      # toolchain (the action only adds it to `stable`).
-      - name: Ensure WASM target installed (on the pinned toolchain)
-        run: rustup target add wasm32-wasip2
-
-      - name: Cache cargo
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-wasm-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-wasm-
-
-      - name: Install binaryen and wasm-tools
+      # wasm-tools comes from crates.io into the shared /cargo volume (installed once); twiggy is optional.
+      - name: Build, optimize, size-gate, profile
         run: |
-          sudo apt-get update
-          sudo apt-get install -y binaryen bc
-          cargo install wasm-tools
-
-      - name: Build WASM binary
-        run: |
-          cargo build --target $WASM_TARGET --profile release-wasm -p clawft-wasm
-
-      - name: Run wasm-opt
-        run: |
-          chmod +x scripts/build/wasm-opt.sh
-          bash scripts/build/wasm-opt.sh
-
-      - name: WASM size gate
-        id: size-gate
-        run: |
-          chmod +x scripts/bench/wasm-size-gate.sh
-
-          # For wasip2 component model binaries, the size gate runs on the
-          # original component (not the extracted/optimized core module),
-          # because wasm-opt cannot yet reliably round-trip component binaries.
-          bash scripts/bench/wasm-size-gate.sh "$WASM_BINARY" 300 120
-
-      - name: Twiggy profiling (optional)
-        continue-on-error: true
-        run: |
-          # Install twiggy; don't fail the build if it can't be installed
-          cargo install twiggy 2>/dev/null || {
-            echo "::notice::twiggy could not be installed; skipping WASM profiling"
-            exit 0
-          }
-
-          chmod +x scripts/bench/wasm-twiggy.sh
-
-          # Profile the original component binary (twiggy works on both types)
-          bash scripts/bench/wasm-twiggy.sh "$WASM_BINARY"
+          scripts/ci/run-in-container.sh -c '
+            set -euo pipefail
+            WASM="$CARGO_TARGET_DIR/wasm32-wasip2/release-wasm/clawft_wasm.wasm"
+            OPT="$CARGO_TARGET_DIR/wasm32-wasip2/release-wasm/clawft_wasm.opt.wasm"
+            cargo install --locked wasm-tools --version "^1"
+            cargo build --target wasm32-wasip2 --profile release-wasm -p clawft-wasm
+            bash scripts/build/wasm-opt.sh "$WASM" "$OPT"
+            # For wasip2 component model binaries the size gate runs on the original component (not the
+            # extracted/optimized core module): wasm-opt cannot yet reliably round-trip components.
+            bash scripts/bench/wasm-size-gate.sh "$WASM" 300 120
+            mkdir -p "$CI_OUT/wasm" && cp "$WASM" "$OPT" "$CI_OUT/wasm/" 2>/dev/null || true
+            # Optional twiggy profile: never fails the job.
+            ( cargo install --locked twiggy 2>/dev/null && bash scripts/bench/wasm-twiggy.sh "$WASM" && cp -r target/wasm-profile "$CI_OUT/" ) || echo "::notice::twiggy profiling skipped"'
 
       - name: Post size summary
         if: always()
         run: |
+          D="$RUNNER_TEMP/ci-out/wasm"
+          WASM_BINARY="$D/clawft_wasm.wasm"; WASM_OPT_BINARY="$D/clawft_wasm.opt.wasm"
           echo "## WASM Binary Size Report" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "| Metric | Size |" >> "$GITHUB_STEP_SUMMARY"
           echo "|--------|------|" >> "$GITHUB_STEP_SUMMARY"
-
+          kb() { awk -v b="$1" 'BEGIN { printf "%.1f", b / 1024 }'; }
           if [ -f "$WASM_BINARY" ]; then
-            RAW_BYTES=$(wc -c < "$WASM_BINARY")
-            RAW_KB=$(echo "scale=1; $RAW_BYTES / 1024" | bc)
-            RAW_GZ=$(gzip -9 -c "$WASM_BINARY" | wc -c)
-            RAW_GZ_KB=$(echo "scale=1; $RAW_GZ / 1024" | bc)
-            echo "| Component (raw) | ${RAW_KB} KB |" >> "$GITHUB_STEP_SUMMARY"
-            echo "| Component (gzip) | ${RAW_GZ_KB} KB |" >> "$GITHUB_STEP_SUMMARY"
+            RAW=$(wc -c < "$WASM_BINARY"); GZ=$(gzip -9 -c "$WASM_BINARY" | wc -c)
+            echo "| Component (raw) | $(kb "$RAW") KB |" >> "$GITHUB_STEP_SUMMARY"
+            echo "| Component (gzip) | $(kb "$GZ") KB |" >> "$GITHUB_STEP_SUMMARY"
           fi
-
           if [ -f "$WASM_OPT_BINARY" ]; then
-            OPT_BYTES=$(wc -c < "$WASM_OPT_BINARY")
-            OPT_KB=$(echo "scale=1; $OPT_BYTES / 1024" | bc)
-            OPT_GZ=$(gzip -9 -c "$WASM_OPT_BINARY" | wc -c)
-            OPT_GZ_KB=$(echo "scale=1; $OPT_GZ / 1024" | bc)
-            echo "| Optimized core (raw) | ${OPT_KB} KB |" >> "$GITHUB_STEP_SUMMARY"
-            echo "| Optimized core (gzip) | ${OPT_GZ_KB} KB |" >> "$GITHUB_STEP_SUMMARY"
-
+            OPT=$(wc -c < "$WASM_OPT_BINARY"); OGZ=$(gzip -9 -c "$WASM_OPT_BINARY" | wc -c)
+            echo "| Optimized core (raw) | $(kb "$OPT") KB |" >> "$GITHUB_STEP_SUMMARY"
+            echo "| Optimized core (gzip) | $(kb "$OGZ") KB |" >> "$GITHUB_STEP_SUMMARY"
             if [ -f "$WASM_BINARY" ]; then
-              REDUCTION=$(echo "scale=1; (1 - $OPT_BYTES / $RAW_BYTES) * 100" | bc)
-              echo "| Core module reduction | ${REDUCTION}% |" >> "$GITHUB_STEP_SUMMARY"
+              echo "| Core module reduction | $(awk -v o="$OPT" -v r="$RAW" 'BEGIN { printf "%.1f", (1 - o / r) * 100 }')% |" >> "$GITHUB_STEP_SUMMARY"
             fi
           fi
-
           echo "| Budget (raw) | 300 KB |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Budget (gzip) | 120 KB |" >> "$GITHUB_STEP_SUMMARY"
 
@@ -131,7 +87,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: wasm-profile-reports
-          path: target/wasm-profile/
+          path: ${{ runner.temp }}/ci-out/wasm-profile/
           retention-days: 30
           if-no-files-found: ignore
 
@@ -140,8 +96,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: clawft-wasm-binaries
-          path: |
-            target/wasm32-wasip2/release-wasm/clawft_wasm.wasm
-            target/wasm32-wasip2/release-wasm/clawft_wasm.opt.wasm
+          path: ${{ runner.temp }}/ci-out/wasm/
           retention-days: 30
           if-no-files-found: warn

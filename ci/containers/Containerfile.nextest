@@ -1,0 +1,8 @@
+# localhost/tapestry/build:1.95-ci
+# Adds the test tooling the lanes use. Same content as ~/ci-jobs/Containerfile.nextest on the host.
+# cargo-nextest 0.9.104 is pinned here and in the README.
+FROM localhost/tapestry/build:1.95
+RUN apt-get update && apt-get install -y --no-install-recommends ripgrep bubblewrap strace iproute2 lsof jq \
+    && rm -rf /var/lib/apt/lists/*
+RUN cargo install --locked cargo-nextest@0.9.104 \
+    && rm -rf /usr/local/cargo/registry /usr/local/cargo/git
