@@ -135,7 +135,7 @@ fn once(a: &Args) -> ExitCode {
     }
 }
 
-fn cycle(a: &Args, id: &Identity, journal: &mut Journal) {
+fn enqueue_telemetry(a: &Args, id: &Identity, journal: &mut Journal) {
     let now = unix_now();
     let leaf_id = id.leaf_id();
     let topic = envelope::input_topic(&leaf_id);
@@ -149,8 +149,12 @@ fn cycle(a: &Args, id: &Identity, journal: &mut Journal) {
             Err(e) => log(format!("journal write failed: {e}")),
         },
     }
+}
+
+/// Deliver the journal backlog. True when nothing is left pending.
+fn flush(a: &Args, id: &Identity, journal: &mut Journal) -> bool {
     if journal.queue.pending.is_empty() {
-        return;
+        return true;
     }
     let plan = weftos_leaf_types::discovery::probe_plan(a.hint);
     let endpoint = match link::discover(Some(id), &plan, PROBE_WAIT) {
@@ -158,18 +162,26 @@ fn cycle(a: &Args, id: &Identity, journal: &mut Journal) {
             Some(ep) => ep,
             None => {
                 log(format!("no parent found; {} frame(s) held", journal.queue.pending.len()));
-                return;
+                return false;
             }
         },
         Err(e) => {
             log(format!("discovery failed: {e}"));
-            return;
+            return false;
         }
     };
     match link::replay(journal, endpoint, Duration::from_secs(5)) {
         Ok(n) => log(format!("parent {endpoint} acknowledged {n} frame(s)")),
         Err(e) => log(format!("replay to {endpoint} stopped: {e}; {} frame(s) held", journal.queue.pending.len())),
     }
+    journal.queue.pending.is_empty()
+}
+
+/// Retry delay while frames are held: 15 s doubling, capped at the
+/// telemetry interval, so a parent or network outage (or boot before the
+/// LAN is up) does not delay the backlog a full interval.
+fn backoff(failures: u32, interval: u64) -> u64 {
+    15u64.saturating_mul(1 << failures.min(10)).min(interval)
 }
 
 fn run(a: &Args) -> ExitCode {
@@ -195,9 +207,23 @@ fn run(a: &Args) -> ExitCode {
         "leaf {} scope {} interval {}s, {} journaled frame(s), next seq {}",
         id.leaf_id(), id.cert.parent_scope, a.interval, journal.queue.pending.len(), journal.queue.next_seq
     ));
+    let mut next_telemetry = std::time::Instant::now();
+    let mut failures = 0u32;
     loop {
-        cycle(a, &id, &mut journal);
-        std::thread::sleep(Duration::from_secs(a.interval));
+        let now = std::time::Instant::now();
+        if now >= next_telemetry {
+            enqueue_telemetry(a, &id, &mut journal);
+            next_telemetry = now + Duration::from_secs(a.interval);
+        }
+        let wait = if flush(a, &id, &mut journal) {
+            failures = 0;
+            next_telemetry.saturating_duration_since(std::time::Instant::now())
+        } else {
+            let d = Duration::from_secs(backoff(failures, a.interval));
+            failures = failures.saturating_add(1);
+            d.min(next_telemetry.saturating_duration_since(std::time::Instant::now()).max(Duration::from_secs(1)))
+        };
+        std::thread::sleep(wait);
     }
 }
 
@@ -218,4 +244,18 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if args.once { once(&args) } else { run(&args) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::backoff;
+
+    #[test]
+    fn held_frames_retry_sooner_than_the_interval() {
+        assert_eq!(backoff(0, 300), 15);
+        assert_eq!(backoff(1, 300), 30);
+        assert_eq!(backoff(3, 300), 120);
+        assert_eq!(backoff(5, 300), 300);
+        assert_eq!(backoff(40, 300), 300);
+    }
 }
