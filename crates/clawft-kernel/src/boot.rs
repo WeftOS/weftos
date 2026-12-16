@@ -129,11 +129,20 @@ pub struct ObservabilitySubsystem {
     pub(crate) dead_letter_queue: Option<Arc<crate::dead_letter::DeadLetterQueue>>,
 }
 
+/// The node's ML-DSA-65 key (ADR-133). `crate::node_pq` is native-only
+/// (the envelope crate's ML-DSA dependency does not build for wasm32), so a
+/// build without `native` holds an uninhabited type here and a boot there
+/// can only carry `None`.
+#[cfg(feature = "native")]
+type NodeMlKey = Arc<crate::node_pq::MlDsa65SigningKey>;
+#[cfg(not(feature = "native"))]
+type NodeMlKey = std::convert::Infallible;
+
 /// Where a booting kernel gets its node identity from.
 enum NodeBinding {
     /// A persisted key seed (`None`: ephemeral, tests and one-shot boots)
     /// and, beside it, the node's ML-DSA-65 key (ADR-133).
-    Key(Option<[u8; 32]>, Option<Arc<crate::node_pq::MlDsa65SigningKey>>),
+    Key(Option<[u8; 32]>, Option<NodeMlKey>),
     /// The machine mesh service's node id (P3-U); no key is held here.
     Service(String),
 }
@@ -251,9 +260,13 @@ impl<P: Platform> Kernel<P> {
     /// carries the ML-DSA key and its binding, the node registry returns it
     /// for this node, and [`Kernel::node_signer`] seals dual envelopes.
     ///
+    /// Native only: the ML-DSA-65 key type lives in the native-only
+    /// `node_pq` module.
+    ///
     /// # Errors
     ///
     /// Same as [`Kernel::boot_with_node_key`].
+    #[cfg(feature = "native")]
     pub async fn boot_with_node_keys(
         config: Config,
         kernel_config: KernelConfig,

@@ -1203,6 +1203,20 @@ cmd_check_launcher() {
     timer_end
 }
 
+# A workspace `cargo check` unifies features across every member, so a use of a
+# native-only kernel module (node_pq, ADR-133) outside its cfg compiles there
+# and breaks the per-package build. Check the kernel and its CLI consumer the
+# way a plain `cargo check -p <crate>` resolves them, host target, no unification.
+# (wasm32 --no-default-features is gate check 15.)
+cmd_check_kernel_features() {
+    header "Running cargo check -p clawft-kernel / -p clawft-cli per-package feature sets"
+    timer_start
+    run_cmd cargo check -p clawft-kernel --no-default-features
+    run_cmd cargo check -p clawft-kernel --no-default-features --features native
+    run_cmd cargo check -p clawft-cli
+    timer_end
+}
+
 # build-kb: the docs knowledge-base generator (tools/build-kb, its own
 # workspace and lockfile; used by .github/workflows/docs-assets.yml).
 cmd_kb() {
@@ -1450,6 +1464,7 @@ cmd_check() {
     timer_end
 
     cmd_check_launcher
+    cmd_check_kernel_features
     cmd_check_wasm_bindgen_pin || return $?
 
     # WEFT-114: hard local twin of the PR-gates wasm-kernel-no-mesh job.
@@ -3165,6 +3180,11 @@ ${BOLD}Commands:${NC}
   fuzz-check      cargo check --locked for crates/clawft-core/fuzz (own lockfile)
   check-launcher  Check clawft-kernel under the cog_adapter_run launcher's features
                   (workload-runtime only; also part of whole-workspace check)
+  check-kernel-features
+                  cargo check -p clawft-kernel (--no-default-features, and with
+                  native only) and -p clawft-cli, per package, so a native-only
+                  module used outside its cfg fails here (also part of
+                  whole-workspace check)
   check-doc-commands
                   Doc drift check: weaver/weft commands and [kernel.mesh] keys in
                   every guide, reference and docs-site page (deployment SOPs: SOP 1, SOP 3)
@@ -3596,6 +3616,7 @@ main() {
         kb)           cmd_kb ;;
         fuzz-check)   cmd_fuzz_check ;;
         check-launcher) cmd_check_launcher ;;
+        check-kernel-features) cmd_check_kernel_features ;;
         check-doc-commands) cmd_check_doc_commands ;;
         gen-cli-reference) cmd_gen_cli_reference ;;
         gen-facts)    cmd_gen_facts ;;
