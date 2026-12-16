@@ -57,6 +57,10 @@ pub const LOCK_FILE_NAME: &str = "kernel.lock";
 /// it (permanent boot refusal, clean exit). launchd's `KeepAlive` watches it.
 pub const REFUSED_FILE_NAME: &str = "REFUSED";
 
+/// The user daemon's own governance overlay, in its runtime root (ADR-103 A18
+/// follow-up, N21). Same format as a project `overlay.toml`.
+pub const USER_OVERLAY_FILE: &str = "user-overlay.toml";
+
 /// Where the runtime root came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RootSource {
@@ -468,6 +472,12 @@ impl RuntimePaths {
             return d.join("state").join("apps.json");
         }
         self.file("apps.json")
+    }
+    /// `<root>/user-overlay.toml`: asker-scoped (and other tighten-only) rules
+    /// the user daemon adds to its own rule set at boot, which
+    /// `governance.parent.push` then carries to every child.
+    pub fn user_overlay(&self) -> PathBuf {
+        self.file(USER_OVERLAY_FILE)
     }
     /// Persistent revoked-host ban list.
     pub fn revoked_hosts(&self) -> PathBuf {
