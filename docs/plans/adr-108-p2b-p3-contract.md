@@ -155,6 +155,74 @@ result names the path so the member deletes it by hand.
 The negative tests ADR-108 requires: an unlisted peer, a revoked peer, another
 project's ULID, a path outside the project, and an archived path.
 
+## 6. Read-only store browse (WO-067, 2026-11-14)
+
+The dashboard's file view reads a node's object store (ADR-126) through two
+action kinds. Both are reads; no write, delete, grant or admin kind exists.
+Code: `crates/clawft-weave/src/store_browse.rs`.
+
+**Dashboard migration.** Add `store.browse.ls` and `store.browse.get` to
+`node_actions_kind_check`. Queue them through a `security definer` RPC that
+sets `principal` to `member:<auth.uid()>` itself, never taking it from the
+browser, and refuse direct inserts of these kinds as `expose.set` does. The
+node trusts the principal it is given. Its own allow-list and the store's
+grants limit the damage if that principal is wrong.
+
+**Sizes.** A result is at most 16384 bytes in `node_actions` (and the route
+takes 20000), so the node keeps a result under 12000 bytes. A read returns
+at most 8192 bytes (4096 by default) and is paged by `offset`. Field names
+avoid the payload rule above: an object is `object` and a listing entry is
+`name`, never `key`.
+
+**Governance (node).** Two gates, both deny by default:
+
+- `store-browse.json` in the runtime dir. The operator writes it; no action
+  does. It has the shape `{"version": 1, "rules": [{"principal":
+  "member:<id>", "store": "<store name>", "prefixes": ["docs/"]}]}`.
+  - A prefix is `""` or ends with `/`.
+  - A malformed rule allows nothing. An unsafe file refuses everything.
+- The store's governed path, as that principal: `list`, `head`, `get`, so
+  grants, suspension and the activity log apply. It never uses the operator
+  listing.
+
+Principals must be `member:`. Names are refused, never rewritten, when they
+are:
+
+- absolute, or contain `..` or `.`;
+- contain an empty segment, a control character or a backslash;
+- over 512 bytes, or have a segment over 255 bytes.
+
+**`store.browse.ls`** payload: `{principal, store?, prefix?, after?, limit?,
+folders?}`.
+
+- Without `store`, the result is `{principal, stores: [{store, roots,
+  present}], truncated}`.
+- With `store`, the result is `{principal, store, prefix, objects: [{name,
+  size, etag}], folders, hidden, truncated, next_after}`.
+- `limit` defaults to 100, at most 500. `after` is the previous
+  `next_after`.
+
+**`store.browse.get`** payload: `{principal, store, object, offset?,
+length?}`.
+
+- The result is `{principal, store, object, size, etag, offset, length,
+  eof, too_large, binary, encoding, content}`.
+- `offset` and `length` are what was returned. They move onto UTF-8
+  boundaries and shrink to fit the result budget.
+- `encoding` is `utf-8`. It is `base64` when the text would trip the field
+  name filter, and `null` when the content is binary.
+- An object over 8 MiB is described (`too_large: true`), not read.
+
+**Errors.** The result is `{error, code, kind, roots?}`, with `code` one of:
+
+- `invalid_payload`, `invalid_path`, `prefix_denied` (carries `roots`),
+  `policy_error`;
+- `refused`, `unknown_store`, `not_found`, `unavailable`, `store_error`.
+
+This section is the binding summary. Where it and the code disagree, the code
+and its tests (`store_browse_tests.rs`, `store_browse_action_tests.rs`) win,
+and this section is corrected.
+
 ## Changes
 
 - **2026-10-08 (P2b lane).** `mesh_identity` gains `ed25519` (the node's
@@ -176,3 +244,6 @@ project's ULID, a path outside the project, and an archived path.
   keys; the writer keeps entries and keys it does not know.
 - **2026-10-08 (P2b lane).** `weaver mesh pair request --with` takes the mesh
   node id only (a dashboard node name cannot be resolved on the node).
+- **2026-11-14 (WO-067).** Section 6 adds the read-only `store.browse.ls` and
+  `store.browse.get` kinds (node side on `w2/wo067-daemon`; the dashboard
+  migration adding them to `node_actions_kind_check` is the dashboard lane's).

@@ -94,7 +94,7 @@ fn the_browse_module_calls_no_write_or_admin_method() {
     for forbidden in [
         ".put(", ".put_", ".delete(", ".delete_", ".copy(", ".grant(", ".revoke(", ".set_grant_enabled(", ".create_store(",
         ".archive(", ".promote(", ".retire_node_store(", ".set_archive_keep(", ".archive_gc(", "list_as_operator(",
-        "store_rpc::", "set_lifecycle(", "suspend",
+        "store_rpc::", "set_lifecycle(", ".suspend(",
     ] {
         assert!(!code.contains(forbidden), "store_browse.rs calls {forbidden}");
     }

@@ -868,6 +868,19 @@ PG address); pass credentials by file path only. Never point it at PG or any sha
   transfer already in progress may finish. That's accepted (owner).
 - **Notifications drive cache invalidation:** on nodes and mounts, a bucket event tells
   rclone (`vfs/forget`) or the `weftos-store` client that an object changed.
+- **Browsing from the hosted dashboard (WO-067, 2026-11-14).** The dashboard's file view reads a
+  store through two read-only dashboard actions, `store.browse.ls` and `store.browse.get`
+  (`crates/clawft-weave/src/store_browse.rs`). They travel on the existing heartbeat/action
+  channel. The wire contract is section 6 of `docs/plans/adr-108-p2b-p3-contract.md`. Each request:
+  - runs as the requesting `member:<id>` principal on the governed path (`list`, `head`, `get`:
+    grants, suspension, activity log), never as the operator, and
+  - first has to pass a node-local, deny-by-default prefix allow-list, `store-browse.json` in the
+    runtime dir, which only the operator writes.
+
+  Reads return at most 8 KiB per call (4 KiB by default), paged by offset. The cap comes from
+  the dashboard's 16 KiB action result. Objects over 8 MiB are described but not read: the
+  backend has no ranged read yet. No write, delete, grant or admin verb is reachable this way.
+  The operator `store.ls` and `store.get` verbs are unchanged and still need the local socket.
 
 ### 7. The `weftos-store` crate
 

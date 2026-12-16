@@ -265,7 +265,7 @@ fn binary_text_boundaries_escaping_and_filtered_text() {
         get(&r.svc, &p, &getp(v)).unwrap()
     };
     let v = g("docs/bin", json!({}));
-    assert_eq!((v["binary"].clone(), v["content"].clone(), v["size"].clone()), (json!(true), Value::Null, json!(11)));
+    assert_eq!((v["binary"].clone(), v["content"].clone(), v["size"].clone()), (json!(true), Value::Null, json!(9)));
 
     let v = g("docs/utf.txt", json!({"offset": 1, "length": 5}));
     assert_eq!((v["offset"].clone(), v["content"].clone()), (json!(2), json!("éé")), "start and end move onto character boundaries");

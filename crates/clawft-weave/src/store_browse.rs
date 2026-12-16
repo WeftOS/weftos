@@ -136,7 +136,8 @@ fn store_name(s: &str) -> R<StoreName> {
 
 /// Policy says no: refuse, and put the refusal in the store's activity log as the principal.
 fn deny(svc: &StoreService, policy: &Policy, p: &Principal, name: &StoreName, asked: &str) -> BrowseError {
-    let why = format!("{p} may not browse {asked:?} in {name} (store-browse.json)");
+    // Reason first: the activity log keeps only the start of an outcome.
+    let why = format!("store-browse.json: {p} may not browse {asked:?} in {name}");
     svc.record_act(&p.to_string(), name, "Browse", Some(asked), 0, Outcome::Refused(why.clone()), None);
     BrowseError { code: "prefix_denied", message: why, roots: Some(policy.roots(p, name)) }
 }
@@ -220,10 +221,11 @@ pub fn ls(svc: &StoreService, policy: &Policy, p: &LsPayload) -> R<Value> {
         last = Some(entry_name.clone());
         if is_folder { folders.push(entry_name) } else { objects.push(e) }
     }
+    let next_after = if truncated { last } else { None };
     Ok(json!({
         "principal": principal.to_string(), "store": name.to_string(), "prefix": prefix,
         "objects": objects, "folders": folders, "hidden": hidden,
-        "truncated": truncated, "next_after": if truncated { last } else { None },
+        "truncated": truncated, "next_after": next_after,
     }))
 }
 
