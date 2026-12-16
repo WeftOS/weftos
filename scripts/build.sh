@@ -1244,12 +1244,38 @@ cmd_check_launcher() {
 # and breaks the per-package build. Check the kernel and its CLI consumer the
 # way a plain `cargo check -p <crate>` resolves them, host target, no unification.
 # (wasm32 --no-default-features is gate check 15.)
+# Feature combinations of clawft-kernel that must keep compiling. `mesh` and
+# `exochain` imply `native` (Cargo.toml), so the no-`native` spellings below
+# prove the implication holds; the wasm32 build (no default features) proves
+# the native-only modules stay gated. One cargo check per combination.
+KERNEL_FEATURE_SETS=(
+    "native"
+    "mesh"
+    "exochain"
+    "native,mesh"
+    "native,exochain"
+    "mesh,exochain"
+)
+
 cmd_check_kernel_features() {
     header "Running cargo check -p clawft-kernel / -p clawft-cli per-package feature sets"
     timer_start
-    run_cmd cargo check -p clawft-kernel --no-default-features
-    run_cmd cargo check -p clawft-kernel --no-default-features --features native
-    run_cmd cargo check -p clawft-cli
+    run_cmd cargo check --locked -p clawft-kernel --no-default-features
+    local fs
+    for fs in "${KERNEL_FEATURE_SETS[@]}"; do
+        run_cmd cargo check --locked -p clawft-kernel --no-default-features --features "$fs"
+    done
+    # Defaults: the full native set.
+    run_cmd cargo check --locked -p clawft-kernel
+    run_cmd cargo check --locked -p clawft-cli
+    # The umbrella crate forwards mesh/exochain to the kernel.
+    run_cmd cargo check --locked -p weftos --no-default-features --features mesh
+    run_cmd cargo check --locked -p weftos --no-default-features --features exochain
+    if check_target_installed wasm32-unknown-unknown; then
+        run_cmd cargo check --locked -p clawft-kernel --target wasm32-unknown-unknown --no-default-features
+    else
+        skip "wasm32-unknown-unknown not installed: skip kernel wasm32 --no-default-features check"
+    fi
     timer_end
 }
 
@@ -3223,10 +3249,13 @@ ${BOLD}Commands:${NC}
   check-launcher  Check clawft-kernel under the cog_adapter_run launcher's features
                   (workload-runtime only; also part of whole-workspace check)
   check-kernel-features
-                  cargo check -p clawft-kernel (--no-default-features, and with
-                  native only) and -p clawft-cli, per package, so a native-only
-                  module used outside its cfg fails here (also part of
-                  whole-workspace check)
+                  cargo check --locked -p clawft-kernel for every documented
+                  feature set (--no-default-features; native, mesh, exochain
+                  and their pairs; defaults; wasm32 without default features),
+                  -p clawft-cli and -p weftos mesh/exochain, so a native-only
+                  module used outside its cfg, or a feature that stops
+                  implying native, fails here (also part of whole-workspace
+                  check)
   check-doc-commands
                   Doc drift check: weaver/weft commands and [kernel.mesh] keys in
                   every guide, reference and docs-site page (deployment SOPs: SOP 1, SOP 3)

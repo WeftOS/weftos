@@ -36,7 +36,13 @@ cluster = [
     "dep:parking_lot",
     "dep:futures",
 ]
+# `exochain` and `mesh` are native-only: they need tokio, a2a,
+# substrate_service and project_identity, none of which build without
+# `native`. Imply it so `--no-default-features --features mesh` (or
+# `exochain`) compiles instead of failing with dozens of missing-module
+# errors. wasm32 builds use `--no-default-features` and never enable them.
 exochain = [
+    "native",
     "dep:exo-resource-tree",
     "dep:rvf-crypto",
     "dep:rvf-wire",
@@ -53,6 +59,7 @@ tilezero = [
     "dep:cognitum-gate-tilezero",
 ]
 mesh = [
+    "native",
     "dep:ed25519-dalek",
     "dep:weftos-leaf-types",
     "dep:weftos-substrate-envelope",
