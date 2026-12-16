@@ -165,8 +165,11 @@ Code: `crates/clawft-weave/src/store_browse.rs`.
 `node_actions_kind_check`. Queue them through a `security definer` RPC that
 sets `principal` to `member:<auth.uid()>` itself, never taking it from the
 browser, and refuse direct inserts of these kinds as `expose.set` does. The
-node trusts the principal it is given. Its own allow-list and the store's
-grants limit the damage if that principal is wrong.
+node trusts the principal it is given; it is not signed. Its own allow-list
+and the store's grants limit the damage if that principal is wrong (ADR-126
+section 6: a known limit until the owner decides). Pending the owner,
+`store-browse.json` is also the exposure decision for these reads: the
+store's ADR-120 exposure switch is not consulted.
 
 **Sizes.** A result is at most 16384 bytes in `node_actions` (and the route
 takes 20000), so the node keeps a result under 12000 bytes. A read returns
@@ -180,10 +183,15 @@ avoid the payload rule above: an object is `object` and a listing entry is
   does. It has the shape `{"version": 1, "rules": [{"principal":
   "member:<id>", "store": "<store name>", "prefixes": ["docs/"]}]}`.
   - A prefix is `""` or ends with `/`.
-  - A malformed rule allows nothing. An unsafe file refuses everything.
+  - A malformed rule allows nothing. An unsafe file refuses everything:
+    a symlink, a FIFO or anything but a regular file, group- or
+    world-writable, or owned by another user. The file is opened with
+    `O_NOFOLLOW` and checked on the open descriptor.
 - The store's governed path, as that principal: `list`, `head`, `get`, so
   grants, suspension and the activity log apply. It never uses the operator
   listing.
+- The backend must describe and list without reading object bytes
+  (RustFS). The local file backend is refused with `unsupported`.
 
 Principals must be `member:`. Names are refused, never rewritten, when they
 are:
@@ -200,27 +208,33 @@ folders?}`.
 - With `store`, the result is `{principal, store, prefix, objects: [{name,
   size, etag}], folders, hidden, truncated, next_after}`.
 - `limit` defaults to 100, at most 500. `after` is the previous
-  `next_after`.
+  `next_after`: an object name, or a folder (one trailing `/`) when the
+  page collapsed folders and ended on one.
 
 **`store.browse.get`** payload: `{principal, store, object, offset?,
 length?}`.
 
 - The result is `{principal, store, object, size, etag, offset, length,
-  eof, too_large, binary, encoding, content}`.
+  eof, too_large, binary, encoding, content, withheld}`.
 - `offset` and `length` are what was returned. They move onto UTF-8
   boundaries and shrink to fit the result budget.
-- `encoding` is `utf-8`. It is `base64` when the text would trip the field
-  name filter, and `null` when the content is binary.
+- `encoding` is `utf-8`, or `null` when the content is binary or withheld.
+- `withheld: true` (with `withheld_reason: "dashboard_filter"`) when the
+  text would trip the field-name filter: `content` and `encoding` are
+  `null`, and the rest of the metadata stays so the page can step past the
+  window. The text is never sent in another encoding.
 - An object over 8 MiB is described (`too_large: true`), not read.
 
 **Errors.** The result is `{error, code, kind, roots?}`, with `code` one of:
 
 - `invalid_payload`, `invalid_path`, `prefix_denied` (carries `roots`),
   `policy_error`;
-- `refused`, `unknown_store`, `not_found`, `unavailable`, `store_error`.
+- `refused`, `unknown_store`, `not_found`, `unavailable`, `unsupported`
+  (the local file backend), `store_error`.
 
 This section is the binding summary. Where it and the code disagree, the code
-and its tests (`store_browse_tests.rs`, `store_browse_action_tests.rs`) win,
+and its tests (`store_browse_tests.rs`, `store_browse_action_tests.rs`,
+`store_browse_fix_tests.rs`) win,
 and this section is corrected.
 
 ## Changes
@@ -247,3 +261,7 @@ and this section is corrected.
 - **2026-11-14 (WO-067).** Section 6 adds the read-only `store.browse.ls` and
   `store.browse.get` kinds (node side on `w2/wo067-daemon`; the dashboard
   migration adding them to `node_actions_kind_check` is the dashboard lane's).
+- **2026-11-14 (WO-067 review).** Folder cursors accepted; the policy file is
+  opened with `O_NOFOLLOW` and checked on the descriptor; the file backend
+  is refused (`unsupported`); filtered text is withheld instead of sent as
+  base64; the trust and exposure limits are stated.
