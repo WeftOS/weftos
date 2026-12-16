@@ -32,6 +32,7 @@ use weftos_store::follower::{browse_get, browse_ls, browse_registry};
 use weftos_store::follower_browse::{BrowseEntry, MAX_GET_BYTES};
 use weftos_store::overlay::{ObjectBackend, ObjectMeta, Result as S2Result, S2Error};
 use weftos_store::promote::META_KEY;
+use weftos_store::registry_sign::SIG_PREFIX;
 use weftos_store::share::{MANIFEST_KEY, TREE_PREFIX};
 use weftos_store::share_fetch::REGISTRY_PREFIX;
 use weftos_store::{BackendError, Principal, StoreError, StoreName};
@@ -73,7 +74,7 @@ fn unreachable_key(what: &str, bucket: &str, key: &str) -> S2Error {
 impl Governed<'_> {
     fn route(&self, bucket: &str, key: &str, listing: bool) -> S2Result<&StoreName> {
         if bucket == self.project.0 {
-            return if key.starts_with(REGISTRY_PREFIX) { Ok(&self.project.1) } else { Err(unreachable_key("the project store", bucket, key)) };
+            return if key.starts_with(REGISTRY_PREFIX) || key.starts_with(SIG_PREFIX) { Ok(&self.project.1) } else { Err(unreachable_key("the project store", bucket, key)) };
         }
         match &self.wt {
             Some((b, n)) if b == bucket && !listing && (key == META_KEY || key == MANIFEST_KEY || key.starts_with(TREE_PREFIX)) => Ok(n),
