@@ -1268,9 +1268,10 @@ cmd_check_kernel_features() {
     # Defaults: the full native set.
     run_cmd cargo check --locked -p clawft-kernel
     run_cmd cargo check --locked -p clawft-cli
-    # The umbrella crate forwards mesh/exochain to the kernel.
-    run_cmd cargo check --locked -p weftos --no-default-features --features mesh
-    run_cmd cargo check --locked -p weftos --no-default-features --features exochain
+    # The umbrella crate forwards mesh/exochain to the kernel. Its library
+    # only: the `weftos` binary needs the crate's own `native` (clap, tokio).
+    run_cmd cargo check --locked -p weftos --lib --no-default-features --features mesh
+    run_cmd cargo check --locked -p weftos --lib --no-default-features --features exochain
     if check_target_installed wasm32-unknown-unknown; then
         run_cmd cargo check --locked -p clawft-kernel --target wasm32-unknown-unknown --no-default-features
     else
@@ -3252,7 +3253,7 @@ ${BOLD}Commands:${NC}
                   cargo check --locked -p clawft-kernel for every documented
                   feature set (--no-default-features; native, mesh, exochain
                   and their pairs; defaults; wasm32 without default features),
-                  -p clawft-cli and -p weftos mesh/exochain, so a native-only
+                  -p clawft-cli and the weftos library with mesh/exochain, so a native-only
                   module used outside its cfg, or a feature that stops
                   implying native, fails here (also part of whole-workspace
                   check)
