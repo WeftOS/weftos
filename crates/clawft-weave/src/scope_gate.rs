@@ -235,6 +235,11 @@ pub const USER_LEVEL_ALLOW: &[&str] = &[
     "display.revoke",
     // Card e821c460: resetting a leaf's replay floor is a machine-level Admin act.
     "leaf.reset_floor",
+    // U1 (ADR-132 bot host): the host has one owner (the daemon's node identity) and
+    // refuses project-scoped callers itself (`mesh_bot_project_unsupported`), so outside a
+    // project it is a machine-level service: only an Admin caller (the socket owner) passes.
+    // The route is `Write`; commands that need Admin are checked again in the handler.
+    "mesh.bot.call",
     // mesh-local/1 (package H): spawn-nonce and PoP authenticated; a child
     // sends its project claim on every call, so it is inside a project.
     "mesh.challenge",
