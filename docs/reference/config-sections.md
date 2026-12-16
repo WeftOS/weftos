@@ -81,7 +81,7 @@ Table `[kernel.cluster]`. Struct `ClusterNetworkConfig` at `crates/clawft-types/
 
 ## kernel.chain
 
-Table `[kernel.chain]`. Struct `ChainConfig` at `crates/clawft-types/src/config/kernel.rs:1234`.
+Table `[kernel.chain]`. Struct `ChainConfig` at `crates/clawft-types/src/config/kernel.rs:1387`.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -93,7 +93,7 @@ Table `[kernel.chain]`. Struct `ChainConfig` at `crates/clawft-types/src/config/
 
 ## kernel.chain.external_anchor
 
-Table `[kernel.chain.external_anchor]`. Struct `ChainExternalAnchorConfig` at `crates/clawft-types/src/config/kernel.rs:1328`.
+Table `[kernel.chain.external_anchor]`. Struct `ChainExternalAnchorConfig` at `crates/clawft-types/src/config/kernel.rs:1481`.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -105,7 +105,7 @@ Table `[kernel.chain.external_anchor]`. Struct `ChainExternalAnchorConfig` at `c
 
 ## kernel.resource_tree
 
-Table `[kernel.resource_tree]`. Struct `ResourceTreeConfig` at `crates/clawft-types/src/config/kernel.rs:1457`.
+Table `[kernel.resource_tree]`. Struct `ResourceTreeConfig` at `crates/clawft-types/src/config/kernel.rs:1610`.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -114,7 +114,7 @@ Table `[kernel.resource_tree]`. Struct `ResourceTreeConfig` at `crates/clawft-ty
 
 ## kernel.vector
 
-Table `[kernel.vector]`. Struct `VectorConfig` at `crates/clawft-types/src/config/kernel.rs:1745`.
+Table `[kernel.vector]`. Struct `VectorConfig` at `crates/clawft-types/src/config/kernel.rs:1898`.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -128,7 +128,7 @@ Table `[kernel.vector]`. Struct `VectorConfig` at `crates/clawft-types/src/confi
 
 ## kernel.spatial
 
-Table `[kernel.spatial]`. Struct `SpatialConfig` at `crates/clawft-types/src/config/kernel.rs:1513`.
+Table `[kernel.spatial]`. Struct `SpatialConfig` at `crates/clawft-types/src/config/kernel.rs:1666`.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -140,7 +140,7 @@ Table `[kernel.spatial]`. Struct `SpatialConfig` at `crates/clawft-types/src/con
 
 ## kernel.profiles
 
-Table `[kernel.profiles]`. Struct `ProfilesConfig` at `crates/clawft-types/src/config/kernel.rs:1154`.
+Table `[kernel.profiles]`. Struct `ProfilesConfig` at `crates/clawft-types/src/config/kernel.rs:1307`.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -150,7 +150,7 @@ Table `[kernel.profiles]`. Struct `ProfilesConfig` at `crates/clawft-types/src/c
 
 ## kernel.pairing
 
-Table `[kernel.pairing]`. Struct `PairingConfig` at `crates/clawft-types/src/config/kernel.rs:1205`.
+Table `[kernel.pairing]`. Struct `PairingConfig` at `crates/clawft-types/src/config/kernel.rs:1358`.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -159,7 +159,7 @@ Table `[kernel.pairing]`. Struct `PairingConfig` at `crates/clawft-types/src/con
 
 ## kernel.anchor
 
-Table `[kernel.anchor]`. Struct `AnchorConfig` at `crates/clawft-types/src/config/kernel.rs:847`.
+Table `[kernel.anchor]`. Struct `AnchorConfig` at `crates/clawft-types/src/config/kernel.rs:873`.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -222,7 +222,7 @@ Table `[kernel.governance]`. Struct `GovernanceConfig` at `crates/clawft-types/s
 
 ## kernel.mesh
 
-Table `[kernel.mesh]`. Struct `MeshConfig` at `crates/clawft-types/src/config/kernel.rs:926`.
+Table `[kernel.mesh]`. Struct `MeshConfig` at `crates/clawft-types/src/config/kernel.rs:952`.
 
 The machine mesh transport and admission settings (ADR-103, ADR-106).
 
@@ -236,6 +236,7 @@ The machine mesh transport and admission settings (ADR-103, ADR-106).
 | `noise` | `bool` | `true` | Noise Protocol encryption on mesh connections (ADR-024): every peer connection runs a Noise XX handshake (Noise_XX_25519_ChaChaPoly_SHA256). Default: true. `false` is a plaintext mesh, accepted only together with `allow_plaintext`; without it boot fails. QUIC never runs without Noise. |
 | `allow_plaintext` | `bool` | `false` | Explicit opt-out that lets `noise = false` boot: the main mesh listener and seed dials then carry plaintext frames, for older nodes and the no_std edge-pad spike that cannot speak Noise. Boot logs a loud warning and `weaver kernel status` shows the plaintext mesh. Certified leaves (WLF1 on the leaf listener) are signed and never need this. Default: false. |
 | `noise_key_path` | `Option<String>` | unset | Path to Ed25519 private key for Noise handshake. If absent, a ephemeral key is generated at boot. |
+| `noise_pq` | `MeshNoisePq` | `"classical"` | Post-quantum mode of the Noise handshake (ADR-024, amendment 2026-12-13). See [`MeshNoisePq`]. Every mode accepts a hybrid handshake from a peer; the mode decides what this node dials with and whether it refuses classical handshakes. Default: `classical`. |
 | `admission` | `MeshAdmissionMode` | `"observe"` | Peer admission policy on the mesh listener (ADR-103, P3-K1). |
 | `genesis_hash` | `Option<String>` | unset | Cluster genesis hash (64 hex chars) peers must present in their `AdmitHello`. Required for `admission = "enforce"`. This is a cluster label, not a credential: anyone who knows it can present it. |
 | `mesh_nonce` | `Option<String>` | unset | Mesh nonce (64 hex chars = 32 random bytes), the same on every node of the mesh, written by the operator next to `genesis_hash` (ADR-106 section 3). With the genesis pin it derives the mesh id a Seed binding, checkout grant and hash approval are for. It is not a secret. Generate one with `weaver mesh nonce generate`. Absent: the licence path stays inert and behaves like `ManifestPolicy`; a changed nonce orphans the binding. |
@@ -365,9 +366,11 @@ Table `[resources]`. Struct `RawResources` at `crates/clawft-kernel/src/workload
 | `ram_mb` | `Option<u32>` | `256` | Resident-memory (RSS) cap in MiB (1..=65536; under a delegated cgroup it is the cgroup `memory.max`, which also charges page cache, tmpfs/shm and kernel memory, see below), also the planner's memory reservation. The native adapter stops the cog's whole process group when its summed RSS passes it and records `killed_for_memory` in the run evidence. Address space is not capped, so runtimes that reserve address space they never touch (Go, JIT, mmap-heavy) start normally. |
 | `cpu_pct` | `Option<u32>` | `100` | CPU share in percent of one core (1..=400). |
 
+<!-- hand-written:begin RawResources -->
 Enforcement (native adapter, Linux): a supervisor watchdog samples the group's `VmRSS` every 500 ms and stops it with SIGTERM, then SIGKILL after 2 s, above `ram_mb`. `RLIMIT_DATA` at `2 * ram_mb + 1280 MiB` is a loose kernel backstop (the watchdog is the real limit; the backstop only bounds a hog that outruns one poll). It counts private writable mappings, so a runtime that maps read-write arenas it never touches can hit it first (`PROT_NONE` reservations do not count). The fixed 1280 MiB covers allocator and runtime reservations that do not scale with `ram_mb` (mimalloc about 1 GiB, V8 about 0.6 GiB); a cog that maps more than that read-write and untouched, such as 4 GiB, must use `PROT_NONE` reservations or a larger `ram_mb`. Measured in `docs/research/rlimit-data-experiment.md`. `RLIMIT_AS` is not applied by default (`ProcLimits.address_space_bytes` is the opt-in; no manifest field yet). macOS does not enforce memory.
 
 cgroup v2 (Linux, card 59b07953): when the host unit declares a delegated cgroup (`Delegate=yes` plus `WEFTOS_CGROUP_DELEGATED=1`, both emitted by the generated `weftos.service`), each native instance runs in its own child cgroup `weft-<pid>-<n>` with `memory.max = ram_mb` and `memory.swap.max = 0` (`ProcLimits.swap_bytes` overrides it; no manifest field yet), and `memory.oom.group = 1` stops the whole cgroup together. An OOM kill inside the cgroup (`memory.events` `oom_kill` above 0) is recorded as `killed_for_memory`, the same evidence field the watchdog sets. The cgroup is removed when the instance ends (killed first; removal is retried briefly), and stale `weft-*` cgroups of dead supervisors are swept once at the first launch. The opt-in is required: a merely writable cgroup is not treated as delegated, because systemd strips the controller from a unit without `Delegate=` on `daemon-reload`. The RSS watchdog and `RLIMIT_DATA` stay on as the backstop in cgroup mode too, so a stripped controller degrades to RSS polling, not to no limit. Hosts without the opt-in (macOS, no `/sys/fs/cgroup`, a non-delegated or read-only cgroup, a parent without the memory controller, or a cgroup that cannot be joined at launch) run under the watchdog alone and log the reason once per process at WARN (`cgroup v2 memory.max unavailable`). If the memory controller is not yet enabled for the children, the supervisor moves itself into a `supervisor` leaf of its own cgroup once and enables `+memory` there (the cgroup v2 no-internal-processes rule); the outcome, success or failure, is cached for the process, so the unit should hold only weaver and its workloads (another process directly in the cgroup, such as a model server started earlier, makes the enable fail with EBUSY and every launch uses the watchdog). Accounting: `memory.max` charges page cache, tmpfs and `/dev/shm`, kernel memory and socket buffers as well as resident memory, so `ram_mb` is a cgroup-memory limit in this mode, not an RSS cap: a cog that fills tmpfs can be OOM-killed where the watchdog alone would not have acted. Trust: a cog that runs as the daemon's own user (no `run_as`) owns its cgroup files and can raise its own `memory.max` or move itself to the parent cgroup; the kernel limit is a guardrail against runaway memory, not a sandbox against a hostile cog, and the watchdog is the second line. Run cogs under a different uid with `run_as` for isolation. Model servers (`infer`) are not limited and never get a cgroup.
+<!-- hand-written:end RawResources -->
 
 ## cog.toml [[outputs]]
 
@@ -423,7 +426,7 @@ What one cog lets another node take from its topics (ADR-122 section 14). All fo
 
 ### MeshAdmissionMode
 
-`crates/clawft-types/src/config/kernel.rs:1081`
+`crates/clawft-types/src/config/kernel.rs:1232`
 
 | Value | Meaning |
 |-------|---------|
@@ -433,7 +436,7 @@ What one cog lets another node take from its topics (ADR-122 section 14). All fo
 
 ### MeshServicePolicy
 
-`crates/clawft-types/src/config/kernel.rs:1068`
+`crates/clawft-types/src/config/kernel.rs:1184`
 
 | Value | Meaning |
 |-------|---------|
@@ -459,7 +462,7 @@ What one cog lets another node take from its topics (ADR-122 section 14). All fo
 
 ### ChainAnchorBackend
 
-`crates/clawft-types/src/config/kernel.rs:1300`
+`crates/clawft-types/src/config/kernel.rs:1453`
 
 | Value | Meaning |
 |-------|---------|
@@ -471,7 +474,7 @@ What one cog lets another node take from its topics (ADR-122 section 14). All fo
 
 ### VectorBackendKind
 
-`crates/clawft-types/src/config/kernel.rs:1562`
+`crates/clawft-types/src/config/kernel.rs:1715`
 
 | Value | Meaning |
 |-------|---------|
@@ -481,7 +484,7 @@ What one cog lets another node take from its topics (ADR-122 section 14). All fo
 
 ### TopicClass
 
-`crates/clawft-types/src/cog_topics/mod.rs:111`
+`crates/clawft-types/src/cog_topics/mod.rs:118`
 
 | Value | Meaning |
 |-------|---------|
@@ -491,7 +494,7 @@ What one cog lets another node take from its topics (ADR-122 section 14). All fo
 
 ### InputPolicy
 
-`crates/clawft-types/src/cog_topics/mod.rs:135`
+`crates/clawft-types/src/cog_topics/mod.rs:142`
 
 | Value | Meaning |
 |-------|---------|
