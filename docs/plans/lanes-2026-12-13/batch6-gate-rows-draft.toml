@@ -1,0 +1,59 @@
+# PROPOSED owner approval rows: batch6 (lane/weft-batch6), kernel feature implication, leaf floor reset hardening
+# NOT applied. Append to config/diff-gate-approvals.toml yourself (agents never write that file).
+# Gate base 90f20dc8d (w2/rc-integration tip). Blobs are the file versions at the lane commit that last
+# touched any of these files (see batch6-progress.md); the rows are blob-scoped, so any later edit to
+# a listed file needs a fresh row. 6 rows.
+#
+# crates/clawft-kernel/Cargo.toml (exochain and mesh now imply native) raised no gate finding, so it
+# has no row. The owner approved that change in the brief; it is recorded in batch6-progress.md.
+#
+# If this lane lands together with lane/weft-batch4, crates/clawft-kernel/src/boot.rs will have a
+# different blob (batch4 also edits it) and both boot.rs rows need to be re-derived for the merged file.
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/boot.rs"
+pattern     = "*"
+blob        = "178c7a6ce439df51540ac80a4de10f6861dd28f0"
+reason      = "four comment and cfg lines: `let _ = peer_eval_rate` under cfg(not(feature = \"exochain\")) removes an unused-variable warning in non-exochain builds; no behaviour change (lane/weft-batch6)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/chain.rs"
+pattern     = "*"
+blob        = "fc6b81544a2f92346536d3758e417ef95ee6baa1"
+reason      = "KERNEL_SOURCES gains \"leaf.admin\" so the leaf floor reset audit source is reserved against chain.append callers; a Write caller could otherwise forge leaf floor reset events (lane/weft-batch6)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_leaf.rs"
+pattern     = "*"
+blob        = "6110ec890207291889227e5de0bc3cffed18f696"
+reason      = "replay floor reset now also requires the enrolled certificate to be issued strictly after the one that committed the floor (new LeafError::CertNotNewer, floor records cert_issued_at; legacy floors fall back to the digest rule); closes a rollback downgrade where an older enrolled certificate plus a reset re-accepts every frame captured under it (lane/weft-batch6)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_serve.rs"
+pattern     = "*"
+blob        = "d93794df3f5b121763e9155392997d625a4d82fe"
+reason      = "appends a cfg(test) module declaration for the Noise-route floor reset tests; no production code change (lane/weft-batch6)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/leaf_reset_floor.rs"
+pattern     = "*"
+blob        = "60b4df453d1cc728db30b608aba8cf4731565bab"
+reason      = "operator message and doc comment now say the new certificate must be issued later; no logic change (lane/weft-batch6)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/leaf_floor_rpc.rs"
+pattern     = "*"
+blob        = "b941897e1c40cb47775888f451728e2e7ae0d26a"
+reason      = "audit source renamed leaf -> leaf.admin (now a reserved kernel source) and the new leaf_cert_not_newer refusal kind; same capability gate, same chain-durable-before-removal order (lane/weft-batch6)"
+approved_by = "owner"
