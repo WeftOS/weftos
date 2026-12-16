@@ -112,7 +112,7 @@
         "notes": "Packaged as an original on 2026-10-11 (ADR-121 decision 10): the agent body and hooks are unchanged; only the package metadata and the Use-when sentence were added. State is inactive, so it is never applied by weftos init and shows as an inactive package."
       },
       "version": "0.8.5-rc.2",
-      "digest": "sha256:c33c352243b05ac3746de8f467baa6a0f4b031beddab0e05912054db465923b2",
+      "digest": "sha256:c051cacb302d46ec6f295fd488062292c51f959aafdb0b257df9da48411d6691",
       "parent": null,
       "state": "inactive",
       "dependencies": [],
