@@ -19,7 +19,8 @@
 //! A worktree store is never listed or read raw for browsing. Every call goes through
 //! `follower::{browse_registry, browse_ls, browse_get}` over [`Governed`], whose only reads are the
 //! principal's own `list`/`head`/`get` on the project store (`worktrees/`) and on the one worktree
-//! store asked for (the meta, the manifest, `.wt/tree/`). Anything else is refused by the adapter
+//! store asked for (the meta, the manifest, `.wt/tree/`, and for a schema 2 tree the pool objects
+//! `.wt/obj/sha256/` its manifest lists). Anything else is refused by the adapter
 //! itself, so `.wt/git/`, `.wt/handoff.json`, `.wt/base/`, `.wt/promoted.json` and the overlay are
 //! unreachable even if the library were wrong. Registry signing is honoured: with
 //! `WEFTOS_WT_REGISTRY_TRUSTED` set, only a verified entry is listed or browsed, and the same
@@ -33,7 +34,7 @@ use weftos_store::follower_browse::{BrowseEntry, MAX_GET_BYTES};
 use weftos_store::overlay::{ObjectBackend, ObjectMeta, Result as S2Result, S2Error};
 use weftos_store::promote::META_KEY;
 use weftos_store::registry_sign::SIG_PREFIX;
-use weftos_store::share::{MANIFEST_KEY, TREE_PREFIX};
+use weftos_store::share::{MANIFEST_KEY, OBJ_PREFIX, TREE_PREFIX};
 use weftos_store::share_fetch::REGISTRY_PREFIX;
 use weftos_store::{BackendError, Principal, StoreError, StoreName};
 
@@ -87,7 +88,15 @@ impl Governed<'_> {
             return if key.starts_with(REGISTRY_PREFIX) || key.starts_with(SIG_PREFIX) { Ok(&self.project.1) } else { Err(unreachable_key("the project store", bucket, key)) };
         }
         match &self.wt {
-            Some((b, n)) if b == bucket && !listing && (key == META_KEY || key == MANIFEST_KEY || key.starts_with(TREE_PREFIX)) => Ok(n),
+            // A schema 2 tree keeps its file bytes in the content-addressed pool (`.wt/obj/sha256/`); the
+            // library asks for a pool key only for an entry the manifest lists, and never lists the pool.
+            Some((b, n))
+                if b == bucket
+                    && !listing
+                    && (key == META_KEY || key == MANIFEST_KEY || key.starts_with(TREE_PREFIX) || key.starts_with(OBJ_PREFIX)) =>
+            {
+                Ok(n)
+            }
             _ => Err(unreachable_key("a bucket or key outside the shared tree:", bucket, key)),
         }
     }
