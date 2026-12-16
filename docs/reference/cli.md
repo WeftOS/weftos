@@ -2821,11 +2821,12 @@ Ask to pair with a node (its mesh node id, as the dashboard shows it)
 Usage: weaver mesh pair request [OPTIONS] --with <WITH_NODE>
 
 Options:
-  -v, --verbose             Enable verbose (debug-level) logging
-      --with <WITH_NODE>    Mesh node id of the other side (32 hex), from its `mesh_identity`
-      --project <PROJECTS>  Project ULID the pairing is for (repeatable; none means any project)
-      --json                Print the raw JSON reply
-  -h, --help                Print help
+  -v, --verbose                   Enable verbose (debug-level) logging
+      --with <WITH_NODE>          Mesh node id of the other side (32 hex), from its `mesh_identity`
+      --project <PROJECTS>        Project ULID the pairing is for (repeatable; none means any project)
+      --fileserver <FILESERVERS>  Fileserver target the request is for (repeatable: pg, seedcone, ...; none means PG only). Lower-case a-z 0-9 . _ -, up to 64 characters
+      --json                      Print the raw JSON reply
+  -h, --help                      Print help
 ```
 
 #### `weaver mesh peer`
