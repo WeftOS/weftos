@@ -2085,7 +2085,32 @@ impl<P: Platform> Kernel<P> {
                 // default set.
                 let genesis_rules = match overlay_prepared.as_ref() {
                     Some(p) => p.rules().to_vec(),
-                    None => genesis_rules,
+                    // The user daemon (or any kernel with no project overlay):
+                    // `<runtime root>/user-overlay.toml` adds tighten-only
+                    // rules, asker-scoped ones included, to its own set, so
+                    // `governance.parent.push` carries them to children
+                    // (ADR-103 A18, N21). A missing file adds nothing; a bad
+                    // one refuses the boot.
+                    None => {
+                        let mut rules = genesis_rules;
+                        let file = runtime_paths.user_overlay();
+                        let added = crate::governance_overlay::load_user_overlay_rules(&file, &rules)
+                            .map_err(|e| {
+                                KernelError::BootRefused(format!(
+                                    "user governance overlay {} refused at `{}`: {e}; fix it and start again",
+                                    file.display(),
+                                    e.key()
+                                ))
+                            })?;
+                        if !added.is_empty() {
+                            boot_log.push(BootEvent::info(
+                                BootPhase::Services,
+                                format!("User governance overlay: {} rule(s) from {}", added.len(), file.display()),
+                            ));
+                        }
+                        rules.extend(added);
+                        rules
+                    }
                 };
 
                 // Anchor genesis rules to chain

@@ -113,6 +113,10 @@ pub enum OverlayError {
     /// The project was revoked by its user daemon.
     #[error("project revoked ({0})")]
     Revoked(String),
+    /// `limits` in the user daemon's own overlay: limits belong to project
+    /// overlays and to `governance.parent.push`.
+    #[error("`limits` is not accepted in user-overlay.toml; set limits in a project overlay or on governance.parent.push")]
+    UserOverlayLimits,
 }
 
 impl OverlayError {
@@ -144,6 +148,7 @@ impl OverlayError {
             Self::PinCorrupt { path, .. } => path.clone(),
             Self::PinMissing => format!("state/{}", crate::overlay_trust::VERSION_PIN_FILE),
             Self::Revoked(_) => "revoked".into(),
+            Self::UserOverlayLimits => "limits".into(),
         }
     }
 
@@ -301,6 +306,48 @@ fn overlay_hash(f: &OverlayFile) -> [u8; 32] {
             "limits": limits_value(&f.limits),
         }),
     )
+}
+
+/// The rules a user-level overlay (`<runtime root>/user-overlay.toml`) adds to
+/// the user daemon's own rule set `base` (ADR-103 A18 follow-up, N21).
+///
+/// The overlay is merged over `base` exactly as a project overlay is merged
+/// over a parent policy, so every tighten-only check applies (no `permit` or
+/// `deactivate`, no id that `base` already uses, an approval may not overlap a
+/// deny of `base`, malformed globs and principals refused). Only the added
+/// rules are returned: `base` is unchanged, so an empty overlay changes
+/// neither the rules nor their hash. `limits` are refused, not ignored.
+pub fn user_overlay_rules(
+    base: &[GovernanceRule],
+    overlay: &Overlay,
+) -> Result<Vec<GovernanceRule>, OverlayError> {
+    if overlay.file.limits != Limits::default() {
+        return Err(OverlayError::UserOverlayLimits);
+    }
+    // `merge` reads the parent's rules and limits only; the signature and
+    // version are for `verify_parent_policy`, which does not run here.
+    let around = ParentPolicy {
+        schema: crate::parent_policy::PARENT_SCHEMA,
+        user_key_id: String::new(),
+        version: 0,
+        issued_at: String::new(),
+        rules: base.to_vec(),
+        limits: Limits::default(),
+        rule_hash: String::new(),
+        sig: String::new(),
+    };
+    let mut merged = merge(&around, overlay)?.rules;
+    Ok(merged.split_off(base.len()))
+}
+
+/// Read `path` (a missing file adds nothing) and return the rules it adds to
+/// `base`. Any other failure is an error: a broken user overlay must not
+/// become fewer rules.
+pub fn load_user_overlay_rules(
+    path: &Path,
+    base: &[GovernanceRule],
+) -> Result<Vec<GovernanceRule>, OverlayError> {
+    user_overlay_rules(base, &load_overlay(path)?)
 }
 
 /// The merged result a project kernel runs with.
