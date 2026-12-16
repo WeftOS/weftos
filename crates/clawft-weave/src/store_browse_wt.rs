@@ -19,10 +19,18 @@
 //! A worktree store is never listed or read raw for browsing. Every call goes through
 //! `follower::{browse_registry, browse_ls, browse_get}` over [`Governed`], whose only reads are the
 //! principal's own `list`/`head`/`get` on the project store (`worktrees/`) and on the one worktree
-//! store asked for (the meta, the manifest, `.wt/tree/`, and for a schema 2 tree the pool objects
-//! `.wt/obj/sha256/` its manifest lists). Anything else is refused by the adapter
-//! itself, so `.wt/git/`, `.wt/handoff.json`, `.wt/base/`, `.wt/promoted.json` and the overlay are
-//! unreachable even if the library were wrong. Registry signing is honoured: with
+//! store asked for: the meta, the manifest, and on a `get` exactly one object. That object is pinned
+//! by the adapter itself from the manifest bytes this request read ([`served_object`]): the object
+//! the manifest names for the one path asked for (already checked against `store-browse.json`),
+//! under the library's own servable rule (dangerous paths, protected editor and agent trees,
+//! secret-looking names). Schema 1 names `.wt/tree/<path>`, schema 2 a pool object
+//! `.wt/obj/sha256/..`; the pool is a hash-named store, and a hash is not a capability, so no other
+//! pool object (the git bundle, a retiring object, the bytes of an unservable entry, another path's
+//! object) is reachable, and the pinned object's bytes must hash to the manifest's SHA-256. Any
+//! other key gets the same answer as a missing object without the store being asked (no existence
+//! oracle), and the refusal goes in the store's activity log. So `.wt/git/`, `.wt/handoff.json`,
+//! `.wt/base/`, `.wt/promoted.json`, the rest of the pool and the overlay are unreachable even if
+//! the library were wrong. Registry signing is honoured: with
 //! `WEFTOS_WT_REGISTRY_TRUSTED` set, only a verified entry is listed or browsed, and the same
 //! `trust` map the follower verbs return is included.
 
@@ -30,11 +38,11 @@ use std::cell::RefCell;
 
 use serde_json::{Value, json};
 use weftos_store::follower::{browse_get, browse_ls, browse_registry};
-use weftos_store::follower_browse::{BrowseEntry, MAX_GET_BYTES};
+use weftos_store::follower_browse::{BrowseEntry, MAX_GET_BYTES, served_object};
 use weftos_store::overlay::{ObjectBackend, ObjectMeta, Result as S2Result, S2Error};
 use weftos_store::promote::META_KEY;
 use weftos_store::registry_sign::SIG_PREFIX;
-use weftos_store::share::{MANIFEST_KEY, OBJ_PREFIX, TREE_PREFIX};
+use weftos_store::share::{MANIFEST_KEY, TREE_PREFIX, sha256_hex};
 use weftos_store::share_fetch::REGISTRY_PREFIX;
 use weftos_store::{BackendError, Principal, StoreError, StoreName};
 
@@ -74,6 +82,11 @@ struct Governed<'a> {
     project: (String, StoreName),
     /// The one worktree store being browsed, when there is one.
     wt: Option<(String, StoreName)>,
+    /// On a `get`, the tree path asked for (policy-checked in [`open`]); `None` reads no object.
+    want: Option<String>,
+    /// `(object, sha256)` the manifest read in this request names for `want`: the only object key
+    /// the adapter serves. Set from the manifest bytes as they pass through.
+    pinned: RefCell<Option<(String, String)>>,
     /// First store-level error (a refusal, an outage), so the caller can report its real code.
     err: RefCell<Option<StoreError>>,
 }
@@ -82,22 +95,49 @@ fn unreachable_key(what: &str, bucket: &str, key: &str) -> S2Error {
     S2Error::Invalid(format!("browse does not read {what} {key:?} in {bucket}"))
 }
 
+/// Where a read may go.
+enum Route<'a> {
+    /// A governed read of the store, as the principal.
+    Store(&'a StoreName),
+    /// A worktree key that is not the meta, the manifest or the pinned object: answered as a
+    /// missing object without asking the store.
+    Unreachable,
+}
+
 impl Governed<'_> {
-    fn route(&self, bucket: &str, key: &str, listing: bool) -> S2Result<&StoreName> {
+    fn route(&self, bucket: &str, key: &str, listing: bool) -> S2Result<Route<'_>> {
         if bucket == self.project.0 {
-            return if key.starts_with(REGISTRY_PREFIX) || key.starts_with(SIG_PREFIX) { Ok(&self.project.1) } else { Err(unreachable_key("the project store", bucket, key)) };
+            return if key.starts_with(REGISTRY_PREFIX) || key.starts_with(SIG_PREFIX) { Ok(Route::Store(&self.project.1)) } else { Err(unreachable_key("the project store", bucket, key)) };
         }
         match &self.wt {
-            // A schema 2 tree keeps its file bytes in the content-addressed pool (`.wt/obj/sha256/`); the
-            // library asks for a pool key only for an entry the manifest lists, and never lists the pool.
-            Some((b, n))
-                if b == bucket
-                    && !listing
-                    && (key == META_KEY || key == MANIFEST_KEY || key.starts_with(TREE_PREFIX) || key.starts_with(OBJ_PREFIX)) =>
-            {
-                Ok(n)
+            Some((b, n)) if b == bucket && !listing => {
+                let pinned = self.pinned.borrow().as_ref().is_some_and(|(k, _)| k == key);
+                Ok(if key == META_KEY || key == MANIFEST_KEY || pinned { Route::Store(n) } else { Route::Unreachable })
             }
             _ => Err(unreachable_key("a bucket or key outside the shared tree:", bucket, key)),
+        }
+    }
+
+    /// An unreachable key: recorded as a refusal, answered as absent whether or not it exists.
+    fn absent<T>(&self, key: &str) -> S2Result<Option<T>> {
+        if let Some((_, n)) = &self.wt {
+            self.store.record_refusal(self.who, n, key, "browse: not the object the manifest names for the path asked for".into());
+        }
+        Ok(None)
+    }
+
+    /// Pin the object for `want` from the manifest bytes the library is about to parse.
+    fn pin(&self, key: &str, data: &[u8]) {
+        if key == MANIFEST_KEY {
+            *self.pinned.borrow_mut() = self.want.as_deref().and_then(|p| served_object(data, p));
+        }
+    }
+
+    /// The pinned object's bytes must be the content its manifest entry names.
+    fn verify(&self, key: &str, data: &[u8]) -> S2Result<()> {
+        match self.pinned.borrow().as_ref() {
+            Some((k, sha)) if k == key && sha256_hex(data) != *sha => Err(S2Error::Backend(format!("checksum mismatch for {key}"))),
+            _ => Ok(()),
         }
     }
 
@@ -122,7 +162,7 @@ fn read_only<T>() -> S2Result<T> {
 
 impl ObjectBackend for Governed<'_> {
     fn head(&self, bucket: &str, key: &str) -> S2Result<Option<ObjectMeta>> {
-        let n = self.route(bucket, key, false)?;
+        let Route::Store(n) = self.route(bucket, key, false)? else { return self.absent(key) };
         match self.store.head(self.who, n, key) {
             Ok(m) => Ok(Some(meta(m))),
             Err(e) if no_object(&e) => Ok(None),
@@ -131,16 +171,22 @@ impl ObjectBackend for Governed<'_> {
     }
 
     fn get(&self, bucket: &str, key: &str) -> S2Result<Option<Vec<u8>>> {
-        let n = self.route(bucket, key, false)?;
+        let Route::Store(n) = self.route(bucket, key, false)? else { return self.absent(key) };
         match self.store.get(self.who, n, key) {
-            Ok(d) => Ok(Some(d)),
+            Ok(d) => {
+                if bucket != self.project.0 {
+                    self.verify(key, &d)?;
+                    self.pin(key, &d);
+                }
+                Ok(Some(d))
+            }
             Err(e) if no_object(&e) => Ok(None),
             Err(e) => Err(self.fail(e)),
         }
     }
 
     fn list(&self, bucket: &str, prefix: &str) -> S2Result<Vec<ObjectMeta>> {
-        let n = self.route(bucket, prefix, true)?;
+        let Route::Store(n) = self.route(bucket, prefix, true)? else { return Err(unreachable_key("a listing of", bucket, prefix)) };
         self.store.list(self.who, n, prefix).map(|v| v.into_iter().map(meta).collect()).map_err(|e| self.fail(e))
     }
 
@@ -219,7 +265,7 @@ fn open<'a>(
         StoreName::Worktree { slug, .. } => (Some((name.bucket(), name.clone())), Some(slug.clone())),
         _ => (None, None),
     };
-    let g = Governed { store, who, project: (project.bucket(), project), wt, err: RefCell::new(None) };
+    let g = Governed { store, who, project: (project.bucket(), project), wt, want: None, pinned: RefCell::new(None), err: RefCell::new(None) };
     Ok(Open { g, sign, slug })
 }
 
@@ -330,7 +376,9 @@ pub fn ls_tree(c: &Ctx<'_>, prefix: &str, after: Option<&str>, limit: usize) -> 
 pub fn get_tree(c: &Ctx<'_>, object: &str, offset: u64, length: u64) -> R<Value> {
     let Ctx { store, policy, sign, who, name } = *c;
     let asked = format!("{TREE_PREFIX}{object}");
-    let o = open(store, policy, sign, who, name, Some(object), GET_KIND, &asked)?;
+    let mut o = open(store, policy, sign, who, name, Some(object), GET_KIND, &asked)?;
+    // The one object this request may read is the one the manifest names for `object`.
+    o.g.want = Some(object.to_owned());
     require_trusted(&o, store, name, &asked)?;
     let slug = o.slug.clone().unwrap_or_default();
     // The library reads whole objects, so ask for as much as it will ever return and page here.
@@ -385,4 +433,13 @@ pub fn get_tree(c: &Ctx<'_>, object: &str, offset: u64, length: u64) -> R<Value>
         }
         len /= 2;
     }
+}
+
+/// The adapter for one request, with the policy and trust steps skipped, so a test can make the
+/// reads a wrong library would make and see what the adapter itself allows.
+#[cfg(test)]
+pub(crate) fn governed_for_test<'a>(store: &'a BrowseStore, who: &'a Principal, name: &StoreName, want: Option<&str>) -> impl ObjectBackend + 'a {
+    let project = name.project_store().expect("a worktree store");
+    let wt = matches!(name, StoreName::Worktree { .. }).then(|| (name.bucket(), name.clone()));
+    Governed { store, who, project: (project.bucket(), project), wt, want: want.map(str::to_owned), pinned: RefCell::new(None), err: RefCell::new(None) }
 }

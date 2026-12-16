@@ -1,0 +1,27 @@
+# PROPOSED owner approval rows: weft-browse-sec (code head 55748223b on lane/weft-browse-sec, base 90f20dc8d = w2/rc-integration)
+# NOT applied. Append to config/diff-gate-approvals.toml yourself (agents never write that file).
+# 3 sensitive-crate blob rows; blobs are the file versions at 55748223b (later commits on the lane only add docs/plans files).
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_browse.rs"
+pattern     = "*"
+blob        = "5af02fae26a436cdfff4023b94311aab46d64103"
+reason      = "queue decision 10: declares the test-only wt_seam_tests module (adversarial tests of the browse adapter's own guard)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_browse_wt.rs"
+pattern     = "*"
+blob        = "9365bed56c9b56739fbfc1bf4fcafc02e8784348"
+reason      = "queue decision 10: browse adapter pins its reads to the one object the manifest names for the path asked for (reverts the e900dc5ee pool-prefix widening); unreachable keys answered as absent, audited; pinned bytes hash-checked"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/follower_browse.rs"
+pattern     = "*"
+blob        = "c4c1e40a7d91e5e57695bf7763923df603dd9983"
+reason      = "queue decision 10: served_object(), the library's servable rule exposed so the daemon adapter can pin the one object browse_get may read"
+approved_by = "owner"

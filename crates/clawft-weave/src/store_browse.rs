@@ -480,3 +480,7 @@ mod fix_tests;
 #[cfg(test)]
 #[path = "store_browse_wt_tests.rs"]
 mod wt_tests;
+
+#[cfg(test)]
+#[path = "store_browse_wt_seam_tests.rs"]
+mod wt_seam_tests;
