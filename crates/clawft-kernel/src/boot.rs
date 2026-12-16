@@ -1388,6 +1388,28 @@ impl<P: Platform> Kernel<P> {
                     }
                 }
 
+                // Durable appends (card a93f7abe): replay the write-ahead log past the
+                // checkpoint, then queue every event to it. A log that cannot be read
+                // back is not skipped: the node refuses to boot, like an unreadable
+                // checkpoint.
+                if let Some(ref ckpt_path) = chain_config.effective_checkpoint_path() {
+                    let json_path = std::path::PathBuf::from(ckpt_path);
+                    let rvf_path = json_path.with_extension("rvf");
+                    let wal_path = json_path.with_extension("wal");
+                    // The log then only has to cover what came after the checkpoint file.
+                    let covered = if rvf_restored_from.is_some() { Some(cm.head_sequence()) } else { None };
+                    cm.attach_wal(&wal_path, &rvf_path, covered).map_err(|e| {
+                        KernelError::Boot(format!(
+                            "chain log {} cannot be used: {e}. Move it aside only if you accept losing the events it holds.",
+                            wal_path.display()
+                        ))
+                    })?;
+                    boot_log.push(BootEvent::info(
+                        BootPhase::Services,
+                        format!("Chain log attached: {}", wal_path.display()),
+                    ));
+                }
+
                 boot_log.push(BootEvent::info(
                     BootPhase::Services,
                     format!(
