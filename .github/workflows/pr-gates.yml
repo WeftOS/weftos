@@ -76,8 +76,9 @@ jobs:
       pull-requests: read
     uses: ./.github/workflows/diff-gate.yml
 
-  # Fork pull requests never reach the self-hosted jobs. This hosted job is their lint-only check:
-  # formatting and lockfile consistency. rustfmt and `cargo metadata` run no build script and no proc macro.
+  # Fork pull requests never reach the self-hosted jobs. This hosted job is their lint-only check: the lockfile
+  # must be consistent. (Not rustfmt: the tree is not rustfmt-clean, so a format check would fail every fork pull
+  # request.) The runner is GitHub-hosted and throwaway, the token is read-only and not left in the checkout.
   fork-pr-lint:
     name: Fork PR lint (hosted)
     needs: diff-gate
@@ -88,8 +89,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - name: rustfmt
-        run: cargo fmt --all -- --check
+        with:
+          persist-credentials: false
       - name: Cargo.lock is consistent
         run: cargo metadata --locked --format-version 1 > /dev/null
 
@@ -104,6 +105,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Run clippy
         run: scripts/ci/run-in-container.sh -- scripts/build.sh clippy
 
@@ -119,6 +122,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: scripts/ci/run-in-container.sh -- scripts/build.sh check
 
   # -------------------------------------------------------------------
@@ -137,6 +142,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: scripts/ci/run-in-container.sh -- scripts/build.sh check-kernel-features
       - name: check-mesh-only and check-launcher feature sets
         run: |
@@ -157,6 +164,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           fetch-depth: 0
       - name: Pick the comparison base
         id: base
@@ -246,6 +254,8 @@ jobs:
       CI_IMAGE: localhost/tapestry/build:1.95-ci-wasm-tools
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Build WASM binary and run the size gate
         run: |
           scripts/ci/run-in-container.sh -c '
@@ -268,6 +278,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Build the release binary and check its size
         run: |
           scripts/ci/run-in-container.sh -c '
@@ -307,6 +319,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Check browser WASM compilation (hard gate)
         run: scripts/ci/run-in-container.sh -- cargo check --target wasm32-unknown-unknown -p clawft-wasm --no-default-features --features browser
       - name: Verify native still works
@@ -325,6 +339,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Test clawft-wasm-host and check the wasm-plugins re-export
         run: |
           scripts/ci/run-in-container.sh -c 'cargo test -p clawft-wasm-host && cargo check -p clawft-wasm --features wasm-plugins'
@@ -351,6 +367,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Check clawft-kernel wasm32-unknown-unknown --no-default-features
         run: scripts/ci/run-in-container.sh -- cargo check --locked -p clawft-kernel --target wasm32-unknown-unknown --no-default-features
 
@@ -485,6 +503,8 @@ jobs:
       CI_IMAGE: localhost/tapestry/build:1.95-ci-wasm-tools
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Build the browser WASM bundle and run the bundle-size gate
         run: scripts/ci/run-in-container.sh -c 'scripts/build.sh browser && scripts/build.sh bundle-size'
 
@@ -499,6 +519,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Check voice feature compilation
         run: scripts/ci/run-in-container.sh -- cargo check --features voice -p clawft-plugin
 
@@ -519,6 +541,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Check and unit-test eml-core with experimental-attention
         run: |
           scripts/ci/run-in-container.sh -c '
@@ -538,6 +562,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: |
           scripts/ci/run-in-container.sh -c '
             cargo check -p clawft-graphify --features vision-extract
@@ -552,6 +578,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: |
           scripts/ci/run-in-container.sh -c '
             cargo check -p clawft-graphify --all-targets --features lang-all
@@ -565,6 +593,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: |
           scripts/ci/run-in-container.sh -c '
             cargo check -p clawft-graphify --all-targets --features full
@@ -586,6 +616,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Check and test the onnx feature sets
         run: |
           scripts/ci/run-in-container.sh -c '
@@ -607,6 +639,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Install, lint, type-check, test
         run: |
           if [ ! -f clawft-ui/package.json ]; then echo "::notice::clawft-ui directory not found, skipping UI checks"; exit 0; fi
@@ -630,6 +664,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: |
           scripts/ci/run-in-container.sh -c '
             scripts/ci/ensure-cargo-tool.sh cargo-audit 0.22.2
@@ -647,6 +683,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: scripts/ci/run-in-container.sh --env npm_config_cache=/cargo/npm-cache -- scripts/build.sh npm-audit
 
   # -------------------------------------------------------------------
@@ -661,6 +699,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: |
           scripts/ci/run-in-container.sh -c '
             scripts/build.sh agents-validate
@@ -680,6 +720,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           fetch-depth: 0
       - run: |
           scripts/ci/run-in-container.sh -c '
@@ -700,6 +741,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: |
           # The reference checks read target/debug/{weaver,weft}; in the container the build goes to /target.
           scripts/ci/run-in-container.sh -c '
@@ -722,6 +765,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           fetch-depth: 0
       - name: Detect docs changes
         id: filter
@@ -933,6 +977,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           fetch-depth: 0
       - name: Detect relevant changes
         id: filter

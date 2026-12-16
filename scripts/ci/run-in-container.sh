@@ -124,7 +124,7 @@ OUT_DIR="${CI_OUT_DIR:-${RUNNER_TEMP:-$ROOT/tmp}/ci-out}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 RUN_TAG="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}-$JOB_KEY"
 LOG_DIR="$ROOT/logs/$KIND"
-LOG="$LOG_DIR/$STAMP-$RUN_TAG.log"
+LOG="$LOG_DIR/$STAMP-$RUN_TAG-$$.log"   # pid: two invocations in one second must not share a log (the failure scan reads it)
 NAME="weftos-ci-$KIND-$RUN_TAG-$$"
 NAME="$(printf '%s' "$NAME" | tr -c 'A-Za-z0-9_.-' '_')"
 

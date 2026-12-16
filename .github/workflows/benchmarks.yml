@@ -43,6 +43,8 @@ jobs:
       CI_IMAGE: localhost/tapestry/build:1.95-ci-wasm-tools
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Build, run the benchmarks, save the results
         run: |

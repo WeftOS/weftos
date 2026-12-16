@@ -49,6 +49,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Build the weft binary, then smoke-test mcp-server
         run: |

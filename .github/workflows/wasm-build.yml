@@ -38,6 +38,8 @@ jobs:
       CI_IMAGE: localhost/tapestry/build:1.95-ci-wasm-tools
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       # wasm-tools comes from crates.io into the shared /cargo volume (installed once); twiggy is optional.
       - name: Build, optimize, size-gate, profile

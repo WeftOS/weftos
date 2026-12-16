@@ -67,6 +67,8 @@ jobs:
       CI_IMAGE: localhost/tapestry/build:1.95-ci-wasm-tools
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       # wasm-bindgen-cli is in the image, pinned to the Cargo.lock wasm-bindgen
       # (`scripts/build.sh check-wasm-bindgen-pin` fails on drift).

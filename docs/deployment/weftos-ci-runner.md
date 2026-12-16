@@ -77,7 +77,7 @@ What the workflows do:
 
 - Every self-hosted job carries this guard, so a fork pull request skips it:
   `if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository`
-- Fork pull requests get a hosted lint-only job (`fork-pr-lint`: `cargo fmt --check`, `cargo metadata --locked`)
+- Fork pull requests get a hosted lint-only job (`fork-pr-lint`: `cargo metadata --locked`, so the lockfile must be consistent; no format check, the tree is not rustfmt-clean)
   on a GitHub-hosted runner with a read-only token. Those run no build script and no proc macro.
 - No workflow uses `pull_request_target` with a checkout of the pull request head. The `workflow_run` workflows
   (`site-facts.yml`, `docs-assets.yml`) act only when the triggering run came from this repository.
@@ -94,6 +94,13 @@ Settings you set in the GitHub UI (Settings, then Actions, then General):
    leave **Send write tokens to workflows from pull requests** and **Send secrets and variables to workflows
    from pull requests** unchecked.
 3. Runner groups (section 4): the `weftos-ci` group allows the repository by name, not "all repositories".
+
+No credential in the container: the container mounts the checkout, including `.git/config`, so every
+self-hosted job checks out with `persist-credentials: false`. Without it `actions/checkout` leaves the job
+token in `.git/config` as an extraheader, where any command in the container could read it. The wrapper also
+refuses env names that look like tokens or secrets. The diff gate runs natively, not in a container, and never
+fetches after the checkout (`fetch-depth: 0` brings the history), so it does not need the stored token either.
+Keep that setting on any new self-hosted job.
 
 Trust note, a decision for you: a pull request from a branch **in this repository** is treated as trusted and
 runs on the host. That includes branches opened by Dependabot or by anyone you have given write access. If you

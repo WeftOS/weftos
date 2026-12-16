@@ -16,7 +16,7 @@ How the images are used: `scripts/ci/run-in-container.sh` starts a throwaway con
 | nextest | `...:1.95-ci` | `Containerfile.nextest` | `ripgrep bubblewrap strace iproute2 lsof jq`, cargo-nextest 0.9.104 |
 | wasip1b | `...:1.95-ci-wasip1b` | `Containerfile.wasip1b` | wasm32-wasip1 and aarch64 targets, clippy, rustfmt, a `1.95` toolchain symlink, python3-cryptography |
 | wasm | `...:1.95-ci-wasm` | `Containerfile.wasm` | wasm32-wasip2, wasm32-unknown-unknown, wasm-bindgen-cli, Node.js |
-| tools | `...:1.95-ci-wasm-tools` | `Containerfile.tools` | `bc`, `binaryen` (wasm-opt), `zip` |
+| tools | `...:1.95-ci-wasm-tools` | `Containerfile.tools` | `bc`, `binaryen` (wasm-opt), `zip`, `time` (GNU, /usr/bin/time) |
 | fuzz | `...:1.95-ci-wasm-fuzz` | `Containerfile.fuzz` | pinned nightly toolchain with rust-src, cargo-fuzz |
 
 `tools` and `fuzz` are new tags layered on the live default image. Jobs that need them set `CI_IMAGE`; the
