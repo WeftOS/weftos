@@ -1539,3 +1539,7 @@ mod stall_tests;
 #[cfg(all(test, feature = "exochain"))]
 #[path = "mesh_leaf_substrate_tests.rs"]
 mod leaf_substrate_tests;
+
+#[cfg(test)]
+#[path = "mesh_noise_leaf_reset_tests.rs"]
+mod noise_leaf_reset_tests;

@@ -13,8 +13,8 @@ enables `cluster`, `ecc`, `exochain`, `mesh` and `placement` by default.
 |---------|----------------|------------------|----------|
 | `native` | Tokio async runtime, full kernel boot | tokio, tokio-util, futures | Always -- this is the default |
 | `ecc` | Cognitive substrate: causal graph, HNSW vector memory, tick loop | blake3, clawft-core/vector-memory | AI/cognitive features, semantic search |
-| `exochain` | Cryptographic audit trail, resource tree, governance events | rvf-crypto, rvf-wire, rvf-types, rvf-runtime, exo-resource-tree, ed25519-dalek, ciborium | Audit logging, compliance, governance |
-| `mesh` | P2P WebSocket networking between nodes | ed25519-dalek, tokio-tungstenite, futures-util | Multi-node clusters |
+| `exochain` | Cryptographic audit trail, resource tree, governance events | (implies `native`) rvf-crypto, rvf-wire, rvf-types, rvf-runtime, exo-resource-tree, ed25519-dalek, ciborium | Audit logging, compliance, governance |
+| `mesh` | P2P WebSocket networking between nodes | (implies `native`) ed25519-dalek, tokio-tungstenite, futures-util | Multi-node clusters |
 | `os-patterns` | Self-healing, dead-letter queue, metrics, structured logging | (implies `exochain`) | Production deployments |
 | `onnx-embeddings` | Real ONNX model inference for embeddings | ort, ndarray | Quality semantic search (replaces mock provider) |
 | `wasm-sandbox` | Wasmtime-based tool execution sandbox | wasmtime, wasmtime-wasi | Running untrusted WASM tools safely |
@@ -36,10 +36,11 @@ enables `cluster`, `ecc`, `exochain`, `mesh` and `placement` by default.
 ## Dependency Graph
 
 ```
-tilezero ──> exochain
+tilezero ──> exochain ──> native
 os-patterns ──> exochain
+quic ──> mesh ──> native
+mesh-rvf ──> mesh
 cluster (independent)
-mesh (independent)
 ecc (independent)
 onnx-embeddings (independent)
 wasm-sandbox (independent)
@@ -49,6 +50,12 @@ containers (independent)
 Features that imply `exochain` automatically pull in its dependencies. You do
 not need to list `exochain` explicitly when enabling `tilezero` or
 `os-patterns`.
+
+`mesh` and `exochain` need the tokio runtime and the native-only modules, so
+they imply `native`: `--no-default-features --features mesh` (or `exochain`)
+compiles, and so does every pair of `native`, `mesh` and `exochain`. The wasm32
+build is `--no-default-features` and enables none of them.
+`scripts/build.sh check-kernel-features` checks each of these combinations.
 
 ## Recommended Combinations
 

@@ -285,7 +285,7 @@ fn a_forged_applied_event_cannot_raise_the_rollback_floor() {
 #[test]
 fn kernel_sources_are_reserved_against_callers_but_replicate() {
     use crate::chain::{is_caller_reserved_source, is_reserved_source};
-    for s in ["governance", "project", "project.supervisor", " governance ", "user.projects", "project.anchor"] {
+    for s in ["governance", "project", "project.supervisor", "leaf.admin", " governance ", "user.projects", "project.anchor"] {
         assert!(is_caller_reserved_source(s), "{s}");
     }
     for s in ["x", "governance.x", "agent", "workload"] {

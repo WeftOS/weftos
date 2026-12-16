@@ -243,7 +243,7 @@ async fn owner_flow_on_the_user_daemon() {
     assert_eq!(forged["error_kind"], "reserved_source", "{forged}");
     // Review M3: the kernel's own sources too (the rollback floor, genesis
     // and supervisor events are read back by kind).
-    for source in ["governance", "project", "project.supervisor"] {
+    for source in ["governance", "project", "project.supervisor", "leaf.admin"] {
         let forged = call(
             &d,
             "chain.append",

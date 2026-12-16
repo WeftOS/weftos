@@ -1,7 +1,7 @@
 //! `weaver leaf reset-floor --leaf-id <id> --confirm`: let a reflashed leaf's
 //! sequence restart at 1 (card e821c460). Owner/admin only, refused while the
 //! leaf is connected or while its enrolled certificate is the one that wrote
-//! the floor, recorded on the chain by the daemon.
+//! the floor (or is not issued later than it), recorded on the chain by the daemon.
 
 use crate::protocol::Request;
 
@@ -11,7 +11,7 @@ pub fn require_confirm(confirm: bool) -> anyhow::Result<()> {
         confirm,
         "pass --confirm to state that this pad was reflashed and its sequence counter wiped; \
          resetting a pad that still holds its counter locks it out until its NVS is erased. \
-         The leaf must also hold a re-issued certificate (new serial, same key) that is enrolled"
+         The leaf must also hold a re-issued certificate (new serial, same key, issued later than the one before) that is enrolled"
     );
     Ok(())
 }

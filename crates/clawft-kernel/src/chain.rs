@@ -260,7 +260,7 @@ pub fn is_reserved_source(source: &str) -> bool {
 /// from replication ([`ChainManager::append_signed`]): every chain carries
 /// governance events and a peer's must sync; a project kernel replicates
 /// nothing (its mesh is off).
-pub const KERNEL_SOURCES: &[&str] = &["governance", "project", "project.supervisor"];
+pub const KERNEL_SOURCES: &[&str] = &["governance", "project", "project.supervisor", "leaf.admin"];
 
 /// Event kinds a project kernel folds as authority regardless of the source
 /// they carry (the overlay rollback floor and `user_pin_used` read

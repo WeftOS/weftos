@@ -9,7 +9,7 @@
 //! Frames bind no epoch and the leaf listener is plaintext, so a reset alone
 //! would let anyone who recorded the old frames 1..N replay them. The reset
 //! is therefore allowed only after the leaf was re-issued a certificate with
-//! a new serial and re-enrolled (same key, so the same `leaf_id`): every
+//! a new serial and a later issue time and re-enrolled (same key, so the same `leaf_id`): every
 //! frame signed under the old certificate then fails
 //! `enrolled.cert == frame.cert`.
 //!
@@ -28,10 +28,13 @@
 //! `leaf_no_ingress`, `leaf_connected` (the leaf holds a route, or a leaf
 //! connection has not yet named itself: `leaf_connecting`), `leaf_no_chain`
 //! (an unrecorded reset is refused), `leaf_cert_unchanged` /
-//! `leaf_floor_unbound` / `leaf_not_enrolled` (the certificate rule above),
+//! `leaf_cert_not_newer` / `leaf_floor_unbound` / `leaf_not_enrolled` (the
+//! certificate rule above; the enrolled certificate must also be issued
+//! strictly later than the one that committed the floor, so a registry rolled
+//! back to an older certificate cannot be reset into replaying it),
 //! `leaf_chain_not_durable` (the record could not be made durable, so nothing
-//! was removed). The reset is recorded on the chain as `leaf.floor.reset`
-//! (who, leaf, old floor, time) and the chain is made durable on disk before
+//! was removed). The reset is recorded on the chain, source `leaf.admin`, as
+//! `leaf.floor.reset` (who, leaf, old floor, time) and the chain is made durable on disk before
 //! the floor is removed; a removal that then fails is recorded as
 //! `leaf.floor.reset_failed`.
 
@@ -42,8 +45,10 @@ use serde_json::json;
 use crate::protocol::Response;
 use crate::rpc_ext::{ExtCall, ExtFuture};
 
-/// Chain source of both events.
-pub const SOURCE: &str = "leaf";
+/// Chain source of both events. Kernel-reserved ([`clawft_kernel::chain::KERNEL_SOURCES`]):
+/// the `chain.append` RPC refuses it, so a caller cannot write a reset record
+/// the daemon did not make.
+pub const SOURCE: &str = "leaf.admin";
 /// Chain kind recorded before the floor is removed.
 pub const KIND_RESET: &str = "leaf.floor.reset";
 /// Chain kind recorded when the removal then failed.
@@ -128,6 +133,7 @@ async fn reset(call: &ExtCall) -> Response {
             Err(e) => {
                 let kind = match e {
                     LeafError::CertUnchanged => "leaf_cert_unchanged",
+                    LeafError::CertNotNewer => "leaf_cert_not_newer",
                     LeafError::FloorUnbound => "leaf_floor_unbound",
                     LeafError::NotEnrolled => "leaf_not_enrolled",
                     _ => "leaf_reset_failed",

@@ -30,9 +30,10 @@ struct Rig {
     id: String,
 }
 
+/// Issue times rise with the serial, as successive re-issues do in the field.
 fn issue(rig_parent: &SigningKey, scope: &str, machine_pub: [u8; 32], leaf: &SigningKey, serial: u64) -> LeafCertificate {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    LeafCertificate::issue(rig_parent, scope.into(), machine_pub, leaf.verifying_key().to_bytes(), serial, now - 1, now + 3600, vec!["input.publish".into()]).unwrap()
+    LeafCertificate::issue(rig_parent, scope.into(), machine_pub, leaf.verifying_key().to_bytes(), serial, now - 1000 + serial * 10, now + 3600, vec!["input.publish".into()]).unwrap()
 }
 
 async fn rig(tag: u8, with_ingress: bool) -> Rig { rig_with(tag, with_ingress, true).await }
@@ -104,7 +105,7 @@ impl Rig {
     async fn chain_events(&self, kind: &str) -> Vec<Value> {
         let k = self.kernel.read().await;
         k.chain_manager().unwrap().tail(0).into_iter()
-            .filter(|e| e.source == "leaf" && e.kind == kind)
+            .filter(|e| e.source == crate::leaf_floor_rpc::SOURCE && e.kind == kind)
             .filter_map(|e| e.payload).collect()
     }
 }
@@ -114,7 +115,7 @@ impl Rig {
     fn disk_events(&self, kind: &str) -> usize {
         let rvf = self.ckpt_dir.join(clawft_types::config::chain_paths::CHAIN_CHECKPOINT_FILE).with_extension("rvf");
         let Ok(cm) = clawft_kernel::chain::ChainManager::load_from_rvf(&rvf, 1000) else { return 0 };
-        cm.tail(0).into_iter().filter(|e| e.source == "leaf" && e.kind == kind).count()
+        cm.tail(0).into_iter().filter(|e| e.source == crate::leaf_floor_rpc::SOURCE && e.kind == kind).count()
     }
     /// Serve 1..=44 before the reflash.
     fn fill(&self) { for seq in 1..=44 { self.accept(seq, b"x"); } }
@@ -317,4 +318,34 @@ async fn a_bad_leaf_id_or_a_missing_listener_is_refused() {
     let none = rig(130, false).await;
     let err = none.call("admin", json!({"leaf_id": none.id})).await.unwrap_err();
     assert_eq!(err.0.as_deref(), Some("leaf_no_ingress"), "{err:?}");
+}
+
+#[tokio::test]
+async fn a_registry_rolled_back_to_an_older_certificate_cannot_be_reset() {
+    let mut r = rig(135, true).await;
+    let cert1 = r.cert.clone();
+    let captured: Vec<SignedPublish> = (1..=3).map(|s| r.frame(s, b"old")).collect();
+    for f in &captured {
+        r.ingress.prepare(f, Rig::now()).expect("accepted");
+        r.ingress.commit(f).unwrap();
+    }
+    r.reissue(2);
+    r.call("admin", json!({"leaf_id": r.id})).await.expect("reset under certificate 2");
+    r.accept(1, b"new");
+    // The registry is rolled back to certificate 1.
+    r.cert = cert1;
+    r.enrol();
+    let err = r.call("admin", json!({"leaf_id": r.id})).await.unwrap_err();
+    assert_eq!(err.0.as_deref(), Some("leaf_cert_not_newer"), "{err:?}");
+    assert_eq!(r.ingress.floor_of(&r.id).map(|f| f.0), Some(1), "the floor stays");
+    assert_eq!(r.chain_events("leaf.floor.reset").await.len(), 1, "only the first reset was recorded");
+    assert!(r.ingress.prepare(&captured[0], Rig::now()).is_err(), "a recorded frame is not replayable");
+}
+
+/// The audit source is kernel-reserved: a caller cannot append a reset record
+/// the daemon never made, through any door that refuses caller-reserved sources.
+#[test]
+fn the_reset_audit_source_is_reserved_against_callers() {
+    assert!(clawft_kernel::project_identity::is_caller_reserved_source(crate::leaf_floor_rpc::SOURCE));
+    assert!(clawft_kernel::chain::KERNEL_SOURCES.contains(&crate::leaf_floor_rpc::SOURCE));
 }

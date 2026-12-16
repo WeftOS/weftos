@@ -32,9 +32,11 @@ fn fixture(tag: u8) -> Fixture {
     fx
 }
 
+/// A certificate with serial `serial`. Issue times rise with the serial (ten
+/// seconds apart, all in the past), as successive re-issues do in the field.
 fn issue(parent: &SigningKey, scope: &str, machine_pub: [u8; 32], leaf: &SigningKey, serial: u64) -> LeafCertificate {
     let now = Fixture::now();
-    LeafCertificate::issue(parent, scope.into(), machine_pub, leaf.verifying_key().to_bytes(), serial, now - 1, now + 3600, vec!["input.publish".into()]).unwrap()
+    LeafCertificate::issue(parent, scope.into(), machine_pub, leaf.verifying_key().to_bytes(), serial, now - 1000 + serial * 10, now + 3600, vec!["input.publish".into()]).unwrap()
 }
 
 impl Fixture {
@@ -155,4 +157,66 @@ fn reset_floor_takes_only_a_canonical_leaf_id_and_touches_only_that_floor() {
     // No floor: a reset is a harmless no-op.
     fx.ingress.reset_floor(&"b".repeat(32)).unwrap();
     assert_eq!(fx.ingress.check_reset(&"b".repeat(32)).unwrap(), None);
+}
+
+#[test]
+fn an_older_certificate_cannot_be_re_enrolled_and_then_reset_to_replay_its_frames() {
+    // The downgrade a plain "the enrolled certificate differs" rule allows:
+    // frames recorded under certificate 1 are refused while certificate 2 is
+    // enrolled, but if the registry is rolled back to certificate 1 (a restore
+    // from backup, a mistaken `enroll --replace`) and the floor is then reset,
+    // every one of them verifies and is accepted again.
+    let mut fx = fixture(85);
+    let cert1 = fx.cert.clone();
+    let captured: Vec<SignedPublish> = (1..=3).map(|s| fx.frame(s, b"old")).collect();
+    for f in &captured {
+        assert_eq!(fx.ingress.prepare(f, Fixture::now()).unwrap(), Prepare::New);
+        fx.ingress.commit(f).unwrap();
+    }
+    fx.reissue(2);
+    fx.ingress.reset_floor(&fx.id).unwrap();
+    fx.accept(1, b"new1");
+    fx.accept(2, b"new2");
+    let floor_before = fx.ingress.floor_of(&fx.id).unwrap();
+    // The registry goes back to certificate 1.
+    fx.cert = cert1;
+    fx.enrol();
+    assert!(matches!(fx.ingress.reset_floor(&fx.id), Err(LeafError::CertNotNewer)), "no reset to an older certificate");
+    assert_eq!(fx.ingress.floor_of(&fx.id), Some(floor_before), "the refused reset changed nothing");
+    // Certificate 1's recorded frames 1 and 2 stay refused against the floor.
+    assert!(fx.ingress.prepare(&captured[0], Fixture::now()).is_err());
+    assert!(fx.ingress.prepare(&captured[1], Fixture::now()).is_err());
+    // Re-issuing later than certificate 2 is the way forward.
+    fx.reissue(3);
+    fx.ingress.reset_floor(&fx.id).unwrap();
+}
+
+#[test]
+fn a_certificate_issued_at_the_same_second_is_not_newer() {
+    let mut fx = fixture(90);
+    fx.accept(1, b"x");
+    // Same issue time as the committing certificate, different serial.
+    let now = Fixture::now();
+    let same_time = LeafCertificate::issue(&fx.parent, fx.scope.clone(), fx.machine_pub, fx.leaf.verifying_key().to_bytes(), 9, fx.cert.issued_at, now + 3600, vec!["input.publish".into()]).unwrap();
+    fx.cert = same_time;
+    fx.enrol();
+    assert!(matches!(fx.ingress.reset_floor(&fx.id), Err(LeafError::CertNotNewer)));
+    assert!(fx.ingress.floor_path(&fx.id).exists());
+}
+
+#[test]
+fn a_floor_bound_to_a_certificate_but_without_an_issue_time_still_resets_on_a_different_certificate() {
+    // Floors written by the first cut of the reset (digest only) must not
+    // strand a reflashed leaf, which cannot commit another frame.
+    let mut fx = fixture(95);
+    fx.accept(1, b"x");
+    let floor: serde_json::Value = serde_json::from_slice(&fs::read(fx.ingress.floor_path(&fx.id)).unwrap()).unwrap();
+    assert!(floor.get("cert_issued_at").is_some(), "a new floor records the issue time: {floor}");
+    let mut legacy = floor.clone();
+    legacy.as_object_mut().unwrap().remove("cert_issued_at");
+    fs::write(fx.ingress.floor_path(&fx.id), legacy.to_string()).unwrap();
+    assert!(matches!(fx.ingress.reset_floor(&fx.id), Err(LeafError::CertUnchanged)));
+    fx.reissue(2);
+    fx.ingress.reset_floor(&fx.id).unwrap();
+    assert_eq!(fx.ingress.floor_of(&fx.id), None);
 }

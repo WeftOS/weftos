@@ -101,6 +101,11 @@ pub enum LeafError {
     /// re-issued certificate cannot be proven.
     #[error("leaf replay floor is not bound to a certificate (written by an older daemon); the leaf must commit one more frame before its floor can be reset")]
     FloorUnbound,
+    /// The enrolled certificate is not issued later than the one that
+    /// committed the floor: a reset would let frames recorded under an older
+    /// certificate verify and be accepted again (a rollback of the registry).
+    #[error("leaf certificate was not issued after the one that committed its replay floor; issue a newer certificate and re-enrol it before resetting the floor")]
+    CertNotNewer,
 }
 
 #[derive(Deserialize)]
@@ -159,6 +164,13 @@ struct Floor {
     /// (card e821c460). Absent on floors written before this binding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cert: Option<String>,
+    /// `issued_at` (seconds) of that certificate. A reset needs an enrolled
+    /// certificate issued strictly later, so a registry rolled back to an
+    /// older certificate cannot be reset into replaying its recorded frames.
+    /// Absent on floors written before this field; those fall back to the
+    /// digest rule until the next frame is committed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cert_issued_at: Option<u64>,
     /// Set when this frame was refused for good instead of delivered
     /// (card e965610d): the [`RefusalReason`] code its refusal carried, so
     /// a resend gets the same refusal rather than an ACK.
@@ -245,10 +257,13 @@ impl LeafIngress {
     ///
     /// `Ok(None)`: no floor is stored, so there is nothing to reset. A floor
     /// may be reset only once the enrolled certificate differs from the one
-    /// that committed it: the leaf keeps its identity (`leaf_id` comes from
-    /// its key) but is issued a new certificate, so every frame captured
-    /// before the reset fails `enrolled.cert == frame.cert` and cannot be
-    /// replayed by anyone on the LAN. The RPC calls this before recording
+    /// that committed it and was issued strictly later: the leaf keeps its
+    /// identity (`leaf_id` comes from its key) but is issued a new
+    /// certificate, so every frame captured before the reset fails
+    /// `enrolled.cert == frame.cert` and cannot be replayed by anyone on the
+    /// LAN. "Strictly later" closes the rollback: re-enrolling an older
+    /// certificate (a restored backup) and then resetting would make every
+    /// frame recorded under it verify again. The RPC calls this before recording
     /// anything, so a refusal leaves no chain event.
     pub fn check_reset(&self, id: &str) -> Result<Option<(u64, [u8; 32])>, LeafError> {
         if !is_leaf_id(id) { return Err(LeafError::Artifact("not a leaf id".into())); }
@@ -258,6 +273,7 @@ impl LeafIngress {
         match floor.cert {
             None => Err(LeafError::FloorUnbound),
             Some(bound) if bound == cert_digest(&enrolled.cert) => Err(LeafError::CertUnchanged),
+            Some(_) if floor.cert_issued_at.is_some_and(|at| enrolled.cert.issued_at <= at) => Err(LeafError::CertNotNewer),
             Some(_) => Ok(Some((floor.seq, floor.digest))),
         }
     }
@@ -329,7 +345,7 @@ impl LeafIngress {
         let id = frame.cert.leaf_id();
         let path = self.floor_path(&id);
         let tmp = self.floors.join(format!(".{id}.{:016x}.tmp", rand::random::<u64>()));
-        let floor = Floor { seq: frame.seq, digest: frame.digest(), cert: Some(cert_digest(&frame.cert)), refused: refused.map(RefusalReason::code) };
+        let floor = Floor { seq: frame.seq, digest: frame.digest(), cert: Some(cert_digest(&frame.cert)), cert_issued_at: Some(frame.cert.issued_at), refused: refused.map(RefusalReason::code) };
         let bytes = serde_json::to_vec(&floor).map_err(|e| LeafError::Artifact(e.to_string()))?;
         let mut opts = OpenOptions::new(); opts.write(true).create_new(true);
         #[cfg(unix)] {

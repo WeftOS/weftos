@@ -164,7 +164,8 @@ fn issue(parent: &SigningKey, machine: &SigningKey, key: &SigningKey, serial: u6
         machine.verifying_key().to_bytes(),
         key.verifying_key().to_bytes(),
         serial,
-        1,
+        // A re-issue is issued later than the certificate it replaces.
+        serial,
         u64::MAX,
         vec!["substrate.publish".into(), "input.publish".into()],
     )
