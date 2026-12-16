@@ -1,0 +1,83 @@
+# PROPOSED owner approval rows: batch4 loose ends and rescues (lane/weft-batch4) (head f3ec591ad on lane/weft-batch4, base e5212f387)
+# NOT applied. Append to config/diff-gate-approvals.toml yourself (agents never write that file).
+# Blobs are the file versions at f3ec591ad. 10 rows.
+
+[[approval]]
+rule        = "ci-workflow"
+path        = ".github/workflows/release-docker.yml"
+pattern     = "*"
+blob        = "2405f8f2f55539dedcef02b7629afeb207e6c480"
+reason      = "release-docker gate job acts only on a successful push-event Release run from this repository (a pull_request run or a fork never publishes); one condition changed, rescued from w2/master-docker-guard (fbdcbc109)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/assessment/mod.rs"
+pattern     = "*"
+blob        = "e6ab36f7570229463640e1529de7036a3cc489fe"
+reason      = "all-features clippy fixes (collapsible_if as let chains), no behaviour change; rescued from w2/kernel-allfeat-clippy (bc1875b37)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/boot.rs"
+pattern     = "*"
+blob        = "28cc2fd1a5b36d6e7ef94315061759f0bca673a1"
+reason      = "node_pq key type in NodeBinding gated on native via a private alias and boot_with_node_keys made native-only, so clawft-kernel and clawft-cli build per package without the native feature of clawft-weave; no behaviour change with native (lane/weft-batch4)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/quantum_pasqal.rs"
+pattern     = "*"
+blob        = "47ba9ccbbea6eaea5b6788281dc176453424934c"
+reason      = "all-features clippy fixes (collapsible_if as let chains), no behaviour change; rescued from w2/kernel-allfeat-clippy (bc1875b37)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/sensor_graph/layers.rs"
+pattern     = "*"
+blob        = "8dd9e8fc02b79d896d007a3e8a41b3c519f714b9"
+reason      = "all-features clippy fixes (needless_range_loop, too_many_arguments with grads passed as (w, b) pairs), float accumulation order unchanged; rescued from w2/kernel-allfeat-clippy (bc1875b37)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/sensor_graph/model.rs"
+pattern     = "*"
+blob        = "b4ec34373dd1d3fffea0aeefb7498e65dbbaa618"
+reason      = "all-features clippy fixes (needless_range_loop, too_many_arguments with grads passed as (w, b) pairs), float accumulation order unchanged; rescued from w2/kernel-allfeat-clippy (bc1875b37)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_runtime/cgroup.rs"
+pattern     = "*"
+blob        = "b237c7f3be92d5641a35d315623cb48c9bef05fb"
+reason      = "cfg(target_os = linux) on test-only helpers and one import that only Linux tests use, so macOS clippy -D warnings passes; no non-test code changes (lane/weft-batch4)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_runtime/supervise.rs"
+pattern     = "*"
+blob        = "e20bc8670d26b3e9c08796bf014df4770f7a46b4"
+reason      = "cfg(target_os = linux) on test-only helpers and one import that only Linux tests use, so macOS clippy -D warnings passes; no non-test code changes (lane/weft-batch4)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/project_supervisor/wasmtime.rs"
+pattern     = "*"
+blob        = "9589cb24709875fddf6401674bf05c42a8781c83"
+reason      = "wasm project leaf reports its real depth and parent (launcher lineage) instead of the literals 1 and user; reporting only, grants no spawn authority; rescued from w2/at-chain-test (WO-139)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/share.rs"
+pattern     = "*"
+blob        = "47378288db4a3a6bb2a2c0e473bd368dce31fa5d"
+reason      = "is_dangerous_path refuses .claude, .cursor, .idea, .tapestry and .vscode trees and their 8.3 aliases (owner decision 2026-11-25); rescued from feat/tapestry-protected-dirs (6eeb6cebb)"
+approved_by = "owner"
