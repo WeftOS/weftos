@@ -35,6 +35,10 @@ struct DaemonControlState {
 
 static DAEMON_CONTROL: OnceLock<Arc<DaemonControlState>> = OnceLock::new();
 
+/// How long `chain.append` waits for its event to reach disk before it says
+/// so. Below the 3 s read timeout of the Tapestry journal sink.
+const CHAIN_APPEND_DURABLE_WAIT: std::time::Duration = std::time::Duration::from_millis(2500);
+
 fn daemon_control() -> Option<Arc<DaemonControlState>> {
     DAEMON_CONTROL.get().cloned()
 }
@@ -7359,8 +7363,11 @@ async fn dispatch(
                         "chain.append: this event kind is reserved for the daemon's own records",
                     );
                 }
-                let k = kernel.read().await;
-                if let Some(cm) = k.chain_manager() {
+                let cm = {
+                    let k = kernel.read().await;
+                    k.chain_manager().cloned()
+                };
+                if let Some(cm) = cm {
                     let payload = match serde_json::to_value(&append_params.record) {
                         Ok(v) => Some(v),
                         Err(e) => {
@@ -7374,6 +7381,29 @@ async fn dispatch(
                         &append_params.record.kind,
                         payload,
                     );
+                    // The reply is the confirmation: it goes out only once the
+                    // event is on disk (card a93f7abe). One sync covers every
+                    // append that queued meanwhile. The wait stays under the
+                    // 3 s read timeout the Tapestry sink uses.
+                    let (seq, waiter) = (event.sequence, Arc::clone(&cm));
+                    let waited = tokio::task::spawn_blocking(move || {
+                        waiter.wait_durable(seq, CHAIN_APPEND_DURABLE_WAIT)
+                    })
+                    .await;
+                    match waited {
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) => {
+                            return Response::error_with_kind(
+                                "not_durable",
+                                format!(
+                                    "chain.append: event {seq} is in the chain but not confirmed on disk: {e}"
+                                ),
+                            );
+                        }
+                        Err(e) => {
+                            return Response::error(format!("chain.append: durability wait failed: {e}"));
+                        }
+                    }
                     let hash_hex: String =
                         event.hash.iter().map(|b| format!("{b:02x}")).collect();
                     let result = ChainAppendResult {

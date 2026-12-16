@@ -585,6 +585,29 @@ Editing the file does nothing until the
 `governance.reload` RPC on the child's socket or a restart. `max_processes` and
 `spawn_budget` take effect at boot only.
 
+#### User-level overlay (rules for every child)
+
+The user daemon can define rules too, asker-scoped ones included:
+`<runtime root>/user-overlay.toml` (the user daemon's runtime root, beside its
+`chain.key`; `RuntimePaths::user_overlay()`). It has the project overlay's
+format (`[[deny]]`, `[[require_approval]]`, optional `principal`) and the same
+tighten-only rules, with two differences: `limits` are refused (set them in a
+project overlay or on `governance.parent.push`), and the rules join the user
+daemon's own rule set, so `governance.parent.push` carries them to every
+child it pushes to. It is read once at boot (restart to change it); a missing
+file adds nothing, and an unreadable or malformed file, including a malformed
+`principal`, refuses the boot naming the key (`deny[0].principal`). With no
+file, or an empty one, the rules and their hash are unchanged.
+
+```toml
+# <runtime root>/user-overlay.toml
+[[deny]]
+id = "user.bot-a-no-shell"
+actions = ["tool.shell_exec"]
+principal = "bot-a"
+reason = "bot-a may not run a shell"
+```
+
 #### Revoke and rekey
 
 - `project.rekey` replaces the project key. The old child is stopped and the

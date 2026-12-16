@@ -1401,6 +1401,28 @@ impl<P: Platform> Kernel<P> {
                     }
                 }
 
+                // Durable appends (card a93f7abe): replay the write-ahead log past the
+                // checkpoint, then queue every event to it. A log that cannot be read
+                // back is not skipped: the node refuses to boot, like an unreadable
+                // checkpoint.
+                if let Some(ref ckpt_path) = chain_config.effective_checkpoint_path() {
+                    let json_path = std::path::PathBuf::from(ckpt_path);
+                    let rvf_path = json_path.with_extension("rvf");
+                    let wal_path = json_path.with_extension("wal");
+                    // The log then only has to cover what came after the checkpoint file.
+                    let covered = if rvf_restored_from.is_some() { Some(cm.head_sequence()) } else { None };
+                    cm.attach_wal(&wal_path, &rvf_path, covered).map_err(|e| {
+                        KernelError::Boot(format!(
+                            "chain log {} cannot be used: {e}. Move it aside only if you accept losing the events it holds.",
+                            wal_path.display()
+                        ))
+                    })?;
+                    boot_log.push(BootEvent::info(
+                        BootPhase::Services,
+                        format!("Chain log attached: {}", wal_path.display()),
+                    ));
+                }
+
                 boot_log.push(BootEvent::info(
                     BootPhase::Services,
                     format!(
@@ -2098,7 +2120,32 @@ impl<P: Platform> Kernel<P> {
                 // default set.
                 let genesis_rules = match overlay_prepared.as_ref() {
                     Some(p) => p.rules().to_vec(),
-                    None => genesis_rules,
+                    // The user daemon (or any kernel with no project overlay):
+                    // `<runtime root>/user-overlay.toml` adds tighten-only
+                    // rules, asker-scoped ones included, to its own set, so
+                    // `governance.parent.push` carries them to children
+                    // (ADR-103 A18, N21). A missing file adds nothing; a bad
+                    // one refuses the boot.
+                    None => {
+                        let mut rules = genesis_rules;
+                        let file = runtime_paths.user_overlay();
+                        let added = crate::governance_overlay::load_user_overlay_rules(&file, &rules)
+                            .map_err(|e| {
+                                KernelError::BootRefused(format!(
+                                    "user governance overlay {} refused at `{}`: {e}; fix it and start again",
+                                    file.display(),
+                                    e.key()
+                                ))
+                            })?;
+                        if !added.is_empty() {
+                            boot_log.push(BootEvent::info(
+                                BootPhase::Services,
+                                format!("User governance overlay: {} rule(s) from {}", added.len(), file.display()),
+                            ));
+                        }
+                        rules.extend(added);
+                        rules
+                    }
                 };
 
                 // Anchor genesis rules to chain

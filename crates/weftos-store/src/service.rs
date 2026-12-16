@@ -311,6 +311,12 @@ impl StoreService {
         self.objects.clone()
     }
 
+    /// Whether the backend describes and lists objects without reading their bytes
+    /// ([`ObjectBackend::cheap_metadata`]). False for the local file backend.
+    pub fn cheap_metadata(&self) -> bool {
+        self.objects.cheap_metadata()
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.st.lock_or_die("store state")
     }

@@ -195,6 +195,8 @@ clawft-mesh-local = { workspace = true }
 weft-licence = { path = "../weft-licence", default-features = false }
 # Self dev-dependency: turns `test-support` on for this crate's integration tests.
 clawft-weave = { path = ".", features = ["test-support"] }
+# W2: the shared weave wire shapes; the wire fixtures test reads the daemon's real output with them.
+weftos-weave-wire = { path = "../weftos-weave-wire" }
 
 [target.'cfg(unix)'.dev-dependencies]
 clawft-mesh-local = { workspace = true, features = ["testing"] }

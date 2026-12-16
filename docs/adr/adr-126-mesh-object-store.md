@@ -868,6 +868,37 @@ PG address); pass credentials by file path only. Never point it at PG or any sha
   transfer already in progress may finish. That's accepted (owner).
 - **Notifications drive cache invalidation:** on nodes and mounts, a bucket event tells
   rclone (`vfs/forget`) or the `weftos-store` client that an object changed.
+- **Browsing from the hosted dashboard (WO-067, 2026-11-14).** The dashboard's file view reads a
+  store through two read-only dashboard actions, `store.browse.ls` and `store.browse.get`
+  (`crates/clawft-weave/src/store_browse.rs`). They travel on the existing heartbeat/action
+  channel. The wire contract is section 6 of `docs/plans/adr-108-p2b-p3-contract.md`. Each request:
+  - runs as the requesting `member:<id>` principal on the governed path (`list`, `head`, `get`:
+    grants, suspension, activity log), never as the operator, and
+  - first has to pass a node-local, deny-by-default prefix allow-list, `store-browse.json` in the
+    runtime dir, which only the operator writes.
+
+  Reads return at most 8 KiB per call (4 KiB by default), paged by offset. The cap comes from
+  the dashboard's 16 KiB action result. Objects over 8 MiB are described but not read: the
+  backend has no ranged read yet. No write, delete, grant or admin verb is reachable this way.
+  The operator `store.ls` and `store.get` verbs are unchanged and still need the local socket.
+
+  Browsing is RustFS-only. On the local file backend, `head` and `list` read object bytes (one
+  listing reads every byte under the prefix), so every browse request there is refused with
+  `unsupported` before anything is read. Text that would trip the dashboard's field-name filter
+  (credential-shaped, such as `"api_key": …`) is withheld: the result carries metadata and
+  `withheld: true`, never the text in another encoding.
+
+  Two known limits, standing until the owner decides otherwise:
+  - **`store-browse.json` is the exposure decision for dashboard reads.** These reads run as
+    `Caller::local`, so the store's ADR-120 exposure switch is not consulted, even though the
+    content leaves the node for the hosted dashboard's database. Naming a principal and a prefix
+    in `store-browse.json` is the operator's decision to expose that prefix to that dashboard
+    user.
+  - **The node trusts the principal the dashboard writes.** The payload's `member:<id>` is set by
+    the dashboard's database (a `security definer` RPC from `auth.uid()`). It is not signed, and
+    the node cannot check it. A compromised dashboard database can therefore read as any member
+    `store-browse.json` names, within that member's grants and prefixes, and no further. A signed
+    request is the longer-term alternative.
 
 ### 7. The `weftos-store` crate
 

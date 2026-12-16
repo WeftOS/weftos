@@ -241,6 +241,12 @@ pub mod store_watch;
 pub mod store_svc;
 /// ADR-126 S1: `store.*` operator verbs.
 pub mod store_rpc;
+/// WO-067: read-only `store.browse.*` dashboard actions, their policy file and name checks.
+pub mod store_browse;
+pub mod store_browse_path;
+pub mod store_browse_policy;
+pub mod store_browse_store;
+pub mod store_browse_wt;
 pub mod store_drive;
 pub mod store_error;
 /// Needs `weftos_store::drive::view`, which is Unix-only; `store.view.*` answers "not supported" elsewhere.

@@ -1,0 +1,269 @@
+# PROPOSED owner approval rows: weft-batch5 landing (code head 42eb34a6e on lane/weft-batch5, base e5212f387 = w2/rc-integration)
+# NOT applied. Append to config/diff-gate-approvals.toml yourself (agents never write that file).
+# Blobs are the file versions at 42eb34a6e (later commits on the lane only add docs/plans files). 33 rows: 8 net, 2 new-dep, 3 process,
+# 20 sensitive-crate (blob rows). net/process/new-dep patterns are narrowed to the finding keywords, as in the existing approvals file.
+# Rows whose reason says 'needs a new owner row' or 'ONLY if' need a real owner decision first (see batch5-progress.md).
+
+[[approval]]
+rule        = "net"
+path        = "crates/clawft-weave/tests/governance_user_scoped.rs"
+pattern     = 'tokio::net::'
+blob        = "22842e3a08b1681250434ad2663e199a36746d8d"
+reason      = "test-owned user and project daemons listening on unix sockets under a temp dir (w2/gov-user-scoped); new owner row"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/weftos-router-leaf/src/link.rs"
+pattern     = 'std::net|TcpStream|UdpSocket'
+blob        = "38253aaaca65ddf6430cf14b3e981f981b1c8a2f"
+reason      = "ADR-103 leaf client (owner 2026-11-15 00:14 ET): UDP 9490 discovery probe plus outbound TCP to the verified parent endpoint only; no listener"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/weftos-router-leaf/tests/fake_parent.rs"
+pattern     = 'TcpListener|UdpSocket|std::net::'
+blob        = "491f59bacf1c9788df64b3d89f6e084c001fbd6b"
+reason      = "test-only fake parent bound to 127.0.0.1:0 (owner 2026-11-15 00:14 ET)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/weftos-venq-xensiv/src/mesh.rs"
+pattern     = 'tokio::net::Unix'
+blob        = "a9aa946692937a32a6bd6fab2f13ca60c883dd95"
+reason      = "unix-socket client of the node daemon (mesh publish/subscribe over the local weave socket); unit tests bind a unix listener in a temp dir. Not in the 2026-11-15 rows (the older gate did not flag unix sockets): needs a new owner row"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/weftos-venq-xensiv/src/mqtt.rs"
+pattern     = 'tokio::net::|TcpStream'
+blob        = "39dec7c5f145695846929f21308cb5c10c61c729"
+reason      = "MQTT 3.1.1 mirror: one outbound TCP client connection to the operator-given broker (--mqtt, open/anonymous by owner decision 2026-11-15 9:43 AM ET); no listener"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/weftos-venq-xensiv/src/router.rs"
+pattern     = 'tokio::net::Unix'
+blob        = "d8b08ebc43764468f8008d5224c18d7fd2fdf1a0"
+reason      = "unix-socket client of arduino-router (msgpack-RPC). Not in the 2026-11-15 rows (the older gate did not flag unix sockets): needs a new owner row"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/weftos-venq-xensiv/tests/mqtt_and_mesh.rs"
+pattern     = 'TcpListener'
+blob        = "adf93add48e9889b6f20932e5e490b2a463b0be9"
+reason      = "test-only: binds and releases 127.0.0.1:0 to obtain a closed port for the broker-down case (owner 2026-11-15 9:43 AM ET)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/weftos-venq-xensiv/tests/support/mod.rs"
+pattern     = 'tokio::net::|TcpListener|UnixListener'
+blob        = "44be819f96031c6da03ffd93fdd2090730e4e28e"
+reason      = "test-only fakes bound to 127.0.0.1:0 and to a unix socket in a temp dir (owner 2026-11-15 9:43 AM ET for the broker; the unix fakes need a new owner row)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/clawft-weave/Cargo.toml"
+pattern     = 'weftos-weave-wire[[:space:]]*=[[:space:]]*\{[[:space:]]*path[[:space:]]*=[[:space:]]*"../weftos-weave-wire"'
+blob        = "281df2fec64788b7777fce4303dbe6b8e88a7946"
+reason      = "D3 (owner 2026-11-09): clawft-weave dev-dependency on the shared weave wire crate, for the golden wire-fixture assertions. ONLY if the owner decides the wire crate ships in this RC (queue decision 4)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/weftos-router-leaf/Cargo.toml"
+pattern     = 'weftos-leaf-types = \{ path = "../weftos-leaf-types"'
+blob        = "815696bb14ea0c6b888355fdb4c58b4e9ab60633"
+reason      = "router leaf uses the in-tree ADR-103 wire schema crate (path dep, no new download) (owner 2026-11-15 00:14 ET)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "process"
+path        = "crates/clawft-weave/tests/chain_durable_kill_e2e.rs"
+pattern     = 'CARGO_BIN_EXE_weaver|Command::new\("kill"\)|process::\{Child, Command, Stdio\}'
+blob        = "52338760367f8011a9d089b41d1d082d8be45166"
+reason      = "test-only: spawns a test-owned weaver (own HOME and runtime dir) and SIGKILLs it, and sends two SIGTERMs with the external `kill` to that child pid only; fixed argv, no shell. The SIGTERM test cannot use Child::kill (that is SIGKILL); queue decision 12"
+approved_by = "owner"
+
+[[approval]]
+rule        = "process"
+path        = "crates/weftos-router-leaf/src/telemetry.rs"
+pattern     = 'Command::new\(iw\)'
+blob        = "2059f3bb25e3f4fba3b51498242c79a98b0acc06"
+reason      = "read-only `iw dev` / `iw dev <if> station dump` for Wi-Fi station telemetry; fixed argv, no shell (owner 2026-11-15 00:14 ET)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "process"
+path        = "crates/weftos-venq-xensiv/tests/support/mod.rs"
+pattern     = 'CARGO_BIN_EXE_weftos-venq-xensiv|Command::new\("kill"\)|process::Child'
+blob        = "44be819f96031c6da03ffd93fdd2090730e4e28e"
+reason      = "test-only: spawns this crate's own binary against fake router/kernel/broker and runs `kill -TERM <child pid>` on that child; fixed argv, no shell (owner 2026-11-15 9:43 AM ET)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/boot.rs"
+pattern     = "*"
+blob        = "b9d129481ef110f262b7190eb12c95be50aedc8e"
+reason      = "batch5 items 4 and 6: user-overlay.toml read at boot (gov-user-scoped) and chain write-ahead log attach (i2-chain-durable-ack)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/chain.rs"
+pattern     = "*"
+blob        = "b28c09c1a2f50dc7ebde893cb709a384fefa6699"
+reason      = "batch5 item 6 (refresh/i2-chain-durable-ack): chain write-ahead log, group-commit fsync, and the RC-merge reset that keeps post-checkpoint records"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/chain_wal.rs"
+pattern     = "*"
+blob        = "bd3804c3ce78ee7e5aab154ced0bebb38d385976"
+reason      = "batch5 item 6 (refresh/i2-chain-durable-ack): chain write-ahead log, group-commit fsync, and the RC-merge reset that keeps post-checkpoint records"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/governance_overlay.rs"
+pattern     = "*"
+blob        = "1a350b2ef78417e94a74cbe0cab7b247dba87c07"
+reason      = "batch5 item 4 (w2/gov-user-scoped): user-overlay governance, tighten-only, fail-closed"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/lib.rs"
+pattern     = "*"
+blob        = "ec79ef7b5a09b255d2fda3ae0fd75564df0a17ee"
+reason      = "batch5 item 4 (w2/gov-user-scoped): user-overlay governance, tighten-only, fail-closed"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/daemon.rs"
+pattern     = "*"
+blob        = "4fd47b37ea5ad579d92187b71bf27a9dcbd5be2d"
+reason      = "batch5 item 6 (refresh/i2-chain-durable-ack): chain.append waits for the event to be fsynced before it replies"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/dashboard_actions.rs"
+pattern     = "*"
+blob        = "959a70f4ef03c60b05dd638903cfac1e30a19b83"
+reason      = "batch5 reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/lib.rs"
+pattern     = "*"
+blob        = "ddb7ad627373220bf06238a0fc8afc9f8b9cc42a"
+reason      = "batch5 reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/project_fetch_grants.rs"
+pattern     = "*"
+blob        = "a69af21198066a2293b18f3717eddd71ed06bb61"
+reason      = "batch5 reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_browse.rs"
+pattern     = "*"
+blob        = "d3826e1f069f1aff43abd517a916d500c0ac92b2"
+reason      = "batch5 item 5 (w2/wo069-browse-wire): WO-067/069 read-only store.browse dashboard actions, blob-reviewed file; owner security review requested (queue decision 10)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_browse_path.rs"
+pattern     = "*"
+blob        = "2f164334f33f0e3130f38ae32e556d7b2124eb78"
+reason      = "batch5 item 5 (w2/wo069-browse-wire): WO-067/069 read-only store.browse dashboard actions, blob-reviewed file; owner security review requested (queue decision 10)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_browse_policy.rs"
+pattern     = "*"
+blob        = "239706b328195c0af5a877cbd1f1d9965ec56e2d"
+reason      = "batch5 item 5 (w2/wo069-browse-wire): WO-067/069 read-only store.browse dashboard actions, blob-reviewed file; owner security review requested (queue decision 10)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_browse_store.rs"
+pattern     = "*"
+blob        = "394f5833faad2a8d04912dac5c8df9c3f818abd8"
+reason      = "batch5 item 5 (w2/wo069-browse-wire): WO-067/069 read-only store.browse dashboard actions, blob-reviewed file; owner security review requested (queue decision 10)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_browse_wt.rs"
+pattern     = "*"
+blob        = "05a634cf48fba26ce809d4102076b8251dbf623b"
+reason      = "batch5 item 5 (w2/wo069-browse-wire): WO-067/069 read-only store.browse dashboard actions, blob-reviewed file; owner security review requested (queue decision 10)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_worktree.rs"
+pattern     = "*"
+blob        = "af8f323c8944580a1bed37be9b191736c8d56197"
+reason      = "batch5 reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_worktree_views.rs"
+pattern     = "*"
+blob        = "2b7ed6972dd9822d116064b85e77ac407dd86f6f"
+reason      = "batch5 reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/backend.rs"
+pattern     = "*"
+blob        = "c18bf3e9204f1c0fd55551dfb617b34226c6b712"
+reason      = "batch5 item 5 (w2/wo067-daemon, w2/wo069-browse-wire): ObjectBackend::cheap_metadata and its tests (file backend does not claim cheap metadata)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/mem.rs"
+pattern     = "*"
+blob        = "864dfc95b7420fde74cf3ddfa5949fa1e38671e7"
+reason      = "batch5 item 5 (w2/wo067-daemon, w2/wo069-browse-wire): ObjectBackend::cheap_metadata and its tests (file backend does not claim cheap metadata)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/rustfs.rs"
+pattern     = "*"
+blob        = "bf8ad262d9b2907a91fa802d1d6896e2babb1ef6"
+reason      = "batch5 item 5 (w2/wo067-daemon, w2/wo069-browse-wire): ObjectBackend::cheap_metadata and its tests (file backend does not claim cheap metadata)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/service.rs"
+pattern     = "*"
+blob        = "b546f79c27b695529bdbf79ba3836fdb1d1a7748"
+reason      = "batch5 item 5 (w2/wo067-daemon, w2/wo069-browse-wire): ObjectBackend::cheap_metadata and its tests (file backend does not claim cheap metadata)"
+approved_by = "owner"

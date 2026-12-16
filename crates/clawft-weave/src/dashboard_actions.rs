@@ -1,6 +1,7 @@
 //! Dashboard actions (ADR-108 P2): work the dashboard queues for this node and
 //! hands over in the heartbeat answer, `{ok, actions: [{id, kind, payload,
-//! created_at}]}`. Kinds: `install`, `update`, `remove`, `pair`, `route`, `agent.install`, `agent.uninstall`, `expose.set`.
+//! created_at}]}`. Kinds: `install`, `update`, `remove`, `pair`, `route`, `agent.install`, `agent.uninstall`, `expose.set`,
+//! and the read-only `store.browse.ls` and `store.browse.get` (WO-067, [`crate::store_browse`]).
 //!
 //! The reporter keeps a bounded in-memory queue, acknowledges each action with
 //! `POST /api/nodes/actions/{id}/result` (`{status, result}`, node token as the
@@ -22,9 +23,20 @@ use serde_json::{Value, json};
 pub const MAX_QUEUE: usize = 64;
 /// Most actions (and outcomes) remembered for `dashboard.actions`.
 pub const MAX_LOG: usize = 128;
-/// Kinds the dashboard defines (ADR-108; `route` is ADR-116 R3, `agent.install` ADR-121 O3).
-pub const KINDS: [&str; 8] =
-    ["install", "update", "remove", "pair", "route", "agent.install", "agent.uninstall", "expose.set"];
+/// Kinds the dashboard defines (ADR-108; `route` is ADR-116 R3, `agent.install` ADR-121 O3,
+/// `store.browse.*` WO-067).
+pub const KINDS: [&str; 10] = [
+    "install",
+    "update",
+    "remove",
+    "pair",
+    "route",
+    "agent.install",
+    "agent.uninstall",
+    "expose.set",
+    "store.browse.ls",
+    "store.browse.get",
+];
 
 /// An action as the dashboard sends it.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -88,6 +100,9 @@ pub fn default_handlers() -> HashMap<String, Arc<dyn ActionHandler>> {
     m.insert(crate::agent_install::KIND.to_owned(), Arc::new(crate::agent_install::AgentInstallHandler::from_process()));
     m.insert(crate::agent_uninstall::KIND.to_owned(), Arc::new(crate::agent_uninstall::AgentUninstallHandler::from_process()));
     m.insert(crate::expose_set::KIND.to_owned(), Arc::new(crate::expose_set::ExposeSetHandler::from_process()));
+    for k in crate::store_browse::KINDS {
+        m.insert(k.to_owned(), Arc::new(crate::store_browse::BrowseHandler::from_process(k)));
+    }
     m
 }
 

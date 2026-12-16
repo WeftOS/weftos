@@ -249,6 +249,14 @@ pub trait ObjectBackend: Send + Sync {
     fn list_stamped(&self, bucket: &str, prefix: &str) -> Result<Vec<(ObjectMeta, String)>, BackendError> {
         Ok(self.list(bucket, prefix)?.into_iter().map(|m| (m, String::new())).collect())
     }
+    /// True when [`Self::head`] and [`Self::list`] answer from metadata alone, without reading any
+    /// object's bytes (RustFS: a HEAD and a ListObjectsV2 page). A caller that lets remote,
+    /// repeatable requests describe or list objects (the dashboard's store browse, WO-067) refuses
+    /// a backend that says false, because there one listing reads every byte under the prefix.
+    /// The default is false: a backend has to claim it.
+    fn cheap_metadata(&self) -> bool {
+        false
+    }
     /// Put with Object Lock headers (retention and/or legal hold). Needs a bucket made with
     /// [`AdminBackend::create_locked_bucket`]; others answer [`BackendError::Unsupported`].
     fn put_locked(&self, _bucket: &str, _key: &str, _data: &[u8], _opts: &PutOpts) -> Result<LockedPut, BackendError> {

@@ -506,6 +506,32 @@ cmd_wasi() {
     report_binary_size "$TARGET_DIR/wasm32-wasip2/${profile}/clawft_wasm.wasm" "WASI WASM"
 }
 
+# ADR-103 certified leaf for the OpenWrt router (Wavlink WL-WN586X3, MT7981B
+# aarch64). Static musl via cargo-zigbuild, size profile release-router.
+# Needs: rustup target aarch64-unknown-linux-musl, zig, cargo-zigbuild.
+cmd_router_leaf() {
+    local target="aarch64-unknown-linux-musl" profile="${PROFILE:-release-router}"
+    # The repo pin (rust-toolchain.toml) may lack the musl std; fall back to
+    # a toolchain that has it rather than downloading one. ROUTER_LEAF_TOOLCHAIN
+    # overrides the choice.
+    local tc="${ROUTER_LEAF_TOOLCHAIN:-}"
+    if [ -z "$tc" ] && ! rustup target list --installed 2>/dev/null | grep -qx "$target"; then
+        if rustup +stable target list --installed 2>/dev/null | grep -qx "$target"; then tc=stable; fi
+    fi
+    header "Building weftos-router-leaf ($target, profile: $profile${tc:+, toolchain: $tc})"
+    if [ -n "$tc" ]; then export RUSTUP_TOOLCHAIN="$tc"; fi
+    if ! check_target_installed "$target"; then return 1; fi
+    if ! command -v cargo-zigbuild >/dev/null 2>&1; then
+        printf "  ${RED}FAIL${NC}  cargo-zigbuild not installed (cargo install cargo-zigbuild; needs zig)\n"
+        return 1
+    fi
+    timer_start
+    run_cmd cargo zigbuild -p weftos-router-leaf --profile "$profile" --target "$target"
+    timer_end
+    report_binary_size "${CARGO_TARGET_DIR:-target}/${target}/${profile}/weftos-router-leaf" "router leaf"
+    if [ -n "$tc" ]; then unset RUSTUP_TOOLCHAIN; fi
+}
+
 # ADR-103 D9 Wasmtime project kernel. The guest is a core wasm32-wasip1 module
 # (not the wasip2 library above) and the runner is the native Wasmtime process the
 # user daemon launches; the daemon itself never links Wasmtime. Debug builds by
@@ -3185,6 +3211,8 @@ ${BOLD}Commands:${NC}
                   documented budget (WEFT-389 / M5-A).
                   See docs/architecture/wasm-bundle-size.md
   atlas-bench     egui render stress test for the Trajectory Atlas (writes target/atlas-bench.md)
+  router-leaf     Build weftos-router-leaf for the OpenWrt router (aarch64 musl,
+                  cargo-zigbuild, profile release-router)
   wasm-panel      Build the VSCode dev-panel wasm bundle (clawft-gui-egui)
                   via wasm-pack / cargo + wasm-bindgen + wasm-opt -Oz, then
                   gate against the panel size budget. (WEFT-484 / M6-B)
@@ -3639,6 +3667,7 @@ main() {
         gen-config-reference) cmd_gen_config_reference ;;
         check-rpc-reference) cmd_check_rpc_reference ;;
         test-mesh-service) cmd_test_mesh_service ;;
+        router-leaf) cmd_router_leaf ;;
         check-tests)  cmd_check_tests ;;
         check-wasm-bindgen-pin) cmd_check_wasm_bindgen_pin ;;
         check-mesh-no-owned-state) cmd_check_mesh_no_owned_state ;;

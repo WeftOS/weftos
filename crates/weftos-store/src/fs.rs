@@ -902,4 +902,13 @@ mod tests {
         assert_eq!(std::fs::read(&p).unwrap(), b"new");
         assert_private(&p);
     }
+
+    /// head and list here read every byte (the etag is a BLAKE3 of the content), so the backend
+    /// must not claim cheap metadata: the dashboard's browse refuses on that answer (WO-067).
+    #[test]
+    fn the_file_backend_does_not_claim_cheap_metadata() {
+        let (_d, b) = be();
+        assert!(!b.cheap_metadata());
+        assert!(crate::MemBackend::new().cheap_metadata());
+    }
 }

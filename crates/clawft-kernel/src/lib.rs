@@ -218,6 +218,11 @@ pub mod chain;
 #[cfg(feature = "exochain")]
 pub mod chain_anchor;
 /// Real ML-DSA-65 signing of ExoChain checkpoints and the legacy policy (ADR-129).
+/// Write-ahead log: durable acknowledgement of chain appends (card a93f7abe).
+#[cfg(feature = "exochain")]
+pub mod chain_wal;
+#[cfg(all(test, feature = "exochain"))]
+mod chain_wal_tests;
 #[cfg(feature = "exochain")]
 pub mod chain_pq;
 /// `chain.get`: one event in full plus its checkpoint-signature coverage.
@@ -248,6 +253,8 @@ mod chain_hash_tests;
 mod governance_overlay_tests;
 #[cfg(all(test, feature = "exochain"))]
 mod governance_principal_tests;
+#[cfg(all(test, feature = "exochain"))]
+mod governance_user_overlay_tests;
 #[cfg(all(test, feature = "exochain"))]
 mod governance_overlay_prop_tests;
 #[cfg(all(test, feature = "exochain"))]

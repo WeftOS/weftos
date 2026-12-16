@@ -45,6 +45,8 @@ mod publish_env;
 
 use dispatch::dispatch;
 use views::*;
+// The browse adapter (`store_browse_wt`) reads the same trust-filtered registry the verbs do.
+pub(crate) use views::{trust_json, trusted_entries};
 
 /// Serialises a principal's `create` from the live check to the meta write (card 5e5b5d23, L-a).
 pub(crate) static CREATE_LOCK: Mutex<()> = Mutex::new(());
@@ -227,7 +229,7 @@ struct Names {
 const REGISTRY_CHANNEL: &str = "wt-registry";
 
 /// The switch: `WEFTOS_WT_REGISTRY_STORE=1` moves the registry out of the project store. Off by default.
-fn registry_switch() -> bool {
+pub(crate) fn registry_switch() -> bool {
     std::env::var("WEFTOS_WT_REGISTRY_STORE").is_ok_and(|v| v == "1")
 }
 
@@ -275,6 +277,11 @@ fn trusted_key(s: &str) -> Result<[u8; 32], String> {
 impl SignCfg {
     pub fn off() -> Self {
         Self::default()
+    }
+
+    /// A trusted-key file is configured: only verified registry entries may be listed or browsed.
+    pub(crate) fn has_trusted(&self) -> bool {
+        self.trusted.is_some()
     }
 
     pub fn new(key: Option<[u8; 32]>, trusted: Option<Vec<[u8; 32]>>, require: bool) -> Self {

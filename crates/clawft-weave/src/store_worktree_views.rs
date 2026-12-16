@@ -145,7 +145,7 @@ pub(super) fn worktree_stores(svc: &StoreService, mesh: &str, project: &str) -> 
 
 /// The registry's entries as this follower should see them: all of them, or with a trusted-key
 /// file the ones that verify (all of them when `REQUIRE_SIGNED` is off).
-pub(super) fn trusted_entries(b: &Op, reg: &str, sign: &SignCfg) -> weftos_store::overlay::Result<(Vec<RegistryEntry>, Vec<String>)> {
+pub(crate) fn trusted_entries<B: weftos_store::overlay::ObjectBackend>(b: &B, reg: &str, sign: &SignCfg) -> weftos_store::overlay::Result<(Vec<RegistryEntry>, Vec<String>)> {
     Ok(match &sign.trusted {
         Some(t) => {
             let (v, bad) = list_trusted_lenient(b, reg, &Trusted(t), sign.require)?;
@@ -156,7 +156,7 @@ pub(super) fn trusted_entries(b: &Op, reg: &str, sign: &SignCfg) -> weftos_store
 }
 
 /// Each listed entry's trust, for verb output (`{}` when no trusted-key file is set).
-pub(super) fn trust_json(b: &Op, reg: &str, sign: &SignCfg) -> Value {
+pub(crate) fn trust_json<B: weftos_store::overlay::ObjectBackend>(b: &B, reg: &str, sign: &SignCfg) -> Value {
     let Some(t) = &sign.trusted else { return json!({}) };
     match list_trusted_gen(b, reg, &Trusted(t), false) {
         Ok((v, bad)) => {

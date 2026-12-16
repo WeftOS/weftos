@@ -1,0 +1,22 @@
+[package]
+name = "weftos-router-leaf"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "ADR-103 certified leaf for an OpenWrt router: signed router telemetry to a WeftOS parent over blocking std::net"
+
+# Size-tuned build for the router (MT7981B, 4.7 MB flash free):
+#   cargo zigbuild -p weftos-router-leaf --profile release-router \
+#       --target aarch64-unknown-linux-musl
+# The profile lives in the workspace root Cargo.toml; `scripts/build.sh router-leaf` runs it.
+
+[[bin]]
+name = "weftos-router-leaf"
+path = "src/main.rs"
+
+[dependencies]
+weftos-leaf-types = { path = "../weftos-leaf-types", features = ["std"] }
+ed25519-dalek = { workspace = true }
+serde_json = { workspace = true }

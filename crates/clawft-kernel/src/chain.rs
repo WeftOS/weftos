@@ -28,6 +28,7 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use ed25519_dalek::{SigningKey, VerifyingKey};
@@ -1089,6 +1090,8 @@ struct LocalChain {
     max_replay_window: u64,
     /// Live fan-out for [`ChainManager::subscribe`].
     hub: crate::chain_subscribe::EventHub,
+    /// Write-ahead log; every event is queued to it before it is visible.
+    wal: Option<Arc<crate::chain_wal::ChainWal>>,
 }
 
 impl LocalChain {
@@ -1105,6 +1108,7 @@ impl LocalChain {
             rule_hash_provider: None,
             max_replay_window: crate::chain_subscribe::DEFAULT_MAX_REPLAY_WINDOW,
             hub: Default::default(),
+            wal: None,
         }
     }
 
@@ -1132,6 +1136,7 @@ impl LocalChain {
             rule_hash_provider: None,
             max_replay_window: crate::chain_subscribe::DEFAULT_MAX_REPLAY_WINDOW,
             hub: Default::default(),
+            wal: None,
         }
     }
 
@@ -1214,6 +1219,9 @@ impl LocalChain {
         self.sequence += 1;
         self.events_since_checkpoint += 1;
         self.hub.publish(&event);
+        if let Some(w) = &self.wal {
+            w.append(&event);
+        }
         self.events.push(event);
 
         // Auto-checkpoint
@@ -1604,6 +1612,155 @@ impl ChainManager {
         chain
             .append_with_key(source.into(), kind.into(), payload, idempotency_key)
             .clone()
+    }
+
+    /// Attach the write-ahead log at `wal_path`, paired with the checkpoint
+    /// file `rvf_path` (card a93f7abe).
+    ///
+    /// Recovers what the log holds, replays the events past the checkpoint
+    /// through the same hash-link checks [`Self::append_signed`] applies, and
+    /// from then on queues every event to the log before it is visible.
+    ///
+    /// `covered_through` is the head sequence of the checkpoint file this
+    /// chain was loaded from, or `None` when it was not loaded from one (a
+    /// fresh chain, or a legacy JSON file): then the log must also hold the
+    /// events already in memory, genesis included, so they are written to it.
+    pub fn attach_wal(
+        &self,
+        wal_path: &Path,
+        rvf_path: &Path,
+        covered_through: Option<u64>,
+    ) -> Result<(), String> {
+        let (wal, recovered) = crate::chain_wal::ChainWal::open(wal_path, rvf_path)?;
+        let mut chain = self.inner.lock().map_err(|e| format!("lock: {e}"))?;
+        let fresh = chain.events.len() == 1 && chain.events[0].kind == "genesis";
+        match covered_through {
+            Some(c) => {
+                wal.mark_covered(c);
+                if let Some(first) = recovered.first()
+                    && first.sequence > c + 1
+                {
+                    return Err(format!(
+                        "chain log starts at sequence {} but the checkpoint ends at {c}: events are missing",
+                        first.sequence
+                    ));
+                }
+            }
+            None => {
+                if let Some(first) = recovered.first() {
+                    if first.sequence != 0 {
+                        return Err(format!(
+                            "chain log starts at sequence {} with no checkpoint to hold 0..{}",
+                            first.sequence,
+                            first.sequence - 1
+                        ));
+                    }
+                    if fresh {
+                        // A new genesis is not reproducible (it is timestamped):
+                        // the log is the chain.
+                        chain.events.clear();
+                        chain.witness_entries.clear();
+                        chain.last_hash = [0u8; 32];
+                        chain.sequence = 0;
+                        chain.events_since_checkpoint = 0;
+                    }
+                }
+            }
+        }
+        for ev in recovered {
+            if let Some(mine) = chain.events.get(ev.sequence as usize) {
+                if mine.hash != ev.hash {
+                    return Err(format!(
+                        "chain log does not belong to this chain: sequence {} differs",
+                        ev.sequence
+                    ));
+                }
+                continue;
+            }
+            if ev.sequence != chain.sequence {
+                return Err(format!(
+                    "chain log gap: expected sequence {}, found {}",
+                    chain.sequence, ev.sequence
+                ));
+            }
+            let checks = (
+                ev.chain_id == chain.chain_id || chain.events.is_empty(),
+                ev.prev_hash == chain.last_hash,
+                ev.payload_hash == compute_payload_hash(&ev.payload),
+                ev.hash
+                    == compute_event_hash(
+                        ev.sequence,
+                        ev.chain_id,
+                        &ev.prev_hash,
+                        &ev.source,
+                        &ev.kind,
+                        &ev.timestamp,
+                        &ev.payload_hash,
+                        ev.rule_hash.as_ref(),
+                    ),
+            );
+            if checks != (true, true, true, true) {
+                return Err(format!(
+                    "chain log event {} fails its hash-link checks (chain id, prev, payload, hash: {checks:?})",
+                    ev.sequence
+                ));
+            }
+            if chain.events.is_empty() {
+                chain.chain_id = ev.chain_id;
+            }
+            chain.witness_entries.push(WitnessEntry {
+                prev_hash: [0u8; 32],
+                action_hash: ev.hash,
+                timestamp_ns: ev.timestamp.timestamp_nanos_opt().unwrap_or(0) as u64,
+                witness_type: WITNESS_PROVENANCE,
+            });
+            chain.last_hash = ev.hash;
+            chain.sequence = ev.sequence + 1;
+            chain.events_since_checkpoint += 1;
+            chain.events.push(ev);
+        }
+        if covered_through.is_none() {
+            // Events in memory that the log lacks (a fresh chain, a legacy file).
+            let have = wal.durable_sequence().map_or(0, |d| d + 1);
+            for ev in chain.events.iter().filter(|e| e.sequence >= have) {
+                wal.append(ev);
+            }
+        }
+        if let Some(head) = chain.events.last().map(|e| e.sequence) {
+            wal.wait_durable(head, Duration::from_secs(30)).map_err(|e| e.to_string())?;
+        }
+        info!(path = %wal_path.display(), head = chain.sequence, "chain log attached");
+        chain.wal = Some(Arc::new(wal));
+        Ok(())
+    }
+
+    /// Highest sequence confirmed on disk by the log, or `None` when no log
+    /// is attached or nothing is confirmed yet.
+    pub fn durable_sequence(&self) -> Option<u64> {
+        let w = self.inner.lock().unwrap().wal.clone()?;
+        w.durable_sequence()
+    }
+
+    /// Wait until `sequence` is confirmed on disk. Returns at once when no
+    /// log is attached (an in-memory chain makes no durability claim).
+    pub fn wait_durable(&self, sequence: u64, timeout: Duration) -> Result<(), crate::chain_wal::WalWaitError> {
+        let w = self.inner.lock().unwrap().wal.clone();
+        match w {
+            Some(w) => w.wait_durable(sequence, timeout),
+            None => Ok(()),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn inner_sync_count(&self) -> u64 {
+        self.inner.lock().unwrap().wal.as_ref().map_or(0, |w| w.sync_count())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn inner_fail_next_sync(&self) {
+        if let Some(w) = &self.inner.lock().unwrap().wal {
+            w.fail_next_sync();
+        }
     }
 
     /// Create a checkpoint.
@@ -2020,6 +2177,9 @@ impl ChainManager {
         chain.sequence = event.sequence.saturating_add(1);
         chain.events_since_checkpoint = chain.events_since_checkpoint.saturating_add(1);
         chain.hub.publish(&event);
+        if let Some(w) = &chain.wal {
+            w.append(&event);
+        }
         chain.events.push(event);
         if chain.checkpoint_interval > 0
             && chain.events_since_checkpoint >= chain.checkpoint_interval
@@ -2303,6 +2463,7 @@ impl ChainManager {
         self.save_gate.run_before_write();
         write_file_atomic(path, &snap.bytes)?;
         self.note_saved(path, &snap);
+        self.wal_checkpoint_landed(path, snap.last_seq);
         self.save_gate.durable_next.fetch_max(snap.last_seq + 1, Ordering::SeqCst);
         Ok(snap.last_seq)
     }
@@ -2334,7 +2495,29 @@ impl ChainManager {
         self.save_gate.run_before_write();
         write_file_atomic(path, &snap.bytes)?;
         self.note_saved(path, &snap);
+        self.wal_checkpoint_landed(path, snap.last_seq);
         Ok(())
+    }
+
+    /// Test hook: run `hook` after a snapshot is encoded and before it is
+    /// written, with the save mutex held and the chain mutex free.
+    #[cfg(test)]
+    pub(crate) fn set_before_write_hook(&self, hook: Option<Arc<dyn Fn() + Send + Sync>>) {
+        *self.save_gate.before_write.lock().unwrap() = hook;
+    }
+
+    /// The checkpoint file `path`, holding every event through `head`, is
+    /// durably on disk: the write-ahead log can drop those records. Events
+    /// appended after the snapshot was encoded stay in the log (see
+    /// [`crate::chain_wal::ChainWal::reset_after_checkpoint`]). A file that is
+    /// not the one the log is paired with changes nothing.
+    fn wal_checkpoint_landed(&self, path: &Path, head: u64) {
+        let wal = self.inner.lock().ok().and_then(|c| c.wal.clone());
+        if let Some(w) = wal
+            && w.is_paired_with(path)
+        {
+            w.reset_after_checkpoint(head);
+        }
     }
 
     /// Record a written snapshot: remember its signed checkpoint so
