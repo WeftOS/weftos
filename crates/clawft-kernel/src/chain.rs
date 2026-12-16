@@ -2499,6 +2499,13 @@ impl ChainManager {
         Ok(())
     }
 
+    /// Test hook: run `hook` after a snapshot is encoded and before it is
+    /// written, with the save mutex held and the chain mutex free.
+    #[cfg(test)]
+    pub(crate) fn set_before_write_hook(&self, hook: Option<Arc<dyn Fn() + Send + Sync>>) {
+        *self.save_gate.before_write.lock().unwrap() = hook;
+    }
+
     /// The checkpoint file `path`, holding every event through `head`, is
     /// durably on disk: the write-ahead log can drop those records. Events
     /// appended after the snapshot was encoded stay in the log (see

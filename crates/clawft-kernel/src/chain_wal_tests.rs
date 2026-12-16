@@ -1,7 +1,7 @@
 //! Tests for the chain write-ahead log (card a93f7abe).
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::chain::ChainManager;
@@ -339,4 +339,51 @@ fn restart_from_a_checkpoint_with_an_empty_log_attaches_and_is_durable() {
     assert_eq!(cm.durable_sequence(), Some(c));
     let s = cm.append("t", "k", None).sequence;
     cm.wait_durable(s, WAIT).unwrap();
+}
+
+/// The checkpoint is encoded under the chain lock but written after it is
+/// released, so events can be appended in between. They are (or will be)
+/// acknowledged, so the log reset that follows the checkpoint must keep them.
+fn events_appended_while_a_checkpoint_is_written(wait_inside_the_hook: bool) {
+    let p = paths();
+    let cm = Arc::new(fresh(&p));
+    append_n(&cm, 5);
+    let late = Arc::new(Mutex::new(0u64));
+    {
+        let (inner, late) = (Arc::clone(&cm), Arc::clone(&late));
+        let hook: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let last = append_n(&inner, 3);
+            if wait_inside_the_hook {
+                inner.wait_durable(last, WAIT).unwrap();
+            }
+            *late.lock().unwrap() = last;
+        });
+        cm.set_before_write_hook(Some(hook));
+    }
+    cm.save_to_rvf(&p.rvf).unwrap();
+    cm.set_before_write_hook(None);
+    let late = *late.lock().unwrap();
+    assert_eq!(late, 8);
+    // Everything acknowledged after the checkpoint, the late events included.
+    let last = append_n(&cm, 2);
+    cm.wait_durable(last, WAIT).unwrap();
+    assert_eq!(cm.durable_sequence(), Some(last));
+    drop(cm); // a crash as far as the files go
+
+    let cm = ChainManager::load_from_rvf(&p.rvf, 1000).unwrap();
+    let covered = cm.head_sequence();
+    assert_eq!(covered, 5, "the checkpoint holds only what was encoded");
+    cm.attach_wal(&p.wal, &p.rvf, Some(covered)).unwrap();
+    assert_eq!(cm.head_sequence(), last, "events appended during the checkpoint write are not lost");
+    assert!(cm.verify_integrity().valid);
+}
+
+#[test]
+fn events_acknowledged_during_a_checkpoint_write_survive_the_log_reset() {
+    events_appended_while_a_checkpoint_is_written(true);
+}
+
+#[test]
+fn events_still_queued_during_a_checkpoint_write_survive_the_log_reset() {
+    events_appended_while_a_checkpoint_is_written(false);
 }
