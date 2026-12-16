@@ -42,7 +42,7 @@ Method sets here are the registration points; per-method parameters and results 
 - [`llm.*`](#llm) (2)
 - [`mcp.*`](#mcp) (4)
 - [`memory.*`](#memory) (1)
-- [`mesh.*`](#mesh) (10)
+- [`mesh.*`](#mesh) (11)
 - [`node.*`](#node) (2)
 - [`project.*`](#project) (22)
 - [`resource.*`](#resource) (5)
@@ -375,6 +375,7 @@ Extension routes (prefix match unless the name is exact):
 
 | Route | Capability | Handler | Build condition |
 |-------|------------|---------|-----------------|
+| `mesh.bot.call` | Write | `mesh_bot_rpc::handle` | `all(feature = "tapestry-bots", unix)` |
 | `mesh.challenge` | Read | `mesh_local_rpc::handle` | `unix` |
 | `mesh.heartbeat` | Read | `mesh_local_rpc::handle` | `unix` |
 | `mesh.pair.cancel` | Admin | `mesh_pair_rpc::handle` | `all(feature = "placement", unix)` |
