@@ -4,11 +4,17 @@
 //! The frame is signed on the router's own path (`Journal::enqueue`), from a
 //! fixed seed and fixed clock, so the signature is a reproducible vector.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use weftos_leaf_types::link::{LeafCertificate, LinkError, SignedPublish};
 use weftos_router_leaf::envelope;
 use weftos_router_leaf::identity::Identity;
 use weftos_router_leaf::journal::{Enqueued, Journal};
+
+/// Gives each `signed_frame` call its own scratch directory: the two tests run
+/// in parallel in one process and must not delete each other's journal.
+static CALL: AtomicU32 = AtomicU32::new(0);
 
 const SCOPE: &str = "user:0123456789abcdef0123456789abcdef";
 const NOW: u64 = 1_794_716_610; // 2026-11-15T04:23:30Z
@@ -33,7 +39,8 @@ fn signed_frame() -> (SignedPublish, [u8; 32]) {
     let cert = LeafCertificate::issue(&parent, SCOPE.into(), mesh.verifying_key().to_bytes(),
         leaf.verifying_key().to_bytes(), 9, NOW - 60, NOW + 3600, vec!["input.publish".into()]).unwrap();
     let id = Identity::from_parts(leaf, cert, NOW).unwrap();
-    let dir = std::env::temp_dir().join(format!("weftos-router-leaf-strict-{}", std::process::id()));
+    let call = CALL.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("weftos-router-leaf-strict-{}-{call}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut journal = Journal::open(&dir.join("journal.cbor"), &id).unwrap();
     let topic = envelope::input_topic(&id.leaf_id());
