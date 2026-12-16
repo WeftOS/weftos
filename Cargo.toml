@@ -42,6 +42,8 @@ members = [
     "crates/clawft-graphify",
     "crates/clawft-lsp-extract",
     "crates/weftos-leaf-types",
+    # ADR-103 certified leaf for the OpenWrt router (std, blocking std::net).
+    "crates/weftos-router-leaf",
     # WEFT-520: LeWM world-model core traits (no_std). First of the 7-crate batch.
     "crates/weftos-worldmodel-core",
     # WEFT-521: LeWM trait impls (null/stub default; optional candle skeleton).
@@ -602,6 +604,12 @@ panic = "abort"
 # cargo-dist build profile
 [profile.dist]
 inherits = "release"
+
+# Size-tuned profile for `weftos-router-leaf` on the OpenWrt router
+# (4.7 MB flash free). `scripts/build.sh router-leaf` uses it.
+[profile.release-router]
+inherits = "release"
+opt-level = "z"
 
 [profile.release-wasm]
 inherits = "release"
