@@ -51,7 +51,7 @@ ADR-123 has no file. The number is reserved by a card on the dashboard board; do
 | [ADR-041](adr-041-chainanchor-trait.md) | ChainAnchor trait | Accepted — partially implemented | Architecture | K4 |
 | [ADR-042](adr-042-three-operating-modes.md) | Three operating modes | Accepted | Architecture | Sprint 16 |
 | [ADR-043](adr-043-blake3-shake256-migration.md) | BLAKE3 / SHAKE-256 migration | Accepted — partially implemented | Security | Sprint 16 |
-| [ADR-044](adr-044-wasm-wasip1-target.md) | WASM wasip1 target (alias for wasip2) | Accepted | Release | Sprint 14 |
+| [ADR-044](adr-044-wasm-wasip2-target.md) | WASM wasip1 target (alias for wasip2) | Accepted | Release | Sprint 14 |
 | [ADR-045](adr-045-tiered-router-permissions.md) | Tiered router permissions | Accepted | Architecture | Sprint 16 |
 | [ADR-046](adr-046-forest-of-trees-architecture.md) | Forest-of-trees architecture | Accepted | Architecture | Sprint 16 |
 | [ADR-047](adr-047-self-calibrating-tick.md) | Self-calibrating cognitive tick | Accepted | Architecture | DEMOCRITUS |

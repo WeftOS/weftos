@@ -2,7 +2,14 @@
 
 > 2026-10-18: `gui/` was removed with the Tauri shells (ADR-038). Its rows below are historical.
 
-Last triage: 2026-10-25 on `target-0.8.4` (after rc.15): `clawft-ui` and `docs/src`
+Last triage: 2026-12-16 on the 0.8.5 RC (CI on weftos-ci found `npm-audit` red): `clawft-ui` vite
+7.3.7 -> 7.3.8 (critical GHSA-p4f5-76q4-ffq7, dev-server remote code execution; in-range, so
+`package.json` is unchanged) and the moderate set (`typescript-eslint` 8.56.1 -> 8.76.0,
+`minimatch`, `semver`) by `npm audit fix`. `clawft-ui` is back to 0 findings; UI install, lint,
+`tsc -b`, `test:unit` (59 pass) and `vite build` pass in the CI container. Root has 12 moderates
+and `docs/src` 2, all below the gate (critical/high only).
+
+Previous triage: 2026-10-25 on `target-0.8.4` (after rc.15): `clawft-ui` and `docs/src`
 zod -> 4.6.x (GHSA-mrhx-c7xc-m3w5) by `npm audit fix` / install; root undici override
 7.30.0 -> 7.30.1 (GHSA-4qv8-2p9j-2685, GHSA-f72v-6w45-q472, GHSA-xjj6-f33q-929c). Root zod
 3.25.76 (no 3.x fix) and body-parser 2.3.0 (GHSA-27r3-jxmh-p828; 2.4.0 changes its ranges
