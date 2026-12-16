@@ -1,0 +1,24 @@
+# PROPOSED owner approval rows: batch7 (lane/weft-batch7), CI reds on the RC: tempfile dev-dependency for the vendored bot crates.
+# NOT applied. Append to config/diff-gate-approvals.toml yourself (agents never write that file).
+# Gate base a9387b513 (w2/rc-integration tip). Blobs are the file versions at the lane commit that last
+# touched these files (c47ec463a); the rows are blob-scoped, so any later edit to a listed file needs a fresh row. 2 rows.
+#
+# The other batch7 changes (clawft-ui/package-lock.json, agents/catalog.json, docs/reference/*, facts.json,
+# README.md, Cargo.lock, scripts/bench/baseline.json) raised no gate finding, so they have no row.
+# Cargo.lock gains only two dependency edges ("tempfile" on bot-hostd and bot-journal); no package stanza is new.
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/vendor-tapestry-bots/bot-hostd/Cargo.toml"
+pattern     = "*"
+blob        = "4d085668a466a4d6e8f1068dd7cef657c826000e"
+reason      = "[dev-dependencies] tempfile = \"3.27.0\": the unit tests in src/ use tempfile::tempdir and `cargo clippy --all-targets` type-checks them even with `[lib] test = false` (E0433 in the clippy CI job). tempfile is already a workspace dependency resolved at 3.27.0 (clawft-cli, clawft-app); Cargo.lock gains one dependency edge and no new package; dev-only, not linked into any shipped binary (lane/weft-batch7)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/vendor-tapestry-bots/bot-journal/Cargo.toml"
+pattern     = "*"
+blob        = "ad28a9c04f8e4e68242f0752a9de9c064ccd4a2c"
+reason      = "[dev-dependencies] tempfile = \"3.27.0\": same as bot-hostd; 15 test-code uses of tempfile::tempdir in src/ fail `cargo clippy --all-targets` with E0433 without it. Already in the lock at 3.27.0; dev-only (lane/weft-batch7)"
+approved_by = "owner"
