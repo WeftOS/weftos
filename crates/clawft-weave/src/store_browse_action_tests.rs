@@ -13,7 +13,7 @@ use crate::store_browse_policy::POLICY_FILE;
 
 fn env_with_policy(r: &super::tests::Rig, rules: Value) -> BrowseEnv {
     std::fs::write(r.d.path().join(POLICY_FILE), json!({"version": 1, "rules": rules}).to_string()).unwrap();
-    BrowseEnv { svc: r.svc.clone(), dir: r.d.path().to_owned() }
+    BrowseEnv { store: r.store.clone(), dir: r.d.path().to_owned() }
 }
 
 fn ann_rules() -> Value {
@@ -85,21 +85,43 @@ fn browsing_changes_nothing_in_the_store() {
     assert!(ops.iter().all(|o| o.starts_with("GetObject") || o.starts_with("HeadObject") || o.starts_with("Browse")), "only reads: {ops:?}");
 }
 
-/// The module calls only the service's read methods. A static guard so a later edit that adds a
-/// write path to the browse module fails here, not in review.
+/// The browse module never holds the store service, only [`BrowseStore`], and that view has only
+/// read methods. A static guard so a later edit that adds a write path fails here, not in review.
+/// This catches a method call (`.put(`), a UFCS call (`StoreService::put(&svc, …)` needs the type
+/// named), a raw backend (`operator_objects`), a new method on the view, and a detour through
+/// another module of this crate not on the allow-list. It is still a text check: a write hidden
+/// behind an allowed module, or a macro, would need review to catch.
 #[test]
-fn the_browse_module_calls_no_write_or_admin_method() {
-    let src = include_str!("store_browse.rs");
-    let code = src.split("#[cfg(test)]").next().unwrap();
-    for forbidden in [
+fn the_browse_module_reaches_the_store_only_through_the_read_view() {
+    let code = |src: &'static str| src.split("#[cfg(test)]").next().unwrap();
+    let browse = code(include_str!("store_browse.rs"));
+    let view = code(include_str!("store_browse_store.rs"));
+    let writes = [
         ".put(", ".put_", ".delete(", ".delete_", ".copy(", ".grant(", ".revoke(", ".set_grant_enabled(", ".create_store(",
         ".archive(", ".promote(", ".retire_node_store(", ".set_archive_keep(", ".archive_gc(", "list_as_operator(",
-        "store_rpc::", "set_lifecycle(", ".suspend(",
-    ] {
-        assert!(!code.contains(forbidden), "store_browse.rs calls {forbidden}");
+        "store_rpc::", "set_lifecycle(", ".suspend(", "operator_objects", "::put", "::delete", "::copy", "::grant",
+    ];
+    for (file, src) in [("store_browse.rs", browse), ("store_browse_store.rs", view)] {
+        for w in writes {
+            assert!(!src.contains(w), "{file} mentions {w}");
+        }
     }
-    for allowed in ["svc.list(", "svc.head(", "svc.get("] {
-        assert!(code.contains(allowed), "{allowed} is the governed read path");
+    for t in ["StoreService", "Caller", "store_rt", "ObjectBackend", "AdminBackend"] {
+        assert!(!browse.contains(t), "store_browse.rs names {t}: reach the store through BrowseStore only");
+    }
+    let mut mods: Vec<&str> = browse.match_indices("crate::").map(|(i, _)| browse[i + 7..].split(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap()).collect();
+    mods.sort_unstable();
+    mods.dedup();
+    let allowed = ["dashboard_actions", "store_browse_path", "store_browse_policy", "store_browse_store", "workload_place_rpc"];
+    for m in &mods {
+        assert!(allowed.contains(m), "store_browse.rs reaches crate::{m}, which is not on the read-only allow-list");
+    }
+    let mut methods: Vec<&str> = view.match_indices("pub fn ").map(|(i, _)| view[i + 7..].split('(').next().unwrap()).collect();
+    methods.sort_unstable();
+    assert_eq!(methods, ["cheap_metadata", "from_process", "get", "has_store", "head", "list", "new", "note", "record_refusal"], "BrowseStore's methods");
+    assert!(view.contains("svc: Arc<StoreService>,") && !view.contains("pub svc"), "the service field stays private");
+    for call in ["self.svc.list(&Caller::local(", "self.svc.head(&Caller::local(", "self.svc.get(&Caller::local("] {
+        assert!(view.contains(call), "{call} is the governed read path, as the principal");
     }
 }
 

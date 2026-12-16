@@ -245,6 +245,7 @@ pub mod store_rpc;
 pub mod store_browse;
 pub mod store_browse_path;
 pub mod store_browse_policy;
+pub mod store_browse_store;
 pub mod store_drive;
 pub mod store_error;
 /// Needs `weftos_store::drive::view`, which is Unix-only; `store.view.*` answers "not supported" elsewhere.

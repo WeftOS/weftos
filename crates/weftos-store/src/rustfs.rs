@@ -976,6 +976,11 @@ impl ObjectBackend for RustfsBackend {
         Ok(self.list_stamped(bucket, prefix)?.into_iter().map(|(m, _)| m).collect())
     }
 
+    /// HEAD and ListObjectsV2 carry size and etag; no object body is fetched.
+    fn cheap_metadata(&self) -> bool {
+        true
+    }
+
     /// The stamp is the listing's `LastModified` text (S3 moves it on every put, a put of the same
     /// bytes with other metadata included).
     fn list_stamped(&self, bucket: &str, prefix: &str) -> Result<Vec<(ObjectMeta, String)>, BackendError> {

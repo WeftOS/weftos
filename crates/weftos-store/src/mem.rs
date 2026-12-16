@@ -182,6 +182,11 @@ impl ObjectBackend for MemBackend {
         Ok(b.objects.iter().filter(|(k, _)| k.starts_with(prefix)).map(|(k, v)| meta(k, v)).collect())
     }
 
+    /// The bytes are already in memory: describing or listing reads nothing from disk.
+    fn cheap_metadata(&self) -> bool {
+        true
+    }
+
     /// The stamp is the execute attribute: it moves exactly when a mode-only change lands.
     fn list_stamped(&self, bucket: &str, prefix: &str) -> Result<Vec<(ObjectMeta, String)>, BackendError> {
         let g = self.lock();

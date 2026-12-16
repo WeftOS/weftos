@@ -81,8 +81,13 @@ pub fn prefix(s: &str) -> Result<(), String> {
     segments_ok(&body.split('/').collect::<Vec<_>>(), W)
 }
 
-/// A paging cursor (`after`): an object name as returned by an earlier page.
+/// A paging cursor (`after`): a name as returned in `next_after` by an earlier page. That is an
+/// object name, or, when the page collapsed folders and ended on one, a folder: the object rules
+/// with exactly one trailing `/` (checked as a prefix, so `a//` and a bare `/` are still refused).
 pub fn cursor(s: &str) -> Result<(), String> {
+    if s.ends_with('/') {
+        return prefix(s).map_err(|e| e.replace("prefix", "after"));
+    }
     object(s).map_err(|e| e.replace("object name", "after"))
 }
 

@@ -1,12 +1,13 @@
-//! WO-067 browse tests: names, policy, listing and capped reads, on a file-backed store in a temp
-//! dir (never the real RustFS service or a real home).
+//! WO-067 browse tests: names, policy, listing and capped reads, on an in-memory store with its
+//! state and policy in a temp dir (never the real RustFS service or a real home). The file
+//! backend is refused for browsing (`store_browse_fix_tests.rs`).
 
 use std::sync::Arc;
 
 use clawft_kernel::exposure::ExposureRegistry;
 use serde_json::{Value, json};
 use weftos_store::service::Caller;
-use weftos_store::{FsBackend, Principal, StoreName, StoreService};
+use weftos_store::{AdminBackend, MemBackend, ObjectBackend, Principal, StoreName, StoreService};
 
 use super::*;
 use crate::store_browse_policy::{POLICY_FILE, Policy};
@@ -21,18 +22,24 @@ pub(super) struct Rig {
     pub d: tempfile::TempDir,
     pub reg: Arc<ExposureRegistry>,
     pub svc: Arc<StoreService>,
+    pub store: BrowseStore,
 }
 
-/// A project store ann may read (bob holds no grant), filled by a writer.
+/// A project store ann may read (bob holds no grant), filled by a writer, on a backend that
+/// describes and lists without reading bytes.
 pub(super) fn rig(objects: &[(&str, &[u8])]) -> Rig {
+    let be = Arc::new(MemBackend::new());
+    rig_on(be.clone(), be, objects)
+}
+
+/// [`rig`] on the given backends.
+pub(super) fn rig_on(admin: Arc<dyn AdminBackend>, objs: Arc<dyn ObjectBackend>, objects: &[(&str, &[u8])]) -> Rig {
     let d = tempfile::tempdir().unwrap();
     let reg = Arc::new(ExposureRegistry::new("pg-1"));
-    std::fs::create_dir_all(d.path().join("objects")).unwrap();
-    let be = Arc::new(FsBackend::open(&d.path().join("objects")).unwrap());
     let svc = StoreService::open(
         weftos_store::service::Config { node_id: "pg-1".into(), state_path: Some(d.path().join("state.json")), clock: clawft_kernel::exposure::registry::now_ms },
-        be.clone(),
-        be,
+        admin,
+        objs,
         Arc::new(RegistryGate(reg.clone())),
         Arc::new(ActivitySink(reg.clone())),
         Arc::new(ChainAudit(None)),
@@ -44,7 +51,8 @@ pub(super) fn rig(objects: &[(&str, &[u8])]) -> Rig {
     for (k, v) in objects {
         svc.put(&w, &name, k, v, false).unwrap();
     }
-    Rig { d, reg, svc: Arc::new(svc) }
+    let svc = Arc::new(svc);
+    Rig { d, reg, store: BrowseStore::new(svc.clone()), svc }
 }
 
 pub(super) fn policy(rules: Value) -> Policy {
@@ -143,7 +151,7 @@ fn a_group_writable_policy_file_refuses_everything() {
     let f = r.d.path().join(POLICY_FILE);
     std::fs::write(&f, json!({"version": 1, "rules": [{"principal": ANN, "store": PROJ, "prefixes": ["docs/"]}]}).to_string()).unwrap();
     std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o664)).unwrap();
-    let env = BrowseEnv { svc: r.svc.clone(), dir: r.d.path().to_owned() };
+    let env = BrowseEnv { store: r.store.clone(), dir: r.d.path().to_owned() };
     let e = run(&env, LS_KIND, &json!({"principal": ANN, "store": PROJ, "prefix": "docs/"})).unwrap_err();
     assert_eq!(e.code, "policy_error", "{e:?}");
     std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -155,17 +163,17 @@ fn a_group_writable_policy_file_refuses_everything() {
 #[test]
 fn listing_is_default_deny_and_scoped_to_the_roots() {
     let r = rig(TREE);
-    let e = ls(&r.svc, &Policy::default(), &lsp(json!({"principal": ANN, "store": PROJ, "prefix": "docs/"}))).unwrap_err();
+    let e = ls(&r.store, &Policy::default(), &lsp(json!({"principal": ANN, "store": PROJ, "prefix": "docs/"}))).unwrap_err();
     assert_eq!(e.code, "prefix_denied", "no policy: nothing");
 
     let p = ann_docs();
-    let e = ls(&r.svc, &p, &lsp(json!({"principal": ANN, "store": PROJ}))).unwrap_err();
+    let e = ls(&r.store, &p, &lsp(json!({"principal": ANN, "store": PROJ}))).unwrap_err();
     assert_eq!((e.code, e.roots.clone()), ("prefix_denied", Some(vec!["docs/".to_owned()])), "the whole store is not a root");
-    let v = ls(&r.svc, &p, &lsp(json!({"principal": ANN, "store": PROJ, "prefix": "docs/"}))).unwrap();
+    let v = ls(&r.store, &p, &lsp(json!({"principal": ANN, "store": PROJ, "prefix": "docs/"}))).unwrap();
     assert_eq!(names(&v), ["docs/a.txt", "docs/b.txt", "docs/sub/c.txt"], "docs-private/ and secret/ never appear");
     assert_eq!(v["objects"][0], json!({"name": "docs/a.txt", "size": 5, "etag": weftos_store::backend::etag_of(b"alpha")}));
 
-    let roots = ls(&r.svc, &p, &lsp(json!({"principal": ANN}))).unwrap();
+    let roots = ls(&r.store, &p, &lsp(json!({"principal": ANN}))).unwrap();
     assert_eq!(roots["stores"], json!([{"store": PROJ, "roots": ["docs/"], "present": true}]));
 }
 
@@ -176,13 +184,13 @@ fn the_listing_runs_as_the_principal_not_as_the_operator() {
     let p = policy(json!([{"principal": BOB, "store": PROJ, "prefixes": [""]}]));
     let op = crate::store_rpc::run(&r.svc, "store.ls", json!({"name": PROJ})).unwrap();
     assert_eq!(op["objects"].as_array().unwrap().len(), TREE.len(), "the operator sees all");
-    let e = ls(&r.svc, &p, &lsp(json!({"principal": BOB, "store": PROJ}))).unwrap_err();
+    let e = ls(&r.store, &p, &lsp(json!({"principal": BOB, "store": PROJ}))).unwrap_err();
     assert_eq!(e.code, "refused", "{e:?}");
     assert!(e.message.contains("no enabled grant"), "{e:?}");
-    let e = get(&r.svc, &p, &getp(json!({"principal": BOB, "store": PROJ, "object": "secret/y.txt"}))).unwrap_err();
+    let e = get(&r.store, &p, &getp(json!({"principal": BOB, "store": PROJ, "object": "secret/y.txt"}))).unwrap_err();
     assert_eq!(e.code, "refused");
     // Both refusals (store gate) and policy denials are in the store's activity log.
-    let _ = ls(&r.svc, &ann_docs(), &lsp(json!({"principal": ANN, "store": PROJ, "prefix": "secret/"}))).unwrap_err();
+    let _ = ls(&r.store, &ann_docs(), &lsp(json!({"principal": ANN, "store": PROJ, "prefix": "secret/"}))).unwrap_err();
     let log = r.reg.activity().query(None, 100);
     assert!(log.iter().any(|a| a.caller_node == BOB && a.outcome.starts_with("refused:")), "{log:?}");
     assert!(log.iter().any(|a| a.caller_node == ANN && a.outcome.contains("store-browse.json")), "{log:?}");
@@ -196,7 +204,7 @@ fn a_listing_pages_without_gaps_or_repeats() {
     let p = ann_docs();
     let (mut seen, mut after) = (Vec::new(), None::<String>);
     for _ in 0..10 {
-        let v = ls(&r.svc, &p, &lsp(json!({"principal": ANN, "store": PROJ, "prefix": "docs/", "limit": 3, "after": after}))).unwrap();
+        let v = ls(&r.store, &p, &lsp(json!({"principal": ANN, "store": PROJ, "prefix": "docs/", "limit": 3, "after": after}))).unwrap();
         seen.extend(names(&v));
         if v["truncated"] == false {
             assert!(v["next_after"].is_null());
@@ -206,14 +214,14 @@ fn a_listing_pages_without_gaps_or_repeats() {
     }
     let want: Vec<String> = objs.iter().map(|(k, _)| k.clone()).collect();
     assert_eq!(seen, want);
-    let e = ls(&r.svc, &p, &lsp(json!({"principal": ANN, "store": PROJ, "prefix": "docs/", "after": "secret/y.txt"}))).unwrap_err();
+    let e = ls(&r.store, &p, &lsp(json!({"principal": ANN, "store": PROJ, "prefix": "docs/", "after": "secret/y.txt"}))).unwrap_err();
     assert_eq!(e.code, "invalid_path", "a cursor outside the prefix");
 }
 
 #[test]
 fn folders_collapse_one_level() {
     let r = rig(TREE);
-    let v = ls(&r.svc, &ann_docs(), &lsp(json!({"principal": ANN, "store": PROJ, "prefix": "docs/", "folders": true}))).unwrap();
+    let v = ls(&r.store, &ann_docs(), &lsp(json!({"principal": ANN, "store": PROJ, "prefix": "docs/", "folders": true}))).unwrap();
     assert_eq!(names(&v), ["docs/a.txt", "docs/b.txt"]);
     assert_eq!(v["folders"], json!(["docs/sub/"]));
 }
@@ -223,7 +231,7 @@ fn a_listing_result_stays_under_the_budget() {
     let long: Vec<(String, Vec<u8>)> = (0..200).map(|i| (format!("docs/{}-{i:03}.txt", "n".repeat(150)), vec![b'x'])).collect();
     let refs: Vec<(&str, &[u8])> = long.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
     let r = rig(&refs);
-    let v = ls(&r.svc, &ann_docs(), &lsp(json!({"principal": ANN, "store": PROJ, "prefix": "docs/", "limit": 500}))).unwrap();
+    let v = ls(&r.store, &ann_docs(), &lsp(json!({"principal": ANN, "store": PROJ, "prefix": "docs/", "limit": 500}))).unwrap();
     assert!(v.to_string().len() <= RESULT_BUDGET, "{}", v.to_string().len());
     assert_eq!(v["truncated"], true);
     assert!(names(&v).len() < 200);
@@ -236,20 +244,20 @@ fn a_read_is_capped_and_ranged() {
     let body: Vec<u8> = (0..10_000u32).map(|i| b'a' + (i % 26) as u8).collect();
     let r = rig(&[("docs/big.txt", &body)]);
     let p = ann_docs();
-    let v = get(&r.svc, &p, &getp(json!({"principal": ANN, "store": PROJ, "object": "docs/big.txt"}))).unwrap();
+    let v = get(&r.store, &p, &getp(json!({"principal": ANN, "store": PROJ, "object": "docs/big.txt"}))).unwrap();
     assert_eq!((v["length"].clone(), v["eof"].clone(), v["size"].clone()), (json!(DEFAULT_LENGTH), json!(false), json!(10_000)));
     assert_eq!(v["content"].as_str().unwrap().as_bytes(), &body[..DEFAULT_LENGTH as usize]);
 
-    let v = get(&r.svc, &p, &getp(json!({"principal": ANN, "store": PROJ, "object": "docs/big.txt", "length": 1_000_000}))).unwrap();
+    let v = get(&r.store, &p, &getp(json!({"principal": ANN, "store": PROJ, "object": "docs/big.txt", "length": 1_000_000}))).unwrap();
     assert_eq!(v["length"], json!(MAX_LENGTH), "length is clamped to the hard maximum");
 
-    let v = get(&r.svc, &p, &getp(json!({"principal": ANN, "store": PROJ, "object": "docs/big.txt", "offset": 9_995, "length": 100}))).unwrap();
+    let v = get(&r.store, &p, &getp(json!({"principal": ANN, "store": PROJ, "object": "docs/big.txt", "offset": 9_995, "length": 100}))).unwrap();
     assert_eq!((v["offset"].clone(), v["length"].clone(), v["eof"].clone()), (json!(9_995), json!(5), json!(true)));
     assert_eq!(v["content"].as_str().unwrap().as_bytes(), &body[9_995..]);
 
-    let e = get(&r.svc, &p, &getp(json!({"principal": ANN, "store": PROJ, "object": "docs/big.txt", "offset": 10_001}))).unwrap_err();
+    let e = get(&r.store, &p, &getp(json!({"principal": ANN, "store": PROJ, "object": "docs/big.txt", "offset": 10_001}))).unwrap_err();
     assert_eq!(e.code, "invalid_payload");
-    let e = get(&r.svc, &p, &getp(json!({"principal": ANN, "store": PROJ, "object": "docs/big.txt", "length": 0}))).unwrap_err();
+    let e = get(&r.store, &p, &getp(json!({"principal": ANN, "store": PROJ, "object": "docs/big.txt", "length": 0}))).unwrap_err();
     assert_eq!(e.code, "invalid_payload");
 }
 
@@ -262,7 +270,7 @@ fn binary_text_boundaries_escaping_and_filtered_text() {
     let g = |o: &str, extra: Value| {
         let mut v = json!({"principal": ANN, "store": PROJ, "object": o});
         v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-        get(&r.svc, &p, &getp(v)).unwrap()
+        get(&r.store, &p, &getp(v)).unwrap()
     };
     let v = g("docs/bin", json!({}));
     assert_eq!((v["binary"].clone(), v["content"].clone(), v["size"].clone()), (json!(true), Value::Null, json!(9)));
@@ -274,17 +282,19 @@ fn binary_text_boundaries_escaping_and_filtered_text() {
     assert!(v.to_string().len() <= RESULT_BUDGET && v["length"].as_u64().unwrap() < 8192, "escaping shrinks the window");
 
     let v = g("docs/cfg.json", json!({}));
-    assert_eq!(v["encoding"], "base64", "text the dashboard would refuse travels as base64");
+    assert_eq!((v["withheld"].clone(), v["withheld_reason"].clone()), (json!(true), json!(WITHHELD_FILTER)), "credential-shaped text is withheld: {v}");
+    assert_eq!((v["content"].clone(), v["encoding"].clone(), v["binary"].clone()), (Value::Null, Value::Null, json!(false)));
+    assert_eq!((v["size"].clone(), v["offset"].clone(), v["length"].clone(), v["eof"].clone()), (json!(16), json!(0), json!(16), json!(true)), "metadata stays, so the page can step past it");
+    assert!(!v.to_string().contains("api_key"), "no form of the text is posted: {v}");
     assert!(!path::trips_dashboard_filter(&v.to_string()));
-    use base64::Engine;
-    assert_eq!(base64::engine::general_purpose::STANDARD.decode(v["content"].as_str().unwrap()).unwrap(), b"{\"api_key\": \"x\"}");
+    assert_eq!(g("docs/utf.txt", json!({}))["withheld"], json!(false), "plain text is not withheld");
 }
 
 #[test]
 fn an_object_over_the_fetch_ceiling_is_described_not_read() {
     let big = vec![b'z'; FETCH_CEILING as usize + 1];
     let r = rig(&[("docs/huge.log", &big)]);
-    let v = get(&r.svc, &ann_docs(), &getp(json!({"principal": ANN, "store": PROJ, "object": "docs/huge.log"}))).unwrap();
+    let v = get(&r.store, &ann_docs(), &getp(json!({"principal": ANN, "store": PROJ, "object": "docs/huge.log"}))).unwrap();
     assert_eq!((v["too_large"].clone(), v["content"].clone(), v["size"].clone()), (json!(true), Value::Null, json!(FETCH_CEILING + 1)));
 }
 
@@ -293,17 +303,17 @@ fn a_read_outside_the_roots_or_by_a_non_member_is_refused() {
     let r = rig(TREE);
     let p = ann_docs();
     for o in ["secret/y.txt", "docs-private/x.txt"] {
-        let e = get(&r.svc, &p, &getp(json!({"principal": ANN, "store": PROJ, "object": o}))).unwrap_err();
+        let e = get(&r.store, &p, &getp(json!({"principal": ANN, "store": PROJ, "object": o}))).unwrap_err();
         assert_eq!(e.code, "prefix_denied", "{o}");
     }
-    let e = get(&r.svc, &Policy::default(), &getp(json!({"principal": ANN, "store": PROJ, "object": "docs/a.txt"}))).unwrap_err();
+    let e = get(&r.store, &Policy::default(), &getp(json!({"principal": ANN, "store": PROJ, "object": "docs/a.txt"}))).unwrap_err();
     assert_eq!(e.code, "prefix_denied", "default deny");
     for bad in ["docs/../secret/y.txt", "/docs/a.txt", "docs//a.txt", "docs/a\u{0}.txt"] {
-        let e = get(&r.svc, &p, &getp(json!({"principal": ANN, "store": PROJ, "object": bad}))).unwrap_err();
+        let e = get(&r.store, &p, &getp(json!({"principal": ANN, "store": PROJ, "object": bad}))).unwrap_err();
         assert_eq!(e.code, "invalid_path", "{bad:?}");
     }
-    let e = get(&r.svc, &p, &getp(json!({"principal": "cog:c1", "store": PROJ, "object": "docs/a.txt"}))).unwrap_err();
+    let e = get(&r.store, &p, &getp(json!({"principal": "cog:c1", "store": PROJ, "object": "docs/a.txt"}))).unwrap_err();
     assert_eq!(e.code, "invalid_payload", "only member principals browse");
-    let e = get(&r.svc, &p, &getp(json!({"principal": ANN, "store": PROJ, "object": "docs/none.txt"}))).unwrap_err();
+    let e = get(&r.store, &p, &getp(json!({"principal": ANN, "store": PROJ, "object": "docs/none.txt"}))).unwrap_err();
     assert_eq!(e.code, "not_found");
 }

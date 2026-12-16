@@ -90,11 +90,17 @@ pub(crate) fn private_file_ok(_path: &Path, _m: &std::fs::Metadata) -> Result<()
 /// Refuse a file someone other than its owner (or root) could have written.
 #[cfg(unix)]
 pub(crate) fn private_file_ok(path: &Path, m: &std::fs::Metadata) -> Result<(), String> {
+    private_file_ok_for(path, m, nix::unistd::geteuid().as_raw())
+}
+
+/// [`private_file_ok`] with the daemon's effective uid given (`me`), so a test can name another
+/// user without being root.
+#[cfg(unix)]
+pub(crate) fn private_file_ok_for(path: &Path, m: &std::fs::Metadata, me: u32) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
     if m.mode() & 0o022 != 0 {
         return Err(format!("{} is group- or world-writable (mode {:o}); chmod 600 it", path.display(), m.mode() & 0o7777));
     }
-    let me = nix::unistd::geteuid().as_raw();
     if m.uid() != me && m.uid() != 0 {
         return Err(format!("{} is owned by another user (uid {}); it must be owned by the daemon's user", path.display(), m.uid()));
     }
