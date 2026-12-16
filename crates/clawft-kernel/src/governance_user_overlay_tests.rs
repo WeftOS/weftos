@@ -52,7 +52,7 @@ fn a_user_overlay_adds_a_rule_scoped_to_the_named_asker() {
 fn a_malformed_principal_refuses_the_load_and_names_the_key() {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path().join("user-overlay.toml");
-    std::fs::write(&p, SCOPED.replace("bot-a", "bot a")).unwrap();
+    std::fs::write(&p, SCOPED.replace("principal = \"bot-a\"", "principal = \"bot a\"")).unwrap();
     let e = load_user_overlay_rules(&p, &genesis()).expect_err("refused");
     assert!(matches!(e, OverlayError::Overlay(_)), "{e}");
     assert_eq!(e.key(), "deny[0].principal", "{e}");
@@ -96,8 +96,8 @@ fn the_user_overlay_can_only_tighten() {
         ("[[deactivate]]\nid = \"GOV-001\"\n", "deactivate"),
         // `limits` belong to project overlays and push limits.
         ("[limits]\nmax_processes = 4\n", "limits"),
-        // An id the genesis set already uses.
-        ("[[deny]]\nid = \"gov-001\"\nactions = [\"a.b\"]\n", "overlay"),
+        // An id the genesis set already uses (compared case-insensitively).
+        ("[[deny]]\nid = \"gov-001\"\nactions = [\"a.b\"]\n", "deny[0].id"),
         // An approval may not turn a base deny into a question.
         ("[[require_approval]]\nactions = [\"workload.place\"]\n", "require_approval[0].actions[0]"),
     ] {
