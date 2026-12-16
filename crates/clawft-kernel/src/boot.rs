@@ -324,6 +324,10 @@ impl<P: Platform> Kernel<P> {
             .governance
             .effective_peer_eval_rate_per_sec()
             .map_err(KernelError::Boot)?;
+        // The rate is applied only by the exochain governance gate; the
+        // validation above still runs in every build.
+        #[cfg(not(feature = "exochain"))]
+        let _ = peer_eval_rate;
         let (node_key_seed, node_ml_key, service_node_id) = match binding {
             NodeBinding::Key(seed, ml) => (seed, ml, None),
             NodeBinding::Service(id) => (None, None, Some(id)),

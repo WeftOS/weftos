@@ -114,7 +114,7 @@ async fn rig() -> Rig {
     let listener = crate::mesh_tcp::TcpTransport.listen("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap().to_string();
     let kp = noise_keypair();
-    let cfg = Arc::new(NoiseConfig { pattern: NoisePattern::XX, local_private_key: kp.private.clone().try_into().unwrap(), remote_static_key: None });
+    let cfg = Arc::new(NoiseConfig { pattern: NoisePattern::XX, local_private_key: kp.private.clone().try_into().unwrap(), remote_static_key: None, pq: crate::mesh_noise::MeshNoisePq::Classical });
     let dir2 = tempfile::tempdir().unwrap().keep();
     let gate = Arc::new(CryptoGate::new(GENESIS, Arc::new(RevocationList::new(dir2.join("revoked.json"))),
         Arc::new(OnlyThis(id.clone())), MeshAdmissionMode::Enforce));
@@ -155,7 +155,7 @@ impl Client {
     async fn connect(addr: &str) -> Self {
         let stream = crate::mesh_tcp::TcpTransport.connect(addr).await.unwrap();
         let kp = noise_keypair();
-        let cfg = NoiseConfig { pattern: NoisePattern::XX, local_private_key: kp.private.clone().try_into().unwrap(), remote_static_key: None };
+        let cfg = NoiseConfig { pattern: NoisePattern::XX, local_private_key: kp.private.clone().try_into().unwrap(), remote_static_key: None, pq: crate::mesh_noise::MeshNoisePq::Classical };
         Self { ch: Box::new(NoiseChannel::initiate(stream, &cfg).await.unwrap()), static_pub: kp.public }
     }
     fn hello(&self, k: &SigningKey) -> Vec<u8> {
