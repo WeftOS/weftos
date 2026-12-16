@@ -1,0 +1,29 @@
+[package]
+name = "weftos-venq-xensiv"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "VENTUNO Q (venq) Linux-side owner of the MCU XENSIV sensor bridge: arduino-router msgpack-RPC to SenML to a WeftOS kernel topic plus an MQTT mirror"
+
+[lib]
+name = "weftos_venq_xensiv"
+path = "src/lib.rs"
+
+[[bin]]
+name = "weftos-venq-xensiv"
+path = "src/main.rs"
+
+[dependencies]
+clawft-rpc = { workspace = true }
+anyhow = { workspace = true }
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

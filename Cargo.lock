@@ -12666,6 +12666,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "weftos-venq-xensiv"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "clawft-rpc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "weftos-worldmodel"
 version = "0.8.5-rc.2"
 dependencies = [

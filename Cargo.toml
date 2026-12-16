@@ -44,6 +44,9 @@ members = [
     "crates/weftos-leaf-types",
     # ADR-103 certified leaf for the OpenWrt router (std, blocking std::net).
     "crates/weftos-router-leaf",
+    # VENTUNO Q (venq) Linux-side owner of the MCU XENSIV sensor bridge: arduino-router
+    # msgpack-RPC -> SenML -> kernel topic + MQTT mirror.
+    "crates/weftos-venq-xensiv",
     # WEFT-520: LeWM world-model core traits (no_std). First of the 7-crate batch.
     "crates/weftos-worldmodel-core",
     # WEFT-521: LeWM trait impls (null/stub default; optional candle skeleton).
