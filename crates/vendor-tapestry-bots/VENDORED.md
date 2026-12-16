@@ -16,9 +16,10 @@ Crates: `bot-proto`, `bot-core`, `bot-journal`, `bot-paging`, `bot-router`, `bot
 
 Not vendored: `bot-client` (egui), `bot-conformance`, `bot-policy`, `bot-recovery`, `bot-cards`,
 `bot-services`, `bot-accept-model`, `bot-m2-suite`, every `tests/` directory and fixture, and
-the `bot-hostd` binary. The source's unit tests stay inside the `src/` files but are not built
-here (`[lib] test = false`): they need dev-dependencies this snapshot does not take, and they
-are run in the source repository. Nothing in this tree is compiled for tests or doctests.
+the `bot-hostd` binary. The source's unit tests stay inside the `src/` files and are run in the
+source repository, not here (`[lib] test = false`; no doctests). `cargo check` and
+`clippy --all-targets` still type-check the test code, so `bot-hostd` and `bot-journal` declare
+`tempfile` as a dev-dependency (the only one) for that.
 
 ## The source `src/` trees are byte-identical except for these local changes
 

@@ -21,9 +21,14 @@ serde_json = "1.0.149"
 thiserror = "2.0.18"
 toml = "0.9.12"
 
+[dev-dependencies]
+# Only so the unit tests in src/ type-check: `cargo check`/`clippy --all-targets` builds the lib test
+# unit even with `test = false` below. The tests themselves run in the source repository.
+tempfile = "3.27.0"
+
 [lib]
-# The vendored crates carry their upstream unit tests, which need dev-dependencies this snapshot
-# does not take; they are run in the source repository (see VENDORED.md).
+# The vendored crates carry their upstream unit tests; they are run in the source repository
+# (see VENDORED.md).
 test = false
 doctest = false
 
