@@ -238,14 +238,22 @@ fn forged_ml_dsa_is_refused() {
     forged.append("test", "boot", Some(serde_json::json!({ "value": 9 })));
     forged.save_to_rvf(&c).unwrap();
     let attack = fs::read(&c).unwrap();
+    assert_eq!(
+        chain_pq::verify_checkpoint(&attack, &k.ed.verifying_key(), k.pq.verifying_key()).unwrap(),
+        Verdict::Rejected(weftos_pq_sign::RejectReason::MlDsa65)
+    );
     assert!(
         gate(&attack, p, &k).is_err(),
         "v2 signed by a key that is not the project's"
     );
     assert!(load_chain_at(p, &k.ed, k.pq_copy()).is_err());
-    // A flipped byte inside the project's own ML-DSA-65 signature.
+    // A flipped byte inside the project's own ML-DSA-65 signature. A fresh
+    // project: a second save_v2 here would carry a different cutover event.
+    let s2 = Scratch::new();
+    let (c2, r2) = (s2.chain(), s2.record());
+    let p = chain_paths(&c2, &r2);
     save_v2(p, &k);
-    let mut bytes = fs::read(&c).unwrap();
+    let mut bytes = fs::read(&c2).unwrap();
     let at = bytes.len() - ml_footer_len() + 8;
     bytes[at] ^= 1;
     assert!(
@@ -322,4 +330,27 @@ fn retained_signed_footer_cannot_authenticate_rewritten_events() {
     let loaded = ChainManager::load_from_rvf(&c, 100).unwrap();
     assert!(loaded.verify_integrity().valid);
     assert!(verify_restored(&attack, p, &k.ed, k.pq.verifying_key(), &loaded).is_err());
+}
+
+#[test]
+fn save_refuses_a_guest_record_naming_another_cutover() {
+    let s = Scratch::new();
+    let (c, r) = (s.chain(), s.record());
+    let p = chain_paths(&c, &r);
+    let k = Keys::new();
+    let cm = save_v2(p, &k);
+    let mut held = read_guest_record(&r)
+        .unwrap()
+        .expect("guest record after save");
+    held.hash = "00".repeat(32);
+    fs::write(&r, serde_json::to_vec(&held).unwrap()).unwrap();
+    assert!(
+        save_chain_at(p, &cm).is_err(),
+        "a moved cutover was overwritten"
+    );
+    assert_eq!(
+        read_guest_record(&r).unwrap(),
+        Some(held),
+        "guest record changed"
+    );
 }
