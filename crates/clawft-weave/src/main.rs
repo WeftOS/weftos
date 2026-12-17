@@ -77,6 +77,9 @@ enum Commands {
     /// Dashboard reporter: status and token rotation (locally or on a peer).
     Dashboard(commands::dashboard_cmd::DashboardArgs),
 
+    /// Mesh bots: start, stop and list bots across the mesh; owner approvals.
+    Bot(commands::bot_cmd::BotArgs),
+
     /// What this node exposes to the mesh: list, on, off, pause, log (ADR-120).
     Expose(commands::expose_cmd::ExposeArgs),
 
@@ -231,6 +234,7 @@ async fn async_main() -> anyhow::Result<()> {
         Commands::Cluster(args) => commands::cluster_cmd::run(args).await?,
         Commands::Fleet(args) => commands::fleet_cmd::run(args).await?,
         Commands::Dashboard(args) => commands::dashboard_cmd::run(args).await?,
+        Commands::Bot(args) => commands::bot_cmd::run(args).await?,
         Commands::Expose(args) => commands::expose_cmd::run(args).await?,
         Commands::Infer(args) => commands::infer_cmd::run(args).await?,
         Commands::Cogbus(args) => commands::cogbus_cmd::run(args).await?,

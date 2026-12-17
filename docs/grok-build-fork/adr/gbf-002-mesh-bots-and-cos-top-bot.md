@@ -1,6 +1,9 @@
 # GBF-002: Mesh bots under a chief of staff, replacing "Grok Bot" with WeftOS-native orchestration
 
-- **Status**: Proposed (draft, 2026-11-06). Design only; no code.
+- **Status**: Proposed (draft, 2026-11-06). Phase A code (bot identity, grants, signed Defer
+  approvals, the `agent` workload kind, `mesh.bot.start|stop|list|lookup`) is on
+  `lane/port-mesh-bots` (2026-12-17), not merged; see
+  [../phase-a-design.md](../phase-a-design.md). Still Proposed until the owner accepts it.
 - **Series**: GBF (grok-build fork), after [GBF-001](gbf-001-hard-fork-seams.md), which it builds on and does not change.
 - **Product requirements**: [../pdr-mesh-bots.md](../pdr-mesh-bots.md).
 - **Evidence**: [../research/10](../research/10-tapestry-control-plane.md), [11](../research/11-cos-as-top-level-bot.md), [12](../research/12-weftos-substrate-for-mesh-bots.md), [13](../research/13-grok-bot-usage-today.md). Engraph store `engraph-tapestry-mesh-bot-cos-as-the-top-level-bot-over--2026-11-06-9b5d44`.

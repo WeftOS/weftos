@@ -1,6 +1,8 @@
 # Mesh bots Phase A: design note
 
-- **Status**: Implementation note for branch `feat/mesh-bots-phase-a`, 2026-11-06.
+- **Status**: Ported onto the 0.8.5 release candidate on branch `lane/port-mesh-bots`,
+  2026-12-17 (first written for `feat/mesh-bots-phase-a`, 2026-11-06). Not merged; see §9 for
+  what the port changed.
 - **Source**: PDR `pdr-mesh-bots.md` §9 Phase A (MB-1 to MB-3, MB-12 to MB-17), GBF-002,
   research 12 (substrate), owner decisions 1, 2 and 4 (`features/mathew-decisions-1-16.md`).
 - **Board**: card `734e1b92` (stable key `mesh-bots-phase-a`).
@@ -60,8 +62,17 @@ Decision 1 and PDR O6, as written. Silence means no.
 - A grant names a capability (exact, or a prefix ending in `.*`), a class, an optional object
   scope, an expiry and the grantor's key id. The registry raises the class to the policy floor
   (a `go` capability cannot be granted as `auto`) and refuses a `never` capability outright.
-- Who may grant: an owner key (the approver set), or a bot that itself holds the capability
-  and `grant.write`. A bot never grants to itself. Grants and revocations are chained.
+- Who may grant: an owner key (the approver set), a controller (the local Admin caller, or a
+  remote controller the node-admin wire verified) through a start order, or a bot that itself
+  holds the capability and `grant.write`. A bot never grants to itself. Grants and revocations
+  are chained.
+- A bot delegation needs an owner GO over the exact grant. The GO is single use: its nonce is
+  burned in the persisted store, so after a revocation the same GO cannot bring the grant back,
+  also across a restart. A delegated grant cannot outlast the grantor's own grant.
+- An object scope is a boundary, not a string prefix: `/repo/a` covers `/repo/a` and
+  `/repo/a/x` (also `.` and `:` boundaries) but not `/repo/ab`; an empty scope covers nothing;
+  an object with a `..` segment is never in scope. The gate reads the object or path from the
+  context in full (no truncation) and denies a context whose object and path differ.
 - Gate order for a bot principal: `never` list, then grant lookup (none or expired: Deny),
   then class (`go`: Defer naming the object), then the inner gate. The most restrictive answer
   wins, so a grant can only narrow what governance already allows.
@@ -78,6 +89,11 @@ Decision 1 and PDR O6, as written. Silence means no.
   unsigned, signed by a key outside the set, signed over another subject or object, expired, or
   replayed (nonce seen). The waiter stays pending, so a refused approval never resolves it
   either way. `deny` and `cancel` need no signature: refusing is always safe.
+- Defer ids carry a random 32-bit prefix drawn at broker start, so an approval signed before a
+  restart names an id the new broker never issues. The nonce table keeps each nonce until its
+  approval expires and refuses new approvals when it is full of live nonces (fail closed).
+- Every signed `allow`, accepted or refused, is appended to the chain as
+  `agent.defer.approval` (conversation, defer id, approver key id, nonce, object digest, error).
 - The default policy stays `Open` (today's behaviour) unless `approvers.json` exists, so
   shipping this changes nothing on a node until the owner installs a key.
 
@@ -96,6 +112,8 @@ Decision 1 and PDR O6, as written. Silence means no.
 
 - Every start, stop and grant change is chained on the node it happens on (`mesh_bot.*` event
   kinds), and the wire call is chained on both ends by the node-admin layer.
+- The bot host refuses to start without a chain: a bot whose grants and starts cannot be
+  recorded does not run.
 - `mesh.bot.start` and `mesh.bot.stop` are Admin on the local daemon and need the peer at tier
   `pinned` (the existing node-admin rule). `mesh.bot.list` is Read locally; contacting a peer is
   Admin, as for `dashboard.status`.
@@ -110,3 +128,27 @@ Decision 1 and PDR O6, as written. Silence means no.
 - Where the owner's approver key lives on each device, and how a phone or watch signs (Phase B).
 - Whether grant sets should also be expressible in an agent package manifest (ADR-121) rather
   than only in the start order.
+
+## 9. Port onto the 0.8.5 release candidate (2026-12-17)
+
+The release candidate already carries a different bot: the vendored Tapestry bot host (U1),
+with the single route `mesh.bot.call` and its own standing approvals in `bot-proto`
+(`docs/tapestry-leader/u1-bot-host-plan.md`). It does not replace Phase A; the U1 plan names
+this branch as the one that adds its four routes. The port keeps both:
+
+- Weave files are named `native_bot_host.rs`, `native_bot_rpc.rs` and `native_agent_spawn.rs`,
+  because `mesh_bot_host.rs` and `mesh_bot_rpc.rs` are the Tapestry host's.
+- Routes: `mesh.bot.start` and `mesh.bot.stop` (Admin), `mesh.bot.list` and `mesh.bot.lookup`
+  (Read) beside the Tapestry `mesh.bot.call` (Write). Only these four are node-admin methods;
+  `mesh.bot.call` is never served over the node-admin wire.
+- The Tapestry bot-proto's standing approvals and these grants are separate stores. Joining them
+  is an owner decision.
+
+Hardening added in the port (each has a test that fails without it): scope boundary and `..`
+refusal; no truncation and no two-object context in the gate; single-use GO nonces, persisted;
+delegations bounded by the grantor's expiry; random defer-id prefix; nonce table that fails
+closed; chain record for every signed allow; no bot host without a chain.
+
+Known limits, unchanged by the port: the kernel agent loop answers a `Defer` by refusing the
+action, so a GO-class tool call by a native bot is refused, not executed after approval. The
+chat-agent effect gate passes no object or path, so a scoped grant denies in that path.

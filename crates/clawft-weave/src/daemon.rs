@@ -1326,6 +1326,15 @@ pub async fn run(
     crate::fleet_labels::init(&runtime_dir);
     #[cfg(all(feature = "placement", unix))]
     crate::placement_boot::start(&kernel, &daemon_identity, &runtime_dir).await;
+    // Mesh bots Phase A: this node's bot host (keys, grants, directory under
+    // `<runtime>/bots`). Addressed by the mesh node id placement uses.
+    #[cfg(all(feature = "placement", unix))]
+    {
+        let node = crate::workload_place_rpc::local_mesh_node_id().unwrap_or_else(|| daemon_identity.node_id.clone());
+        if let Err(e) = crate::native_bot_host::init(&kernel, &runtime_dir, &node).await {
+            warn!(error = %e, "mesh bot host not started");
+        }
+    }
     // mesh-placement-03: probe, sign and cache this node's facts. In service
     // mode the service signs and advertises the machine's facts.
     #[cfg(any(feature = "mesh", feature = "exochain"))]
@@ -2632,6 +2641,31 @@ pub async fn run(
                 clawft_types::agent_chat::DEFER_DEFAULT_TIMEOUT_MS,
             ),
         ));
+        // Mesh bots Phase A (MB-13): once the owner installs approver keys in
+        // `<runtime>/approvers.json`, an `allow` needs an owner signature. An
+        // unusable file fails closed (no allow verifies). Every signed-allow
+        // outcome is appended to the chain (`agent.defer.approval`).
+        match clawft_kernel::mesh_bot::load_approvers(&runtime_dir) {
+            clawft_kernel::mesh_bot::ApproversFile::Absent => {}
+            clawft_kernel::mesh_bot::ApproversFile::Set(set) => {
+                info!(approvers = set.approvers.len(), "defer approvals require an owner signature");
+                defer_broker.set_approver_policy(clawft_service_agent::ApproverPolicy::RequireSigned(set));
+            }
+            clawft_kernel::mesh_bot::ApproversFile::Unusable(e) => {
+                warn!(error = %e, "approvers.json unusable: no defer allow will verify (fail closed)");
+                defer_broker.set_approver_policy(clawft_service_agent::ApproverPolicy::RequireSigned(
+                    std::sync::Arc::new(clawft_types::mesh_bot::ApproverSet::default()),
+                ));
+            }
+        }
+        if defer_broker.requires_signed_approval() {
+            match kernel.read().await.chain_manager().cloned() {
+                Some(cm) => defer_broker.set_approval_recorder(std::sync::Arc::new(move |v| {
+                    cm.append("agent", "agent.defer.approval", Some(v));
+                })),
+                None => warn!("approvers.json is set but the chain is off: signed defer approvals are not recorded"),
+            }
+        }
         agent_loop.set_defer_interactor(defer_broker.clone());
 
         // ADR-058 Phase 5 deferred step 4: also hand the SAME tier to the
@@ -7696,7 +7730,24 @@ async fn dispatch(
             let Some(agent) = daemon_agent() else {
                 return Response::error("agent service not wired");
             };
-            let result = agent.defer_decide(&parsed.conv_id, &parsed.defer_id, decision);
+            // Mesh bots Phase A: an optional owner-signed approval.
+            let approval = match parsed.approval {
+                None => None,
+                Some(v) => match serde_json::from_value::<clawft_types::mesh_bot::SignedApproval>(v) {
+                    Ok(a) => Some(a),
+                    Err(e) => {
+                        return Response::error(format!(
+                            "agent.chat.defer_decide: approval is malformed: {e}"
+                        ));
+                    }
+                },
+            };
+            let result = agent.defer_decide_signed(
+                &parsed.conv_id,
+                &parsed.defer_id,
+                decision,
+                approval.as_ref(),
+            );
             match serde_json::to_value(&result) {
                 Ok(v) => Response::success(v),
                 Err(e) => Response::error(format!("agent.chat.defer_decide: serialize: {e}")),
@@ -7943,98 +7994,7 @@ async fn dispatch(
                 env: std::collections::HashMap::new(),
                 backend: None,
             };
-
-            // Create inbox via A2ARouter before spawning
-            let a2a = k.a2a_router().clone();
-            let cron = k.cron_service().clone();
-            #[cfg(feature = "exochain")]
-            let chain = k.chain_manager().cloned();
-
-            // K3: Build ToolRegistry with reference implementations
-            let tool_registry: std::sync::Arc<clawft_kernel::ToolRegistry> = {
-                let mut registry = clawft_kernel::ToolRegistry::new();
-                registry.register(std::sync::Arc::new(clawft_kernel::FsReadFileTool::new()));
-                registry.register(std::sync::Arc::new(clawft_kernel::AgentSpawnTool::new(
-                    k.process_table().clone(),
-                )));
-                std::sync::Arc::new(registry)
-            };
-
-            // Use spawn_and_run to actually execute the agent work loop
-            let process_table = k.process_table().clone();
-            match k.supervisor().spawn_and_run(request, {
-                let a2a_clone = a2a.clone();
-                let cron_clone = cron.clone();
-                let pt_clone = process_table;
-                let tool_reg_clone = tool_registry.clone();
-                #[cfg(feature = "exochain")]
-                let chain_clone = chain.clone();
-                #[cfg(feature = "exochain")]
-                let gate: Option<std::sync::Arc<dyn clawft_kernel::GateBackend>> = {
-                    use clawft_kernel::{
-                        GovernanceBranch, GovernanceGate, GovernanceRule, RuleSeverity,
-                    };
-                    let mut g = GovernanceGate::new(0.8, false);
-                    if let Some(ref cm) = chain {
-                        g = g.with_chain(cm.clone());
-                    }
-                    g = g
-                        .add_rule(GovernanceRule {
-                            id: "exec-guard".into(),
-                            description: "Block high-risk exec actions".into(),
-                            branch: GovernanceBranch::Judicial,
-                            severity: RuleSeverity::Blocking,
-                            active: true,
-                            reference_url: None,
-                            sop_category: None,
-                            rule_type: Default::default(),
-                            action_selector: None,
-                            tool_selector: None,
-                            force_on_match: false,
-                            principal_selector: None,
-                        })
-                        .add_rule(GovernanceRule {
-                            id: "cron-warn".into(),
-                            description: "Warn on cron modifications".into(),
-                            branch: GovernanceBranch::Executive,
-                            severity: RuleSeverity::Warning,
-                            active: true,
-                            reference_url: None,
-                            sop_category: None,
-                            rule_type: Default::default(),
-                            action_selector: None,
-                            tool_selector: None,
-                            force_on_match: false,
-                            principal_selector: None,
-                        });
-                    // ADR-103 D8: a project kernel's spawned agents are gated by
-                    // its effective governance, not this fixed rule set.
-                    k.governance_overlay()
-                        .and(k.governance_gate().cloned())
-                        .or_else(|| {
-                            Some(std::sync::Arc::new(g) as std::sync::Arc<dyn clawft_kernel::GateBackend>)
-                        })
-                };
-                move |pid, cancel| {
-                    let inbox = a2a_clone.create_inbox(pid);
-                    async move {
-                        clawft_kernel::agent_loop::kernel_agent_loop(
-                            pid,
-                            cancel,
-                            inbox,
-                            a2a_clone,
-                            cron_clone,
-                            pt_clone,
-                            Some(tool_reg_clone),
-                            #[cfg(feature = "exochain")]
-                            chain_clone,
-                            #[cfg(feature = "exochain")]
-                            gate,
-                        )
-                        .await
-                    }
-                }
-            }) {
+            match crate::native_agent_spawn::spawn_native(&k, request, |g| g) {
                 Ok(result) => {
                     k.event_log().info(
                         "agent",

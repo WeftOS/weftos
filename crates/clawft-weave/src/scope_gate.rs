@@ -240,6 +240,14 @@ pub const USER_LEVEL_ALLOW: &[&str] = &[
     // project it is a machine-level service: only an Admin caller (the socket owner) passes.
     // The route is `Write`; commands that need Admin are checked again in the handler.
     "mesh.bot.call",
+    // Native mesh bots (Phase A): a bot runs on this machine under the machine's
+    // grants, not inside one project; start/stop are Admin by route, list/lookup
+    // are Read by route but user-level here (Admin outside a project), and a
+    // `node` / `mesh` call needs Admin in the handler.
+    "mesh.bot.start",
+    "mesh.bot.stop",
+    "mesh.bot.list",
+    "mesh.bot.lookup",
     // mesh-local/1 (package H): spawn-nonce and PoP authenticated; a child
     // sends its project claim on every call, so it is inside a project.
     "mesh.challenge",

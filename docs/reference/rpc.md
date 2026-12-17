@@ -42,7 +42,7 @@ Method sets here are the registration points; per-method parameters and results 
 - [`llm.*`](#llm) (2)
 - [`mcp.*`](#mcp) (4)
 - [`memory.*`](#memory) (1)
-- [`mesh.*`](#mesh) (11)
+- [`mesh.*`](#mesh) (15)
 - [`node.*`](#node) (2)
 - [`project.*`](#project) (22)
 - [`resource.*`](#resource) (5)
@@ -376,6 +376,10 @@ Extension routes (prefix match unless the name is exact):
 | Route | Capability | Handler | Build condition |
 |-------|------------|---------|-----------------|
 | `mesh.bot.call` | Write | `mesh_bot_rpc::handle` | `all(feature = "tapestry-bots", unix)` |
+| `mesh.bot.list` | Read | `native_bot_rpc::handle` |  |
+| `mesh.bot.lookup` | Read | `native_bot_rpc::handle` |  |
+| `mesh.bot.start` | Admin | `native_bot_rpc::handle` |  |
+| `mesh.bot.stop` | Admin | `native_bot_rpc::handle` |  |
 | `mesh.challenge` | Read | `mesh_local_rpc::handle` | `unix` |
 | `mesh.heartbeat` | Read | `mesh_local_rpc::handle` | `unix` |
 | `mesh.pair.cancel` | Admin | `mesh_pair_rpc::handle` | `all(feature = "placement", unix)` |
@@ -600,6 +604,7 @@ Prefix rules in the capability table:
 | `expose.*` | Admin |
 | `fleet.*` | Admin |
 | `infer.*` | Admin |
+| `mesh.bot.*` | Admin |
 | `store.*` | Admin |
 | `versions.*` | Admin |
 | `workload.*` | Write |

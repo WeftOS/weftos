@@ -509,6 +509,28 @@ const ROUTES: &[ExtRoute] = &[
         capability: Capability::Read,
         handler: crate::versions_rpc::handle,
     },
+    // Native mesh bots (Phase A): start/stop are Admin; list/lookup are Read
+    // (a `node` or mesh-wide call is checked for Admin in the handler).
+    ExtRoute {
+        prefix: "mesh.bot.start",
+        capability: Capability::Admin,
+        handler: crate::native_bot_rpc::handle,
+    },
+    ExtRoute {
+        prefix: "mesh.bot.stop",
+        capability: Capability::Admin,
+        handler: crate::native_bot_rpc::handle,
+    },
+    ExtRoute {
+        prefix: "mesh.bot.list",
+        capability: Capability::Read,
+        handler: crate::native_bot_rpc::handle,
+    },
+    ExtRoute {
+        prefix: "mesh.bot.lookup",
+        capability: Capability::Read,
+        handler: crate::native_bot_rpc::handle,
+    },
     // Dashboard reporter: status is read-only; rotating the node token is Admin
     // (with `node`, it is sent to that peer over the signed mesh wire).
     ExtRoute {

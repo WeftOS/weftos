@@ -97,6 +97,8 @@ pub fn required_capability(method: &str) -> Capability {
         "fleet.location.set" => Capability::Admin,
         // Rotating the node's dashboard credential (locally or on a peer).
         "dashboard.token.rotate" => Capability::Admin,
+        // Mesh bots Phase A: starting or stopping a bot (here or on a peer).
+        "mesh.bot.start" | "mesh.bot.stop" => Capability::Admin,
         // ADR-108 P3b: fetching a project from its primary contacts a peer.
         "project.fetch" => Capability::Admin,
         // ADR-108 P2b: asking to pair (or withdrawing the ask) is a trust
@@ -266,7 +268,13 @@ pub fn required_capability(method: &str) -> Capability {
         | "mesh.pair.list"
         // Tapestry R9: a dry-run verdict from the live governance engine. Changes no
         // rule, writes no chain event; returns the verdict and rule names only.
-        | "governance.check" => Capability::Read,
+        | "governance.check"
+        // This node's bots (a `node` or mesh-wide call needs Admin in the handler).
+        | "mesh.bot.list"
+        | "mesh.bot.lookup" => Capability::Read,
+
+        // An unclassified `mesh.bot.*` verb is a mutation, never anonymous Read.
+        m if m.starts_with("mesh.bot.") => Capability::Admin,
 
         // An unclassified `dashboard.*` verb is a mutation, never anonymous Read.
         m if m.starts_with("dashboard.") && m != "dashboard.status" && m != "dashboard.actions" => Capability::Admin,

@@ -25,7 +25,8 @@ Decision: one key per definition, with an instance list. In a mesh view every `r
 answers "what is this agent and where does it run", so a per-node key would split one agent
 into N entries and `agent_get developer` would need a node first; a restart or a move to
 another node keeps the entry; and a durable placed bot already has its own node-bound name
-(`weftos://mesh.bot.*`, on the unmerged `feat/mesh-bots-phase-a`, joined by its `definition`).
+(`weftos://mesh.bot.*`, from mesh bots Phase A, ported onto the 0.8.5 candidate on
+`lane/port-mesh-bots` and not yet merged, joined by its `definition`).
 Cost: a caller wanting one node reads `node` on the rows. Local-only views carry no `node`.
 
 ## Declared side: packages and teams (Agent Directory decision, ADR-112)

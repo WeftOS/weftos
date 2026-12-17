@@ -270,6 +270,12 @@ pub mod instance_registry;
 pub mod instance_sources;
 pub mod dashboard_report;
 pub mod dashboard_rpc;
+/// Shared body of `agent.spawn` (also used by the mesh-bot host).
+pub mod native_agent_spawn;
+/// Native mesh bots (Phase A): bot host and the `mesh.bot.start|stop|list|lookup` RPC.
+#[cfg(all(feature = "placement", unix))]
+pub mod native_bot_host;
+pub mod native_bot_rpc;
 pub mod display_endpoint;
 pub mod display_rpc;
 /// Card e821c460: `leaf.reset_floor` recovers a reflashed leaf.

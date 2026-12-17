@@ -58,6 +58,14 @@ impl NodeAdmin for MeshAdmin {
         if method == crate::agent_sources_rpc::METHOD {
             return crate::agent_sources_rpc::serve_peer(requester).await.map(|v| (v, None));
         }
+        // Native mesh bots (Phase A): a controller's `mesh.bot.start|stop|list|lookup`
+        // (the host already checked its key; mutating methods also needed a pinned
+        // tier on the controller's side). The requester is the verified controller id.
+        // Only these four: the Tapestry host's `mesh.bot.call` is never a node-admin method.
+        if clawft_kernel::workload_ctl::msg::method::is_mesh_bot(method) {
+            tracing::info!(%method, %requester, "mesh.bot request from a mesh controller");
+            return crate::native_bot_rpc::run_local(method, requester, body).await.map(|v| (v, None));
+        }
         let d = dashboard_report::global()
             .ok_or("the dashboard reporter is not enabled on this node ([dashboard] enabled = true)")?;
         DashAdmin(d).call(method, requester, body).await.map(|v| (v, None))
