@@ -2927,9 +2927,9 @@ cmd_gate() {
     if [ "${GATE_RELEASE_DRY_RUN:-}" = "1" ] || [ "${GATE_RELEASE_DRY_RUN:-}" = "true" ]; then
         WITH_RELEASE_DRY_RUN=true
     fi
-    local total=25
+    local total=26
     if [ "$WITH_RELEASE_DRY_RUN" = true ]; then
-        total=26
+        total=27
     fi
     header "Phase Gate — ${total} checks"
     local passed=0 failed=0 skipped=0
@@ -3179,12 +3179,33 @@ cmd_gate() {
     run_gate_check 24 "RPC reference up to date (check-rpc-reference)" \
         cmd_check_rpc_reference
 
-    # 25. WEFT-460 — optional cargo-dist host-triple release rehearsal.
+    # 25. Windows clippy, whole workspace, -D warnings, all targets (owner 2026-12-17). Catches
+    #     unix-only code that compiles on Linux and macOS but breaks `cargo clippy` on Windows.
+    #     Skipped, not failed, when the Windows target or a mingw-w64 C compiler is missing;
+    #     see `scripts/build.sh clippy-windows` for the requirements and the excluded crates.
+    printf "\n${BOLD}[%2d/%d]${NC} %s\n" 25 "$total" "Windows clippy (workspace, -D warnings)"
+    timer_start
+    if [ "$DRY_RUN" = true ]; then
+        printf "  ${YELLOW}DRY${NC}   scripts/build.sh clippy-windows\n"
+        passed=$((passed + 1))
+    else
+        local wcrc=0
+        mkdir -p "${GATE_LOG_DIR:-$ROOT/target/gate-logs}"
+        cmd_windows_clippy_impl >"${GATE_LOG_DIR:-$ROOT/target/gate-logs}/check-25.log" 2>&1 || wcrc=$?
+        case $wcrc in
+            0) pass "Windows clippy (workspace, -D warnings)"; passed=$((passed + 1)) ;;
+            2) skip "Windows clippy: needs rustup target x86_64-pc-windows-gnu plus mingw-w64 gcc (or clang with MINGW_W64_SYSROOT)"; skipped=$((skipped + 1)) ;;
+            *) fail "Windows clippy (workspace, -D warnings)"; printf "  LOG   %s\n" "${GATE_LOG_DIR:-$ROOT/target/gate-logs}/check-25.log"; failed=$((failed + 1)) ;;
+        esac
+    fi
+    timer_end
+
+    # 26. WEFT-460 — optional cargo-dist host-triple release rehearsal.
     # Off by default (multi-minute LTO build). Enable with:
     #   scripts/build.sh gate --with-release-dry-run
     #   GATE_RELEASE_DRY_RUN=1 scripts/build.sh gate
     if [ "$WITH_RELEASE_DRY_RUN" = true ]; then
-        printf "\n${BOLD}[%2d/%d]${NC} %s\n" 25 "$total" "release-dry-run (cargo-dist host triple)"
+        printf "\n${BOLD}[%2d/%d]${NC} %s\n" 26 "$total" "release-dry-run (cargo-dist host triple)"
         timer_start
         if [ "$DRY_RUN" = true ]; then
             printf "  ${YELLOW}DRY${NC}   scripts/build.sh release-dry-run\n"
@@ -3430,13 +3451,14 @@ ${BOLD}Commands:${NC}
                   build.rs, proc-macro, net, process, FFI, CI files). Runs first in
                   \`gate\` and in CI. Extra args pass through (--json, --worktree,
                   --base REF). See docs/development/diff-gate.md.
-  gate            Run full phase gate (25 checks; check 0 is the pre-build diff gate,
+  gate            Run full phase gate (26 checks; check 25 is Windows clippy, skipped when the
+                  Windows target or a mingw-w64 compiler is absent; check 0 is the pre-build diff gate,
                   includes cargo audit +
                   npm audit critical/high / WEFT-598 +
                   kernel WASM no-mesh / WEFT-114 + pipeline pass / WEFT-56 +
                   agents/ validate + catalog + leak-check / AD-1 + AD-2).
                   Pass --with-release-dry-run (or GATE_RELEASE_DRY_RUN=1)
-                  to add optional check 25: cargo-dist host-triple rehearsal.
+                  to add optional check 26: cargo-dist host-triple rehearsal.
   pipeline-pass   Fast clawft-core pipeline regression
                   (nextest -E 'test(pipeline)'; typically <5s). Also gate #15.
   release-dry-run Rehearse the cargo-dist release for the host triple only
