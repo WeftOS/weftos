@@ -374,3 +374,27 @@ async fn a_dialled_seed_carries_topic_adverts_and_readings_under_enforce() {
     }
     server.abort();
 }
+
+#[test]
+fn a_mesh_id_that_arrives_after_boot_is_checked_and_a_refusal_names_both_meshes() {
+    use clawft_kernel::licence::{LocalMeshId, MeshId};
+    let broker = Broker::new(BrokerConfig::new("node-a"));
+    let local = LocalMeshId::unset();
+    // The daemon's boot call saw no mesh id (`MeshNames { mesh: None }`): no static name.
+    crate::cogbus_serve::set_mesh_name_from(&broker, &crate::mesh_names::MeshNames { mesh: None });
+    crate::cogbus_serve::set_mesh_name_source_from(&broker, local.clone());
+    let input = InputSpec { topic: "telemetry".into(), schema: "telemetry.v1".into(), policy: InputPolicy::DropOldest };
+    let mut reader = cog(&broker, "reader", 'r', vec![], vec![input]);
+    let theirs = format!("weftos://{}/sensors/venq-board/topics/telemetry", "cd".repeat(32));
+    // Without an id the node cannot tell: the name is held pending, not refused.
+    assert!(broker.subscribe_with(&mut reader, &theirs, "telemetry.v1", false).is_ok());
+    // The id arrives (pairing): the same name is now refused, naming both meshes.
+    local.set(Some(MeshId::from_hex(&"ab".repeat(32)).unwrap()));
+    assert_eq!(broker.mesh_name().as_deref(), Some("ab".repeat(32).as_str()));
+    let e = broker.subscribe_with(&mut reader, &theirs, "telemetry.v1", false).unwrap_err();
+    assert_eq!(e.code, weftos_cogbus::ErrorCode::BadRequest);
+    assert!(e.message.contains(&"ab".repeat(32)) && e.message.contains(&"cd".repeat(32)), "{}", e.message);
+    // A name for this node's own mesh is not refused on that ground.
+    let ours = format!("weftos://{}/sensors/venq-board/topics/telemetry", "ab".repeat(32));
+    assert!(broker.subscribe_with(&mut reader, &ours, "telemetry.v1", false).is_ok());
+}

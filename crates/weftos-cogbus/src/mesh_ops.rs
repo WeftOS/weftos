@@ -64,6 +64,9 @@ pub(super) struct StreamRemote {
     pub(super) out_bytes: u64,
 }
 
+/// Where the broker reads this node's mesh id: `None` while the node has none.
+pub type MeshNameSource = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+
 /// Mesh state of the broker.
 pub(super) struct MeshState {
     offers: HashMap<(String, String), Offer>,
@@ -74,6 +77,8 @@ pub(super) struct MeshState {
     renew_every: Duration,
     max_backoff: Duration,
     mesh_name: Option<String>,
+    /// Live source of this node's mesh id, read at each subscribe.
+    mesh_source: Option<MeshNameSource>,
     /// Per instance: its limits, and whether its manifest declared them.
     limits: HashMap<String, (MeshLimits, bool)>,
     pub(super) blobs: super::mesh_blobs::RemoteBlobs,
@@ -155,6 +160,7 @@ impl Default for MeshState {
             renew_every: cfg.renew_every,
             max_backoff: cfg.max_backoff,
             mesh_name: None,
+            mesh_source: None,
             limits: HashMap::new(),
             blobs: Default::default(),
             wake: Arc::new(Notify::new()),
@@ -227,9 +233,22 @@ impl Broker {
         self.lock().mesh.mesh_name = Some(name.to_string());
     }
 
-    /// The `<mesh>` set with [`Broker::set_mesh_name`], if any.
+    /// A live source for the `<mesh>` of this node's `weftos://` names, read at
+    /// each subscribe: a node's mesh id can arrive after boot (by pairing), so
+    /// a name fixed at boot would leave such a node accepting any mesh. The
+    /// source wins over [`Broker::set_mesh_name`]; while it answers `None` the
+    /// node cannot tell, and the name is not refused on that ground.
+    pub fn set_mesh_name_source(&self, source: MeshNameSource) {
+        self.lock().mesh.mesh_source = Some(source);
+    }
+
+    /// The `<mesh>` a `weftos://` name must carry now: the live source's
+    /// answer ([`Broker::set_mesh_name_source`]) if it has one, else the name
+    /// set with [`Broker::set_mesh_name`], else `None` (any).
     pub fn mesh_name(&self) -> Option<String> {
-        self.lock().mesh.mesh_name.clone()
+        // The source runs outside the broker lock.
+        let source = self.lock().mesh.mesh_source.clone();
+        source.and_then(|f| f()).or_else(|| self.lock().mesh.mesh_name.clone())
     }
 
     pub(crate) fn mesh_wake(&self) -> Arc<Notify> {
@@ -340,10 +359,11 @@ impl Broker {
         if held >= self.cfg.max_subs_per_conn {
             return Err(no(bad(ErrorCode::Busy, format!("this connection already holds {held} subscriptions"))));
         }
-        let mut g = self.lock();
-        if g.mesh.mesh_name.as_deref().is_some_and(|m| m != mesh) {
-            return Err(no(bad(ErrorCode::BadRequest, format!("{mesh} is not this node's mesh"))));
+        if let Some(ours) = self.mesh_name().filter(|ours| ours.as_str() != mesh) {
+            let m = format!("{name} names mesh {mesh}, but this node's mesh is {ours}; use that mesh in the name");
+            return Err(no(bad(ErrorCode::BadRequest, m)));
         }
+        let mut g = self.lock();
         let spec = self.spec_of(&g, s, "subscribe")?.clone();
         let inputs = s.declared.as_ref().map_or(&spec.inputs, |d| &d.1);
         let decl = inputs

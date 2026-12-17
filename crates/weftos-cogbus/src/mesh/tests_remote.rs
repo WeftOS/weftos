@@ -182,3 +182,22 @@ fn readings_shed_by_the_cogs_rate_limit_show_in_the_topic_drops() {
     assert_eq!(delivered + row.drops, 100);
     assert_eq!(a.hub.served()[0].3, row.drops);
 }
+
+#[test]
+fn a_name_for_another_mesh_is_refused_naming_both_meshes_and_follows_the_live_id() {
+    let (_w, _a, _sa, b, mut sb) = pair(MeshAudience::Paired, None);
+    let live = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+    let l = live.clone();
+    b.broker.set_mesh_name_source(std::sync::Arc::new(move || l.lock().unwrap().clone()));
+    // No id yet: the node cannot tell, so the name is not refused on that ground.
+    assert!(b.broker.subscribe_with(&mut sb, NAME, "telemetry.v1", false).is_ok());
+    *live.lock().unwrap() = Some("mesh-z".into());
+    let e = b.broker.subscribe_with(&mut sb, NAME, "telemetry.v1", false).expect_err("refused");
+    assert_eq!(e.code, ErrorCode::BadRequest);
+    assert!(e.message.contains("home") && e.message.contains("mesh-z"), "{}", e.message);
+    *live.lock().unwrap() = Some("home".into());
+    assert!(b.broker.subscribe_with(&mut sb, NAME, "telemetry.v1", false).is_ok());
+    // The live source wins over a name set at boot.
+    b.broker.set_mesh_name("boot-time-mesh");
+    assert_eq!(b.broker.mesh_name().as_deref(), Some("home"));
+}

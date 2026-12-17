@@ -3,6 +3,7 @@
 - **Status**: Accepted — implemented (2026-10-25: the owner asked to start B1, taking the recommended
   answer to each open question; see "Decisions on the open questions"). Card
   `venq-cog-broker-adr`; implementation on cards `venq-cogbus-b1` .. `b6`.
+- **Updated**: 2026-12-17 (section 14: the broker reads this node's mesh id live at each subscribe, so an id that arrives after boot is checked, and the refusal names both meshes)
 - **Updated**: 2026-12-14 (the 2026-12-01 hash-receipts amendment to section 5 is Accepted by the owner; it was Draft)
 - **Updated**: 2026-12-11 (section 14 corrected after the fleet spike's cross-node relay findings: dialled seeds verified under enforce, credit-limited readings wait instead of dropping silently, subscribe-before-advert is held pending. See "Implementation status (2026-12-11)")
 - **Updated**: 2026-12-04 (ADR audit: B1 to B6 and S1 have all landed, not only B1 and B4; gap 6 and the one-hour B2 soak remain. See "Implementation status (2026-12-04)")
@@ -576,9 +577,13 @@ node, with no network of its own; `clawft-weave` `cogbus_mesh` gives it the kern
   `<kind>/<source_id>`. Credit is 64 records and 1 MiB, topped up at half. Records over 64 KiB
   do not cross: the source drops and counts them (`MAX_STREAM_RECORD`, shown as DROPS) without
   spending the subscriber's credit. Without a bound broker socket no stream crosses (logged at start).
-- *Follow-ups closed (2026-12-13).* The daemon sets the broker's mesh name to the local
-  `MeshId` hex at boot (a node with no mesh id yet accepts any name, as before); `cogbus list`
-  shows served and remote subscriptions (`mesh_served`, `mesh_remote`). Decided: remote
+- *Follow-ups closed (2026-12-13; mesh name amended 2026-12-17).* The daemon sets the broker's
+  mesh name to the local `MeshId` hex at boot and also gives it a live source for that id
+  (`Broker::set_mesh_name_source`, from the licence store's `LocalMeshId`), read at each
+  subscribe and winning over the boot value: a node whose mesh id arrives after boot (pairing)
+  checks `weftos://` names from then on. A name for another mesh is refused `bad_request`, naming
+  the name's mesh and this node's. A node with no mesh id at all accepts any name, as before.
+  `cogbus list` shows served and remote subscriptions (`mesh_served`, `mesh_remote`). Decided: remote
   subscriptions are **not** persisted across a daemon restart. The subscriber is a cog, the
   daemon restores placed cogs and each resubscribes with its own declared inputs, so a stored
   copy would only race the cog's own subscribe.
