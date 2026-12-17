@@ -92,14 +92,14 @@ pub fn topic_token(node_id: &str) -> String {
 }
 
 /// A node id as the token of its store (`weftos://<mesh>/nodes/<token>/store`, bucket
-/// `n-<token>`). The bucket is the store's identity, so the token must be the id itself, never a
+/// `node-<token>`). The bucket is the store's identity, so the token must be the id itself, never a
 /// cleaned-up one: `pg.1` and `pg-1` (or `PG-1` and `pg-1`) would be one bucket. An id that is not
-/// already 1 to 61 of lowercase letters, digits and `-` is refused, with the rule in the error.
+/// already 1 to 58 of lowercase letters, digits and `-` is refused, with the rule in the error.
 pub fn node_token(node_id: &str) -> Result<String, String> {
-    if !node_id.is_empty() && node_id.len() <= 61 && node_id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
+    if !node_id.is_empty() && node_id.len() <= 58 && node_id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
         return Ok(node_id.to_owned());
     }
-    Err(format!("node id {node_id:?} cannot name a node store without colliding with another id's: it must be 1 to 61 of lowercase letters, digits and '-' as it is (a cleaned-up form would put {:?} and other ids in one bucket)", topic_token(node_id)))
+    Err(format!("node id {node_id:?} cannot name a node store without colliding with another id's: it must be 1 to 58 of lowercase letters, digits and '-' as it is (a cleaned-up form would put {:?} and other ids in one bucket)", topic_token(node_id)))
 }
 
 /// The mesh part of store names: the licence store's mesh id (ADR-114), or `local` before one exists.

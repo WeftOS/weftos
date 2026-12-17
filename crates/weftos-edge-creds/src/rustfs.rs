@@ -145,7 +145,7 @@ impl<H: ObjectTransport, K: NodeKeys, C: Clock> RustfsMinter<H, K, C> {
         }
     }
 
-    /// Create the node's bucket (`n-<id>`) with the admin key. Idempotent.
+    /// Create the node's bucket (`node-<id>`) with the admin key. Idempotent.
     pub async fn create_bucket(&self, node_id: &str) -> Result<(), StsError> {
         let bucket = node_bucket(node_id).map_err(|e| StsError(e.to_string()))?;
         let req = self.request(&self.admin, sigv4::SERVICE, "PUT", &format!("/{bucket}"), Parts::default());

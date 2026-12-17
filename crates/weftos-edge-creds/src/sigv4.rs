@@ -134,7 +134,7 @@ pub fn scope(date: &str, region: &str, service: &str) -> String {
 pub struct Canonical<'a> {
     /// HTTP method.
     pub method: &'a str,
-    /// Absolute path, already the raw (unencoded) key path, e.g. `/n-abc/a b`.
+    /// Absolute path, already the raw (unencoded) key path, e.g. `/node-abc/a b`.
     pub path: &'a str,
     /// Query pairs, raw (unencoded); sorted and encoded here.
     pub query: &'a [(String, String)],

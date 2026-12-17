@@ -105,7 +105,7 @@ Every store has one `weftos://` name. It is a `store` sub-resource of the thing 
 
 | Owner | Name | S3 bucket |
 |---|---|---|
-| a node | `weftos://<mesh>/nodes/<node id>/store` | `n-<node id>` |
+| a node | `weftos://<mesh>/nodes/<node id>/store` | `node-<node id>` |
 | a project | `weftos://<mesh>/projects/<ULID>/store` | `p-<ulid>` |
 | a worktree of a project | `weftos://<mesh>/projects/<ULID>/worktrees/<slug>/store` | `w-<ulid>-<h12(slug)>` |
 | a release pipeline of a project | `weftos://<mesh>/projects/<ULID>/releases/<channel>/store` | `r-<ulid>-<h12(channel)>` |
@@ -125,6 +125,25 @@ Every store has one `weftos://` name. It is a `store` sub-resource of the thing 
 
 Only the daemon creates, grants access to, or deletes a store.
    Amended 2026-11-08 (owner): any other node or person may sign a grant; the daemon verifies and applies it. Creating and deleting a store stay with the daemon.
+
+**One creator per user** (amended 2026-11-08, owner closeout item 3; the interpretation is the
+builder's and the owner may correct it).
+Update 2026-11-08: the owner's decision covers RustFS user names (`node-<id>`, option B;
+`wk-<hash>` aliases are designed by S1) and says only one lane creates each RustFS user. The
+bucket prefix rename and the pinned bucket creator below went beyond it and are a separate owner
+call (keep, drop, or adapt); this amendment is pending owner confirmation. The store code has no user notion on the actor: `actor`
+is a provenance label such as "daemon" or "cli". So the creator is the daemon's own identity,
+`node:<node id>`. The first create pins it in the service state and tags the bucket `creator`.
+A create under any other node id against the same state is refused with a typed
+`CreatorMismatch` error before the bucket is made. Node bucket names are now `node-<node id>`
+(was `n-<node id>`); the node id cap is 58 characters so the bucket stays within 63.
+Data in an `n-<node id>` bucket is not orphaned: when the service ensures a node store it finds the
+old bucket (only if it carries that store's identity tags), creates `node-<node id>` if missing and
+copies across every object the new bucket lacks, records `store.bucket_migrate` on the chain, and
+never changes or deletes the old bucket (the owner removes it later). A store record from before
+the rename keeps its grants and reads its data through the new name. Archives made as
+`n-<id>@<ms>/...` keep their kind. The S3 edge-credential crate derives the same `node-<id>`
+bucket, so a session minted before the rename for `n-<id>` must be minted again.
 
 - **Lifecycle follows the owner:**
   - pairing a node creates its bucket;

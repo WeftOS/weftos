@@ -13,7 +13,8 @@ use crate::StoreError;
 /// Longest S3 bucket name.
 pub const MAX_BUCKET: usize = 63;
 
-const MAX_ID: usize = 63 - 2;
+/// Longest node id: the `node-` prefix takes 5 of the 63 bucket characters.
+const MAX_ID: usize = MAX_BUCKET - 5;
 const MAX_SLUG: usize = 128;
 
 /// The owner of a store, and so its name.
@@ -95,10 +96,20 @@ impl StoreName {
         }
     }
 
+    /// The bucket a node store lived in before node buckets became `node-<id>` (ADR-126 names
+    /// amendment): `n-<id>`. Nothing derives it for new stores; it exists so the service can find
+    /// and adopt data an older daemon left there. Only node stores had a different name.
+    pub fn legacy_bucket(&self) -> Option<String> {
+        match self {
+            Self::Node { node, .. } => Some(format!("n-{node}")),
+            _ => None,
+        }
+    }
+
     /// The S3 bucket. Derived, lowercase, at most [`MAX_BUCKET`] characters.
     pub fn bucket(&self) -> String {
         let b = match self {
-            Self::Node { node, .. } => format!("n-{node}"),
+            Self::Node { node, .. } => format!("node-{node}"),
             Self::Project { project, .. } => format!("p-{}", project.to_string().to_lowercase()),
             Self::Worktree { project, slug, .. } => format!("w-{}-{}", project.to_string().to_lowercase(), h12(slug)),
             Self::Release { project, channel, .. } => format!("r-{}-{}", project.to_string().to_lowercase(), h12(channel)),
@@ -173,7 +184,7 @@ mod tests {
     fn names_round_trip_and_map_to_the_documented_buckets() {
         let n = StoreName::node("weft", "pg-1").unwrap();
         assert_eq!(n.to_string(), "weftos://weft/nodes/pg-1/store");
-        assert_eq!(n.bucket(), "n-pg-1");
+        assert_eq!(n.bucket(), "node-pg-1");
         let p = StoreName::project("weft", P).unwrap();
         assert_eq!(p.bucket(), format!("p-{}", P.to_lowercase()));
         let w = StoreName::worktree("weft", P, "feat-x").unwrap();
@@ -185,6 +196,19 @@ mod tests {
             assert_eq!(StoreName::parse(&name.to_string()).unwrap(), name);
             assert!(name.bucket().len() <= MAX_BUCKET && name.bucket() == name.bucket().to_lowercase());
         }
+    }
+
+    #[test]
+    fn node_bucket_is_readable_and_the_longest_id_still_fits() {
+        let longest = "a".repeat(MAX_ID);
+        let n = StoreName::node("m", &longest).unwrap();
+        assert_eq!(n.bucket(), format!("node-{longest}"));
+        assert_eq!(n.bucket().len(), MAX_BUCKET, "the cap is exactly the bucket limit");
+        assert!(n.bucket().bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'));
+        assert!(StoreName::node("m", &"a".repeat(MAX_ID + 1)).is_err());
+        let short = StoreName::node("weft", "mac-1").unwrap();
+        assert_eq!(short.bucket(), "node-mac-1");
+        assert_eq!(StoreName::parse(&short.to_string()).unwrap(), short);
     }
 
     #[test]
@@ -208,7 +232,7 @@ mod tests {
     fn bad_names_are_refused() {
         assert!(StoreName::node("m", "Pg-1").is_err(), "uppercase would collide");
         assert!(StoreName::node("m", "a/b").is_err());
-        assert!(StoreName::node("m", &"a".repeat(62)).is_err());
+        assert!(StoreName::node("m", &"a".repeat(59)).is_err());
         assert!(StoreName::project("m", "not-a-ulid").is_err());
         assert!(StoreName::worktree("m", P, "../x").is_err());
         assert!(StoreName::worktree("m", P, "").is_err());

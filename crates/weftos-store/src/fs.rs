@@ -507,22 +507,22 @@ mod tests {
     #[test]
     fn put_get_list_copy_delete_and_conditional_put() {
         let (_d, b) = be();
-        b.create_bucket("n-one", &[("kind".into(), "node".into())]).unwrap();
+        b.create_bucket("node-one", &[("kind".into(), "node".into())]).unwrap();
         b.create_bucket("p-two", &[]).unwrap();
-        assert!(matches!(b.create_bucket("n-one", &[]), Err(BackendError::BucketExists(_))));
-        b.put("n-one", "a/b.txt", b"hello", false).unwrap();
-        assert_eq!(b.get("n-one", "a/b.txt").unwrap(), b"hello");
-        assert!(matches!(b.put("n-one", "a/b.txt", b"x", true), Err(BackendError::Exists(_))), "If-None-Match: * is 412 on an existing key");
-        assert_eq!(b.get("n-one", "a/b.txt").unwrap(), b"hello", "the refused put changed nothing");
-        b.put("n-one", "c.txt", b"x", true).unwrap();
-        let l = b.list("n-one", "a/").unwrap();
+        assert!(matches!(b.create_bucket("node-one", &[]), Err(BackendError::BucketExists(_))));
+        b.put("node-one", "a/b.txt", b"hello", false).unwrap();
+        assert_eq!(b.get("node-one", "a/b.txt").unwrap(), b"hello");
+        assert!(matches!(b.put("node-one", "a/b.txt", b"x", true), Err(BackendError::Exists(_))), "If-None-Match: * is 412 on an existing key");
+        assert_eq!(b.get("node-one", "a/b.txt").unwrap(), b"hello", "the refused put changed nothing");
+        b.put("node-one", "c.txt", b"x", true).unwrap();
+        let l = b.list("node-one", "a/").unwrap();
         assert_eq!(l.len(), 1);
         assert_eq!(l[0].size, 5);
-        b.copy("n-one", "a/b.txt", "p-two", "copied").unwrap();
+        b.copy("node-one", "a/b.txt", "p-two", "copied").unwrap();
         assert_eq!(b.get("p-two", "copied").unwrap(), b"hello");
-        b.delete("n-one", "a/b.txt").unwrap();
-        assert!(matches!(b.get("n-one", "a/b.txt"), Err(BackendError::NoObject(_))));
-        assert!(b.list("n-one", "").unwrap().iter().all(|m| m.key == "c.txt"));
+        b.delete("node-one", "a/b.txt").unwrap();
+        assert!(matches!(b.get("node-one", "a/b.txt"), Err(BackendError::NoObject(_))));
+        assert!(b.list("node-one", "").unwrap().iter().all(|m| m.key == "c.txt"));
         assert!(b.delete_bucket("p-two").is_err(), "not empty");
         b.delete("p-two", "copied").unwrap();
         b.delete_bucket("p-two").unwrap();
@@ -592,9 +592,9 @@ mod tests {
     #[test]
     fn traversal_and_odd_keys_never_leave_the_bucket() {
         let (d, b) = be();
-        b.create_bucket("n-one", &[]).unwrap();
+        b.create_bucket("node-one", &[]).unwrap();
         for k in ["../escape", "a/../../escape", "/abs", "a//b", "a/./b", "", "a\\b", "a\0b", "a/"] {
-            assert!(matches!(b.put("n-one", k, b"x", false), Err(BackendError::BadKey(_))), "{k:?}");
+            assert!(matches!(b.put("node-one", k, b"x", false), Err(BackendError::BadKey(_))), "{k:?}");
         }
         for bad in ["../x", "N-ONE", "a/b", "ab", ".hidden"] {
             assert!(b.create_bucket(bad, &[]).is_err(), "{bad}");
@@ -625,11 +625,11 @@ mod tests {
     #[test]
     fn deleting_the_last_object_prunes_empty_directories() {
         let (d, b) = be();
-        b.create_bucket("n-one", &[]).unwrap();
-        b.put("n-one", "x/y/z", b"1", false).unwrap();
-        b.delete("n-one", "x/y/z").unwrap();
-        assert!(!d.path().join("buckets/n-one/data/x").exists());
-        assert!(d.path().join("buckets/n-one/data").exists());
+        b.create_bucket("node-one", &[]).unwrap();
+        b.put("node-one", "x/y/z", b"1", false).unwrap();
+        b.delete("node-one", "x/y/z").unwrap();
+        assert!(!d.path().join("buckets/node-one/data/x").exists());
+        assert!(d.path().join("buckets/node-one/data").exists());
     }
 
     #[test]
@@ -637,28 +637,28 @@ mod tests {
         // The default macOS volume is case-insensitive, where `A.txt` and `a.txt` would be one
         // file. The same rule applies everywhere so a store reads the same on any host.
         let (_d, b) = be();
-        b.create_bucket("n-one", &[]).unwrap();
-        b.put("n-one", "Docs/A.txt", b"first", false).unwrap();
+        b.create_bucket("node-one", &[]).unwrap();
+        b.put("node-one", "Docs/A.txt", b"first", false).unwrap();
         for (k, cond) in [("Docs/a.txt", false), ("Docs/a.txt", true), ("docs/A.txt", false), ("DOCS/A.TXT", true)] {
-            let e = b.put("n-one", k, b"second", cond).unwrap_err();
+            let e = b.put("node-one", k, b"second", cond).unwrap_err();
             assert!(matches!(e, BackendError::BadKey(_)), "{k} {cond}: {e:?}");
         }
-        assert_eq!(b.get("n-one", "Docs/A.txt").unwrap(), b"first", "the first object is untouched");
+        assert_eq!(b.get("node-one", "Docs/A.txt").unwrap(), b"first", "the first object is untouched");
         for k in ["Docs/a.txt", "docs/A.txt"] {
-            assert!(matches!(b.get("n-one", k), Err(BackendError::NoObject(_))), "{k} must not read the other case's object");
-            assert!(matches!(b.head("n-one", k), Err(BackendError::NoObject(_))), "{k}");
-            assert!(matches!(b.delete("n-one", k), Err(BackendError::NoObject(_))), "{k} must not delete the other case's object");
+            assert!(matches!(b.get("node-one", k), Err(BackendError::NoObject(_))), "{k} must not read the other case's object");
+            assert!(matches!(b.head("node-one", k), Err(BackendError::NoObject(_))), "{k}");
+            assert!(matches!(b.delete("node-one", k), Err(BackendError::NoObject(_))), "{k} must not delete the other case's object");
         }
-        assert_eq!(b.get("n-one", "Docs/A.txt").unwrap(), b"first");
+        assert_eq!(b.get("node-one", "Docs/A.txt").unwrap(), b"first");
         // overwriting the exact key, and different names, still work
-        b.put("n-one", "Docs/A.txt", b"again", false).unwrap();
-        b.put("n-one", "Docs/b.txt", b"b", false).unwrap();
-        assert_eq!(b.get("n-one", "Docs/A.txt").unwrap(), b"again");
-        assert_eq!(b.list("n-one", "").unwrap().len(), 2);
+        b.put("node-one", "Docs/A.txt", b"again", false).unwrap();
+        b.put("node-one", "Docs/b.txt", b"b", false).unwrap();
+        assert_eq!(b.get("node-one", "Docs/A.txt").unwrap(), b"again");
+        assert_eq!(b.list("node-one", "").unwrap().len(), 2);
         // once the key is gone its case is free again
-        b.delete("n-one", "Docs/A.txt").unwrap();
-        b.put("n-one", "Docs/a.txt", b"lower", false).unwrap();
-        assert_eq!(b.get("n-one", "Docs/a.txt").unwrap(), b"lower");
+        b.delete("node-one", "Docs/A.txt").unwrap();
+        b.put("node-one", "Docs/a.txt", b"lower", false).unwrap();
+        assert_eq!(b.get("node-one", "Docs/a.txt").unwrap(), b"lower");
     }
 
     fn names(dir: &Path) -> Vec<String> {

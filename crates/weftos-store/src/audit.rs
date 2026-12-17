@@ -272,8 +272,8 @@ mod tests {
 
     #[test]
     fn audit_line_is_read_whatever_the_nesting() {
-        let r = parse_audit(r#"{"time":"t","api":{"name":"PutObject","bucket":"n-one","object":"a/b","statusCode":200,"rx":42},"accessKey":"AK1"}"#).unwrap();
-        assert_eq!((r.op.as_str(), r.bucket.as_str(), r.object.as_deref(), r.status, r.bytes, r.access_key.as_str()), ("PutObject", "n-one", Some("a/b"), Some(200), 42, "AK1"));
+        let r = parse_audit(r#"{"time":"t","api":{"name":"PutObject","bucket":"node-one","object":"a/b","statusCode":200,"rx":42},"accessKey":"AK1"}"#).unwrap();
+        assert_eq!((r.op.as_str(), r.bucket.as_str(), r.object.as_deref(), r.status, r.bytes, r.access_key.as_str()), ("PutObject", "node-one", Some("a/b"), Some(200), 42, "AK1"));
         assert!(parse_audit("not json").is_none());
         assert!(parse_audit(r#"{"api":"PutObject"}"#).is_none(), "no bucket, nothing to attribute");
     }
@@ -297,7 +297,7 @@ mod tests {
 
     #[test]
     fn notification_records_are_standard_s3_events() {
-        let b = r#"{"Records":[{"eventName":"s3:ObjectCreated:Put","userIdentity":{"principalId":"AK1"},"s3":{"bucket":{"name":"n-one"},"object":{"key":"k","size":7}}},{"eventName":"s3:ObjectRemoved:Delete","s3":{"bucket":{"name":"n-one"},"object":{"key":"j"}}}]}"#;
+        let b = r#"{"Records":[{"eventName":"s3:ObjectCreated:Put","userIdentity":{"principalId":"AK1"},"s3":{"bucket":{"name":"node-one"},"object":{"key":"k","size":7}}},{"eventName":"s3:ObjectRemoved:Delete","s3":{"bucket":{"name":"node-one"},"object":{"key":"j"}}}]}"#;
         let v = parse_notification(b);
         assert_eq!(v.len(), 2);
         assert_eq!((v[0].op.as_str(), v[0].bytes, v[0].object.as_deref()), ("ObjectCreated:Put", 7, Some("k")));
