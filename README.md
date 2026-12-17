@@ -189,8 +189,9 @@ See [SECURITY.md](SECURITY.md).
 
 ## License
 
-The workspace crates declare `MIT OR Apache-2.0` in `Cargo.toml`. The
-repository's [LICENSE](LICENSE) file is the MIT text.
+The workspace crates declare `MIT OR Apache-2.0` in `Cargo.toml`, at your
+option. The MIT text is in [LICENSE](LICENSE) and the Apache-2.0 text is in
+[LICENSE-APACHE](LICENSE-APACHE).
 
 ## Attribution
 
