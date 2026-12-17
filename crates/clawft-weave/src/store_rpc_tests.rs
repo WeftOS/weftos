@@ -33,14 +33,14 @@ fn daemon_creates_stores_a_cog_write_is_in_the_activity_log_and_a_disabled_grant
     let (_d, reg, svc, chain) = rig();
     run(&svc, "store.create", json!({"name": NODE})).unwrap();
     run(&svc, "store.create", json!({"name": "weftos://local/projects/01JBXK2M3N4P5Q6R7S8T9V0W1X/store", "read": ["member:ann"]})).unwrap();
-    assert!(reg.get("store.n-pg-1").is_some(), "the store is an ADR-120 exposure");
+    assert!(reg.get("store.node-pg-1").is_some(), "the store is an ADR-120 exposure");
     let ls = run(&svc, "store.ls", json!({})).unwrap();
     assert_eq!(ls["stores"].as_array().unwrap().len(), 2);
 
     run(&svc, "store.grant", json!({"name": NODE, "principal": "cog:c1", "access": "write"})).unwrap();
     let put = run(&svc, "store.put", json!({"name": NODE, "key": "agents/c1/a.txt", "principal": "cog:c1", "text": "hi"})).unwrap();
     assert_eq!(put["size"], 2);
-    let log = reg.activity().query(Some("store.n-pg-1"), 50);
+    let log = reg.activity().query(Some("store.node-pg-1"), 50);
     let rec = log.iter().find(|r| r.caller_user.as_deref() == Some("PutObject agents/c1/a.txt")).expect("the write is in the activity log");
     assert_eq!((rec.caller_node.as_str(), rec.bytes_in, rec.outcome.as_str()), ("cog:c1", 2, "ok"));
     reg.activity().verify().unwrap();
@@ -53,7 +53,7 @@ fn daemon_creates_stores_a_cog_write_is_in_the_activity_log_and_a_disabled_grant
     run(&svc, "store.grant", json!({"name": NODE, "principal": "cog:c1", "enabled": false})).unwrap();
     let e = run(&svc, "store.put", json!({"name": NODE, "key": "k", "principal": "cog:c1", "text": "x"})).unwrap_err();
     assert!(e.contains("no enabled grant"), "{e}");
-    let refused = reg.activity().query(Some("store.n-pg-1"), 50).into_iter().find(|r| r.outcome.starts_with("refused:")).expect("the refusal is logged");
+    let refused = reg.activity().query(Some("store.node-pg-1"), 50).into_iter().find(|r| r.outcome.starts_with("refused:")).expect("the refusal is logged");
     assert_eq!(refused.caller_node, "cog:c1");
     let kinds = chain.lock().unwrap().clone();
     for k in ["store.create", "store.grant", "store.grant.disable"] {
