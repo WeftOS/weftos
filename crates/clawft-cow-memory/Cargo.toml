@@ -9,9 +9,17 @@ repository.workspace = true
 description = "Branchable, checkpointable memory over rvf-runtime::RvfStore (agenticow semantics, ported to Rust)."
 readme = "README.md"
 
+[features]
+# ADR-128 T6 recall test only: real 768-dim ONNX embedder run in-process.
+# Needs T6_EMBED_MODEL_DIR at run time; off by default so no consumer of this
+# crate builds ort.
+t6-real-embedder = ["dep:ort", "dep:tokenizers"]
+
 [dependencies]
 rvf-runtime = { workspace = true }
 rvf-types = { workspace = true }
+ort = { workspace = true, optional = true, features = ["std", "ndarray", "tracing", "download-binaries", "tls-native", "copy-dylibs", "api-24"] }
+tokenizers = { workspace = true, optional = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 serde = { workspace = true }

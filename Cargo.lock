@@ -1642,6 +1642,7 @@ dependencies = [
 name = "clawft-cow-memory"
 version = "0.8.5-rc.2"
 dependencies = [
+ "ort",
  "rand 0.8.8",
  "rvf-runtime",
  "rvf-types",
@@ -1649,6 +1650,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "tokenizers 0.21.4",
  "tracing",
 ]
 
