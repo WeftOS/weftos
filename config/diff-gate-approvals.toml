@@ -5468,3 +5468,19 @@ pattern     = "*"
 blob        = "d4c088f7a58a49f260ed940ffe9bf89f0aa2a2bb"
 reason      = "mesh.bot.call classified as user-level Admin outside a project (the bot host has one owner and refuses project-scoped callers); one list entry, fixes the red scope_gate population test"
 approved_by = "owner"
+
+[[approval]]
+rule        = "process"
+path        = "crates/clawft-weave/tests/chain_durable_kill_e2e.rs"
+pattern     = 'Command::new\(env!\("CARGO_BIN_EXE_weaver"\)\)'
+blob        = "52338760367f8011a9d089b41d1d082d8be45166"
+reason      = "test-only: spawns a test-owned weaver (own HOME and runtime dir) through Command::new(env!(CARGO_BIN_EXE_weaver)); fixed argv, no shell. Adds the spawn line itself: the earlier row for this file matched the binary name text, which does not overlap the Command::new token the gate approves."
+approved_by = "owner"
+
+[[approval]]
+rule        = "process"
+path        = "crates/weftos-venq-xensiv/tests/support/mod.rs"
+pattern     = 'Command::new\(env!\("CARGO_BIN_EXE_weftos-venq-xensiv"\)\)'
+blob        = "44be819f96031c6da03ffd93fdd2090730e4e28e"
+reason      = "test-only: spawns this crate's own binary through tokio::process::Command::new(env!(CARGO_BIN_EXE_weftos-venq-xensiv)) against fake router, kernel and broker; fixed argv, no shell. Adds the spawn line itself: the earlier row for this file matched the binary name text, which does not overlap the Command::new token the gate approves."
+approved_by = "owner"

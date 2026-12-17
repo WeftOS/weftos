@@ -2414,3 +2414,15 @@ date     = "2026-12-17"
 sha256   = "2b6bcda688ded38e229b46f8f688929b7ccbce70b7df7d60c00dd6eb302bf7fc"
 note     = "sensitive-crate crates/clawft-weave/src/scope_gate.rs"
 
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "5fcb1efa5aa7b2b1dc50640c01bce196471ff078c9ca63c3e3729bed890c4122"
+note     = "process crates/clawft-weave/tests/chain_durable_kill_e2e.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "c9eb05d75283e13417d58d3617b8d6385cbccdde0796e98b9633eed6e863c217"
+note     = "process crates/weftos-venq-xensiv/tests/support/mod.rs"
