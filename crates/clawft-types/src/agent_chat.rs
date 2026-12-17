@@ -637,6 +637,11 @@ pub struct AgentChatDeferDecideParams {
     /// One of [`DEFER_DECISION_ALLOW`] / [`DEFER_DECISION_DENY`] /
     /// [`DEFER_DECISION_CANCEL`].
     pub decision: String,
+    /// Owner-signed approval (`clawft_types::mesh_bot::SignedApproval` as
+    /// JSON). Required for `allow` once the node has an approver set (mesh
+    /// bots Phase A); ignored for `deny` and `cancel`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<serde_json::Value>,
 }
 
 /// Result of `agent.chat.defer_decide`.
@@ -1640,6 +1645,7 @@ mod tests {
             conv_id: "c-1".into(),
             defer_id: "d-1".into(),
             decision: DEFER_DECISION_ALLOW.into(),
+            approval: None,
         };
         let json = serde_json::to_string(&params).unwrap();
         let p2: AgentChatDeferDecideParams = serde_json::from_str(&json).unwrap();

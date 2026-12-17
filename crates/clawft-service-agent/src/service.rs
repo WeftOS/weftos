@@ -351,6 +351,26 @@ impl<H: AgentLoopHandle> AgentService<H> {
         }
     }
 
+    /// [`Self::defer_decide`] with an optional owner-signed approval (mesh
+    /// bots Phase A, MB-13).
+    pub fn defer_decide_signed(
+        &self,
+        conv_id: &str,
+        defer_id: &str,
+        decision: clawft_types::agent_chat::DeferUserDecision,
+        approval: Option<&clawft_types::mesh_bot::SignedApproval>,
+    ) -> clawft_types::agent_chat::AgentChatDeferDecideResult {
+        match self.defer_broker.as_ref() {
+            Some(broker) => broker.decide_signed(conv_id, defer_id, decision, approval),
+            None => clawft_types::agent_chat::AgentChatDeferDecideResult {
+                accepted: false,
+                defer_id: defer_id.into(),
+                decision: decision.as_str().into(),
+                error: Some("defer broker not wired".into()),
+            },
+        }
+    }
+
     /// Shared defer broker handle (for attaching to `AgentLoop`), if any.
     pub fn defer_broker(&self) -> Option<Arc<crate::defer_broker::InteractiveDeferBroker>> {
         self.defer_broker.clone()

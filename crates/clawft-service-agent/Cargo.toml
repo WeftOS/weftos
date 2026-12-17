@@ -94,6 +94,9 @@ async-trait = { workspace = true }
 # on the same shared types as the production code.
 clawft-types = { workspace = true, features = ["native"] }
 
+# Mesh bots Phase A: the signed-approval tests sign with an owner key.
+ed25519-dalek = { workspace = true }
+
 # F3 (`tests/witness_chain.rs`) drives a real `AgentLoop` end-to-end
 # against a real kernel `GovernanceGate` + `ChainManager`, with the
 # loop wired hermetically per `loop_core::tests::make_agent_loop`

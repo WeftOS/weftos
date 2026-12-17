@@ -18,6 +18,17 @@
 //! (120s). On expiry the waiter resolves as [`DeferOutcome::Timeout`]
 //! (default-deny). Per-conv cancel (WEFT-323) maps to
 //! [`DeferOutcome::Cancelled`].
+//!
+//! # Approver identity (mesh bots Phase A, MB-13 / MB-34)
+//!
+//! With [`ApproverPolicy::RequireSigned`] an `allow` must carry a
+//! [`SignedApproval`] from a key in the node's approver set, naming
+//! `defer:<defer_id>` and this defer's exact object ([`defer_object`]). An
+//! unsigned, mis-signed, expired, replayed or wrong-object `allow` is refused
+//! and the waiter stays pending, so a refused approval decides nothing.
+//! `deny` and `cancel` need no signature: refusing is always safe.
+//! [`ApproverPolicy::Open`] is the pre-Phase-A behaviour and stays the
+//! default until the owner installs an approver set.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -28,6 +39,7 @@ use clawft_core::agent::defer::{DeferInteractor, DeferOutcome, DeferRequest};
 use clawft_types::agent_chat::{
     AgentChatDeferDecideResult, DEFER_DEFAULT_TIMEOUT_MS, DeferPromptEvent, DeferUserDecision,
 };
+use clawft_types::mesh_bot::{ApprovalDecision, ApproverSet, SignedApproval};
 use dashmap::DashMap;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -57,7 +69,51 @@ impl DeferPromptPublisher for NoopDeferPublisher {
 
 struct PendingSlot {
     conv_id: String,
+    /// The exact object an approval must name ([`defer_object`]).
+    object: String,
     tx: oneshot::Sender<DeferUserDecision>,
+}
+
+/// Who may approve a Defer.
+#[derive(Debug, Clone, Default)]
+pub enum ApproverPolicy {
+    /// Any caller that reaches `agent.chat.defer_decide` (pre-Phase-A).
+    #[default]
+    Open,
+    /// An `allow` needs a signature from a key in this set.
+    RequireSigned(Arc<ApproverSet>),
+}
+
+/// Where the outcome of each signed `allow` is recorded (the daemon appends
+/// it to the chain). Gets the conversation, defer id, outcome and the
+/// approval's key id, nonce and object digest, never the object text.
+pub type ApprovalRecorder = Arc<dyn Fn(serde_json::Value) + Send + Sync>;
+
+/// The object a signed approval of a defer must name: conversation, tool
+/// and the argument preview the gate deferred. A changed argument is a
+/// changed object, so an earlier approval is void for it (MB-12).
+pub fn defer_object(conv_id: &str, tool: &str, arguments_preview: &str) -> String {
+    format!("defer conv={conv_id} tool={tool} args={arguments_preview}")
+}
+
+/// Subject string a signed approval of `defer_id` names.
+pub fn defer_subject(defer_id: &str) -> String {
+    format!("defer:{defer_id}")
+}
+
+/// Most live approval nonces remembered. Nonces of expired approvals are
+/// dropped first (an expired approval is refused anyway); if the store is
+/// still full, signed approvals are refused (fail closed).
+const MAX_USED_NONCES: usize = 8192;
+
+/// A per-broker random start for defer ids. The ids of one daemon run never
+/// repeat those of an earlier run (to within 2^-32), so an approval captured
+/// for `defer:<id>` in one run cannot be replayed against a same-numbered
+/// defer after a restart, when the in-memory nonce store is empty.
+fn random_id_base() -> u64 {
+    // The low 80 bits of a ULID are random; keep 32 of them for the high half.
+    let random = ulid::Ulid::new().random();
+    ((random as u64) & 0xffff_ffff) << 32 | 1
 }
 
 /// Shared broker: loop waiters + panel decision RPC.
@@ -68,6 +124,10 @@ pub struct InteractiveDeferBroker {
     counter: AtomicU64,
     publisher: Arc<dyn DeferPromptPublisher>,
     default_timeout: Duration,
+    policy: std::sync::RwLock<ApproverPolicy>,
+    recorder: std::sync::RwLock<Option<ApprovalRecorder>>,
+    /// Nonce to the expiry of the approval that used it.
+    used_nonces: DashMap<String, chrono::DateTime<chrono::Utc>>,
 }
 
 impl InteractiveDeferBroker {
@@ -76,14 +136,30 @@ impl InteractiveDeferBroker {
         Self {
             pending: DashMap::new(),
             by_conv: DashMap::new(),
-            counter: AtomicU64::new(1),
+            counter: AtomicU64::new(random_id_base()),
             publisher,
             default_timeout: if default_timeout.is_zero() {
                 Duration::from_millis(DEFER_DEFAULT_TIMEOUT_MS)
             } else {
                 default_timeout
             },
+            policy: std::sync::RwLock::new(ApproverPolicy::Open),
+            recorder: std::sync::RwLock::new(None),
+            used_nonces: DashMap::new(),
         }
+    }
+
+    /// Set who may approve (see the module docs).
+    pub fn set_approver_policy(&self, policy: ApproverPolicy) {
+        *self.policy.write().expect("approver policy lock poisoned") = policy;
+    }
+
+    /// True when an `allow` needs an owner signature.
+    pub fn requires_signed_approval(&self) -> bool {
+        self.policy
+            .read()
+            .map(|p| matches!(*p, ApproverPolicy::RequireSigned(_)))
+            .unwrap_or(true)
     }
 
     /// Broker with no-op publisher and the wire default timeout.
@@ -94,13 +170,82 @@ impl InteractiveDeferBroker {
         )
     }
 
-    /// Resolve a pending defer from `agent.chat.defer_decide`.
+    /// Resolve a pending defer from `agent.chat.defer_decide` with no
+    /// signed approval (refused for `allow` under
+    /// [`ApproverPolicy::RequireSigned`]).
     pub fn decide(
         &self,
         conv_id: &str,
         defer_id: &str,
         decision: DeferUserDecision,
     ) -> AgentChatDeferDecideResult {
+        self.decide_signed(conv_id, defer_id, decision, None)
+    }
+
+    /// [`Self::decide`] with an optional owner-signed approval.
+    ///
+    /// Under [`ApproverPolicy::RequireSigned`] every `allow`, accepted or
+    /// refused, is handed to the approval recorder
+    /// ([`Self::set_approval_recorder`]; the daemon appends it to the chain).
+    pub fn decide_signed(
+        &self,
+        conv_id: &str,
+        defer_id: &str,
+        decision: DeferUserDecision,
+        approval: Option<&SignedApproval>,
+    ) -> AgentChatDeferDecideResult {
+        let signed = decision == DeferUserDecision::Allow && self.requires_signed_approval();
+        let result = self.decide_checked(conv_id, defer_id, decision, approval);
+        if signed {
+            self.record_approval(conv_id, approval, &result);
+        }
+        result
+    }
+
+    /// Set where approval outcomes are recorded (replaces any earlier one).
+    pub fn set_approval_recorder(&self, recorder: ApprovalRecorder) {
+        *self.recorder.write().expect("approval recorder lock poisoned") = Some(recorder);
+    }
+
+    fn record_approval(
+        &self,
+        conv_id: &str,
+        approval: Option<&SignedApproval>,
+        result: &AgentChatDeferDecideResult,
+    ) {
+        let Some(rec) = self.recorder.read().expect("approval recorder lock poisoned").clone() else {
+            return;
+        };
+        let st = approval.map(|a| &a.statement);
+        rec(serde_json::json!({
+            "conv_id": conv_id,
+            "defer_id": result.defer_id,
+            "accepted": result.accepted,
+            "error": result.error,
+            "approver_key_id": st.map(|s| s.approver_key_id.as_str()),
+            "nonce": st.map(|s| s.nonce.as_str()),
+            "object_digest": st.map(|s| s.object_digest.as_str()),
+        }));
+    }
+
+    fn decide_checked(
+        &self,
+        conv_id: &str,
+        defer_id: &str,
+        decision: DeferUserDecision,
+        approval: Option<&SignedApproval>,
+    ) -> AgentChatDeferDecideResult {
+        if decision == DeferUserDecision::Allow
+            && let Err(e) = self.check_approval(conv_id, defer_id, approval)
+        {
+            warn!(conv_id, defer_id, error = %e, "defer allow refused: approver not verified");
+            return AgentChatDeferDecideResult {
+                accepted: false,
+                defer_id: defer_id.into(),
+                decision: decision.as_str().into(),
+                error: Some(e),
+            };
+        }
         match self.pending.remove(defer_id) {
             Some((_, slot)) => {
                 if slot.conv_id != conv_id {
@@ -155,6 +300,57 @@ impl InteractiveDeferBroker {
         }
     }
 
+    /// Under [`ApproverPolicy::RequireSigned`], verify `approval` for this
+    /// pending defer and burn its nonce. Leaves the waiter untouched.
+    fn check_approval(
+        &self,
+        conv_id: &str,
+        defer_id: &str,
+        approval: Option<&SignedApproval>,
+    ) -> Result<(), String> {
+        let set = match self.policy.read().map_err(|_| "approver policy unavailable".to_string())?.clone() {
+            ApproverPolicy::Open => return Ok(()),
+            ApproverPolicy::RequireSigned(set) => set,
+        };
+        let approval = approval.ok_or_else(|| {
+            clawft_types::mesh_bot::ApprovalError::Missing.to_string()
+        })?;
+        let object = match self.pending.get(defer_id) {
+            Some(slot) if slot.conv_id == conv_id => slot.object.clone(),
+            Some(_) => return Err("conv_id mismatch for defer_id".into()),
+            None => return Err("no pending defer with that id".into()),
+        };
+        let now = chrono::Utc::now();
+        approval
+            .verify(
+                &set,
+                &defer_subject(defer_id),
+                &object,
+                ApprovalDecision::Allow,
+                now,
+            )
+            .map_err(|e| e.to_string())?;
+        // `verify` parsed this already; a failure here is a malformed field.
+        let expires = chrono::DateTime::parse_from_rfc3339(&approval.statement.expires_at)
+            .map_err(|_| "approval field `expires_at` is malformed".to_string())?
+            .with_timezone(&chrono::Utc);
+        if self.used_nonces.len() >= MAX_USED_NONCES {
+            self.used_nonces.retain(|_, exp| *exp > now);
+        }
+        if self.used_nonces.len() >= MAX_USED_NONCES {
+            return Err("approval nonce store is full; refusing (fail closed)".into());
+        }
+        match self.used_nonces.entry(approval.statement.nonce.clone()) {
+            dashmap::mapref::entry::Entry::Occupied(_) => {
+                Err(clawft_types::mesh_bot::ApprovalError::Replay.to_string())
+            }
+            dashmap::mapref::entry::Entry::Vacant(v) => {
+                v.insert(expires);
+                Ok(())
+            }
+        }
+    }
+
     /// Peek at the active defer id for a conversation, if any.
     pub fn pending_defer_id(&self, conv_id: &str) -> Option<String> {
         self.by_conv.get(conv_id).map(|e| e.value().clone())
@@ -188,12 +384,14 @@ impl DeferInteractor for InteractiveDeferBroker {
                 .unwrap_or(0),
         );
         let conv_id = prompt.conv_id.clone();
+        let object = defer_object(&conv_id, &prompt.tool, &prompt.arguments_preview);
 
         let (tx, rx) = oneshot::channel();
         self.pending.insert(
             defer_id.clone(),
             PendingSlot {
                 conv_id: conv_id.clone(),
+                object,
                 tx,
             },
         );
@@ -231,6 +429,10 @@ impl DeferInteractor for InteractiveDeferBroker {
         outcome
     }
 }
+
+#[cfg(test)]
+#[path = "defer_broker_approval_tests.rs"]
+mod approval_tests;
 
 #[cfg(test)]
 mod tests {

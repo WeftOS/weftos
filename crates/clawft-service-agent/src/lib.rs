@@ -80,7 +80,8 @@ pub use interrupt_router::{
     InterruptAction, InterruptCtx, InterruptOutcome, InterruptRouter, InterruptSignals,
 };
 pub use defer_broker::{
-    DeferPromptPublisher, InteractiveDeferBroker, NoopDeferPublisher,
+    ApprovalRecorder, ApproverPolicy, DeferPromptPublisher, InteractiveDeferBroker, NoopDeferPublisher,
+    defer_object, defer_subject,
 };
 pub use kernel_gate::KernelEffectGate;
 pub use text_structure::{Argument, EntityKind, EntitySpan, Structure, UtteranceShape};
