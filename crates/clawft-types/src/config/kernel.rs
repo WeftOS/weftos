@@ -1049,6 +1049,19 @@ pub struct MeshConfig {
     #[serde(default)]
     pub admission_open_membership: bool,
 
+    /// Verify the seeds this node dials, not only the peers that dial it.
+    ///
+    /// Admission normally verifies the *accepting* side of a connection, so a
+    /// dialled seed connection stays unverified and mesh topic frames
+    /// (`cogbus` `weftos://` subscribes, ADR-122 section 14) are dropped when
+    /// they travel over it. With this on, every seed must be written
+    /// `addr#node-id`; the dial then asks the seed for a hello of its own and
+    /// the connection is admitted both ways. Needs `admission = "enforce"`
+    /// and `noise = true`; a seed without a pinned id is refused. Off by
+    /// default.
+    #[serde(default)]
+    pub authenticated_seeds: bool,
+
     /// Most concurrent inbound mesh connections from one source IP
     /// (IPv6 is counted per /64). Applies under every `admission` mode.
     /// Default: 64.
@@ -1277,6 +1290,7 @@ impl Default for MeshConfig {
             genesis_hash: None,
             mesh_nonce: None,
             admission_open_membership: false,
+            authenticated_seeds: false,
             max_connections_per_ip: default_mesh_max_connections_per_ip(),
             first_frame_timeout_secs: default_mesh_first_frame_timeout_secs(),
             service: MeshServicePolicy::default(),
@@ -2049,6 +2063,15 @@ mod tests {
         let hybrid: super::MeshConfig =
             toml::from_str("noise = false\nallow_plaintext = true\nnoise_pq = \"hybrid\"").unwrap();
         assert_eq!(hybrid.transport_security(), Ok(Sec::PlaintextOptOut));
+    }
+
+    #[test]
+    fn authenticated_seeds_is_off_unless_configured() {
+        let none: super::MeshConfig = serde_json::from_str("{}").unwrap();
+        assert!(!none.authenticated_seeds, "an absent key keeps the one-way seed dial");
+        assert!(!super::MeshConfig::default().authenticated_seeds);
+        let on: super::MeshConfig = serde_json::from_str(r#"{"authenticated_seeds": true}"#).unwrap();
+        assert!(on.authenticated_seeds);
     }
 
     #[test]
