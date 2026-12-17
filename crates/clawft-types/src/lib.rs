@@ -52,6 +52,9 @@ pub mod delegation;
 pub mod error;
 pub mod event;
 pub mod goal;
+/// Mesh bots, Phase A (PDR section 9). Native only (Ed25519, chrono).
+#[cfg(feature = "native")]
+pub mod mesh_bot;
 pub mod placement;
 /// Project identity model (ADR-103, Phase 1 package B). Native only (ULID/fs).
 #[cfg(feature = "native")]
