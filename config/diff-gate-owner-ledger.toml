@@ -2060,3 +2060,357 @@ decision = "mathew-2026-12-07-085-merge"
 date     = "2026-12-07"
 sha256   = "d6bce09b7bc30a31ee0c5e09fd02ce5d0702284d02d08b0e4c9cc3fbc7c94d19"
 note     = "ci-workflow .github/workflows/wasm-build.yml"
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "2ed97d89098a3935e6b438d02d48bfa269cd5d8f9296b146b52568f31c8f9b2c"
+note     = "ci-workflow .github/workflows/release-docker.yml"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "dfed387c87f0edc8b7e05b643b3fb64007957ad1c93bec2b09d2ba9163b4d405"
+note     = "sensitive-crate crates/clawft-kernel/src/assessment/mod.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "45d11fb647563b2e49be52a22d81fcb7808398e7f5b55bd93bb5b97f4b6b003d"
+note     = "sensitive-crate crates/clawft-kernel/src/boot.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "c91eaece88007a9c0e5b6e78cc480067bcaaa1e12b8cf722c92269f9af375845"
+note     = "sensitive-crate crates/clawft-kernel/src/quantum_pasqal.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "a44444030395f45a071c75d3a339d88aa6eb305a39a5256bb6c76d631f99117e"
+note     = "sensitive-crate crates/clawft-kernel/src/sensor_graph/layers.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "3a4fa48caa8d4891cf20ce3810398154d5d2c9fb60a49718dd6eb113c45d2f94"
+note     = "sensitive-crate crates/clawft-kernel/src/sensor_graph/model.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "f8189ca19a89cac640356a053fd614de2004150411832aff9cd97ff70c698840"
+note     = "sensitive-crate crates/clawft-kernel/src/workload_runtime/cgroup.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "723e514bf9fd740d6bc5a08de432098d755d2d5030449be61837499d098b0ab6"
+note     = "sensitive-crate crates/clawft-kernel/src/workload_runtime/supervise.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "7fdf6b61016c96bc0d5a4a315273a49fee9d630f589dc5a705a0c551bcb69796"
+note     = "sensitive-crate crates/clawft-weave/src/project_supervisor/wasmtime.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "ec5397c76f5bfed53533a1c9ff6bc708ce88f8f672fe41958eb91d2e7f9a8554"
+note     = "sensitive-crate crates/weftos-store/src/share.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "3d6d34dd2af52f26a4358f55681d31f70ad72805e315504c7b5b7332a9b8f1da"
+note     = "net crates/clawft-weave/tests/governance_user_scoped.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "7aef782db9d10b45fd4e755068c6935446b0a2c1c1a573bf66268bd39f40de38"
+note     = "net crates/weftos-router-leaf/src/link.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "2acc51e38699dc1afa1a4675ac11d0111001862d4427fdbe694dae6de5e2727c"
+note     = "net crates/weftos-router-leaf/tests/fake_parent.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "18698b5e112ab56328981e683b8b787abeb6e8eee6d9662a41acd5f44646c9d6"
+note     = "net crates/weftos-venq-xensiv/src/mesh.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "438d3c396753e782c56e7c5af587077f91a348ea750ae90ac96912b0fc8f1f3c"
+note     = "net crates/weftos-venq-xensiv/src/mqtt.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "1316cd8afab0cadfa3e92a274ec66cb724ba91cb19cfc34555e1692aa356ebcc"
+note     = "net crates/weftos-venq-xensiv/src/router.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "698e1d003d335e33094c1ea1b7d127c7881a3f40d0718854e8902c41f17c5d57"
+note     = "net crates/weftos-venq-xensiv/tests/mqtt_and_mesh.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "781e999f2f4e6dcd2560d7765e4ec895a546345ef35a607749f549128cd6d11c"
+note     = "net crates/weftos-venq-xensiv/tests/support/mod.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "8eb209a846da606c91a9d1318b1360b84096b58c06e05b4ca4078753f115456e"
+note     = "new-dep crates/clawft-weave/Cargo.toml"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "043655931a754af6a10e31cf839f06a75cfc93765c41ff7d131ed28961f4eb73"
+note     = "new-dep crates/weftos-router-leaf/Cargo.toml"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "6659a0cf7107e29dbfaddd766c749857cec31932f516721819e8644e44d8b60e"
+note     = "process crates/clawft-weave/tests/chain_durable_kill_e2e.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "5e5fde2c1a4b1a978573a815fb0f458416cc50a393510ac4f945349d32a94a3b"
+note     = "process crates/weftos-router-leaf/src/telemetry.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "a5167072b2280bb21485d2e12afc3e20e0a9070717662f49494e48b37f0c018d"
+note     = "process crates/weftos-venq-xensiv/tests/support/mod.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "3c15fe63ab9fd029789bb76c19f4638e5efe8a597eb4526e8d1bb0a99d7b2b0a"
+note     = "sensitive-crate crates/clawft-kernel/src/chain.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "f7bc796221b1080bc3457a3ce8aa3722ba3c3b8a54c53228977d62036b4190b0"
+note     = "sensitive-crate crates/clawft-kernel/src/chain_wal.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "a9d3be72e31c26e6ca59da4b6d0a4c611774df8da01538cef389d34d0ff0d4c9"
+note     = "sensitive-crate crates/clawft-kernel/src/governance_overlay.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "b4a03b17ed31d5e989dd4cf9101776dee0a9c9d4bf79aac9bf5ec69ec9266dfd"
+note     = "sensitive-crate crates/clawft-kernel/src/lib.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "088c38df10976ba00bc51ef4b4b3978b4f8757569065b2d202321283ce26aabf"
+note     = "sensitive-crate crates/clawft-weave/src/daemon.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "7f3aeecc9df775fc371a43a2824ef4ba38c75d7940bb582ccf1d2bbded39e1e5"
+note     = "sensitive-crate crates/clawft-weave/src/dashboard_actions.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "16a058a8437a65ab027d0d48e89c28f9a83b973d3e1ebd2f90150c41ed507f3d"
+note     = "sensitive-crate crates/clawft-weave/src/lib.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "8d9381a101ddb94bff70300683182c4ed015f2eedd011ddac1c3917d3ebd1333"
+note     = "sensitive-crate crates/clawft-weave/src/project_fetch_grants.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "1836a36de90d495eea651aa57786b0ee326bf4d418cc31e7f75a5e90c6557e87"
+note     = "sensitive-crate crates/clawft-weave/src/store_browse.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "cd92cc4f63705d7ab70e7eb2eb85e167913ae5e753f702cad5ff77b46e476adf"
+note     = "sensitive-crate crates/clawft-weave/src/store_browse_path.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "7879b83b8330c44161a327992397cff6ae0c63be864fecd5d1e45adea0cf79ae"
+note     = "sensitive-crate crates/clawft-weave/src/store_browse_policy.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "a93f3d67a5d5a3d7b914686ed909fa41674974ecfea3e24bbd7869646eaa95ab"
+note     = "sensitive-crate crates/clawft-weave/src/store_browse_store.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "8adfd63c6ad6a34927339f175f3b438b9761108d58ab6e3965b9e1e208f8b03c"
+note     = "sensitive-crate crates/clawft-weave/src/store_browse_wt.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "5a1157c066be1542c6ef96b9f2b303fcf355ba56bdd6b8c2bda0bc533e1c0feb"
+note     = "sensitive-crate crates/clawft-weave/src/store_worktree.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "e0409460dd34523d86f435a4b3ac61f6cae1c32f7def1cf16a7d9d2520b43175"
+note     = "sensitive-crate crates/clawft-weave/src/store_worktree_views.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "53c018999254a55bba523668917ca2ee8911ab0e434a267566d2466e74330a30"
+note     = "sensitive-crate crates/weftos-store/src/backend.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "d7a56f8883c2e5f579e206a9fee21c49222a5494f9bb0f907ef432a7ecb70248"
+note     = "sensitive-crate crates/weftos-store/src/mem.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "9e3033e1949b4882c154c4e95971ccf6f832553c6b6dcb6ca46c1385562e9147"
+note     = "sensitive-crate crates/weftos-store/src/rustfs.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "0af4f2ca921c2d830ed8000e88f3410a3c8ddf6d95e98320025547bd459f0418"
+note     = "sensitive-crate crates/weftos-store/src/service.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "7ebf26d46d391d02a0ea87f1ea5e188df52ca195768c1ca647ce542eedf0f773"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_leaf.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "fe8b44b31babf73d8344290401f2fed45ef032c5a29a31b34c2e480e45ccdbde"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_serve.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "c5cea0be12afb200d5426979f54c7b0e283af50dc9392f3ffcbfb294e2db6d9f"
+note     = "sensitive-crate crates/clawft-weave/src/commands/leaf_reset_floor.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "9c6b140ad57d629d96a3557a00f4806c4205e1516d94cf18395a91b500848415"
+note     = "sensitive-crate crates/clawft-weave/src/leaf_floor_rpc.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "e8e7495af8da5677d066be3471fd580ea1d63698854e52fef1fb9a82ede156ca"
+note     = "sensitive-crate crates/weftos-store/src/follower_browse.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "b103a4b40ea02a25f71fe87f679a9fe7bf7f1554eac5cd6e44b6913da1ba13e7"
+note     = "ci-workflow .github/workflows/benchmarks.yml"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "fa23e3183d781f2a3b1f7162f0edc70f6c2fc99a6845a409bc7429dbdb6a11fb"
+note     = "ci-workflow .github/workflows/diff-gate.yml"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "0cdecbd36cc7ccf15d3e5aa23a8a15c351b84d29e6a8ba0d52d7d2dc3ec66885"
+note     = "ci-workflow .github/workflows/docs-assets.yml"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "bf0237bd309312b0e4b1e00b2ef23a727f6cf81520a57dad5167a0e007b1356a"
+note     = "ci-workflow .github/workflows/fuzz-nightly.yml"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "723cd8e94a4b20e1652cf15cbc567ef6319a2f3b2119c36f302fa97ff737950b"
+note     = "ci-workflow .github/workflows/mcp-server-smoke.yml"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "82f4c3b28c9e59d16b3a47ac917e8e30ac9240dfefac769487519a72ed3a67b2"
+note     = "ci-workflow .github/workflows/nightly.yml"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "b6809e4f9d885afbbe6212bb00008e53518150ab24e5b4ce6885d755d9d79af2"
+note     = "ci-workflow .github/workflows/site-facts.yml"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "a65460df2bec577a5a13119e1862b4619f029f464de79a03650520b31236ccc5"
+note     = "ci-workflow .github/workflows/wasm-browser.yml"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "776b73ed979b73686028e72596b7daa8139f380636f3d4501ee8419d1e817bba"
+note     = "ci-workflow .github/workflows/wasm-build.yml"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "ebc9c6d0cbea4c22fd01144fea50932efa0f7124d4b19358f58d61647bf1f3c7"
+note     = "new-dep crates/vendor-tapestry-bots/bot-hostd/Cargo.toml"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "c7552f2a748cfdc7c10543130d9be335dc0b4a7db8f4f368554b208fe47bd962"
+note     = "new-dep crates/vendor-tapestry-bots/bot-journal/Cargo.toml"
+
+[[entry]]
+decision = "mathew-2026-12-17-overnight-rows"
+date     = "2026-12-17"
+sha256   = "2b6bcda688ded38e229b46f8f688929b7ccbce70b7df7d60c00dd6eb302bf7fc"
+note     = "sensitive-crate crates/clawft-weave/src/scope_gate.rs"
+
