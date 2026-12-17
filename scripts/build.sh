@@ -2319,6 +2319,71 @@ cmd_windows_check() {
     [ $rc -eq 1 ] && return 1 || return 0
 }
 
+# Windows clippy (-D warnings, all targets, whole workspace) for code that is gated on
+# cfg(unix) / cfg(windows): dead code, unused imports and missing items there only show up
+# when linting for Windows. On a native Windows host (Git Bash / MSYS) it lints the release
+# target x86_64-pc-windows-msvc. Elsewhere it cross-lints x86_64-pc-windows-gnu; the
+# cfg(windows) lints do not depend on the ABI, but C build scripts do need a Windows-targeting
+# C compiler: mingw-w64 gcc, or clang plus a mingw-w64 include dir in MINGW_W64_SYSROOT
+# (the directory that holds assert.h, e.g. an extracted mingw-w64-x86-64-dev's usr/x86_64-w64-mingw32).
+# Intrinsically unix-only crates are excluded: weftos-dash-reporter has a deliberate
+# compile_error! off unix, and weftos-venq-xensiv is a Linux board daemon on unix sockets.
+# `clippy-windows <pkg>...` lints just the named packages. Returns 0 pass, 1 fail, 2 skipped.
+WINDOWS_CLIPPY_EXCLUDE=(weftos-dash-reporter weftos-venq-xensiv)
+cmd_windows_clippy_impl() {
+    local scope=(--workspace) pkg
+    if [ ${#TEST_PACKAGES[@]} -gt 0 ]; then
+        scope=()
+        for pkg in "${TEST_PACKAGES[@]}"; do scope+=(-p "$pkg"); done
+        scope+=(--no-deps)
+    else
+        for pkg in "${WINDOWS_CLIPPY_EXCLUDE[@]}"; do scope+=(--exclude "$pkg"); done
+    fi
+    local feat=()
+    [ -n "$FEATURES" ] && feat=(--features "$FEATURES")
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*)
+            cargo clippy --keep-going --target x86_64-pc-windows-msvc "${scope[@]}" ${feat[@]+"${feat[@]}"} \
+                --all-targets -- -D warnings
+            ;;
+        *)
+            rustup target list --installed 2>/dev/null | grep -qx x86_64-pc-windows-gnu || return 2
+            if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+                CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc AR_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ar \
+                    cargo clippy --keep-going --target x86_64-pc-windows-gnu "${scope[@]}" ${feat[@]+"${feat[@]}"} \
+                    --all-targets -- -D warnings
+            elif command -v clang >/dev/null 2>&1 && [ -n "${MINGW_W64_SYSROOT:-}" ] && [ -d "$MINGW_W64_SYSROOT/include" ]; then
+                CC_x86_64_pc_windows_gnu=clang AR_x86_64_pc_windows_gnu="${AR:-ar}" \
+                    CFLAGS_x86_64_pc_windows_gnu="--target=x86_64-w64-mingw32 -isystem $MINGW_W64_SYSROOT/include" \
+                    cargo clippy --keep-going --target x86_64-pc-windows-gnu "${scope[@]}" ${feat[@]+"${feat[@]}"} \
+                    --all-targets -- -D warnings
+            else
+                return 2
+            fi
+            ;;
+    esac
+}
+
+cmd_clippy_windows() {
+    header "Windows clippy (-D warnings, all targets)"
+    if [ "$DRY_RUN" = true ]; then
+        local ex="" pkg
+        for pkg in "${WINDOWS_CLIPPY_EXCLUDE[@]}"; do ex="$ex --exclude $pkg"; done
+        printf "  ${YELLOW}DRY${NC}   cargo clippy --keep-going --target x86_64-pc-windows-{msvc|gnu} --workspace%s --all-targets -- -D warnings\n" "$ex"
+        return 0
+    fi
+    timer_start
+    local rc=0
+    cmd_windows_clippy_impl || rc=$?
+    case $rc in
+        0) pass "Windows clippy" ;;
+        2) skip "needs rustup target add x86_64-pc-windows-gnu plus mingw-w64 gcc (or clang with MINGW_W64_SYSROOT), or run on a Windows host" ;;
+        *) fail "Windows clippy" ;;
+    esac
+    timer_end
+    [ $rc -eq 1 ] && return 1 || return 0
+}
+
 cmd_licence_cross() {
     cross_build_bin weft-licence weft-licence "--features net" "$ROOT/target/licence-cross"
 }
@@ -3339,6 +3404,11 @@ ${BOLD}Commands:${NC}
                   that cogs-conformance --launcher uses to run cogs through
                   the WorkloadRuntime adapters; --linux-arm64 builds it in an
                   arm64 Rust container (COG_LAUNCHER_BUILDER, default rust:1-bookworm).
+  clippy-windows  Clippy -D warnings (all targets) for the whole workspace on a Windows target, to catch
+                  dead code and unused imports behind cfg(unix). Native msvc on a Windows host; elsewhere
+                  x86_64-pc-windows-gnu with mingw-w64 gcc (or clang + MINGW_W64_SYSROOT). Excludes the
+                  unix-only crates weftos-dash-reporter and weftos-venq-xensiv. `clippy-windows <pkg>...`
+                  scopes it. Skipped (not failed) when no Windows C toolchain is present.
   windows-check   Compile the cargo-dist apps for x86_64-pc-windows-gnu (mingw-w64) to catch
                   unix-only code before a release tag. Also gate check 23.
   android         Phone parent node: UniFFI Kotlin bindings + weftos-node-core for arm64-v8a (cargo-ndk)
@@ -3724,6 +3794,7 @@ main() {
         glasses)            cmd_glasses ;;
         wasm-project)       cmd_wasm_project ;;
         test-wasm-project)  cmd_test_wasm_project ;;
+        clippy-windows)     cmd_clippy_windows ;;
         windows-check)      cmd_windows_check ;;
         licence-uid-check)  cmd_licence_uid_check ;;
         test-pi)            cmd_test_pi ;;
