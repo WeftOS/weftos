@@ -241,6 +241,7 @@ mod tests {
     use super::*;
     use clap::Parser;
     use weftos_release::{MemoryBackend, ReleaseError};
+    #[cfg(unix)]
     use std::sync::Arc;
 
     const ULID: &str = "01JBXZ3N5C8QW4M2R7T9V6YH0K";
@@ -353,6 +354,7 @@ mod tests {
 
     /// Against a THROWAWAY RustFS: `WEFTOS_RELEASE_TEST_RUSTFS_ENV=<env file> cargo test -p clawft-weave
     /// live_publish -- --ignored`. Creates its own bucket; never point it at PG.
+    #[cfg(unix)] // sets unix permissions on the env file
     #[tokio::test]
     #[ignore = "needs a throwaway RustFS: WEFTOS_RELEASE_TEST_RUSTFS_ENV"]
     async fn live_publish_through_the_verb() {
@@ -427,6 +429,7 @@ mod tests {
 
     /// The verb with NON-ROOT keys on a locked bucket: the direct CI role publishes locked; S1's
     /// read-only append role is refused with a hint. Throwaway RustFS only (see above).
+    #[cfg(unix)] // sets unix permissions on the env file
     #[tokio::test]
     #[ignore = "needs a throwaway RustFS: WEFTOS_RELEASE_TEST_RUSTFS_ENV"]
     async fn live_verb_with_non_root_ci_keys() {

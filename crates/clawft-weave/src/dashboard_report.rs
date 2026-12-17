@@ -444,7 +444,7 @@ impl Dashboard {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // fixtures use unix permissions and sockets
 #[path = "dashboard_report_tests.rs"]
 mod tests;
 

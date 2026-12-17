@@ -339,7 +339,7 @@ pub mod project_fetch_grants;
 /// The daemon's pair source, `mesh.pair.*` RPCs and handler wiring (ADR-108 P2b).
 #[cfg(all(feature = "placement", unix))]
 pub mod mesh_pair_rpc;
-#[cfg(test)]
+#[cfg(all(test, unix))] // fixtures use unix permissions and sockets
 pub(crate) mod dashboard_test_support;
 pub mod fleet_labels;
 /// `fleet.snapshot` and `fleet.location.set` (fleet manager P1).

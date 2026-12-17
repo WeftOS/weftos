@@ -46,6 +46,7 @@ impl Geometry {
         HEADER + (self.slot_count * self.slot_size) as usize
     }
 
+    #[cfg(unix)]
     pub(crate) fn valid(&self) -> bool {
         self.slot_count >= 2
             && self.slot_size.is_multiple_of(64)
@@ -53,6 +54,7 @@ impl Geometry {
             && self.slot_count.checked_mul(self.slot_size).is_some()
     }
 
+    #[cfg(unix)]
     pub(crate) fn slot(&self, seq: u64) -> usize {
         HEADER + (((seq - 1) % self.slot_count) * self.slot_size) as usize
     }

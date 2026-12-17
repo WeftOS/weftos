@@ -122,7 +122,7 @@ impl DaemonAttachFacade {
     }
 
     /// Connect to a pre-resolved endpoint. A wrong daemon is an `Err`.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     async fn connect_resolution(res: Resolution) -> Result<Self, String> {
         let client = match outcome_for(&res).await {
             Outcome::Reachable(c) => c.client,
@@ -982,6 +982,7 @@ mod tests {
         assert!(err.contains("without --attach"));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn wrong_daemon_after_start_is_a_tool_error_not_an_exit() {
         use clawft_rpc::handshake::{BoundVia, handshake_value};

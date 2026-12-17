@@ -114,6 +114,6 @@ impl ServiceSource for ProjectServices {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // fixtures use unix permissions and sockets
 #[path = "dashboard_services_tests.rs"]
 mod tests;

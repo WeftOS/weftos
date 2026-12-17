@@ -22,6 +22,8 @@ mod tests_pending;
 mod tests_remote;
 #[path = "tests_source.rs"]
 mod tests_source;
+// The broker socket and the stream proxy are unix-only.
+#[cfg(unix)]
 #[path = "tests_stream.rs"]
 mod tests_stream;
 

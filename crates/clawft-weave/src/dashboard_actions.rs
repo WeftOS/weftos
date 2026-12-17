@@ -287,6 +287,6 @@ impl crate::dashboard_report::Dashboard {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // fixtures use unix permissions and sockets
 #[path = "dashboard_actions_tests.rs"]
 mod tests;

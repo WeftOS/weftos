@@ -343,6 +343,7 @@ async fn forged_tunnel_and_reply_frames_from_a_stranger_are_ignored() {
 
 /// What the other end of a `workload.ctl` stream saw when it asked for the
 /// bytes while the controller was waiting on a call.
+#[cfg(all(feature = "workload-runtime", feature = "mesh", unix))]
 async fn ctl_meta_reply(steward: &Arc<Member>, verified: bool) -> crate::mesh_artifact_wire::ArtifactMsg {
     use crate::mesh::MeshStream;
     use crate::mesh_artifact_wire::ArtifactMsg;
@@ -369,6 +370,7 @@ async fn ctl_meta_reply(steward: &Arc<Member>, verified: bool) -> crate::mesh_ar
     probe.await.unwrap()
 }
 
+#[cfg(all(feature = "workload-runtime", feature = "mesh", unix))]
 #[tokio::test]
 async fn a_ctl_connection_serves_checkout_bytes_only_to_a_peer_it_knows_is_verified() {
     use crate::mesh_artifact_wire::ArtifactMsg;

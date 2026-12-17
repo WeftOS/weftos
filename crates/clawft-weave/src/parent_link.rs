@@ -464,6 +464,6 @@ impl ParentLink {
 
 pub use crate::parent_services::{ParentLlmBackend, RemoteEmbedder};
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // fixtures use unix permissions and sockets
 #[path = "parent_link_tests.rs"]
 mod tests;

@@ -6,7 +6,9 @@ use std::time::{Duration, SystemTime};
 
 use clawft_kernel::chain::ChainManager;
 use clawft_kernel::chain_migrate::{MigrateError, MigrateOptions, Outcome, migrate_user_chain, migrate_with_hook};
-use clawft_kernel::chain_storage::{ChainLock, choose_default_chain};
+#[cfg(unix)]
+use clawft_kernel::chain_storage::ChainLock;
+use clawft_kernel::chain_storage::choose_default_chain;
 use clawft_types::runtime_paths::{
     LEGACY_MIGRATED_MARKER, MIGRATED_FROM_FILE, RuntimePaths, user_chain_root,
 };

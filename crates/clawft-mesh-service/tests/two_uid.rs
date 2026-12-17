@@ -3,6 +3,9 @@
 //! `sudo -n -u <user>` and a world-traversable directory, so it is `#[ignore]`
 //! and never part of the gate. Run with `scripts/dev/mesh-two-uid.sh`.
 
+// The service has no Windows transport (peer credentials over unix sockets).
+#![cfg(unix)]
+
 mod common;
 
 use std::process::Command;

@@ -1,5 +1,8 @@
 //! Quarantine semantics: clamped floor, signed facts, crash windows, marker
 //! deletion, lost-tail revocations, over-long lines.
+
+// The service has no Windows transport (peer credentials over unix sockets).
+#![cfg(unix)]
 use std::fs;
 use std::path::Path;
 

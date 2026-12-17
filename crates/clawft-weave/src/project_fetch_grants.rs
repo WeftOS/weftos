@@ -169,6 +169,6 @@ pub fn revoke(dir: &Path, peer_node: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // fixtures use unix permissions and sockets
 #[path = "project_fetch_grants_tests.rs"]
 mod tests;

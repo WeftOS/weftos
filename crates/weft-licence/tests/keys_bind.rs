@@ -1,18 +1,23 @@
 mod common;
 use common::*;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use weft_licence::bind;
 use weft_licence::config::Config;
 use weft_licence::keys;
 use weft_licence::providers::*;
 use weft_licence::state::OperatorKeys;
-use weft_licence::{Service, SvcError};
+#[cfg(unix)]
+use weft_licence::Service;
+use weft_licence::SvcError;
 use weft_licence_wire::{BindState, hex_encode};
 
+#[cfg(unix)]
 fn mode(p: &std::path::Path) -> u32 {
     std::fs::metadata(p).unwrap().permissions().mode() & 0o777
 }
 
+#[cfg(unix)]
 #[test]
 fn init_makes_a_0600_key_in_a_0700_dir_and_never_overwrites() {
     let d = tempfile::tempdir().unwrap();
@@ -28,6 +33,7 @@ fn init_makes_a_0600_key_in_a_0700_dir_and_never_overwrites() {
     assert_eq!(hex_encode(&keys::load(&state).unwrap().verifying_key().to_bytes()), r.grant_pubkey);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_key_or_dir_another_user_could_read_is_refused() {
     let d = tempfile::tempdir().unwrap();
@@ -275,6 +281,7 @@ fn device_id_and_limits_are_validated() {
     assert!(c.validate().is_err());
 }
 
+#[cfg(unix)]
 #[test]
 fn a_symlinked_state_dir_or_key_is_refused_and_foreign_ownership_is_detected() {
     use std::os::unix::fs::symlink;
@@ -355,6 +362,7 @@ fn a_binding_replaced_by_rename_with_the_same_size_and_mtime_is_still_seen() {
     assert_eq!(h.unsigned("GET", "/licence/v1/identity").json_body().unwrap()["bound"], false);
 }
 
+#[cfg(unix)]
 #[test]
 fn require_owner_refuses_a_symlinked_state_dir() {
     let d = tempfile::tempdir().unwrap();

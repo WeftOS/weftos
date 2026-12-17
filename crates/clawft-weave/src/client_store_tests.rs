@@ -939,6 +939,7 @@ mod journal {
 }
 
 /// `ClientStore` on a real, throwaway RustFS. Ignored unless `WEFTOS_STORE_TEST_RUSTFS_BIN` is set.
+#[cfg(unix)] // spawns RustFS and sets unix permissions
 #[path = "client_store_live_tests.rs"]
 mod live;
 

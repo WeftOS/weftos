@@ -6,6 +6,9 @@
 //! pre-register their own control flags, then verify the RPC
 //! flips the in-memory flag and publishes the substrate mirror.
 
+// The in-process daemon speaks over unix domain sockets; there is no Windows transport.
+#![cfg(unix)]
+
 use std::sync::Arc;
 use std::time::Duration;
 

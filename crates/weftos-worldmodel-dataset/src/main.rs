@@ -16,6 +16,9 @@ struct Cli {
     cmd: Cmd,
 }
 
+// `Archive` is the one big variant of a CLI enum built once at startup; the lint only fires where
+// `PathBuf` is 32 bytes (Windows), so the expectation is Windows-only.
+#[cfg_attr(windows, expect(clippy::large_enum_variant, reason = "parsed once at startup; boxing the clap fields buys nothing"))]
 #[derive(Subcommand)]
 enum Cmd {
     /// Validate, build the manifest, copy and verify a session.

@@ -185,6 +185,6 @@ pub async fn status(env: &InstallEnv, slug: &str, tailscale: &str) -> Result<Sta
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // fixtures use unix permissions and sockets
 #[path = "project_add_run_tests.rs"]
 mod tests;

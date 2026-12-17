@@ -1,3 +1,6 @@
+//! The loopback test server is a unix socket; the client has no Windows transport yet.
+#![cfg(unix)]
+
 use std::sync::Arc;
 use std::time::Duration;
 

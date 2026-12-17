@@ -170,6 +170,7 @@ pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Re
     write_with_mode(path, bytes, 0o600)
 }
 
+#[cfg(unix)]
 pub(crate) fn write_with_mode(path: &std::path::Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
@@ -183,4 +184,11 @@ pub(crate) fn write_with_mode(path: &std::path::Path, bytes: &[u8], mode: u32) -
         return Err(e);
     }
     Ok(())
+}
+
+/// Off unix there is no file mode to set, and a silent no-op would weaken the
+/// 0600 promise, so the write refuses (the service is unix-only in Phase 3).
+#[cfg(not(unix))]
+pub(crate) fn write_with_mode(_path: &std::path::Path, _bytes: &[u8], _mode: u32) -> std::io::Result<()> {
+    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "private files need unix file modes"))
 }

@@ -10,7 +10,6 @@ use clawft_types::project::adopt_or_init;
 use clawft_types::project::cert::{PopOp, ts};
 use ed25519_dalek::SigningKey;
 
-use super::record::anchor_file;
 use super::*;
 use crate::project_cert_rpc::{
     RegisterRequest, SpawnInfo, claim_nonce, issue_challenge, register, rekey, revoke, root_sha256,
@@ -108,6 +107,8 @@ fn accepts_a_valid_first_statement_and_records_it_twice() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+
+        use super::record::anchor_file;
         let p = anchor_file(&f.env.manifests_dir, &f.id);
         assert_eq!(std::fs::metadata(p).unwrap().permissions().mode() & 0o777, 0o600);
     }

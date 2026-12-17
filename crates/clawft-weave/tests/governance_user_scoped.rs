@@ -12,6 +12,9 @@
 //! One-test binary: it sets process-wide state and enters the project profile after the user
 //! kernel is up.
 
+// The in-process daemon speaks over unix domain sockets; there is no Windows transport.
+#![cfg(unix)]
+
 use std::sync::Arc;
 use std::time::Duration;
 

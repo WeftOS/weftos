@@ -88,6 +88,7 @@ fn publish_refuses_the_daemons_own_state_and_non_worktree_roots() {
     assert!(e.contains("daemon's own state"), "{e}");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_bundle_that_is_a_symlink_to_something_else_is_not_uploaded() {
     let (_d, svc) = rig();
@@ -107,6 +108,7 @@ fn a_bundle_that_is_a_symlink_to_something_else_is_not_uploaded() {
     assert!(e.contains("symlink"), "{e}");
 }
 
+#[cfg(unix)]
 #[test]
 fn fetch_never_writes_into_or_over_the_daemons_state_or_through_a_symlink() {
     let (_d, svc) = rig();

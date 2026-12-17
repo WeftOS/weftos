@@ -1,6 +1,9 @@
 //! Delivery between tenants, inbound mesh traffic, outbound stamping and the
 //! verdict round trip, over real sockets.
 
+// The service has no Windows transport (peer credentials over unix sockets).
+#![cfg(unix)]
+
 mod common;
 
 use std::str::FromStr;

@@ -19,6 +19,10 @@ pub struct WorkloadArgs {
 }
 
 /// `weaver workload` subcommands.
+// Without the unix-only placement variants the one big `Catalog` args variant is no longer
+// balanced by other big ones. This is a CLI args enum parsed once per process, and boxing a
+// clap `Args` payload would change the derive, so the lint is allowed only for that build.
+#[cfg_attr(not(all(feature = "placement", unix)), allow(clippy::large_enum_variant, reason = "parsed once per process; boxing a clap Args payload changes the derive"))]
 #[derive(Subcommand)]
 pub enum WorkloadCommand {
     /// List workloads catalogued on this node.
@@ -81,6 +85,8 @@ pub fn render_table(rows: &[Value]) -> String {
 /// `weaver workload list`: the node-local catalog, then the instances this
 /// node's control plane placed (anywhere in the mesh), when it has one.
 pub fn render_list(catalog: &[Value], placed: Option<&Value>) -> String {
+    // `mut` is only needed by the placement + unix block below.
+    #[cfg_attr(not(all(feature = "placement", unix)), allow(unused_mut, reason = "only the placement + unix block appends"))]
     let mut out = render_table(catalog);
     #[cfg(all(feature = "placement", unix))]
     if let Some(p) = placed {

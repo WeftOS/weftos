@@ -415,6 +415,6 @@ impl ActionHandler for PairHandler {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // fixtures use unix permissions and sockets
 #[path = "mesh_pair_tests.rs"]
 mod tests;

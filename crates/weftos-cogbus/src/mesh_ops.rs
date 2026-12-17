@@ -58,10 +58,23 @@ pub(super) struct Remote {
 
 /// The stream half of a mesh subscription.
 pub(super) struct StreamRemote {
-    /// Project the proxy ring belongs to here.
+    /// Project the proxy ring belongs to here (read by the unix stream proxy only).
+    #[cfg(unix)]
     pub(super) project: Option<String>,
     /// Stream bytes of credit still outstanding.
     pub(super) out_bytes: u64,
+}
+
+impl StreamRemote {
+    fn new(project: Option<&str>) -> Self {
+        #[cfg(not(unix))]
+        let _ = project;
+        Self {
+            #[cfg(unix)]
+            project: project.map(str::to_owned),
+            out_bytes: 0,
+        }
+    }
 }
 
 /// Where the broker reads this node's mesh id: `None` while the node has none.
@@ -496,7 +509,7 @@ impl Broker {
             g.mesh.next += 1;
             let rid = g.mesh.next;
             let policy = if p.sample { InputPolicy::Sample } else { InputPolicy::DropOldest };
-            let stream = stream.then(|| StreamRemote { project: project.clone(), out_bytes: 0 });
+            let stream = stream.then(|| StreamRemote::new(project.as_deref()));
             let r = Remote {
                 node,
                 kind: p.kind.clone(),

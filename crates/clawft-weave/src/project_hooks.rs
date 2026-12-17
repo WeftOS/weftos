@@ -18,7 +18,7 @@ pub use crate::project_boot::PreBoot;
 /// Project kernels (ADR-103 A6) are unix-only; elsewhere every profile boots
 /// with its own `node.key` and no child registration.
 #[cfg(not(unix))]
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct PreBoot;
 
 #[cfg(not(unix))]
@@ -94,7 +94,10 @@ mod tests {
         let mut cfg = Config::default();
         let before = serde_json::to_value(&cfg).unwrap();
         let pre = pre_boot(&mut cfg, &KernelConfig::default()).await.unwrap();
+        #[cfg(unix)]
         assert!(pre.identity.is_none() && pre.child.is_none());
+        #[cfg(not(unix))]
+        let _ = pre;
         adjust_services(&mut cfg, &mut KernelConfig::default());
         assert_eq!(serde_json::to_value(&cfg).unwrap(), before);
     }

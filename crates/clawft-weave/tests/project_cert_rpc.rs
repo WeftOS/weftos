@@ -3,6 +3,9 @@
 //! dispatch path, and the owner's register/show/rekey/revoke flow against
 //! a tempdir manifest store (never the real `HOME`).
 
+// The in-process daemon speaks over unix domain sockets; there is no Windows transport.
+#![cfg(unix)]
+
 use std::sync::Arc;
 use std::time::Duration;
 

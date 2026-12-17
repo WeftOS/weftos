@@ -50,6 +50,8 @@ mod blobops;
 pub(crate) mod mesh_ops;
 #[path = "mesh_blobs.rs"]
 pub(crate) mod mesh_blobs;
+// Only the unix stream proxy (mesh/stream.rs) reads the remote-stream view.
+#[cfg(unix)]
 #[path = "mesh_streams.rs"]
 pub(crate) mod mesh_streams;
 

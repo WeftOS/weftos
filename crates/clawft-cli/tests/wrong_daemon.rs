@@ -1,5 +1,7 @@
 //! A daemon that is the wrong one must never be treated as "no daemon":
 //! commands stop with the remedy instead of falling back to local work.
+//! The fake daemons are unix sockets, so the whole file is unix-only.
+#![cfg(unix)]
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;

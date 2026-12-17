@@ -2,6 +2,9 @@
 //! capability resolution on the real dispatch path, including the TCP
 //! relay and an untrusted unix peer.
 
+// The in-process daemon speaks over unix domain sockets; there is no Windows transport.
+#![cfg(unix)]
+
 use std::sync::Arc;
 use std::time::Duration;
 

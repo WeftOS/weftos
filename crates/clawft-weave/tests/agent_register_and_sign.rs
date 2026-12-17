@@ -5,6 +5,9 @@
 //! asserting delivery. Also asserts that publishing with a wrong
 //! signature is rejected.
 
+// The in-process daemon speaks over unix domain sockets; there is no Windows transport.
+#![cfg(unix)]
+
 use std::sync::Arc;
 use std::time::Duration;
 

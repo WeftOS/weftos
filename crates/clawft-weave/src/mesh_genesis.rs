@@ -444,15 +444,15 @@ pub fn adopt_licence(dir: &Path, licence: Option<MeshId>) -> Result<MeshId, Stri
     Ok(id)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // fixtures use unix permissions and sockets
 #[path = "mesh_import_tests.rs"]
 mod import_tests;
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // fixtures use unix permissions and sockets
 #[path = "mesh_genesis_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // fixtures use unix permissions and sockets
 #[path = "mesh_genesis_wire_tests.rs"]
 mod wire_tests;
 

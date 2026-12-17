@@ -123,6 +123,8 @@ fn peek_rejects_non_string_and_overlong_or_odd_kinds() {
     assert_eq!(peek_in(br#"{"kind":""}"#), None);
 }
 
+// Needs a symlink and a FIFO (`mkfifo`), both unix.
+#[cfg(unix)]
 #[test]
 fn peek_refuses_oversized_symlinked_and_fifo_manifests() {
     use crate::workload_pkg::{MANIFEST_FILE, MAX_MANIFEST_BYTES};

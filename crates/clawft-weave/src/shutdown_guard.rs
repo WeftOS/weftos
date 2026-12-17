@@ -48,6 +48,7 @@ static STOP_SENTINEL: OnceLock<PathBuf> = OnceLock::new();
 /// SIGTERM + SIGINT seen by the signal-handler action.
 static TERMS: AtomicUsize = AtomicUsize::new(0);
 /// SIGHUP seen by the signal-handler action.
+#[cfg(unix)]
 static HUPS: AtomicUsize = AtomicUsize::new(0);
 /// `TERMS` when [`Shutdown::begin`] ran; -1 before.
 static TERMS_AT_BEGIN: AtomicIsize = AtomicIsize::new(-1);

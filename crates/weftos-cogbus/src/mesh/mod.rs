@@ -29,11 +29,6 @@ pub mod wire;
 #[cfg(unix)]
 pub(crate) use stream::{Streams, Tap};
 
-/// Streams need the broker socket (unix); elsewhere none crosses the mesh.
-#[cfg(not(unix))]
-#[derive(Default)]
-pub(crate) struct Streams;
-
 /// See the unix `stream` module.
 #[cfg(not(unix))]
 pub(crate) struct Tap;
@@ -195,6 +190,8 @@ pub struct MeshTopicHub {
     pub(crate) cfg: MeshConfig,
     pub(crate) src: source::Source,
     pub(crate) fetches: fetch::Fetches,
+    /// Stream proxies need the broker socket (unix); elsewhere none crosses the mesh.
+    #[cfg(unix)]
     pub(crate) streams: Streams,
     pub(crate) wake: Arc<Notify>,
 }
@@ -210,7 +207,11 @@ impl MeshTopicHub {
     ) -> Arc<Self> {
         let wake = broker.mesh_wake();
         broker.mesh_configure(&cfg);
-        Arc::new(Self { broker, link, exposures, cfg, src: source::Source::default(), fetches: Default::default(), streams: Streams::default(), wake })
+        Arc::new(Self { broker, link, exposures, cfg, src: source::Source::default(), fetches: Default::default(),
+            #[cfg(unix)]
+            streams: Streams::default(),
+            wake,
+        })
     }
 
     /// The broker.

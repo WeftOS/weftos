@@ -29,6 +29,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::OnceLock;
+#[cfg(all(unix, feature = "mesh"))]
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use chrono::{DateTime, Utc};
@@ -58,6 +59,7 @@ static PROJECT_CLAIMS_CHANGED: OnceLock<tokio::sync::Notify> = OnceLock::new();
 type ClaimSyncReply = tokio::sync::oneshot::Sender<Result<(), String>>;
 type ClaimSyncSender = tokio::sync::mpsc::UnboundedSender<ClaimSyncReply>;
 static CLAIM_SYNC: OnceLock<std::sync::Mutex<ClaimSyncState>> = OnceLock::new();
+#[cfg(all(unix, feature = "mesh"))]
 static CLAIM_SYNC_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Default)]
@@ -87,8 +89,10 @@ fn claim_sync_sender(state: &ClaimSyncState) -> Result<Option<ClaimSyncSender>, 
 
 /// Installed only while the mesh-local session can apply and acknowledge
 /// project address changes. A stale session cannot clear its successor.
+#[cfg(all(unix, feature = "mesh"))]
 pub(crate) struct ClaimSyncLease(u64);
 
+#[cfg(all(unix, feature = "mesh"))]
 impl Drop for ClaimSyncLease {
     fn drop(&mut self) {
         let mut slot = claim_sync_slot().lock().expect("claim sync lock");
@@ -96,6 +100,7 @@ impl Drop for ClaimSyncLease {
     }
 }
 
+#[cfg(all(unix, feature = "mesh"))]
 pub(crate) fn install_claim_sync(sender: ClaimSyncSender) -> ClaimSyncLease {
     let generation = CLAIM_SYNC_GENERATION.fetch_add(1, Ordering::Relaxed);
     let mut slot = claim_sync_slot().lock().expect("claim sync lock");
@@ -106,6 +111,7 @@ pub(crate) fn install_claim_sync(sender: ClaimSyncSender) -> ClaimSyncLease {
 
 /// Called before publishing a service-mode boot result, so a project RPC
 /// cannot succeed in the gap before the link task installs its ACK channel.
+#[cfg(all(unix, feature = "mesh"))]
 pub(crate) fn require_claim_sync() {
     claim_sync_slot().lock().expect("claim sync lock").service_required = true;
 }

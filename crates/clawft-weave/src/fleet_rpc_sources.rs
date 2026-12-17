@@ -2,9 +2,13 @@
 //! the licence binding summary and inference placement status. Each degrades
 //! to `None` in builds without placement.
 
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(any(test, all(feature = "placement", unix)))]
+use serde_json::json;
 
+#[cfg(any(test, all(feature = "placement", unix)))]
 use super::field;
+#[cfg(any(test, all(feature = "placement", unix)))]
 use super::provenance::SIGNED_FACT;
 
 #[cfg(all(feature = "placement", unix))]
@@ -24,6 +28,7 @@ pub(super) fn licence_status() -> Option<Value> {
 /// The binding facts a fleet view needs, from `workload.node.binding`: no
 /// device id, no grant key, no steward detail, and not the signed record.
 /// The `binding` comes from an operator-signed record, so it is a `signed_fact`.
+#[cfg(any(test, all(feature = "placement", unix)))]
 pub(crate) fn licence_summary(status: &Value) -> Value {
     let binding = match status["binding"].as_object() {
         Some(b) => field(

@@ -362,6 +362,6 @@ pub fn attach(report: &mut Value, ws: WorkspaceReport) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // fixtures use unix permissions and sockets
 #[path = "dashboard_workspaces_tests.rs"]
 mod tests;

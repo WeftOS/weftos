@@ -8,7 +8,9 @@ use weftos_store::FsBackend;
 
 use super::tests::{ANN, PROJ, ann_docs, rig, rig_on};
 use super::*;
-use crate::store_browse_policy::{POLICY_FILE, Policy};
+use crate::store_browse_policy::POLICY_FILE;
+#[cfg(unix)]
+use crate::store_browse_policy::Policy;
 
 fn lsp(v: Value) -> LsPayload {
     serde_json::from_value(v).unwrap()

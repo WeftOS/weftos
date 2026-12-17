@@ -220,6 +220,6 @@ pub async fn handle(method: &str, params: Value) -> clawft_rpc::Response {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // fixtures use unix permissions and sockets
 #[path = "store_drive_tests.rs"]
 mod tests;

@@ -10,15 +10,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ed25519_dalek::{Signer, SigningKey};
 use rand::RngCore;
 use serde_json::Value;
-use tokio::net::unix::OwnedWriteHalf;
-use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot, Mutex as AsyncMutex};
 
 use crate::addr::{AddrError, WeftAddr};
 use crate::cert::{node_id_from_pubkey, CertError, UserCert};
 use crate::framing::{write_frame, FrameError, FrameReader, HELLO_DEADLINE};
 use crate::hexser;
-use crate::peer::{own_uid, PeerError, PeerIdentity, Principal, UnixPeer};
+use crate::peer::{PeerError, PeerIdentity, Principal};
 use crate::pin::check_pin;
 use crate::proto::{
     is_reply_class, negotiate_features, register_signing_bytes, verify_hello_proof, Addresses,
@@ -138,7 +136,7 @@ pub struct RegisterParams {
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Message>>>>;
 
 pub struct MeshLocalClient {
-    writer: Arc<AsyncMutex<OwnedWriteHalf>>,
+    writer: Arc<AsyncMutex<transport::Writer>>,
     pending: Pending,
     next_id: AtomicU64,
     events: mpsc::Receiver<Frame>,
@@ -150,6 +148,70 @@ pub struct MeshLocalClient {
     register_ack: RegisterAck,
     cert: UserCert,
     deadline: Duration,
+}
+
+/// The connection transport: a unix socket whose peer credential names the
+/// server. Windows has none yet (the named-pipe and token identity are
+/// ADR-103 section 6 future work), so there `connect` refuses with
+/// [`PeerError::Unsupported`] and the rest of the client still compiles.
+#[cfg(unix)]
+mod transport {
+    use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+    use tokio::net::UnixStream;
+
+    #[cfg(not(feature = "testing"))]
+    use super::PeerError;
+    use super::{within, ClientConfig, ClientError, Principal};
+    use crate::peer::{own_uid, PeerIdentity, UnixPeer};
+
+    pub(super) type Reader = OwnedReadHalf;
+    pub(super) type Writer = OwnedWriteHalf;
+
+    /// Connect, then read who the server is and who we are: the server
+    /// principal and our own uid, for the checks in `connect_and_register`.
+    pub(super) async fn connect(
+        cfg: &ClientConfig,
+    ) -> Result<(Reader, Writer, Principal, u32), ClientError> {
+        let stream = within(cfg.deadline, UnixStream::connect(&cfg.socket_path)).await??;
+
+        // Anti-squat: the server must be root or the service account.
+        // Captured once, at connect time (see `UnixPeer`).
+        #[cfg(feature = "testing")]
+        let injected = cfg.server_peer.as_ref().map(|p| p.principal());
+        #[cfg(not(feature = "testing"))]
+        let injected: Option<Result<Principal, PeerError>> = None;
+        let server = match injected {
+            Some(p) => p?,
+            None => UnixPeer::from_stream(&stream)?.principal()?,
+        };
+
+        #[cfg(feature = "testing")]
+        let own = match cfg.own_uid {
+            Some(u) => u,
+            None => own_uid().await?,
+        };
+        #[cfg(not(feature = "testing"))]
+        let own = own_uid().await?;
+
+        let (rd, wr) = stream.into_split();
+        Ok((rd, wr, server, own))
+    }
+}
+
+#[cfg(not(unix))]
+mod transport {
+    use super::{ClientConfig, ClientError, PeerError, Principal};
+
+    /// Never produced: `connect` always refuses here.
+    pub(super) type Reader = tokio::io::Empty;
+    /// Never produced: `connect` always refuses here.
+    pub(super) type Writer = tokio::io::Sink;
+
+    pub(super) async fn connect(
+        _cfg: &ClientConfig,
+    ) -> Result<(Reader, Writer, Principal, u32), ClientError> {
+        Err(ClientError::PeerCred(PeerError::Unsupported))
+    }
 }
 
 pub fn now_unix() -> u64 {
@@ -174,31 +236,13 @@ impl MeshLocalClient {
         user_key: &SigningKey,
         params: &RegisterParams,
     ) -> Result<Self, ClientError> {
-        let stream = within(cfg.deadline, UnixStream::connect(&cfg.socket_path)).await??;
+        let (rd, mut wr, server, own) = transport::connect(cfg).await?;
 
         // Anti-squat: the server must be root or the service account.
-        // Captured once, at connect time (see `UnixPeer`).
-        #[cfg(feature = "testing")]
-        let injected = cfg.server_peer.as_ref().map(|p| p.principal());
-        #[cfg(not(feature = "testing"))]
-        let injected: Option<Result<Principal, PeerError>> = None;
-        let server = match injected {
-            Some(p) => p?,
-            None => UnixPeer::from_stream(&stream)?.principal()?,
-        };
         if server != Principal::Uid(0) && server != Principal::Uid(cfg.service.service_uid) {
             return Err(ClientError::ServerUid { got: server, expected: cfg.service.service_uid });
         }
 
-        #[cfg(feature = "testing")]
-        let own = match cfg.own_uid {
-            Some(u) => u,
-            None => own_uid().await?,
-        };
-        #[cfg(not(feature = "testing"))]
-        let own = own_uid().await?;
-
-        let (rd, mut wr) = stream.into_split();
         let mut rd = FrameReader::new(rd);
 
         let mut client_nonce = [0u8; 32];
@@ -442,8 +486,8 @@ fn eof() -> ClientError {
 /// When the event queue is full the newest event is dropped and counted, so a
 /// consumer that never calls `next_event` cannot stall request replies.
 async fn read_loop(
-    mut rd: FrameReader<tokio::net::unix::OwnedReadHalf>,
-    writer: Arc<AsyncMutex<OwnedWriteHalf>>,
+    mut rd: FrameReader<transport::Reader>,
+    writer: Arc<AsyncMutex<transport::Writer>>,
     pending: Pending,
     events: mpsc::Sender<Frame>,
     dropped: Arc<AtomicU64>,

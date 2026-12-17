@@ -837,6 +837,8 @@ mod tests {
     /// SEC-05: Verify that a symlink pointing outside the workspace is
     /// rejected by validate_path. The canonicalize() call follows the
     /// symlink and the resulting path falls outside the workspace boundary.
+    // Creating a symlink on Windows takes a privilege; the traversal rule is the unix one.
+    #[cfg(unix)]
     #[tokio::test]
     async fn test_symlink_outside_workspace_rejected() {
         let (platform, ws) = setup_workspace().await;
@@ -851,7 +853,6 @@ mod tests {
 
         // Create a symlink inside the workspace pointing to the outside file
         let symlink_path = ws.join("escape_link");
-        #[cfg(unix)]
         tokio::fs::symlink(&outside_file, &symlink_path)
             .await
             .unwrap();
@@ -890,6 +891,8 @@ mod tests {
     }
 
     /// SEC-05: Symlink to a directory outside the workspace is also rejected.
+    // Creating a symlink on Windows takes a privilege; the traversal rule is the unix one.
+    #[cfg(unix)]
     #[tokio::test]
     async fn test_symlink_to_directory_outside_workspace_rejected() {
         let (_, ws) = setup_workspace().await;
@@ -903,7 +906,6 @@ mod tests {
 
         // Create a symlink inside the workspace pointing to the outside directory
         let symlink_path = ws.join("dir_escape_link");
-        #[cfg(unix)]
         tokio::fs::symlink(&outside_dir, &symlink_path)
             .await
             .unwrap();
@@ -921,6 +923,8 @@ mod tests {
     }
 
     /// SEC-05: Symlinks within the workspace should be allowed.
+    // Creating a symlink on Windows takes a privilege; the traversal rule is the unix one.
+    #[cfg(unix)]
     #[tokio::test]
     async fn test_symlink_within_workspace_allowed() {
         let (platform, ws) = setup_workspace().await;
@@ -934,7 +938,6 @@ mod tests {
 
         // Create a symlink inside the workspace pointing to the real file
         let symlink_path = ws.join("internal_link");
-        #[cfg(unix)]
         tokio::fs::symlink(ws.join("real_file.txt"), &symlink_path)
             .await
             .unwrap();

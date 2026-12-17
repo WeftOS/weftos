@@ -21,15 +21,19 @@ use std::sync::Arc;
 use weftos_store::audit::{AuditEvent, AuditSink, Outcome, Source};
 use weftos_store::service::{Caller, ChainSink, Config, ExposureGate, NoChain, Parties};
 use weftos_store::{
-    Access as S1Access, AdminBackend, FsBackend, ObjectBackend, ObjectMeta, Op, Principal as S1Principal,
+    Access as S1Access, AdminBackend, ObjectBackend, ObjectMeta, Op, Principal as S1Principal,
     PrincipalKind, StoreError, StoreName, StoreService,
 };
+#[cfg(any(unix, test))]
+use weftos_store::FsBackend;
 
 use crate::client_store_instance::claim_instance;
 use crate::client_store_state::{FileState, GateState};
 use crate::store_account::{
-    Access, ClientStoreSpec, CrossMeshGrant, GateEvent, Principal, Refused, SpecError, StoreGate, StoreGrant,
+    Access, ClientStoreSpec, CrossMeshGrant, GateEvent, Principal, Refused, StoreGate, StoreGrant,
 };
+#[cfg(unix)]
+use crate::store_account::SpecError;
 use crate::weftos_uri::Authority;
 use ed25519_dalek::VerifyingKey;
 

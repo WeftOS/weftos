@@ -211,6 +211,6 @@ async fn start_with(kernel: &KernelRef, cfg: DashboardConfig, home: &std::path::
     tracing::info!(node = %d.config().node_id, interval_secs = d.config().interval_secs, "dashboard reporter started");
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // fixtures use unix permissions and sockets
 #[path = "dashboard_mesh_tests.rs"]
 mod mesh_tests;

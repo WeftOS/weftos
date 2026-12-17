@@ -96,10 +96,9 @@ async fn start(fake: Arc<Fake>) -> SocketAddr {
 }
 
 fn token_file(dir: &std::path::Path, token: &str) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let p = dir.join("token");
     std::fs::write(&p, format!("{token}\n")).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
+    common::set_mode(&p, 0o600);
     p
 }
 
@@ -297,22 +296,22 @@ async fn a_wrong_token_fails_without_echoing_either_token() {
 
 #[tokio::test]
 async fn credential_problems_name_the_source_never_the_value() {
-    let dir = tempfile::tempdir().unwrap();
     let addr: SocketAddr = "127.0.0.1:9".parse().unwrap();
     // Missing env var.
     let cfg: McpServerConfig = serde_json::from_value(json!({"id": "a", "transport": {"type": "http", "url": format!("http://{addr}/mcp")},
         "auth": {"bearer_env": "COS_TEST_NO_SUCH_TOKEN_VAR"}, "allow": ["*"]})).unwrap();
     let (reg, _) = registry(cfg).await;
     assert!(reg.unavailable_sources()[0].1.contains("COS_TEST_NO_SUCH_TOKEN_VAR is not set"));
-    // A token file readable by others is refused.
-    let p = token_file(dir.path(), TOKEN);
+    // A token file readable by others is refused (mode bits exist only on unix).
+    #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let p = token_file(dir.path(), TOKEN);
+        common::set_mode(&p, 0o644);
+        let (reg, _) = registry(http_cfg(addr, &p, json!({}))).await;
+        let why = &reg.unavailable_sources()[0].1;
+        assert!(why.contains("must be 0600") && !why.contains(TOKEN), "{why}");
     }
-    let (reg, _) = registry(http_cfg(addr, &p, json!({}))).await;
-    let why = &reg.unavailable_sources()[0].1;
-    assert!(why.contains("must be 0600") && !why.contains(TOKEN), "{why}");
 }
 
 #[tokio::test]

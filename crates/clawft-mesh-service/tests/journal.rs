@@ -1,3 +1,6 @@
+// The service has no Windows transport (peer credentials over unix sockets).
+#![cfg(unix)]
+
 use std::fs;
 use std::path::Path;
 

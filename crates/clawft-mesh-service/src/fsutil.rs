@@ -5,7 +5,9 @@
 //! non-blocking (so a FIFO cannot hang us) and then re-checked with `fstat`
 //! (regular file, owned by the effective uid). Reads are bounded.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::File;
+#[cfg(unix)]
+use std::fs::{self, OpenOptions};
 use std::io::{BufRead, Read};
 use std::path::Path;
 
@@ -18,6 +20,13 @@ pub const MAX_RECORD_BYTES: usize = 1024 * 1024;
 pub fn euid() -> u32 {
     // SAFETY: geteuid has no preconditions.
     unsafe { libc::geteuid() }
+}
+
+/// There is no uid off unix and the service never runs there (the journal
+/// refuses to open); `u32::MAX` matches no real uid.
+#[cfg(not(unix))]
+pub fn euid() -> u32 {
+    u32::MAX
 }
 
 /// Create the state dir (0700) if missing, then require a safe directory.

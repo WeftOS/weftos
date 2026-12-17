@@ -12,19 +12,27 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+#[cfg(unix)]
 use clawft_kernel::exposure::registry::now_ms;
 use clawft_kernel::exposure::{AuditFn, ExposureRegistry};
 use serde::Deserialize;
+#[cfg(unix)]
 use weftos_store::audit::AuditSink;
+#[cfg(unix)]
 use weftos_store::service::{ChainSink, ExposureGate};
 
 use crate::client_store::ClientStore;
 use crate::client_store_snapshot::{Rotation, RotatingKey, SnapshotKey};
-use crate::client_store_state::{EventLog, GateState, JournalState};
+use crate::client_store_state::EventLog;
+#[cfg(unix)]
+use crate::client_store_state::{GateState, JournalState};
 #[cfg(feature = "exochain")]
 use crate::client_store_state::LoggedEvent;
+#[cfg(unix)]
 use crate::store_account::ClientStoreSpec;
+#[cfg(unix)]
 use crate::store_rt::{ActivitySink, ChainAudit, RegistryGate};
+#[cfg(unix)]
 use crate::weftos_uri::Authority;
 
 /// Name of the config file in the runtime dir.
@@ -78,6 +86,7 @@ pub fn parse_config(text: &str) -> Result<ClientStoreConfig, String> {
 }
 
 /// A mesh id as 64 lowercase hex, or `None` (`local` before the licence store has one).
+#[cfg(unix)]
 fn mesh_of(t: &str) -> Option<Authority> {
     let ok = t.len() == 64 && t.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
     ok.then(|| hex::decode(t).ok()).flatten().and_then(|v| <[u8; 32]>::try_from(v).ok()).map(Authority)
@@ -258,6 +267,6 @@ pub fn spawn_sweeper(cs: Arc<ClientStore>) {
     });
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "client_store_rt_tests.rs"]
 mod tests;
