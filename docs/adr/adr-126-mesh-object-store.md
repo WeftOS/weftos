@@ -1,6 +1,7 @@
 # ADR-126: Mesh object store: WeftOS-governed buckets for nodes, projects, worktrees and releases
 
 - **Status**: Accepted — partially implemented (owner, 2026-11-18 09:40 ET; proposed 2026-10-29). S1 to S5 ship in 0.8.5. Acceptance does not pass any WO-069 §4a gate item: shared worktrees are still not cleared for client projects (items 1, 2, 5 and 7 are open)
+- **Updated**: 2026-12-17 (owner confirmed the bucket rename `n-<id>` to `node-<id>` and the one pinned bucket creator per service; landed on `w2/rc-integration` with adoption of existing `n-<id>` buckets, edge credentials and the archive kind following the rename; the Mac integration evidence is in `docs/research/adr126-mac-integration-2026-11-08.md`)
 - **Updated**: 2026-12-14 (owner decision 2026-12-14, branch `lane/weft-ro-pov`, local, not pushed): the project-only scoped view accepts `read_only`: the project tree read-only, bound read-only at `/work`, no lease, `access: "read"` in the manifest. It was refused only by a validation rule (read_only dropped the project view the form requires). Additive, no new error code, `form: project_only` unchanged, the old forms unchanged. See `docs/architecture/store-scoped-view.md`, section 2a. Status unchanged
 - **Updated**: 2026-12-12 (owner call F-1, branch `w2/project-only-view`, local, not pushed): the scoped view gains a project-only form (`form: "project_only"`, manifest schema 2): the sandbox gets the one project tree, no root image and no bind at `/`. The base-plus-project form is unchanged and deprecated. Additive, no new error code. See `docs/architecture/store-scoped-view.md`, section 2a. Status unchanged
 - **Updated**: 2026-12-04 (ADR audit: status gains "partially implemented"; the WO-069 work and the caller-identity cards 6f0bc9c8 and 5e5b5d23, described below as local branches, are on `target-0.8.5` and on origin; gate items unchanged since 2026-11-16; see "Implementation status (2026-12-04)")
@@ -131,7 +132,7 @@ builder's and the owner may correct it).
 Update 2026-11-08: the owner's decision covers RustFS user names (`node-<id>`, option B;
 `wk-<hash>` aliases are designed by S1) and says only one lane creates each RustFS user. The
 bucket prefix rename and the pinned bucket creator below went beyond it and are a separate owner
-call (keep, drop, or adapt); this amendment is pending owner confirmation. The store code has no user notion on the actor: `actor`
+call (keep, drop, or adapt). The owner confirmed it on 2026-12-17: it is kept and landed (node buckets are `node-<id>`, with adoption of existing `n-<id>` buckets). The store code has no user notion on the actor: `actor`
 is a provenance label such as "daemon" or "cli". So the creator is the daemon's own identity,
 `node:<node id>`. The first create pins it in the service state and tags the bucket `creator`.
 A create under any other node id against the same state is refused with a typed

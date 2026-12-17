@@ -122,8 +122,7 @@ This branch replaces merging the eight Mac branches one by one. The order stays 
 amendment (`node-<id>` buckets, pinned creator per service) sits on top of the S1 layer, so land the
 branch as a whole. Two points to check on arrival:
 
-- The names amendment is pending owner confirmation. If the owner rejects it, revert the
-  `wt/adr126-s1-names` merge (5cb177479) and the `store.node-pg-1` test edit together.
+- The names amendment was confirmed by the owner on 2026-12-17 and is landed.
 - Re-run `git merge-tree --write-tree target-0.8.5 <tip>` at landing. It was conflict-free here, but
   `target-0.8.5` moves.
 
