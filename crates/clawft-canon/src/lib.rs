@@ -1,6 +1,11 @@
 //! Primitive canon — the 21-item vocabulary every renderer speaks.
 //!
-//! Frozen by ADR-001 (amended 2026-04-20 to add `ui://tabs` as row 21).
+//! Frozen by ADR-001 of the compositional-UI symposium series
+//! (`.planning/symposiums/compositional-ui/adrs/adr-001-primitive-canon.md`;
+//! status Proposed there). That series has its own numbering: `ADR-NNN` in
+//! this crate means that series, not `docs/adr/` (where `adr-001` is
+//! lockstep semver and `adr-016` is multi-target theming). No `docs/adr`
+//! record covers the canon yet. Amended 2026-04-20 to add `ui://tabs` as row 21.
 //! Each primitive implements [`CanonWidget`] and returns a
 //! [`CanonResponse`] that carries the four return-signals
 //! (topology / doppler / range / bearing) from session-5.

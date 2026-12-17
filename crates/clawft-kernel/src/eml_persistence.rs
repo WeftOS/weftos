@@ -1,8 +1,10 @@
 //! EML model persistence — save/load all 12+ EML models to `.weftos/eml-models/`.
 //!
-//! Provides [`save_all`] and [`load_all`] functions used during kernel
-//! shutdown and boot respectively. Models are stored as JSON files for
-//! portability and debuggability.
+//! Provides [`save_all`] and [`load_all`] functions intended for kernel
+//! shutdown and boot respectively. **Not wired in:** at d45a9751b nothing
+//! outside this file calls them, so the kernel neither saves nor restores
+//! these models. Models are stored as JSON files for portability and
+//! debuggability.
 //!
 //! # Model Inventory
 //!

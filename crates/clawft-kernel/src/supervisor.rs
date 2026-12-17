@@ -49,8 +49,11 @@ pub enum RestartStrategy {
 
 /// Restart budget: max N restarts within M seconds.
 ///
-/// When the budget is exceeded, the supervisor escalates (stops itself
-/// and notifies its parent). Prevents infinite restart loops.
+/// When the budget is exceeded, [`AgentSupervisor::handle_exit`] logs a
+/// warning and stops restarting that PID. There is no parent supervisor to
+/// notify, so nothing escalates; the supervisor itself keeps running. The
+/// backoff delay is recorded on the tracker but `handle_exit` does not sleep
+/// on it. Prevents infinite restart loops.
 #[cfg(feature = "os-patterns")]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RestartBudget {
@@ -561,7 +564,7 @@ impl<P: Platform> AgentSupervisor<P> {
         drop(tracker);
 
         if !within_budget {
-            warn!(pid, "restart budget exhausted for pid, escalating");
+            warn!(pid, "restart budget exhausted; no parent supervisor, giving up");
             return restarts;
         }
 
