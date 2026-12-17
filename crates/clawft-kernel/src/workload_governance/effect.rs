@@ -31,6 +31,11 @@ pub enum PackageTrust {
     /// verified. Ordered just above `Unsigned` so no signed or attested
     /// minimum is satisfied by it; only a permit that names it matches.
     AdoptedUnverified,
+    /// Authorised by a bot start order from a controller node (mesh bots
+    /// Phase A, the `agent` kind): an Admin caller on a controller this node
+    /// lists and pins. Ordered below `ProjectCert` and every signed minimum,
+    /// so only a permit that names it (the bot host's) matches.
+    ControllerOrder,
     /// Authorised by a project certificate chained to the user key (the
     /// `project` kind, ADR-103 A6). Ordered just above `Unsigned` so it never
     /// satisfies the signed-package minimums cog permits ask for; only a
@@ -177,6 +182,7 @@ impl WorkloadEffect {
         let trust_risk = match self.package_trust {
             PackageTrust::Unsigned => 0.9,
             PackageTrust::AdoptedUnverified => 0.5,
+            PackageTrust::ControllerOrder => 0.3,
             PackageTrust::SignedUnpinned => 0.6,
             PackageTrust::OperatorAttested => 0.3,
             PackageTrust::PinnedSigner => 0.1,

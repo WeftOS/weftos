@@ -262,6 +262,29 @@ pub fn leader_owner_permit(owners: impl IntoIterator<Item = impl Into<String>>) 
 /// Id of [`leader_owner_permit`].
 pub const LEADER_OWNER_PERMIT_ID: &str = "LEADER-OWNER-PERMIT";
 
+/// Principal of this node's bot host (mesh bots Phase A).
+pub const BOT_HOST_PRINCIPAL: &str = "weftos.bot-host";
+
+/// The permit that lets the bot host, and only the bot host, run the
+/// `agent` kind on this node from a controller's start order. It does not
+/// reach any other kind or principal.
+pub fn agent_host_permit() -> WorkloadPermitRule {
+    let mut rule = WorkloadPermitRule::new(
+        BOT_HOST_PERMIT_ID,
+        [ACTION_LOAD, ACTION_START, ACTION_STOP, ACTION_UNLOAD],
+        ["agent"],
+    );
+    rule.description = "the bot host may run mesh bots (workload kind agent) from a controller's start order".into();
+    rule.min_package_trust = PackageTrust::ControllerOrder;
+    rule.min_node_tier = NodeTrustTier::Paired;
+    rule.max_network = NetworkPolicy::Egress;
+    rule.principals = vec![BOT_HOST_PRINCIPAL.into()];
+    rule
+}
+
+/// Id of [`agent_host_permit`].
+pub const BOT_HOST_PERMIT_ID: &str = "BOT-HOST-PERMIT";
+
 impl WorkloadPermitRule {
     /// Strict permit for `actions` on workloads of `kinds`.
     pub fn new(

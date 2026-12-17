@@ -135,6 +135,13 @@ pub enum Grantor {
         /// Key id of the granting bot.
         key_id: String,
     },
+    /// A start order from a controller node: an Admin caller on that node,
+    /// sent on the signed `workload.ctl` wire, and accepted only because this
+    /// node lists that node's key as a controller and pins its tier.
+    Controller {
+        /// Node id of the controller.
+        node_id: String,
+    },
 }
 
 impl Grantor {
@@ -142,6 +149,7 @@ impl Grantor {
     pub fn key_id(&self) -> &str {
         match self {
             Self::Owner { key_id } | Self::Bot { key_id } => key_id,
+            Self::Controller { node_id } => node_id,
         }
     }
 }

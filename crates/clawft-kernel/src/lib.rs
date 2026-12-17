@@ -251,6 +251,9 @@ pub mod overlay_trust;
 /// The signed parent policy the user daemon exports (ADR-103 D8).
 #[cfg(feature = "exochain")]
 pub mod parent_policy;
+/// Mesh bots, Phase A: bot identity, grants, bot gate, directory.
+#[cfg(all(feature = "native", feature = "exochain", feature = "mesh"))]
+pub mod mesh_bot;
 #[cfg(feature = "exochain")]
 pub mod chain_subscribe;
 #[cfg(all(test, feature = "exochain"))]

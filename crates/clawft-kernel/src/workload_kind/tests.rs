@@ -37,7 +37,7 @@ impl WorkloadKind for Echo {
 #[test]
 fn builtin_registry_has_cog() {
     let r = KindRegistry::builtin();
-    assert_eq!(r.ids(), vec![KIND_COG, "computer", "project", "tapestry-leader"]);
+    assert_eq!(r.ids(), vec!["agent", KIND_COG, "computer", "project", "tapestry-leader"]);
     assert_eq!(r.get(KIND_COG).unwrap().id(), KIND_COG);
     assert!(r.require(KIND_COG).is_ok());
 }
@@ -57,7 +57,7 @@ fn unknown_kind_is_a_structured_error() {
 fn registering_a_kind_makes_it_resolvable() {
     let mut r = KindRegistry::builtin();
     r.register(Arc::new(Echo)).unwrap();
-    assert_eq!(r.ids(), vec![KIND_COG, "computer", "echo", "project", "tapestry-leader"]);
+    assert_eq!(r.ids(), vec!["agent", KIND_COG, "computer", "echo", "project", "tapestry-leader"]);
     let env = ManifestEnvelope::new("echo", json!({"anything": 1}));
     assert!(validate_envelope(&r, &env).is_ok());
     // The builtin registry stays untouched (no global state).
@@ -152,4 +152,34 @@ fn unknown_kind_text_is_truncated() {
     let r = KindRegistry::builtin();
     let e = r.require(&"x".repeat(500)).err().unwrap();
     assert_eq!(e.0.len(), MAX_KIND_LEN);
+}
+
+// ── agent kind (mesh bots Phase A) ───────────────────────────────────
+
+#[test]
+fn agent_kind_is_registered_refuses_packages_and_is_not_migratable() {
+    let r = KindRegistry::builtin();
+    let k = r.require(KIND_AGENT).unwrap();
+    assert!(!k.migratable());
+    let env = ManifestEnvelope::new(KIND_AGENT, json!({"id": "x"}));
+    let e = validate_envelope(&r, &env).unwrap_err();
+    assert!(e.to_string().contains("start order"), "{e}");
+}
+
+#[cfg(all(feature = "workload-runtime", feature = "mesh", unix))]
+#[test]
+fn agent_kind_spec_requires_the_native_agent_runtime() {
+    let w = prepare_agent("weftos://mesh.bot.dev", "k1", "developer", None, "native", "ctl");
+    assert_eq!(w.kind, KIND_AGENT);
+    let spec = AgentKind.spec(&w).unwrap();
+    let req = format!("{:?}", spec.requirements.common);
+    assert!(req.contains(crate::workload_runtime::CAP_AGENT_NATIVE), "{req}");
+    assert_eq!(AgentKind.adapters(), &["agent"]);
+    let dir = tempfile::tempdir().unwrap();
+    assert!(AgentKind.load(dir.path(), &TrustAnchors::default(), &r_builtin()).is_err());
+}
+
+#[cfg(all(feature = "workload-runtime", feature = "mesh", unix))]
+fn r_builtin() -> KindRegistry {
+    KindRegistry::builtin()
 }

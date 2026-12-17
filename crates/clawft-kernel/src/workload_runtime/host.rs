@@ -102,6 +102,9 @@ impl WorkloadHost {
             WorkloadSource::Computer(_) => ("operator_attested", 0.0),
             // The operator's own declaration of a leader process on this node.
             WorkloadSource::Leader(_) => ("operator_attested", 0.25),
+            // A controller's start order (mesh bots Phase A); matched only by
+            // the bot host's permit (`agent_host_permit`).
+            WorkloadSource::Agent(_) => ("controller_order", 0.2),
             // Managed: model weights are operator-attested hash manifests
             // (ADR-101 section 3). Adopted: a server the operator started
             // is only observed, nothing is verified. Cost is the share of a

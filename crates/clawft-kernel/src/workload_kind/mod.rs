@@ -25,6 +25,7 @@ use crate::workload_pkg::{ManifestEnvelope, ManifestError};
 #[cfg(all(feature = "workload-runtime", feature = "mesh", unix))]
 use crate::workload_runtime::VerifiedWorkload;
 
+mod agent;
 mod cog;
 mod computer;
 mod health;
@@ -40,6 +41,9 @@ mod leader_tests;
 #[cfg(all(test, feature = "workload-runtime", feature = "mesh", unix, feature = "native"))]
 mod project_tests;
 
+pub use agent::{AgentKind, KIND_AGENT};
+#[cfg(all(feature = "workload-runtime", feature = "mesh", unix))]
+pub use agent::prepare_agent;
 pub use cog::CogKind;
 #[cfg(all(feature = "workload-runtime", feature = "mesh", unix))]
 pub use computer::{CAP_COMPUTER_PREFIX, computer_workload};
@@ -146,9 +150,11 @@ impl KindRegistry {
         Self::default()
     }
 
-    /// The in-tree kinds: `cog`, `computer`, `project` and `tapestry-leader`.
+    /// The in-tree kinds: `agent`, `cog`, `computer`, `project` and `tapestry-leader`.
     pub fn builtin() -> Self {
         let mut r = Self::new();
+        r.register(Arc::new(AgentKind))
+            .expect("builtin kind ids are distinct");
         r.register(Arc::new(CogKind))
             .expect("builtin kind ids are distinct");
         r.register(Arc::new(ComputerKind))

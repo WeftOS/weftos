@@ -80,9 +80,31 @@ pub mod method {
     pub const PROJECT_FETCH: &str = "project.fetch";
     /// The target's agents and exposures for the agent directory (read-only).
     pub const AGENT_SOURCES: &str = "agent.sources";
+    /// Start a mesh bot on the target (mesh bots Phase A; changes state).
+    pub const MESH_BOT_START: &str = "mesh.bot.start";
+    /// Stop a mesh bot on the target (changes state).
+    pub const MESH_BOT_STOP: &str = "mesh.bot.stop";
+    /// The target's bots (read-only).
+    pub const MESH_BOT_LIST: &str = "mesh.bot.list";
+    /// One bot on the target (read-only).
+    pub const MESH_BOT_LOOKUP: &str = "mesh.bot.lookup";
     /// Node-admin methods: signed like the rest of the set, but answered by
     /// the node's own admin hook rather than a workload adapter.
-    pub const NODE_ADMIN: &[&str] = &[DASHBOARD_STATUS, DASHBOARD_ROTATE, PROJECT_FETCH, AGENT_SOURCES];
+    pub const NODE_ADMIN: &[&str] = &[
+        DASHBOARD_STATUS,
+        DASHBOARD_ROTATE,
+        PROJECT_FETCH,
+        AGENT_SOURCES,
+        MESH_BOT_START,
+        MESH_BOT_STOP,
+        MESH_BOT_LIST,
+        MESH_BOT_LOOKUP,
+    ];
+
+    /// True for one of the native mesh-bot node-admin methods (Phase A).
+    pub fn is_mesh_bot(m: &str) -> bool {
+        matches!(m, MESH_BOT_START | MESH_BOT_STOP | MESH_BOT_LIST | MESH_BOT_LOOKUP)
+    }
 
     /// True for a node-admin method.
     pub fn is_node_admin(m: &str) -> bool {
@@ -98,7 +120,10 @@ pub mod method {
 
     /// Methods that change state (they need a decision id).
     pub fn mutates(m: &str) -> bool {
-        matches!(m, PLACE | LOAD | START | STOP | UNLOAD | DASHBOARD_ROTATE)
+        matches!(
+            m,
+            PLACE | LOAD | START | STOP | UNLOAD | DASHBOARD_ROTATE | MESH_BOT_START | MESH_BOT_STOP
+        )
     }
 }
 

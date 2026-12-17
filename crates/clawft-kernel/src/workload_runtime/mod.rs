@@ -27,6 +27,7 @@
 //! WASM adapters, when built, use `clawft-wasm-host` (ADR-099 decision 4);
 //! the kernel `wasm_runner` is not used for cogs.
 
+pub mod agent_rt;
 pub mod cog_decl;
 pub mod cog_devices;
 pub mod cog_spec;
@@ -64,6 +65,8 @@ pub mod types;
 
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod agent_rt_tests;
 #[cfg(test)]
 mod tests_cog_decl;
 #[cfg(test)]
@@ -127,6 +130,7 @@ pub use infer::{
 };
 pub use leader::{LEADER_ARGS, LEADER_ID, LeaderRuntime};
 pub use leader_config::{EnvLookup, LeaderConfig};
+pub use agent_rt::{AGENT_ADAPTER_ID, AgentLauncher, AgentRuntime, AgentSpec, CAP_AGENT_NATIVE};
 pub use logical::{
     CAP_PROJECT_LOGICAL, ChildIdentity, ChildLauncher, ChildProbe, ChildRef, ChildSpec, LOGICAL_ID, LogicalRuntime,
 };
@@ -141,7 +145,7 @@ pub use seed_creds::FileCredentials;
 pub use seed_http::{HttpSeedTransport, SeedCredentials, SeedTransport};
 pub use seed_ops::{SeedBackup, UpgradeOutcome};
 pub use types::{
-    Admission, ComputerPayload, ControlMode, InferencePayload, InstanceHandle, InstanceState, InstanceStatus,
+    Admission, AgentPayload, ComputerPayload, ControlMode, InferencePayload, InstanceHandle, InstanceState, InstanceStatus,
     LeaderPayload, LinkSecurity, Preemption, ProjectPayload, RunMode, RuntimeError, VerifiedWorkload, WorkloadConfig, WorkloadRuntime,
     WorkloadSource,
 };

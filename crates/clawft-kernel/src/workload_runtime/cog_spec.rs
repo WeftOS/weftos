@@ -422,6 +422,9 @@ impl VerifiedWorkload {
                 Vec::new(),
                 Vec::new(),
             ),
+            // A bot: revoking package id `agent.<bot key id>` on the node's
+            // revocation list refuses the bot.
+            WorkloadSource::Agent(p) => (format!("agent.{}", p.bot_key_id), Vec::new(), Vec::new()),
         }
     }
 
@@ -443,6 +446,9 @@ impl VerifiedWorkload {
             ))),
             WorkloadSource::Leader(_) => Err(RuntimeError::AdmissionRefused(format!(
                 "{runtime} runs only signed packages; leader workloads go through the leader adapter"
+            ))),
+            WorkloadSource::Agent(_) => Err(RuntimeError::AdmissionRefused(format!(
+                "{runtime} runs only signed packages; mesh bots go through the agent adapter"
             ))),
         }
     }

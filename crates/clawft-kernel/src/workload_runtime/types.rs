@@ -88,6 +88,9 @@ pub enum WorkloadSource {
     /// authorised by the operator's own validated declaration, not a signed
     /// package. Adapter: `leader`.
     Leader(Box<LeaderPayload>),
+    /// A mesh bot (workload kind `agent`), authorised by a controller's
+    /// start order rather than a signed package. Run by the `agent` adapter.
+    Agent(AgentPayload),
 }
 
 /// The spec of a [`WorkloadSource::Leader`] workload (see
@@ -120,6 +123,21 @@ pub struct ComputerPayload {
     pub access: crate::workload_kind::ComputerAccess,
     /// The allowlist of a granted computer.
     pub allowlist: Option<crate::workload_kind::ComputerAllowlist>,
+}
+
+/// The spec of a [`WorkloadSource::Agent`] workload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentPayload {
+    /// Bot URI (`weftos://mesh.bot.*`).
+    pub bot_uri: String,
+    /// Bot key id.
+    pub bot_key_id: String,
+    /// Agent definition id.
+    pub definition: String,
+    /// Engine (`native`, `tapestry`, `external`).
+    pub engine: String,
+    /// Node id of the controller whose order started it.
+    pub controller: String,
 }
 
 /// The spec of a [`WorkloadSource::Inference`] workload.
