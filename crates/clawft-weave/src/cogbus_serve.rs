@@ -114,6 +114,14 @@ pub fn set_mesh_name_from(broker: &Broker, names: &crate::mesh_names::MeshNames)
     }
 }
 
+/// Make `broker` read this node's mesh id live from `local` at each subscribe.
+/// The id can arrive after boot (by pairing), when [`set_mesh_name_from`] saw
+/// none and left the broker accepting any name. Until the node has an id the
+/// name is not refused on that ground.
+pub fn set_mesh_name_source_from(broker: &Broker, local: clawft_kernel::licence::LocalMeshId) {
+    broker.set_mesh_name_source(Arc::new(move || local.get().map(|m| m.to_hex())));
+}
+
 #[cfg(test)]
 mod mesh_name_tests {
     use super::*;

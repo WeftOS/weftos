@@ -55,7 +55,7 @@ mod tests_proto;
 #[cfg(test)]
 mod tests_sink;
 
-pub use broker::mesh_ops::{PendingRow, parse_mesh_topic};
+pub use broker::mesh_ops::{MeshNameSource, PendingRow, parse_mesh_topic};
 pub use broker::{
     Broker, BrokerConfig, BusError, InstanceSpec, Reading, Session, SinkReading, TopicRow,
 };

@@ -572,6 +572,10 @@ async fn build(
     let (bus_hooks, bus_activity) = crate::cogbus_serve::hooks_with_activity(dir, bus_rules);
     let broker = crate::cogbus_serve::broker_in(&id, bus_hooks, dir);
     crate::cogbus_serve::set_mesh_name_from(&broker, &crate::mesh_names::MeshNames::local());
+    // The licence store's mesh id can arrive after boot (pairing): read it live too.
+    if let Some(store) = crate::licence_boot::store() {
+        crate::cogbus_serve::set_mesh_name_source_from(&broker, store.local_mesh_id().clone());
+    }
     let ingest = match crate::cog_ingest_serve::load_config(dir) {
         Ok(cfg) => match crate::cog_ingest_serve::start_on_bus(
             &cfg,
