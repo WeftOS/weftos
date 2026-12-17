@@ -8,6 +8,9 @@
 //! This is the Commit 1 acceptance test — external processes
 //! (Python bridge, another Claude Code session) can now subscribe.
 
+// The in-process daemon speaks over unix domain sockets; there is no Windows transport.
+#![cfg(unix)]
+
 use std::sync::Arc;
 use std::time::Duration;
 

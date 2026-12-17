@@ -116,6 +116,6 @@ fn resolve_lenient(p: &Path) -> std::io::Result<PathBuf> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // both tests build symlinks
 #[path = "store_worktree_paths_tests.rs"]
 mod tests;

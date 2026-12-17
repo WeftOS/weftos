@@ -13,6 +13,9 @@
 //! same key, the same exporter and the same wire call, so the child's verify and apply run for real.
 //! Refuses to run without both variables, so it cannot reach the owner's daemon.
 
+// The in-process daemon speaks over unix domain sockets; there is no Windows transport.
+#![cfg(unix)]
+
 use clawft_types::config::overlay::Limits;
 use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};

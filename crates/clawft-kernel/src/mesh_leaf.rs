@@ -29,15 +29,20 @@ fn private_dir(path: &Path) -> Result<(), LeafError> {
         Ok(meta) if !meta.is_dir() => return Err(LeafError::Artifact(format!("{} is not a directory", path.display()))),
         Ok(_) => {},
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let mut builder = fs::DirBuilder::new();
-            #[cfg(unix)] {
+            #[cfg(unix)]
+            let builder = {
                 use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o700);
-            }
+                let mut b = fs::DirBuilder::new();
+                b.mode(0o700);
+                b
+            };
+            #[cfg(not(unix))]
+            let builder = fs::DirBuilder::new();
             builder.create(path)?;
         },
         Err(e) => return Err(e.into()),
     }
+    // Unix also checks the owner and the mode; elsewhere the directory only has to exist.
     let meta = fs::symlink_metadata(path)?;
     #[cfg(unix)] {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -45,6 +50,8 @@ fn private_dir(path: &Path) -> Result<(), LeafError> {
             return Err(LeafError::Artifact(format!("{} must be owned by the service and mode 0700", path.display())));
         }
     }
+    #[cfg(not(unix))]
+    let _ = meta;
     Ok(())
 }
 

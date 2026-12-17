@@ -288,6 +288,6 @@ impl ActionHandler for RemoveHandler {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // fixtures use unix permissions and sockets
 #[path = "project_install_handlers_tests.rs"]
 mod tests;

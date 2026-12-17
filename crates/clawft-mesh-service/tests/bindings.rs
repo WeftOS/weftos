@@ -1,3 +1,6 @@
+// The service has no Windows transport (peer credentials over unix sockets).
+#![cfg(unix)]
+
 use clawft_mesh_local::{node_id_from_pubkey, Principal};
 use clawft_mesh_service::{BindError, BindHow, BindMeta, Bindings, Check, ConflictReason, Journal};
 use ed25519_dalek::SigningKey;

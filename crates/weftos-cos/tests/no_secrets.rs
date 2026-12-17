@@ -73,17 +73,18 @@ async fn tool_failure_reasons_are_redacted() {
     assert!(!serde_json::to_string(&events).unwrap().contains(TEST_TOKEN));
 }
 
+// Mode bits exist only on unix.
+#[cfg(unix)]
 #[test]
 fn token_file_must_be_private() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("board-token");
     std::fs::write(&path, format!("{TEST_TOKEN}\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    common::set_mode(&path, 0o644);
     let err = SecretToken::from_file(&path).unwrap_err().to_string();
     assert!(err.contains("0600"), "{err}");
     assert!(!err.contains(TEST_TOKEN));
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    common::set_mode(&path, 0o600);
     assert!(SecretToken::from_file(&path).is_ok());
     std::fs::write(&path, "not-a-token\n").unwrap();
     assert!(SecretToken::from_file(&path).is_err());

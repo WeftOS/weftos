@@ -5,6 +5,9 @@
 //! subscriber receives them as line-delimited JSON with monotonic
 //! `seq` fields.
 
+// The in-process daemon speaks over unix domain sockets; there is no Windows transport.
+#![cfg(unix)]
+
 use std::sync::Arc;
 use std::time::Duration;
 

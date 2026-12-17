@@ -1,6 +1,9 @@
 //! Start-up safety, persistence, state-directory contents, facts, health and
 //! the "must not own" checks.
 
+// The service has no Windows transport (peer credentials over unix sockets).
+#![cfg(unix)]
+
 mod common;
 
 use std::io::Write;

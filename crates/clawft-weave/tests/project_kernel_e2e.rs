@@ -30,21 +30,26 @@
 //! the only processes ever signalled are kernels this test started (their
 //! executable is re-checked first).
 
-#![cfg(unix)]
 
+#[cfg(unix)]
 #[path = "project_kernel_e2e_support/scenario.rs"]
 mod scenario;
+#[cfg(unix)]
 #[path = "project_kernel_e2e_support/world.rs"]
 mod world;
 
+#[cfg(unix)]
 use std::time::Instant;
 
+#[cfg(unix)]
 type TestFn = fn(world::Dirs);
 
+#[cfg(unix)]
 fn tests() -> Vec<(&'static str, TestFn)> {
     vec![("project_kernel_end_to_end", scenario::run)]
 }
 
+#[cfg(unix)]
 /// The child: run the real `weaver kernel ...` with this argv.
 fn real_kernel(args: &[String]) -> ! {
     use clap::Parser as _;
@@ -69,6 +74,7 @@ fn real_kernel(args: &[String]) -> ! {
     std::process::exit(code)
 }
 
+#[cfg(unix)]
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("kernel") {
@@ -140,3 +146,7 @@ fn main() {
         std::process::exit(1);
     }
 }
+
+// The supervisor and its child kernels need unix signals and process groups.
+#[cfg(not(unix))]
+fn main() {}

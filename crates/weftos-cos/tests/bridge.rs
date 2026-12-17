@@ -1,7 +1,6 @@
 //! `weftos-cos bridge` against a fake dashboard and a fake agent.
 
 use std::net::SocketAddr;
-use std::os::unix::fs::PermissionsExt;
 use std::sync::{Arc, Mutex};
 
 use axum::extract::State;
@@ -130,7 +129,12 @@ async fn rig() -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let token_file = dir.path().join("node.token");
     std::fs::write(&token_file, format!("{TOKEN}\n")).unwrap();
-    std::fs::set_permissions(&token_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    // Mode bits exist only on unix; elsewhere the file's ACL governs and the bridge checks none.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&token_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
     let mentra_dir = dir.path().join("mentra");
     std::fs::create_dir(&mentra_dir).unwrap();
     let cfg = BridgeConfig {
@@ -264,8 +268,10 @@ async fn dry_run_posts_nothing_truncates_text_and_prints_no_token() {
     assert_eq!(r.bridge.sync_once(false).await.unwrap().turns_sent, 1);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_loose_token_file_is_refused_without_contacting_the_dashboard() {
+    use std::os::unix::fs::PermissionsExt;
     let r = rig().await;
     std::fs::set_permissions(r.dir.path().join("node.token"), std::fs::Permissions::from_mode(0o644)).unwrap();
     let err = r.bridge.sync_once(false).await.unwrap_err();
@@ -342,9 +348,14 @@ async fn the_long_poll_delivers_requests_and_wakes_the_sync_loop() {
     assert_eq!(r.bridge.poll_once().await.unwrap(), 0);
 
     r.dash.lock().unwrap().polls.clear();
-    std::fs::set_permissions(r.dir.path().join("node.token"), std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(r.bridge.poll_once().await.is_err());
-    assert!(r.dash.lock().unwrap().polls.is_empty());
+    // A loose token file is refused (mode bits exist only on unix).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(r.dir.path().join("node.token"), std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(r.bridge.poll_once().await.is_err());
+        assert!(r.dash.lock().unwrap().polls.is_empty());
+    }
 }
 
 #[tokio::test]

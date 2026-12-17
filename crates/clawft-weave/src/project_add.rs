@@ -209,6 +209,6 @@ fn next_steps(slug: &str, det: &Detected, route: &RoutePlan) -> Vec<String> {
     next
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // fixtures use unix permissions and sockets
 #[path = "project_add_tests.rs"]
 mod tests;

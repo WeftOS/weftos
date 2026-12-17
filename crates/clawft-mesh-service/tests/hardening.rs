@@ -1,5 +1,8 @@
 //! Review round tests: durable read-only, lost-range floor, filesystem trust,
 //! bounded reads, poisoning, approval rules.
+
+// The service has no Windows transport (peer credentials over unix sockets).
+#![cfg(unix)]
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 

@@ -10,7 +10,9 @@ use weftos_store::service::Caller;
 use weftos_store::{AdminBackend, MemBackend, ObjectBackend, Principal, StoreName, StoreService};
 
 use super::*;
-use crate::store_browse_policy::{POLICY_FILE, Policy};
+#[cfg(unix)]
+use crate::store_browse_policy::POLICY_FILE;
+use crate::store_browse_policy::Policy;
 use crate::store_rt::{ActivitySink, ChainAudit, RegistryGate};
 
 pub(super) const PROJ: &str = "weftos://local/projects/01JBXK2M3N4P5Q6R7S8T9V0W1X/store";

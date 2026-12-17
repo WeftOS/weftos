@@ -469,7 +469,7 @@ impl ActionHandler for BrowseHandler {
 #[path = "store_browse_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // fixtures use unix permissions and sockets
 #[path = "store_browse_action_tests.rs"]
 mod action_tests;
 

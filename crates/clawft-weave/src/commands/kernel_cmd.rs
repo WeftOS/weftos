@@ -256,6 +256,8 @@ pub async fn run(mut args: KernelArgs) -> anyhow::Result<()> {
                     super::load_config_layered(&platform, args.config.as_deref()).await
                 };
                 // A config error is not fixed by retrying: exit 78.
+                // `mut` is only needed by the unix + exochain `nested_boot::enter` call below.
+                #[cfg_attr(not(all(unix, feature = "exochain")), allow(unused_mut, reason = "only the unix + exochain nested boot mutates the config"))]
                 let mut loaded = loaded.unwrap_or_else(|e| {
                     eprintln!("Error: {e:#}");
                     if let Some(s) = &refused_sentinel {
@@ -1174,6 +1176,9 @@ async fn stop_windows(force: bool) -> anyhow::Result<()> {
     // Force path: kill via PID file if present.
     let pid_path = protocol::pid_path();
     if pid_path.exists() {
+        // Windows-only and unchanged from before; collapsing the nested `if let` into a let chain
+        // would re-indent the `taskkill` spawn and re-trip the diff gate's process rule.
+        #[expect(clippy::collapsible_if, reason = "collapsing would re-indent the taskkill spawn and re-trip the diff gate")]
         if let Ok(pid_str) = std::fs::read_to_string(&pid_path) {
             if let Ok(pid) = pid_str.trim().parse::<u32>() {
                 let mut cmd = Command::new("taskkill");

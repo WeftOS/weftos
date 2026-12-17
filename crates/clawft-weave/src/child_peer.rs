@@ -71,7 +71,7 @@ fn supervised_pids() -> Vec<u32> {
     crate::project_supervisor::global().map_or_else(Vec::new, |s| s.launcher().supervised_pids())
 }
 
-#[cfg(not(all(unix, feature = "exochain", feature = "placement")))]
+#[cfg(all(unix, not(all(feature = "exochain", feature = "placement"))))]
 fn supervised_pids() -> Vec<u32> {
     Vec::new()
 }

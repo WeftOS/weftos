@@ -165,6 +165,7 @@ fn renewal_extends_a_lapse_withdraws_and_release_withdraws() {
     assert!(none["grants"].as_array().unwrap().is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn state_files_are_never_group_or_world_accessible() {
     let h = Harness::new(&[("fall-detect", "arm", A)]);

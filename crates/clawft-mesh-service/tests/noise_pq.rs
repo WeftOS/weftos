@@ -1,6 +1,9 @@
 //! `noise_pq = "required"` on the machine mesh service listener: a classical
 //! Noise handshake is refused, the hybrid suite is served.
 
+// The service has no Windows transport (peer credentials over unix sockets).
+#![cfg(unix)]
+
 mod common;
 
 use clawft_kernel::mesh_noise::{EncryptedChannel, MeshNoisePq, NoiseChannel, NoiseConfig};

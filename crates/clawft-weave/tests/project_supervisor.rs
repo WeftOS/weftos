@@ -8,29 +8,42 @@
 //! `~/.weftos`, `~/.clawft` or any running daemon, and no process outside
 //! the fake kernels this test starts is ever signalled.
 
-#![cfg(unix)]
 
+#[cfg(unix)]
 #[path = "project_supervisor_support/fake_kernel.rs"]
 mod fake_kernel;
+#[cfg(unix)]
 #[path = "project_supervisor_support/fixture.rs"]
 mod fixture;
+#[cfg(unix)]
 #[path = "project_supervisor_support/followup_tests.rs"]
 mod followup_tests;
+#[cfg(unix)]
 #[path = "project_supervisor_support/lifecycle_tests.rs"]
 mod lifecycle_tests;
+#[cfg(unix)]
 #[path = "project_supervisor_support/rpc_test.rs"]
 mod rpc_test;
 
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 use clawft_types::project::ChildState;
+#[cfg(unix)]
 use clawft_weave::capability::{CallerCapabilities, Capability};
+#[cfg(unix)]
 use clawft_weave::env_probe::{leaked, process_environment};
+#[cfg(unix)]
 use clawft_weave::project_supervisor::child::pid_alive;
+#[cfg(unix)]
 use clawft_weave::project_supervisor::idle::Activity;
+#[cfg(unix)]
 use clawft_weave::project_supervisor::{SupError, state};
+#[cfg(unix)]
 use fixture::{Fixture, wait_state, wait_until};
 
+#[cfg(unix)]
 const SECRETS: &[(&str, &str)] = &[
     ("OPENAI_API_KEY", "sk-fake-openai-1111"),
     ("ANTHROPIC_API_KEY", "sk-ant-fake-2222"),
@@ -38,6 +51,7 @@ const SECRETS: &[(&str, &str)] = &[
     ("AWS_SECRET_ACCESS_KEY", "aws-fake-4444"),
 ];
 
+#[cfg(unix)]
 pub fn rt() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -46,8 +60,10 @@ pub fn rt() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
+#[cfg(unix)]
 type TestFn = fn();
 
+#[cfg(unix)]
 fn tests() -> Vec<(&'static str, TestFn)> {
     vec![
         ("env_allowlist_spawn_contract", env_allowlist_spawn_contract),
@@ -90,6 +106,7 @@ fn tests() -> Vec<(&'static str, TestFn)> {
     ]
 }
 
+#[cfg(unix)]
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Err(error) = clawft_weave::project_supervisor::sandbox::run_helper(&args) {
@@ -153,6 +170,7 @@ fn main() {
     }
 }
 
+#[cfg(unix)]
 fn nested_master_must_own_the_child() {
     use clawft_types::project::{WeaveSection, adopt_or_init, read_project_toml, write_project_toml};
     let fx = Fixture::new();
@@ -199,14 +217,17 @@ fn nested_master_must_own_the_child() {
     });
 }
 
+#[cfg(unix)]
 fn seatbelt_denies_test_home() {
     seatbelt_probe(false);
 }
 
+#[cfg(unix)]
 fn seatbelt_quoted_root_denies_test_home() {
     seatbelt_probe(true);
 }
 
+#[cfg(unix)]
 fn seatbelt_probe(quoted_root: bool) {
     #[cfg(target_os = "macos")]
     {
@@ -300,6 +321,7 @@ fn seatbelt_probe(quoted_root: bool) {
     }
 }
 
+#[cfg(unix)]
 fn env_allowlist_spawn_contract() {
     let fx = Fixture::new();
     fx.behavior("serve");
@@ -386,6 +408,7 @@ fn env_allowlist_spawn_contract() {
     });
 }
 
+#[cfg(unix)]
 fn restart_budget_then_failed() {
     let fx = Fixture::new();
     fx.set_serve(|s| {
@@ -418,6 +441,7 @@ fn restart_budget_then_failed() {
     });
 }
 
+#[cfg(unix)]
 fn backoff_schedule_is_chained() {
     let fx = Fixture::new();
     fx.set_serve(|s| s.restart_max = Some(4));
@@ -437,6 +461,7 @@ fn backoff_schedule_is_chained() {
     });
 }
 
+#[cfg(unix)]
 fn clean_exit_is_not_restarted() {
     let fx = Fixture::new();
     fx.behavior("exit0");
@@ -452,6 +477,7 @@ fn clean_exit_is_not_restarted() {
     });
 }
 
+#[cfg(unix)]
 fn idle_stop_then_restart() {
     let fx = Fixture::new();
     fx.set_serve(|s| s.idle_stop_secs = Some(10));
@@ -487,6 +513,7 @@ fn idle_stop_then_restart() {
     });
 }
 
+#[cfg(unix)]
 fn ignored_shutdown_escalates_to_sigterm() {
     let fx = Fixture::new();
     fx.behavior("ignore-shutdown");
@@ -501,6 +528,7 @@ fn ignored_shutdown_escalates_to_sigterm() {
     });
 }
 
+#[cfg(unix)]
 fn concurrent_ensure_running() {
     let fx = Fixture::new();
     fx.behavior("serve");
@@ -528,6 +556,7 @@ fn concurrent_ensure_running() {
     });
 }
 
+#[cfg(unix)]
 fn revoked_marker() {
     let fx = Fixture::new();
     fx.behavior("serve");
@@ -544,6 +573,7 @@ fn revoked_marker() {
     });
 }
 
+#[cfg(unix)]
 fn token_refresh() {
     use clawft_kernel::token_authority::Issuer;
     let fx = Fixture::new();
@@ -573,6 +603,7 @@ fn token_refresh() {
     });
 }
 
+#[cfg(unix)]
 fn crash_after_ready_recovers() {
     let fx = Fixture::new();
     fx.behavior("crash-after-ready");
@@ -591,3 +622,7 @@ fn crash_after_ready_recovers() {
         sup.stop(&fx.id).await.unwrap();
     });
 }
+
+// The supervisor and its fake kernels need unix signals and process groups.
+#[cfg(not(unix))]
+fn main() {}

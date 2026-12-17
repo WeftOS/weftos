@@ -13,6 +13,7 @@
 use std::sync::{Arc, OnceLock};
 
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+#[cfg(unix)]
 use tokio::net::TcpListener;
 #[cfg(unix)]
 use tokio::net::{UnixListener, UnixStream};
@@ -9755,6 +9756,7 @@ mod tests {
     /// Review d302d81c item 4: the idle clock moves only for a call that
     /// passed authorization. A denied one (here: a read-scope caller asking
     /// for an Admin verb) must not keep a project kernel awake.
+    #[cfg(unix)] // project kernels (and their idle clock) are unix-only
     #[tokio::test]
     async fn only_an_authorized_call_moves_the_idle_clock() {
         use crate::project_boot_run::test_hooks;

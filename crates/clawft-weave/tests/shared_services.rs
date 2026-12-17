@@ -4,6 +4,9 @@
 //! This process never enters the project profile (that is
 //! `shared_services_child.rs`), so `shared.*` is served here.
 
+// The in-process daemon speaks over unix domain sockets; there is no Windows transport.
+#![cfg(unix)]
+
 mod common;
 
 use std::sync::Arc;

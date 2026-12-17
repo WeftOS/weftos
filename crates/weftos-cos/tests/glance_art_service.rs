@@ -43,10 +43,16 @@ async fn serve() -> (String, Seen) {
 }
 
 fn token_file(dir: &tempfile::TempDir, mode: u32, body: &str) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let p = dir.path().join("tok");
     std::fs::write(&p, body).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
+    // Mode bits exist only on unix; elsewhere the file's ACL governs and no mode is checked.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
     p
 }
 
@@ -80,10 +86,16 @@ async fn failures_are_errors_that_never_echo_the_token() {
     let cfg = ArtConfig { url: Some(url.clone()), token_file: token_file(&dir, 0o600, "wrong-token") };
     let e = glance_art::generate(&cfg, &glance_art::scene(1), 1).await.unwrap_err();
     assert!(e.contains("401") && !e.contains("wrong-token"), "{e}");
-    // World-readable token file: refused before any request.
-    let cfg = ArtConfig { url: Some(url), token_file: token_file(&dir, 0o644, "tok-123") };
-    let e = glance_art::generate(&cfg, &glance_art::scene(1), 1).await.unwrap_err();
-    assert!(e.contains("mode 600") && !e.contains("tok-123"), "{e}");
+    // World-readable token file: refused before any request (mode bits exist only on unix).
+    #[cfg(unix)]
+    {
+        let cfg = ArtConfig { url: Some(url), token_file: token_file(&dir, 0o644, "tok-123") };
+        let e = glance_art::generate(&cfg, &glance_art::scene(1), 1).await.unwrap_err();
+        assert!(e.contains("mode 600") && !e.contains("tok-123"), "{e}");
+    }
+    #[cfg(not(unix))]
+    let _ = url;
+    let cfg = ArtConfig { url: None, token_file: token_file(&dir, 0o600, "tok-123") };
     // No url: art is off.
     assert!(glance_art::generate(&ArtConfig { url: None, ..cfg.clone() }, &glance_art::scene(1), 1).await.is_err());
     // Service down: a clean error.

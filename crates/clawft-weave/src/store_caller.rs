@@ -468,10 +468,10 @@ pub fn principal_route(caller: &CallerCtx, method: &str) -> Option<String> {
 #[path = "store_caller_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // fixtures use nix and the unix-only store view
 #[path = "store_caller_follow_tests.rs"]
 mod follow_tests;
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // fixtures use nix and the unix-only store view
 #[path = "store_caller_route_tests.rs"]
 mod route_tests;

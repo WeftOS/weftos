@@ -4,6 +4,19 @@
 
 #![allow(dead_code)]
 
+/// Set the unix mode bits on `path`. Mode bits exist only on unix (elsewhere
+/// the file's ACL governs), so this does nothing there, and a test that needs a
+/// loose mode refused is `#[cfg(unix)]`.
+pub fn set_mode(path: &std::path::Path, mode: u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+    #[cfg(not(unix))]
+    let _ = (path, mode);
+}
+
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};

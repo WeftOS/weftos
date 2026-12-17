@@ -56,6 +56,8 @@ const UNREGISTERED_WARN_SECS: u64 = 120;
 
 /// The raw probe request. It bypasses `stamp_request`, so it carries `proto`
 /// itself: the daemon refuses a no-proto request for anything not read-only.
+/// Sent by the unix `supervisor_view` only; the tests build it on every host.
+#[cfg(any(unix, test))]
 fn status_request() -> crate::Request {
     let mut req = crate::Request::with_params("project.status", serde_json::json!({})).with_auth("admin");
     req.proto = Some(crate::PROTO_VERSION);

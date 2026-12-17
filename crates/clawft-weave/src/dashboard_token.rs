@@ -12,7 +12,6 @@
 //! with the remedy, and the call reports an error. No token is ever logged or
 //! returned.
 
-use std::io::Write;
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -29,6 +28,7 @@ pub fn is_issued_token(t: &str) -> bool {
 /// the directory.
 #[cfg(unix)]
 pub fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
+    use std::io::Write;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let dir = path.parent().ok_or_else(|| std::io::Error::other("token path has no directory"))?;
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("token");

@@ -11,11 +11,14 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use clawft_services::api::{
     AgentAccess, AgentInfo, ApiState, BusAccess, ChannelAccess, ChannelStatusInfo, ConfigAccess,
-    DaemonKernelFacade, InMemoryKernelFacade, MemoryAccess, MemoryEntryInfo, SessionAccess, SessionDetail, SessionInfo,
+    InMemoryKernelFacade, MemoryAccess, MemoryEntryInfo, SessionAccess, SessionDetail, SessionInfo,
     SkillAccess, SkillInfo, ToolInfo, ToolRegistryAccess, TtsProviderInfo, VoiceAccess,
-    VoiceSettingsInfo, VoiceSettingsUpdate, VoiceStatusInfo, auth::{DaemonTokenValidator, MemoryTokenValidator, TokenValidator},
+    VoiceSettingsInfo, VoiceSettingsUpdate, VoiceStatusInfo, auth::{MemoryTokenValidator, TokenValidator},
     broadcaster::TopicBroadcaster, build_router,
 };
+// The daemon facade and its token validator are exercised over unix sockets only.
+#[cfg(unix)]
+use clawft_services::api::{DaemonKernelFacade, auth::DaemonTokenValidator};
 use tower::ServiceExt;
 
 // ─── Stub access impls ──────────────────────────────────────────────────

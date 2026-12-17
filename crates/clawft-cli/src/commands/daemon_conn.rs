@@ -250,17 +250,24 @@ mod tests {
 
     // ---- fake daemons: Outcome classification ----
 
+    #[cfg(unix)]
     use clawft_rpc::handshake::{
         BoundVia, DaemonBuild, ProtoRange, handshake_value, proto_mismatch_response,
     };
+    #[cfg(unix)]
     use clawft_rpc::{Handshake, Request, Response};
+    #[cfg(unix)]
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    #[cfg(unix)]
     use tokio::net::UnixListener;
 
+    #[cfg(unix)]
     const ID_A: &str = "01J0000000000000000000000A";
+    #[cfg(unix)]
     const ID_B: &str = "01J0000000000000000000000B";
 
     /// Short path: unix socket paths are limited to ~104 bytes.
+    #[cfg(unix)]
     fn short_dir() -> tempfile::TempDir {
         tempfile::Builder::new()
             .prefix("wc")
@@ -268,6 +275,7 @@ mod tests {
             .unwrap()
     }
 
+    #[cfg(unix)]
     fn hs(project: Option<&str>) -> Handshake {
         Handshake {
             proto: ProtoRange::supported(),
@@ -289,6 +297,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn serve(dir: &std::path::Path, reply: impl Fn(&Request) -> Response + Send + 'static) {
         let l = UnixListener::bind(dir.join("kernel.sock")).unwrap();
         tokio::spawn(async move {
@@ -308,6 +317,7 @@ mod tests {
         });
     }
 
+    #[cfg(unix)]
     fn resolution_for(dir: &std::path::Path, project: Option<&str>) -> Resolution {
         resolve_with(&ResolveInputs {
             flags: clawft_rpc::resolve::ResolveFlags {
@@ -319,6 +329,7 @@ mod tests {
         .unwrap()
     }
 
+    #[cfg(unix)]
     fn wrong_text(o: Outcome) -> String {
         match o {
             Outcome::Wrong(t) => t,
@@ -327,6 +338,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn nothing_listening_is_unreachable() {
         let d = short_dir();
@@ -334,6 +346,7 @@ mod tests {
         assert!(matches!(o, Outcome::Unreachable));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn right_daemon_is_reachable() {
         let d = short_dir();
@@ -342,6 +355,7 @@ mod tests {
         assert!(matches!(o, Outcome::Reachable(_)));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn wrong_project_daemon_is_wrong_not_unreachable() {
         let d = short_dir();
@@ -352,6 +366,7 @@ mod tests {
         assert!(!t.contains("no kernel reachable"), "{t}");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn unbound_daemon_on_explicit_endpoint_is_wrong() {
         let d = short_dir();
@@ -360,6 +375,7 @@ mod tests {
         assert!(t.contains("serves none"), "{t}");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn proto_mismatch_no_handshake_and_refused_are_wrong() {
         let d = short_dir();

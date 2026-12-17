@@ -183,6 +183,7 @@ fn with_the_router_off_the_overlay_is_saved_and_the_result_says_so() {
     assert!(router_overlay::overlay_path(&lab.overlays, A).is_file());
 }
 
+#[cfg(unix)] // the dashboard fixtures use unix permissions
 #[tokio::test]
 async fn the_handler_answers_the_dashboard_with_the_contract_result() {
     use crate::dashboard_test_support::*;

@@ -3,8 +3,6 @@
 
 mod common;
 
-use std::os::unix::fs::PermissionsExt;
-
 use common::TEST_TOKEN;
 use weftos_cos::CosConfig;
 use weftos_cos::config::{BrainConfig, HarnessConfig};
@@ -17,7 +15,7 @@ fn config(dir: &std::path::Path, token: bool) -> CosConfig {
     let token_file = dir.join("board-token");
     if token {
         std::fs::write(&token_file, format!("{TEST_TOKEN}\n")).unwrap();
-        std::fs::set_permissions(&token_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        common::set_mode(&token_file, 0o600);
     }
     CosConfig {
         app_config: Some(app),

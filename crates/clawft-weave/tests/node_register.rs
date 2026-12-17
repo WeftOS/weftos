@@ -8,6 +8,9 @@
 //! Mirrors `agent_register_and_sign.rs` but for nodes: a node is a
 //! physical thing in the mesh that signs *emissions*, not Actions.
 
+// The in-process daemon speaks over unix domain sockets; there is no Windows transport.
+#![cfg(unix)]
+
 use std::sync::Arc;
 use std::time::Duration;
 

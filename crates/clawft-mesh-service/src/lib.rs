@@ -24,6 +24,7 @@ compile_error!("clawft-mesh-service: the `testing` feature must not be enabled i
 
 mod bind_events;
 pub mod bindings;
+#[cfg(unix)]
 mod bindings_view;
 mod chain;
 pub mod config;
@@ -66,5 +67,5 @@ pub use main_loop::{run, start, wait_for_signal, RunningService, StartError};
 #[cfg(all(unix, feature = "testing"))]
 pub use main_loop::start_with;
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // the fixtures set unix modes
 mod tests_internal;

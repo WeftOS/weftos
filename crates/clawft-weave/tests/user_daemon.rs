@@ -6,6 +6,9 @@
 //! `WEFTOS_RUNTIME_DIR`, the chain is isolated, and the manifest store is a
 //! tempdir injected into the handlers.
 
+// The in-process daemon speaks over unix domain sockets; there is no Windows transport.
+#![cfg(unix)]
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Once, OnceLock};
 use std::time::Duration;

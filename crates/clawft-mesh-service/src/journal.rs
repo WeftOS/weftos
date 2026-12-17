@@ -83,6 +83,7 @@ pub struct AdminAck {
 
 impl AdminAck {
     /// Only the service's admin gate may mint one (crate-private).
+    #[cfg(unix)]
     pub(crate) fn admin_verified(by: Principal) -> Self {
         Self { by }
     }

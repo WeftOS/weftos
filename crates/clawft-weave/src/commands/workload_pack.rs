@@ -419,6 +419,7 @@ mod tests {
         assert!(parse_bin("armv7").is_err());
     }
 
+    #[cfg(unix)]
     fn macho(cputype: u32, filetype: u32) -> Vec<u8> {
         let mut b = vec![0u8; 32];
         b[..4].copy_from_slice(&[0xcf, 0xfa, 0xed, 0xfe]);
@@ -427,6 +428,7 @@ mod tests {
         b
     }
 
+    #[cfg(unix)]
     fn elf(machine: u16) -> Vec<u8> {
         let mut b = vec![0u8; 64];
         b[..4].copy_from_slice(b"\x7fELF");

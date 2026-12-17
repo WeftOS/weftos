@@ -11,6 +11,9 @@
 //! continues degraded while a never-registered child refuses; a squatter
 //! on the parent socket cannot get a child to run.
 
+// The in-process daemon speaks over unix domain sockets; there is no Windows transport.
+#![cfg(unix)]
+
 mod common;
 
 use std::path::{Path, PathBuf};

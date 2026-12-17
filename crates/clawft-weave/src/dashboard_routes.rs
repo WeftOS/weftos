@@ -164,6 +164,6 @@ impl RouteReportSource for RouterRoutes {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // fixtures use unix permissions and sockets
 #[path = "dashboard_routes_tests.rs"]
 mod tests;

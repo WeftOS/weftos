@@ -1,5 +1,8 @@
 //! Integration test: substrate read / publish / subscribe / notify.
 
+// The in-process daemon speaks over unix domain sockets; there is no Windows transport.
+#![cfg(unix)]
+
 use std::sync::Arc;
 use std::time::Duration;
 

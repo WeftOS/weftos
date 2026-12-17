@@ -204,6 +204,6 @@ pub fn attach(report: &mut Value, requests: &[PairRequest]) {
     report["pair_requests"] = serde_json::to_value(shown).unwrap_or_else(|_| json!([]));
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // fixtures use unix permissions and sockets
 #[path = "mesh_pair_requests_tests.rs"]
 mod tests;

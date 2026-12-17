@@ -1221,6 +1221,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // Needs `std::os::unix::fs::symlink` (creating a symlink on Windows takes a privilege).
+    #[cfg(unix)]
     #[test]
     fn t17_fs_symlink_escape_blocked() {
         // T17: Symlink pointing outside sandbox is detected
@@ -1271,6 +1273,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // Needs `std::os::unix::fs::symlink` (creating a symlink on Windows takes a privilege).
+    #[cfg(unix)]
     #[test]
     fn t22_fs_symlink_write_escape_blocked() {
         // T22: Write via symlink pointing outside sandbox is blocked

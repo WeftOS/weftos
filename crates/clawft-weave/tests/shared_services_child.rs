@@ -12,6 +12,9 @@
 //! `DAEMON_LLM` construction sites are exercised by their pure helpers and by
 //! `parent_link` unit tests).
 
+// The in-process daemon speaks over unix domain sockets; there is no Windows transport.
+#![cfg(unix)]
+
 // Harness constraint: this binary holds exactly ONE test. It sets
 // process-wide environment variables (`set_var`: provider keys, the runtime
 // dir, the decoy URLs) and enters the project profile, which installs a

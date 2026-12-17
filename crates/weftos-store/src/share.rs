@@ -48,7 +48,8 @@ pub use schema::{LAYOUT, OBJ_PREFIX, READ_SCHEMA_MAX, Retiring, SCHEMA_V1, SCHEM
 pub use publish::{
     MAX_MANIFEST_BYTES, Published, max_retiring, parse_manifest_with, read_manifest, read_manifest_with, summarize_with,
 };
-#[cfg(test)]
+// Used by the unix-only open-handle tests (share_read_tests.rs).
+#[cfg(all(test, unix))]
 use publish::read_open_regular;
 
 pub const TREE_PREFIX: &str = ".wt/tree/";

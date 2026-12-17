@@ -1,6 +1,9 @@
 //! Registration, binding, certificates, admin gating, limits and versions,
 //! against a real service on tempdirs as the current user.
 
+// The service has no Windows transport (peer credentials over unix sockets).
+#![cfg(unix)]
+
 mod common;
 
 use std::time::Duration;

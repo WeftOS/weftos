@@ -228,6 +228,7 @@ fn failure_mid_swap_restores_every_binary() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn homebrew_copy_is_refused_with_brew_command_and_untouched() {
     let w = World::receipt_install("0.8.0", "0.9.0", &Rel::default());
@@ -280,6 +281,7 @@ fn dev_cargo_and_unmatched_receipt_installs_are_refused() {
     assert_eq!(w.mock.asset_requests(), 0);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_shadow_copy_of_another_channel_blocks_the_whole_update() {
     let w = World::receipt_install("0.8.0", "0.9.0", &Rel::default());

@@ -18,7 +18,8 @@ pub mod peer;
 mod pin;
 pub mod retry;
 pub mod proto;
-#[cfg(any(test, feature = "testing"))]
+// A loopback server on a unix socket: there is no Windows transport to test.
+#[cfg(all(unix, any(test, feature = "testing")))]
 pub mod testing;
 
 pub use addr::{AddrError, Node, WeftAddr};
