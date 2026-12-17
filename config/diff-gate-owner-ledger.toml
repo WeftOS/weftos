@@ -2426,3 +2426,278 @@ decision = "mathew-2026-12-17-overnight-rows"
 date     = "2026-12-17"
 sha256   = "c9eb05d75283e13417d58d3617b8d6385cbccdde0796e98b9633eed6e863c217"
 note     = "process crates/weftos-venq-xensiv/tests/support/mod.rs"
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "c6aa171f6f6e77cf3335a2b54e622dccca4d39d7cfa0fbea247496025cd70c3a"
+note     = "sensitive-crate crates/clawft-weave/src/cogbus_serve.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "3befd4b3850fac3756c38d1119f602c877da36a2e6de81e7a723698fcf0c407b"
+note     = "sensitive-crate crates/clawft-weave/src/workload_place_rpc.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "dc586c61f51415c007ddfc1d703557e5e86df7737a05f913274b4309bff27741"
+note     = "sensitive-crate crates/clawft-kernel/examples/cog_adapter_run.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "b3cd230aed932456c99e55faff7416e03259ca4eec510f99c781c0d6bc3643da"
+note     = "sensitive-crate crates/clawft-kernel/examples/workload_node.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "9e44765db1ec82d42761e09e1ca2af83511ddf4e35435a32025129f57c8b60bb"
+note     = "sensitive-crate crates/clawft-kernel/src/licence/tests_relay.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "42af0b8c9db1b8cfdbef5613c1294740fceacca526c3a61d9e55b619c3887882"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_leaf.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "3af502eca30f5e625de76a2038075a008f2f7b6eff850d2f01b93015f05ba917"
+note     = "sensitive-crate crates/clawft-mesh-local/src/client.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "32fef3da11e502d9edd4930ee639ce9aac552c956a843db7be76f14183fef948"
+note     = "sensitive-crate crates/clawft-mesh-local/src/lib.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "e2bf54ca438342604735e8a85f0bf30eb719d86cda9c36edc82f8c704e99c2e8"
+note     = "sensitive-crate crates/clawft-mesh-service/src/facts.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "b40ee11bba960816f4de22efe4fbb2b344bc733d7e6a5e8511a9d95efc5eea97"
+note     = "sensitive-crate crates/clawft-mesh-service/src/fsutil.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "3cfbed3c9e48f2d6b9b66b10e085dd6005029541324a41ab8f4630a4b03e29aa"
+note     = "sensitive-crate crates/clawft-mesh-service/src/journal.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "5cc5552e39fb2faabef1d50efd67d8d85ed84cba5ed41ffe6542ec4b2bcee5ac"
+note     = "sensitive-crate crates/clawft-mesh-service/src/lib.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "ca5eadc2bba5154fb86295f4020096b5a7e1466e8fe5957ea60efbfbbb47ed4a"
+note     = "sensitive-crate crates/clawft-weave/src/child_peer.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "8ac8f39cd6c42325555c46dd613252b0ea9653dee3db6d8c847290bde05af655"
+note     = "sensitive-crate crates/clawft-weave/src/client_store.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "cc1e8a7898da7d692bead5d23a127b1080b49c2003ac5e7b33badbd4d1c2c516"
+note     = "sensitive-crate crates/clawft-weave/src/client_store_rt.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "0d006c766e0f51c2b3a55a9fc67b4e748e5f4e4dc3b03a37a11531a9f6bddc62"
+note     = "sensitive-crate crates/clawft-weave/src/commands/kernel_cmd.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "d427925d3ed60661091265235f70a051db62794a42df506de49fe8d2680b4eb2"
+note     = "sensitive-crate crates/clawft-weave/src/commands/workload_cmd.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "bf92baf549c64bae5171b49e9f1486d5fd60f03dd5e07cb2054e32678c1388a4"
+note     = "sensitive-crate crates/clawft-weave/src/daemon.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "f52eb82cd93973bbeed961ee8482d94760b2e467d4916bd57434f33078b5599f"
+note     = "sensitive-crate crates/clawft-weave/src/dashboard_actions.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "867d6890839ad28fd9f551aca431c797d7f670d491ac0a84af7d1b2d445ccc49"
+note     = "sensitive-crate crates/clawft-weave/src/dashboard_report.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "f15aaca537d0b5fe731e7ad0430facb0f528f6275ced0aac0d78b6198efb9f97"
+note     = "sensitive-crate crates/clawft-weave/src/dashboard_routes.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "d770fbc65eb19a1c97a70e0490f92bb7fd465ff353dafe0378e6f1a2c48e25bc"
+note     = "sensitive-crate crates/clawft-weave/src/dashboard_rpc.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "77c889017babc68f1bf8ac637c03f7454b4a10367d22c5b11994a3acc114cb34"
+note     = "sensitive-crate crates/clawft-weave/src/dashboard_services.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "f7838f76819a4e25506f48a17e1df5bf556173f07950b5ac1fcbaaa6311cfbee"
+note     = "sensitive-crate crates/clawft-weave/src/dashboard_token.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "dc5f73a56f1c6dbba6c365d329c4a214fa837955e9215ef456b599984ca83933"
+note     = "sensitive-crate crates/clawft-weave/src/dashboard_workspaces.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "34b4e4e57317e5f141604196991e96e51ccb8ff48065c02712e57cebb852c627"
+note     = "sensitive-crate crates/clawft-weave/src/fleet_rpc_sources.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "d4a988059ae59b8b747aafb6d3fa1fc85816c3b9f2e5384c36e1f3e66ca2955f"
+note     = "sensitive-crate crates/clawft-weave/src/lib.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "2002a2c0b639782fcde38d1b29f6338b299c18f6b1e42ad49d91b470ef68b839"
+note     = "sensitive-crate crates/clawft-weave/src/mesh_genesis.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "8be77150c841c17c08e9c5d531dcc9bc4dda1def51e77e5b140c8482417db571"
+note     = "sensitive-crate crates/clawft-weave/src/mesh_pair.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "0dead2f433d248cd1d18b1d6115c29883ab70bc166953fca79beb7f75a45c0ba"
+note     = "sensitive-crate crates/clawft-weave/src/mesh_pair_requests.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "d33c23b99602bd28e4be806ba78cbbf8836da604572105ecb2c2c95c9160ae99"
+note     = "sensitive-crate crates/clawft-weave/src/parent_link.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "cfc947343eb2d4646abb86ae6336bc09f70a9d955244ebd7eb4863f618ed91a3"
+note     = "sensitive-crate crates/clawft-weave/src/project_add.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "2cc335fd9b683bfaca3795254939c99c39ff21712a6bc3f3fcf72da053453706"
+note     = "sensitive-crate crates/clawft-weave/src/project_add_run.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "e890354a884b68775778887968685ee028996b1068fb00bc36fa66757edc4e18"
+note     = "sensitive-crate crates/clawft-weave/src/project_cert_rpc.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "374ef85f2f816cb991905875415e3b71047f7149d79756f89b0e7b4fbeba9d1c"
+note     = "sensitive-crate crates/clawft-weave/src/project_fetch_grants.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "5ceda47be715c8dc5c208b8ad646968382cd117c19652c3131c9cd23a5b5952e"
+note     = "sensitive-crate crates/clawft-weave/src/project_hooks.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "f0000b4ba2d0b2cc703bc391ad038e16569892379c4a46819f44ac08591cb06a"
+note     = "sensitive-crate crates/clawft-weave/src/project_install_handlers.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "b449159dcd10b6b6c7ad9ba0dfd69a772cf6e948e3baeac2077845cd826d981e"
+note     = "sensitive-crate crates/clawft-weave/src/shutdown_guard.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "4f8cac4d1d5f1db9fee6f9f48f065e04c9611d5d2dd66ba65c31d0c20ba08286"
+note     = "sensitive-crate crates/clawft-weave/src/store_browse.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "6b386465789ae6d8161d4d75b19cb5de51cc50192900ac6ee3691151122b8ba9"
+note     = "sensitive-crate crates/clawft-weave/src/store_caller.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "82d340fe16acc7d717bf21616abb31e45c739c40c7d6621bb1c5baa8c95920be"
+note     = "sensitive-crate crates/clawft-weave/src/store_drive.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "c3e40178f1eec203f743fc38512f36f91b1056f8f0a20306251a906c6133626d"
+note     = "sensitive-crate crates/clawft-weave/src/store_worktree_paths.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "5e779cd0bdc4e30a7e0697ac08e9af8179282755e45eac6d7298c8ce70988a39"
+note     = "sensitive-crate crates/clawft-weave/src/store_worktree_tests_guard.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "6e3a61fc8618281057501d3fb9c17a188ec03dfd6ac5c9858e764e888f1ae0da"
+note     = "sensitive-crate crates/weftos-store/src/share.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "ecb373b368a1990c5b727d274c1f3b74d5453adced28601ba59fa5cca1dd6347"
+note     = "net crates/clawft-kernel/examples/workload_node.rs"
+
+[[entry]]
+decision = "mathew-2026-12-17-rc2-ports"
+date     = "2026-12-17"
+sha256   = "dc568c1718d95ba58a882ca1965ae4c4da26a3a35fb6e66060b9874a40a5e018"
+note     = "net crates/clawft-mesh-local/src/client.rs"

@@ -5484,3 +5484,373 @@ pattern     = 'Command::new\(env!\("CARGO_BIN_EXE_weftos-venq-xensiv"\)\)'
 blob        = "44be819f96031c6da03ffd93fdd2090730e4e28e"
 reason      = "test-only: spawns this crate's own binary through tokio::process::Command::new(env!(CARGO_BIN_EXE_weftos-venq-xensiv)) against fake router, kernel and broker; fixed argv, no shell. Adds the spawn line itself: the earlier row for this file matched the binary name text, which does not overlap the Command::new token the gate approves."
 approved_by = "owner"
+# NOT applied. Consolidated rows for the merged port-cogbus-b6 and port-win-clippy lanes, blobs re-pinned on the RC tip 010640209.
+# Blob-scoped: stale after any further edit of a listed file. Draft only; the owner appends.
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/cogbus_serve.rs"
+pattern     = "*"
+blob        = "283615c3f9af278f378f34d6c4b9613ebd1fd99e"
+reason      = "port-cogbus-b6: set_mesh_name_source_from hands the broker the licence store's LocalMeshId as a live source (read-only closure); reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/workload_place_rpc.rs"
+pattern     = "*"
+blob        = "6e7219300967dbd79b4e4dbe02692700b8fd52ad"
+reason      = "port-cogbus-b6: daemon build wires cogbus_serve::set_mesh_name_source_from from licence_boot::store(); four lines; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/examples/cog_adapter_run.rs"
+pattern     = "*"
+blob        = "3562898e6e5a5854903ef8ac554f454f818e3957"
+reason      = "port-win-clippy: body moved into a cfg(unix) module (re-indent only); non-unix stub main; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/examples/workload_node.rs"
+pattern     = "*"
+blob        = "b968776058b8561ab7899aa8d6942849dbcc681e"
+reason      = "port-win-clippy: body moved into a cfg(unix) module (re-indent only); non-unix stub main; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/licence/tests_relay.rs"
+pattern     = "*"
+blob        = "65caedad0c71d77ec687d7ced06075420357fe13"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_leaf.rs"
+pattern     = "*"
+blob        = "3fe9c93595072c87bed652b2764390c82292ee82"
+reason      = "port-win-clippy: private_dir builds the 0700 dir under cfg(unix) as before; non-unix creates it plain; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-mesh-local/src/client.rs"
+pattern     = "*"
+blob        = "b428816c6471c87c6a79350fd7cf4918d0ae4f30"
+reason      = "port-win-clippy: unix socket connect and peer-credential reads moved into a cfg(unix) transport module; non-unix stand-in refuses with PeerError::Unsupported; no behaviour change on unix; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-mesh-local/src/lib.rs"
+pattern     = "*"
+blob        = "045a433a76068f5d247fd8491352c078d5196eb5"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-mesh-service/src/facts.rs"
+pattern     = "*"
+blob        = "9884d79521bd8ea558ad363ebfcd0ebc10f6cdbe"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-mesh-service/src/fsutil.rs"
+pattern     = "*"
+blob        = "618eb6ae466f20cd5f48da3f3d56b010d52ea445"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-mesh-service/src/journal.rs"
+pattern     = "*"
+blob        = "470ad499bbd7748f4a8f7aa2c0ad4b1c2fac87d7"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-mesh-service/src/lib.rs"
+pattern     = "*"
+blob        = "bb467bd9bfa538b0b37bea43f96e69dadb41d90f"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/child_peer.rs"
+pattern     = "*"
+blob        = "7fe819f0469f2f43a513d69f21fbf0c5e1023a69"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/client_store.rs"
+pattern     = "*"
+blob        = "86d6689f5e3f4b936a23d029f246951c8713eab3"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/client_store_rt.rs"
+pattern     = "*"
+blob        = "c57d8edee898bb99064809305885abef25196084"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/kernel_cmd.rs"
+pattern     = "*"
+blob        = "fc0755755d0a91004f3eb49436862f22ac966819"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/workload_cmd.rs"
+pattern     = "*"
+blob        = "b44097c9460c95ee752801a26d2974e592724db1"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/daemon.rs"
+pattern     = "*"
+blob        = "170e6241fb1509a2423f2a996bf48e6e2093065a"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/dashboard_actions.rs"
+pattern     = "*"
+blob        = "4a8a409250036a619c5fb86763c1d84b12d2dbc6"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/dashboard_report.rs"
+pattern     = "*"
+blob        = "08671fea6366bbfe7efffc40469451195c65c587"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/dashboard_routes.rs"
+pattern     = "*"
+blob        = "b896f69377049e94a0aa187a45aa083e3ab134eb"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/dashboard_rpc.rs"
+pattern     = "*"
+blob        = "a41884890bd1b23ddb11d1024af4be9c7843a9db"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/dashboard_services.rs"
+pattern     = "*"
+blob        = "d7c9953cc2653e399a1a14d6b8de934f3ea50599"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/dashboard_token.rs"
+pattern     = "*"
+blob        = "f51beaae2e6dbdea672eadf8bc970c9744ab79ff"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/dashboard_workspaces.rs"
+pattern     = "*"
+blob        = "43a7fbe368e069d170bb11c792502258167dee5a"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/fleet_rpc_sources.rs"
+pattern     = "*"
+blob        = "0e1c67072ed95cfb0c22e47deec39ef830160465"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/lib.rs"
+pattern     = "*"
+blob        = "ef10a4a718b628eb6af5f8a650c3cdb1e71c215e"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/mesh_genesis.rs"
+pattern     = "*"
+blob        = "14cfe2aa5b4def5367c52d0874922a32efef1aff"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/mesh_pair.rs"
+pattern     = "*"
+blob        = "bc17378b80b35771e066c973582d5e7bbb74d4fe"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/mesh_pair_requests.rs"
+pattern     = "*"
+blob        = "d52033fa3bcf5686e6cc5f67a0fd68830b5d6a22"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/parent_link.rs"
+pattern     = "*"
+blob        = "209e10983e2317027cc916fffe5aca581fa0b48e"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/project_add.rs"
+pattern     = "*"
+blob        = "82adc26b773ec02cee4610424b0a9ccdda7307b3"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/project_add_run.rs"
+pattern     = "*"
+blob        = "3a5ef21940d468d965b658a8d0cc7f190f646b15"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/project_cert_rpc.rs"
+pattern     = "*"
+blob        = "e3de023ae6fc776047a8f91398d8f789a9d87026"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/project_fetch_grants.rs"
+pattern     = "*"
+blob        = "588a6d232d4d4967b6921decb4c7dceca7601c43"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/project_hooks.rs"
+pattern     = "*"
+blob        = "331b521bd5ad490fb9cfe96ee7f02fe03bb96dc8"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/project_install_handlers.rs"
+pattern     = "*"
+blob        = "ea39dd56198d8af7c882c75ead629bfe7560d1ef"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/shutdown_guard.rs"
+pattern     = "*"
+blob        = "a52cca94fb3710ee99c2541e1926be8db12ee8a6"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_browse.rs"
+pattern     = "*"
+blob        = "42d78872ed7a0c8d27f6aaa16fd6e826cf336913"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_caller.rs"
+pattern     = "*"
+blob        = "de5e1b9117b77cf7c8fa26afbd6fc8e481152a03"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_drive.rs"
+pattern     = "*"
+blob        = "95043ab0b3b8d1e288849198d28b42a156b4cae5"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_worktree_paths.rs"
+pattern     = "*"
+blob        = "62041fb5199e198af3c2ab3a5446c0cffc6189d1"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_worktree_tests_guard.rs"
+pattern     = "*"
+blob        = "8ef47db3c84541d56050a7c559fca4cc6cf62108"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/share.rs"
+pattern     = "*"
+blob        = "ee624a197d55f248a03a36fac3e02c518d1b286d"
+reason      = "port-win-clippy: cfg(unix) gate or import split so the file compiles and lints clean for a Windows target; no new dependency, process, net or unsafe code; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/clawft-kernel/examples/workload_node.rs"
+pattern     = 'UdpSocket'
+blob        = "b968776058b8561ab7899aa8d6942849dbcc681e"
+reason      = "port-win-clippy: existing loopback UdpSocket use in the example, moved (re-indented) into a cfg(unix) module; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/clawft-mesh-local/src/client.rs"
+pattern     = 'use tokio::net::(unix::\{OwnedReadHalf, OwnedWriteHalf\}|UnixStream);'
+blob        = "b428816c6471c87c6a79350fd7cf4918d0ae4f30"
+reason      = "port-win-clippy: existing tokio unix-socket imports, moved into the cfg(unix) transport module; reviewed file version"
+approved_by = "owner"
