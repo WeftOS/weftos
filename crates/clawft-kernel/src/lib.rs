@@ -225,6 +225,9 @@ pub mod chain_wal;
 mod chain_wal_tests;
 #[cfg(feature = "exochain")]
 pub mod chain_pq;
+/// Boot-time verification of a restored `chain.rvf` with the node's keys (ADR-129, audit F9).
+#[cfg(feature = "exochain")]
+pub mod chain_boot_verify;
 /// `chain.get`: one event in full plus its checkpoint-signature coverage.
 #[cfg(feature = "exochain")]
 pub mod chain_coverage;
