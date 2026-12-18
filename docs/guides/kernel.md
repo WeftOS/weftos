@@ -650,7 +650,15 @@ installed. A project kernel that keeps running after the rotation fails its
 next `mesh.register` (`pop_failed`) and is restarted by the supervisor's
 liveness pass after about 30 s beyond three missed beats; it is not
 re-certified in place. The old key is kept as `user.key.retired-<n>`; delete it yourself
-once you are satisfied. After a suspected compromise, also rekey or revoke the
+once you are satisfied.
+
+The rotation also re-signs the user chain (`~/.weftos/chain/chain.rvf`) with
+the new key, because the daemon verifies that file with its own key at boot.
+It first checks the chain under the key in use and refuses to rotate if the
+chain does not verify (tampered, signed by another key, or past the ML-DSA-65
+cutover with its ML-DSA-65 key missing); nothing is written then. The previous
+file is kept as `chain.rvf.pre-rotate-<n>`. If the rotation stops part way
+(the daemon then refuses the chain), run the same command again to finish it. After a suspected compromise, also rekey or revoke the
 affected projects. Details: ADR-103 A13.
 
 #### Never downgrade a child-kernel project

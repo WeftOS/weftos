@@ -188,12 +188,12 @@ pub fn checkpoint_suite(cp_cbor: &[u8]) -> Result<SigSuite, String> {
 }
 
 /// Where the checkpoint segment and its footers sit in a chain file.
-struct Layout {
-    cp_start: usize,
-    cp_end: usize,
+pub(crate) struct Layout {
+    pub(crate) cp_start: usize,
+    pub(crate) cp_end: usize,
 }
 
-fn locate_checkpoint(data: &[u8]) -> Result<Layout, String> {
+pub(crate) fn locate_checkpoint(data: &[u8]) -> Result<Layout, String> {
     let (mut offset, mut cp_start) = (0usize, None);
     while data.len().saturating_sub(offset) >= SEGMENT_HEADER_SIZE {
         let Ok((h, _)) = read_segment(&data[offset..]) else { break };

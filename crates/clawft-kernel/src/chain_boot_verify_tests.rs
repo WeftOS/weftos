@@ -79,7 +79,7 @@ fn junk_footer(sig_algo: u16, len: u16, fill: u8) -> Vec<u8> {
 }
 
 /// The legacy HMAC-placeholder second footer (sig_algo 1, not ML-DSA-65).
-fn placeholder_footer() -> Vec<u8> {
+pub(crate) fn placeholder_footer() -> Vec<u8> {
     junk_footer(1, 3309, 0x5a)
 }
 

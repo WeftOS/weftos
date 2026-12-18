@@ -228,6 +228,9 @@ pub mod chain_pq;
 /// Boot-time verification of a restored `chain.rvf` with the node's keys (ADR-129, audit F9).
 #[cfg(feature = "exochain")]
 pub mod chain_boot_verify;
+/// Offline re-sign of a chain checkpoint under a rotated key (ADR-103 A13, ADR-129).
+#[cfg(feature = "exochain")]
+pub mod chain_resign;
 /// `chain.get`: one event in full plus its checkpoint-signature coverage.
 #[cfg(feature = "exochain")]
 pub mod chain_coverage;

@@ -84,9 +84,26 @@ pub fn restore_verified(
 ) -> Result<(ChainManager, RestoredCheckpoint), RestoreError> {
     let data = std::fs::read(path)
         .map_err(|e| RestoreError::Unreadable(format!("read {}: {e}", path.display())))?;
+    verify_chain_bytes(&data, path, checkpoint_interval, keys)
+}
+
+/// The check [`restore_verified`] makes, on bytes the caller already read
+/// from `path` (the cutover record beside `path` is consulted). Used where
+/// the bytes must be verified once and then reused, as the user-key
+/// rotation does before it re-signs them.
+///
+/// # Errors
+///
+/// As [`restore_verified`].
+pub fn verify_chain_bytes(
+    data: &[u8],
+    path: &Path,
+    checkpoint_interval: u64,
+    keys: NodeChainKeys<'_>,
+) -> Result<(ChainManager, RestoredCheckpoint), RestoreError> {
     // A record that exists but cannot be parsed is not "no record".
     let recorded = crate::chain_pq::read_cutover_record(path).map_err(RestoreError::Refused)?;
-    let in_file = match crate::chain_pq::cutover_in_file(&data) {
+    let in_file = match crate::chain_pq::cutover_in_file(data) {
         Ok(found) => found,
         Err(e) if recorded.is_some() => return Err(RestoreError::Refused(e)),
         Err(e) => return Err(RestoreError::Unreadable(e)),
@@ -94,7 +111,7 @@ pub fn restore_verified(
     let past_cutover = recorded.is_some() || in_file.is_some();
 
     let chain =
-        ChainManager::load_from_rvf_bytes(&data, Some(path), checkpoint_interval).map_err(|e| {
+        ChainManager::load_from_rvf_bytes(data, Some(path), checkpoint_interval).map_err(|e| {
             if past_cutover {
                 RestoreError::Refused(e.to_string())
             } else {
@@ -102,7 +119,7 @@ pub fn restore_verified(
             }
         })?;
 
-    let verdict = checkpoint_verdict(&data, keys, past_cutover)?;
+    let verdict = checkpoint_verdict(data, keys, past_cutover)?;
     let accepted = accept(verdict, past_cutover)
         .map_err(|why| RestoreError::Refused(format!("{} {why} ({verdict:?})", path.display())))?;
     Ok((chain, accepted))
