@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use crate::branchable_memory::BranchableMemory;
 use crate::error::{CowMemoryError, Result};
+use crate::meta;
 use crate::node::{self, CheckpointId, MemoryNode};
 use crate::types::{PromoteReport, VectorTags};
 
@@ -240,7 +241,22 @@ impl BranchableMemory {
             if !edit_log.is_empty() {
                 let ids: Vec<u64> = edit_log.keys().copied().collect();
                 let vectors: Vec<&[f32]> = ids.iter().map(|id| edit_log[id].as_slice()).collect();
-                self.base.store.ingest_batch(&vectors, &ids, None)?;
+                // Carry text and tags into `base`'s own file, or they would
+                // be lost on the next reopen (`crate::meta`).
+                let empty = VectorTags::new();
+                let records = ids
+                    .iter()
+                    .map(|id| {
+                        meta::record_for(
+                            *id,
+                            texts.get(id).map(String::as_str),
+                            tags.get(id).unwrap_or(&empty),
+                        )
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                self.base
+                    .store
+                    .ingest_batch_with_metadata(&vectors, &ids, &records)?;
                 ingested += ids.len();
                 for id in &ids {
                     if let Some(text) = texts.get(id) {

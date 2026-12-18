@@ -61,6 +61,7 @@ mod embedder;
 mod error;
 mod id_gen;
 mod manifest;
+mod meta;
 mod node;
 mod normalize;
 mod ops;

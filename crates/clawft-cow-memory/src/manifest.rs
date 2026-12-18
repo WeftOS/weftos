@@ -39,19 +39,18 @@
 //!   lineage is reopened *not* paused -- `working` is always re-derived
 //!   fresh from the restored head in that case, same as the pre-manifest
 //!   `open()` behaved for `base`.
-//! - Every restored node's `edit_log` (the raw ingested vector floats,
-//!   kept in-process for `diff()`/`promote()`'s replay) and `texts`/`tags`.
-//!   `rvf-runtime` 0.2's public `RvfStore` API has no vector-by-id getter
-//!   (only `query`), so these cannot be reconstructed from the `.rvf` file
-//!   alone, and this manifest does not duplicate the raw vector data to
-//!   avoid doubling every lineage's on-disk footprint. Practical
-//!   consequence: a restored ancestor/`base` node is fully **queryable**
-//!   (the physical file has its vectors) but a restored ancestor is not
-//!   **promotable** -- `promote()`'s replay reads from `edit_log`, which is
-//!   empty for a just-reopened node. `texts`/`tags` were already documented
-//!   as process-lifetime-only before this manifest existed (see
-//!   `VectorItem::text`'s doc comment); that loss is unchanged, just now
-//!   explicit here too.
+//! - Every restored node's `edit_log` (the raw ingested vector floats, kept
+//!   in-process for `diff()`/`promote()`'s replay). This manifest does not
+//!   duplicate the raw vector data to avoid doubling every lineage's on-disk
+//!   footprint. Practical consequence: a restored ancestor/`base` node is
+//!   fully **queryable** (the physical file has its vectors) but a restored
+//!   ancestor is not **promotable** -- `promote()`'s replay reads from
+//!   `edit_log`, which is empty for a just-reopened node. (`rvf-runtime` 0.5's
+//!   `iter_vectors` could rebuild it; that is a separate change.)
+//!
+//! Per-vector `texts` and `tags` ARE restored, from per-record metadata in
+//! each node's own `.rvf` file -- see `crate::meta`. Lineages written before
+//! that change reopen with no texts and no tags, as they always did.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -64,6 +63,7 @@ use crate::branchable_memory::BranchableMemory;
 use crate::embedder::{self, EmbedderSpec};
 use crate::error::{CowMemoryError, Result};
 use crate::id_gen;
+use crate::meta;
 use crate::node::{CheckpointId, MemoryNode};
 
 /// Written by this version. Schema 1 (no `embedder_id`/`unstamped_nodes`) is
@@ -321,6 +321,7 @@ impl BranchableMemory {
         node.created_at_ms = n.created_at_ms;
         node.frozen = read_only;
         node.tombstones = n.tombstones.iter().copied().collect::<HashSet<u64>>();
+        (node.texts, node.tags) = meta::load(&node.store, &node.tombstones)?;
         Ok(node)
     }
 }

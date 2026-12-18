@@ -66,10 +66,11 @@ pub(crate) struct MemoryNode {
     /// id surfacing from an older (ancestor/base/inherited) node.
     pub(crate) tombstones: HashSet<u64>,
     /// Optional text payload carried alongside a vector id (agenticow's
-    /// `texts` map). Not persisted into the `.rvf` file itself.
+    /// `texts` map). Persisted as per-record metadata (`crate::meta`) and
+    /// rebuilt from the file when a node is reopened.
     pub(crate) texts: HashMap<u64, String>,
     /// Free-form tags carried alongside a vector id -- see
-    /// [`VectorTags`]. Not persisted into the `.rvf` file itself.
+    /// [`VectorTags`]. Persisted like `texts`.
     pub(crate) tags: HashMap<u64, VectorTags>,
     /// `true` once this node's store is frozen (or opened read-only), i.e.
     /// it may be the parent of a native `branch()`. `base` starts `false`
@@ -159,8 +160,8 @@ impl MemoryNode {
     /// the parent, so ids must stay dense (the process-wide counter in
     /// `id_gen` is; caller-supplied sparse ids above ~512M make `branch`
     /// fail closed with `MembershipInvalid`). Metadata is copied in full per
-    /// child; this crate stores none (`ingest_batch(.., None)`), so the
-    /// copy is empty.
+    /// child, so a child's file also carries its parent's text/tags records
+    /// (`crate::meta` reads back only the ids a node owns).
     pub(crate) fn branch_from(
         id: CheckpointId,
         parent: &mut MemoryNode,

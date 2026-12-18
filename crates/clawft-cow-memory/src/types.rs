@@ -6,9 +6,9 @@
 use crate::node::CheckpointId;
 
 /// Free-form provenance tags carried alongside a vector, the same way
-/// [`VectorItem::text`] is: an in-process side-channel, not persisted into
-/// the `.rvf` file itself (see `BranchableMemory`'s "What is *not* durable"
-/// section). This crate does not interpret the keys -- callers pick their
+/// [`VectorItem::text`] is: stored as per-record metadata in the vector's own
+/// `.rvf` file and restored on reopen (see `crate::meta`). This crate does
+/// not interpret the keys -- callers pick their
 /// own vocabulary (e.g. the turn-checkpoint bracket uses
 /// `role`/`turn`/`channel`/`chat_id`/`ts_ms`).
 pub type VectorTags = std::collections::HashMap<String, String>;
@@ -20,8 +20,9 @@ pub struct VectorItem {
     pub id: Option<u64>,
     pub vector: Vec<f32>,
     /// Optional text payload carried alongside the vector (agenticow's
-    /// `texts` map). Not persisted into the `.rvf` file; survives only as
-    /// long as this process's `BranchableMemory` does.
+    /// `texts` map). Stored as per-record metadata in the vector's own
+    /// `.rvf` file and restored on reopen; read it back with
+    /// [`BranchableMemory::text`](crate::BranchableMemory::text).
     pub text: Option<String>,
     /// Free-form tags -- see [`VectorTags`]. Empty by default.
     pub tags: VectorTags,

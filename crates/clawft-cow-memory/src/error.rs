@@ -68,6 +68,13 @@ pub enum CowMemoryError {
     #[error("embedder mismatch: expected {expected}, found {actual}")]
     EmbedderMismatch { expected: String, actual: String },
 
+    /// A per-vector metadata record (text or tags) in a `.rvf` file is
+    /// present but unreadable: a wrong value type, or tags that are not a
+    /// JSON object of strings. A file with *no* such records (written before
+    /// metadata was durable) is not an error -- see `crate::meta`.
+    #[error("metadata record for vector {id} is corrupt: {reason}")]
+    MetadataCorrupt { id: u64, reason: String },
+
     /// An `embedder_id` that cannot be stamped: empty, or longer than the
     /// 256-byte limit.
     #[error("invalid embedder id: {reason}")]

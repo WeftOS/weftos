@@ -14,9 +14,10 @@ use crate::chain_walk::{self, ScoredId};
 use crate::embedder::{self, EmbedderSpec};
 use crate::error::{CowMemoryError, Result};
 use crate::id_gen::next_vector_id;
+use crate::meta;
 use crate::node::{CheckpointId, MemoryNode};
 use crate::normalize::l2_normalize;
-use crate::types::{LineageEntry, MemoryDiff, MemoryStatus, NodeRole, VectorItem};
+use crate::types::{LineageEntry, MemoryDiff, MemoryStatus, NodeRole, VectorItem, VectorTags};
 
 /// A branchable, checkpointable, chain-walk-queryable view over an RVF
 /// vector lineage -- the Rust port of agenticow's `RvfDatabase` orchestration
@@ -46,16 +47,16 @@ use crate::types::{LineageEntry, MemoryDiff, MemoryStatus, NodeRole, VectorItem}
 ///
 /// # What is *not* durable across a process restart
 ///
-/// The `.rvf` files themselves are durable (fsynced per write). Most of the
+/// The `.rvf` files themselves are durable (fsynced per write). So is the
 /// crate-level bookkeeping that makes chain-walk correct -- each node's
 /// tombstone set, plus which files are `ancestors` vs `inherited` vs `base`
-/// -- is now also durable, via a `manifest.json` this crate writes on every
-/// topology change and [`BranchableMemory::open`] restores from (see
-/// `crate::manifest` for the exact contract, including what still isn't
-/// restored: `working`'s uncommitted edits, and every node's `edit_log`/
-/// `texts`/`tags`). A lineage that predates this manifest, or was never
-/// checkpointed/paused/etc., falls back to the original lossy base-only
-/// reopen.
+/// -- via a `manifest.json` this crate writes on every topology change and
+/// [`BranchableMemory::open`] restores from (see `crate::manifest`), and so
+/// are each vector's text and tags, stored as per-record metadata in the
+/// vector's own file (see `crate::meta`). What still isn't restored:
+/// `working`'s uncommitted edits, and every node's `edit_log`. A lineage that
+/// predates the manifest, or was never checkpointed/paused/etc., falls back
+/// to the original lossy base-only reopen.
 ///
 /// # Parked lineages
 ///
@@ -207,6 +208,7 @@ impl BranchableMemory {
 
         let base_id = CheckpointId::alloc();
         let mut base = MemoryNode::adopt(base_id, base_store, base_path, Some("base".into()));
+        (base.texts, base.tags) = meta::load(&base.store, &base.tombstones)?;
 
         // A pre-manifest lineage predates the embedder stamp: a base that
         // carries one is a lineage we cannot vouch for, so fail closed.
@@ -353,6 +355,34 @@ impl BranchableMemory {
         self.opts.dimension
     }
 
+    /// The first node in priority order that either hides `id` or holds a
+    /// vector for it, or `None` if no node claims it. `Some(None)` means the
+    /// id is tombstoned.
+    fn claiming_node(&self, id: u64) -> Option<Option<&MemoryNode>> {
+        for node in self.chain_priority_order() {
+            if node.tombstones.contains(&id) {
+                return Some(None);
+            }
+            if node.texts.contains_key(&id) || node.tags.contains_key(&id) || node.owns(id) {
+                return Some(Some(node));
+            }
+        }
+        None
+    }
+
+    /// The text stored with vector `id`, as the newest node that holds it
+    /// sees it. `None` if the id has no text, is deleted, or is unknown.
+    /// Durable: survives a reopen (see `crate::meta`).
+    pub fn text(&self, id: u64) -> Option<&str> {
+        self.claiming_node(id)??.texts.get(&id).map(String::as_str)
+    }
+
+    /// The tags stored with vector `id`; same visibility rules as
+    /// [`text`](Self::text).
+    pub fn tags(&self, id: u64) -> Option<&VectorTags> {
+        self.claiming_node(id)??.tags.get(&id)
+    }
+
     /// Ingest a batch of vectors into `working`. Each vector is
     /// L2-normalized before it reaches `RvfStore` (see `crate::normalize`).
     /// Returns the assigned id for each item, in input order.
@@ -378,9 +408,19 @@ impl BranchableMemory {
             ids.push(item.id.unwrap_or_else(next_vector_id));
         }
 
+        // One record per vector, even with no text or tags, so a re-ingest
+        // overwrites whatever the node inherited for that id (`crate::meta`).
+        let records = items
+            .iter()
+            .zip(&ids)
+            .map(|(item, id)| meta::record_for(*id, item.text.as_deref(), &item.tags))
+            .collect::<Result<Vec<_>>>()?;
+
         let working = self.working.as_mut().expect("checked above");
         let refs: Vec<&[f32]> = normalized.iter().map(|v| v.as_slice()).collect();
-        working.store.ingest_batch(&refs, &ids, None)?;
+        working
+            .store
+            .ingest_batch_with_metadata(&refs, &ids, &records)?;
 
         for i in 0..items.len() {
             let id = ids[i];
