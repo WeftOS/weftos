@@ -59,8 +59,9 @@ use crate::types::{MemoryDiff, PromoteReport, VectorItem, VectorTags};
 const VIEW_DOMAIN: &[u8] = b"weftos.composed-view.v1\0";
 
 /// What a sealed layer is for. Informational: it does not affect precedence
-/// or any name.
+/// or any name. New roles may be added, so match with a wildcard arm.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum LayerRole {
     /// The project's committed memory.
     ProjectBase,
@@ -124,6 +125,16 @@ pub struct ComposedMemory {
     tip_base_hash: [u8; 32],
 }
 
+impl std::fmt::Debug for ComposedMemory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ComposedMemory")
+            .field("view_name", &self.view_name_hex())
+            .field("sealed_layers", &self.infos.len())
+            .field("embedder", &self.embedder)
+            .finish_non_exhaustive()
+    }
+}
+
 impl ComposedMemory {
     /// Compose `layers` (top first) under a writable tip at `tip_dir`, all for
     /// the embedder `embedder_id` at `dimension`.
@@ -184,11 +195,13 @@ impl ComposedMemory {
     }
 
     /// The embedder every layer and the tip share.
+    #[must_use]
     pub fn embedder(&self) -> &EmbedderSpec {
         &self.embedder
     }
 
     /// The sealed layers, top first: name and role.
+    #[must_use]
     pub fn layer_infos(&self) -> &[LayerInfo] {
         &self.infos
     }
@@ -200,6 +213,7 @@ impl ComposedMemory {
     }
 
     /// The deterministic name of this view; see the module docs.
+    #[must_use]
     pub fn view_name(&self) -> [u8; 32] {
         let mut h = Shake256::new();
         h.update(VIEW_DOMAIN);
@@ -212,6 +226,7 @@ impl ComposedMemory {
     }
 
     /// [`view_name`](Self::view_name) as 64 lowercase hex characters.
+    #[must_use]
     pub fn view_name_hex(&self) -> String {
         shake::hex32(&self.view_name())
     }
