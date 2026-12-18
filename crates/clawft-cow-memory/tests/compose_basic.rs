@@ -526,3 +526,53 @@ fn query_checks_dimension_and_handles_k_zero() {
     assert!(view.query(&axis(0), 0).expect("query").is_empty());
     assert!(view.query(&axis(0), 3).expect("query").is_empty());
 }
+
+#[test]
+fn widening_finds_visible_near_vectors_behind_a_wall_of_hidden_ones() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    // 60 vectors nearest the query, all hidden by the tip; 5 visible ones just
+    // behind them; the tip's own vectors are farther than those 5.
+    let mut items: Vec<VectorItem> = (0..60u64)
+        .map(|i| item(1000 + i, vec![1.0, 0.001 * (i + 1) as f32, 0.0, 0.0]))
+        .collect();
+    items.extend((0..5u64).map(|j| item(2000 + j, vec![1.0, 0.08 + 0.01 * j as f32, 0.0, 0.0])));
+    let layer = seal(dir.path(), "wall", &items, &[], LayerRole::ProjectBase);
+    let mut view = open(&dir.path().join("tip"), &[layer]);
+    let hidden: Vec<u64> = (0..60u64).map(|i| 1000 + i).collect();
+    view.delete(&hidden).expect("delete");
+    let tip_items: Vec<VectorItem> = (0..8u64)
+        .map(|i| item(10 + i, vec![0.01 * (i + 1) as f32, 1.0, 0.0, 0.0]))
+        .collect();
+    view.ingest(&tip_items).expect("ingest");
+
+    let hits = view.query(&axis(0), 8).expect("query");
+    let got: Vec<(usize, u64)> = hits.iter().map(|h| (h.layer, h.id)).collect();
+    // The five visible layer vectors are nearest; then the three nearest tip
+    // vectors (a larger x component is nearer to the query).
+    assert_eq!(
+        got,
+        vec![
+            (1, 2000),
+            (1, 2001),
+            (1, 2002),
+            (1, 2003),
+            (1, 2004),
+            (0, 17),
+            (0, 16),
+            (0, 15)
+        ]
+    );
+}
+
+#[test]
+fn ties_at_the_cutoff_are_resolved_by_id_not_by_engine_order() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    // 40 identical vectors, inserted in descending id order, in one layer.
+    let items: Vec<VectorItem> = (0..40u64).rev().map(|i| item(100 + i, axis(0))).collect();
+    let layer = seal(dir.path(), "ties", &items, &[], LayerRole::ProjectBase);
+    let mut view = open(&dir.path().join("tip"), &[layer]);
+    // Make the first query width (4 * k = 12) smaller than the tie group.
+    view.ingest(&[item(7, axis(1))]).expect("ingest");
+    let hits = view.query(&axis(0), 3).expect("query");
+    assert_eq!(ids(&hits), vec![100, 101, 102], "the lowest ids win a tie");
+}
