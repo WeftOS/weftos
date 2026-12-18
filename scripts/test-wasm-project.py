@@ -368,6 +368,9 @@ def main():
         wait_for(lambda: bool(parent.anchors))
         assert canonical(parent.anchors[0]) == canonical(json.loads(pending_bytes))
         assert (root / ".weftos/project.key").read_bytes() == first_key
+        # ADR-129: the cutover is recorded beside the chain and, by the guest, outside it.
+        beside = json.loads((root / ".weftos/chain/chain.pq-cutover").read_bytes())
+        assert beside == json.loads((root / ".weftos/state/chain.pq-cutover").read_bytes())
         assert wire_call(run / "kernel.sock", dict(method="kernel.status"))["result"]["chain_seq"] > after
         # Signed tighten-only update and persistent rollback floor.
         update = forwarded(parent, "governance.parent.update", dict(policy=parent.policy(2)))

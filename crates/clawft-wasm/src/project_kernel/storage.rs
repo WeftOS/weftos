@@ -1,12 +1,12 @@
 //! Guest-owned persistent state within the runner's single WASI preopen.
-use crate::{Result, chain::ChainManager};
-use ed25519_dalek::SigningKey;
-use weftos_pq_sign::mldsa65;
+use crate::{Result, chain::ChainManager, chain_pq};
+use ed25519_dalek::{SigningKey, VerifyingKey};
 use std::{
     fs::{self, OpenOptions},
     io::Write,
     path::Path,
 };
+use weftos_pq_sign::{PqStatus, Verdict, mldsa65};
 
 pub const CHAIN: &str = "/project/chain/chain.rvf";
 
@@ -48,19 +48,64 @@ pub fn key() -> Result<SigningKey> {
 /// The project's ML-DSA-65 key (ADR-129), generated in the guest from WASI
 /// entropy on first use and kept beside the Ed25519 project key.
 pub fn pq_key() -> Result<mldsa65::SigningKey> {
-    let (key, _created) = weftos_pq_sign::keyfile::load_or_create(Path::new("/project/project.mldsa65"))?;
+    let (key, _created) =
+        weftos_pq_sign::keyfile::load_or_create(Path::new("/project/project.mldsa65"))?;
     Ok(key)
 }
 
+/// The guest's own copy of the ADR-129 cutover record. It lives outside
+/// `/project/chain/`, so a chain directory replaced or rewritten as a whole
+/// (with the kernel-style record beside the file gone) still cannot hide
+/// that this project cut over to ML-DSA-65.
+pub const CUTOVER_RECORD: &str = "/project/state/chain.pq-cutover";
+
+/// Where the project chain and its out-of-file cutover record live.
+#[derive(Clone, Copy, Debug)]
+pub struct ChainPaths<'p> {
+    /// The RVF chain file; the kernel-style record sits beside it.
+    pub chain: &'p Path,
+    /// The guest's cutover record, outside the chain directory.
+    pub record: &'p Path,
+}
+
+impl ChainPaths<'static> {
+    /// The paths inside the project preopen.
+    pub fn project() -> Self {
+        Self {
+            chain: Path::new(CHAIN),
+            record: Path::new(CUTOVER_RECORD),
+        }
+    }
+}
+
 pub fn load_chain(key: &SigningKey, pq: mldsa65::SigningKey) -> Result<ChainManager> {
-    let mut chain = match fs::metadata(CHAIN) {
-        Ok(_) => {
-            let bytes = fs::read(CHAIN)?;
-            let chain = ChainManager::load_from_rvf(Path::new(CHAIN), 100)?;
-            verify_restored(&bytes, key, pq.verifying_key(), &chain)?;
-            chain.with_signing_key(key.clone())
+    load_chain_at(ChainPaths::project(), key, pq)
+}
+
+/// Restore the chain at `paths.chain`, refusing it unless its checkpoint
+/// verifies under the project's keys and, past the ML-DSA-65 cutover, is
+/// post-quantum verified. A missing chain file after the cutover is refused
+/// too: it would otherwise restart the project from an empty history.
+fn load_chain_at(
+    paths: ChainPaths<'_>,
+    key: &SigningKey,
+    pq: mldsa65::SigningKey,
+) -> Result<ChainManager> {
+    let mut chain = match fs::read(paths.chain) {
+        Ok(bytes) => {
+            // `bytes` is the copy that is authenticated; `verify_restored`
+            // binds the parsed chain to it, so a file swapped between the two
+            // reads cannot be restored.
+            let restored = ChainManager::load_from_rvf(paths.chain, 100)?;
+            verify_restored(&bytes, paths, key, pq.verifying_key(), &restored)?;
+            restored.with_signing_key(key.clone())
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if past_cutover(None, paths)? {
+                return Err(
+                    "project chain file is missing after the ML-DSA-65 cutover (ADR-129)".into(),
+                );
+            }
             ChainManager::new(0, 100).with_signing_key(key.clone())
         }
         Err(e) => return Err(e.into()),
@@ -70,11 +115,88 @@ pub fn load_chain(key: &SigningKey, pq: mldsa65::SigningKey) -> Result<ChainMana
 }
 
 pub fn save_chain(chain: &ChainManager) -> Result<()> {
-    let next = Path::new("/project/chain/chain.wasm-next");
-    chain.save_to_rvf(next)?;
-    OpenOptions::new().read(true).open(next)?.sync_all()?;
-    fs::rename(next, CHAIN)?;
-    chain.record_cutover(Path::new(CHAIN))?;
+    save_chain_at(ChainPaths::project(), chain)
+}
+
+fn save_chain_at(paths: ChainPaths<'_>, chain: &ChainManager) -> Result<()> {
+    let next = paths.chain.with_extension("wasm-next");
+    chain.save_to_rvf(&next)?;
+    OpenOptions::new().read(true).open(&next)?.sync_all()?;
+    fs::rename(&next, paths.chain)?;
+    chain.record_cutover(paths.chain)?;
+    // Mirror the record just written beside the chain into the guest's own.
+    if let Some(cutover) = chain_pq::read_cutover_record(paths.chain)? {
+        match read_guest_record(paths.record)? {
+            Some(held) if held == cutover => {}
+            // The cutover of a chain never moves; a different one is tampering.
+            Some(_) => {
+                return Err("guest cutover record names a different cutover (ADR-129)".into());
+            }
+            None => {
+                if let Some(dir) = paths.record.parent() {
+                    fs::create_dir_all(dir)?;
+                }
+                atomic(paths.record, &serde_json::to_vec(&cutover)?)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Read the guest's cutover record. A record that exists but cannot be
+/// read or parsed is an error, never "no record".
+fn read_guest_record(path: &Path) -> Result<Option<chain_pq::Cutover>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(
+            serde_json::from_slice(&bytes).map_err(|e| format!("guest cutover record: {e}"))?,
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Whether this project is past its ML-DSA-65 cutover: the chain bytes
+/// carry the cutover event, or either record outside the file exists.
+fn past_cutover(in_file: Option<&chain_pq::Cutover>, paths: ChainPaths<'_>) -> Result<bool> {
+    Ok(in_file.is_some()
+        || chain_pq::read_cutover_record(paths.chain)?.is_some()
+        || read_guest_record(paths.record)?.is_some())
+}
+
+/// ADR-129 gate on the exact chain bytes read. Before the cutover a legacy
+/// (Ed25519-only) checkpoint loads, so genuine pre-cutover projects keep
+/// working. Past it, the checkpoint must be dual-signed with a real
+/// ML-DSA-65 signature under the project's pinned key, and the file must
+/// carry exactly the cutover each record names. No fallback.
+fn check_pq_checkpoint(
+    bytes: &[u8],
+    paths: ChainPaths<'_>,
+    ed: &VerifyingKey,
+    pq: &mldsa65::VerifyingKey,
+) -> Result<()> {
+    let verdict = chain_pq::verify_checkpoint(bytes, ed, pq)?;
+    let in_file = chain_pq::cutover_in_file(bytes)?;
+    if !past_cutover(in_file.as_ref(), paths)? {
+        return if verdict.is_valid() {
+            Ok(())
+        } else {
+            Err(format!("project chain checkpoint rejected: {verdict:?}").into())
+        };
+    }
+    if verdict != Verdict::Valid(PqStatus::Verified) {
+        return Err(format!("project chain is past the ML-DSA-65 cutover and its checkpoint is not post-quantum verified: {verdict:?}").into());
+    }
+    // `check_cutover` compares the record beside the chain file.
+    chain_pq::check_cutover(Some(paths.chain), bytes, true)?;
+    if let Some(held) = read_guest_record(paths.record)?
+        && in_file.as_ref() != Some(&held)
+    {
+        return Err(format!(
+            "downgrade refused: the guest recorded the ML-DSA-65 cutover of chain {} at sequence {}, and the chain file does not contain it (ADR-129)",
+            held.chain_id, held.sequence
+        )
+        .into());
+    }
     Ok(())
 }
 
@@ -92,6 +214,7 @@ pub fn durable(chain: &ChainManager) -> Result<()> {
 /// this authenticated commitment, including each event's chain ID/sequence.
 fn verify_restored(
     bytes: &[u8],
+    paths: ChainPaths<'_>,
     key: &SigningKey,
     pq: &mldsa65::VerifyingKey,
     chain: &ChainManager,
@@ -118,12 +241,7 @@ fn verify_restored(
     if !verify_segment(&header, payload, &footer, &key.verifying_key()) {
         return Err("project chain signature failed".into());
     }
-    // ADR-129: a v2 checkpoint needs a valid ML-DSA-65 footer, and a legacy
-    // one over a history that already cut over is a downgrade.
-    let verdict = crate::chain_pq::verify_checkpoint(bytes, &key.verifying_key(), pq)?;
-    if !verdict.is_valid() {
-        return Err(format!("project chain checkpoint rejected: {verdict:?}").into());
-    }
+    check_pq_checkpoint(bytes, paths, &key.verifying_key(), pq)?;
     // ExoChainHeader v1 is 64 bytes; see the shared chain writer.
     if payload.len() < 64
         || payload[..4] != 0x4558_4f43u32.to_le_bytes()
@@ -154,54 +272,7 @@ fn verify_restored(
     Ok(())
 }
 
+// ADR-129 load/save tests, kept in their own file for length.
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn retained_signed_footer_cannot_authenticate_rewritten_events() {
-        use rvf_wire::{read_segment, writer::calculate_padded_size};
-        // Real chain serialization: both event histories are internally valid.
-        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
-            ".wasm-chain-test-{}-{}",
-            std::process::id(),
-            rand::random::<u64>()
-        ));
-        fs::create_dir(&dir).unwrap();
-        let key = SigningKey::from_bytes(&[17; 32]);
-        let original = ChainManager::new(0, 100).with_signing_key(key.clone());
-        original.append("test", "original", Some(serde_json::json!({"value":1})));
-        let path = dir.join("original.rvf");
-        original.save_to_rvf(&path).unwrap();
-        let good = fs::read(&path).unwrap();
-        let pq = mldsa65::SigningKey::generate();
-        verify_restored(&good, &key, pq.verifying_key(), &original).unwrap();
-        let forged = ChainManager::new(0, 100); // attacker has no signing key
-        forged.append("test", "forged", Some(serde_json::json!({"value":2})));
-        let forged_path = dir.join("forged.rvf");
-        forged.save_to_rvf(&forged_path).unwrap();
-        let bad = fs::read(&forged_path).unwrap();
-        fn checkpoint(bytes: &[u8]) -> usize {
-            let mut at = 0;
-            loop {
-                let (h, p) = read_segment(&bytes[at..]).unwrap();
-                if p[5] == 0x41 {
-                    return at;
-                }
-                at += calculate_padded_size(
-                    rvf_types::SEGMENT_HEADER_SIZE,
-                    h.payload_length as usize,
-                );
-            }
-        }
-        let mut attack = bad[..checkpoint(&bad)].to_vec();
-        attack.extend_from_slice(&good[checkpoint(&good)..]);
-        fs::write(&forged_path, &attack).unwrap();
-        assert!(ChainManager::verify_rvf_signature(&forged_path, &key.verifying_key()).unwrap());
-        let loaded = ChainManager::load_from_rvf(&forged_path, 100).unwrap();
-        assert!(loaded.verify_integrity().valid);
-        assert!(verify_restored(&attack, &key, pq.verifying_key(), &loaded).is_err());
-        fs::remove_file(path).unwrap();
-        fs::remove_file(forged_path).unwrap();
-        fs::remove_dir(dir).unwrap();
-    }
-}
+#[path = "storage_tests.rs"]
+mod tests;

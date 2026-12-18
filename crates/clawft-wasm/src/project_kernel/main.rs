@@ -17,6 +17,13 @@ pub mod chain;
 #[allow(clippy::derivable_impls)]
 #[path = "../../../clawft-kernel/src/chain_subscribe.rs"]
 pub mod chain_subscribe;
+// `chain.rs` names these two in its types. The guest attaches no write-ahead
+// log (it saves the whole file under the runner's lock) and applies no
+// replicated events, so neither runs here; they compile so `chain` does.
+#[path = "../../../clawft-kernel/src/chain_replica.rs"]
+pub mod chain_replica;
+#[path = "../../../clawft-kernel/src/chain_wal.rs"]
+pub mod chain_wal;
 // ADR-129 checkpoint signing: real ML-DSA-65 (pure Rust) in the guest too.
 #[path = "../../../clawft-kernel/src/chain_pq.rs"]
 pub mod chain_pq;
