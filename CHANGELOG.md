@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.5] - 2026-12-17
+
 Release notes for 0.8.5. The range is `v0.8.4` to the 0.8.5 tip. `v0.8.5-rc.1` was tagged but
 never shipped (Windows msvc, aarch64-apple-darwin and browser WASM builds failed); its changes are
 included here.
@@ -2624,7 +2626,8 @@ data structure as an interactive, drillable topology graph.
 - Release profile with LTO, strip, single codegen unit, and abort-on-panic
 - 1,029 tests across the workspace
 
-[Unreleased]: https://github.com/WeftOS/weftos/compare/v0.8.5-rc.1...HEAD
+[Unreleased]: https://github.com/WeftOS/weftos/compare/v0.8.5...HEAD
+[0.8.5]: https://github.com/WeftOS/weftos/compare/v0.8.4...v0.8.5
 [0.8.5-rc.1]: https://github.com/WeftOS/weftos/compare/v0.8.4...v0.8.5-rc.1
 [0.8.4]: https://github.com/WeftOS/weftos/compare/v0.8.3...v0.8.4
 [0.8.3]: https://github.com/WeftOS/weftos/compare/v0.8.2...v0.8.3

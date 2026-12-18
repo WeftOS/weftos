@@ -9,9 +9,9 @@
   "cogs_source_offline": false,
   "crates": 90,
   "generated_from": "ea79c230b",
-  "latest_release": "v0.8.5-rc.2",
+  "latest_release": "v0.8.5",
   "published": 46,
-  "version": "0.8.5-rc.2",
+  "version": "0.8.5",
   "weaver_commands": 36,
   "weft_commands": 30
 }

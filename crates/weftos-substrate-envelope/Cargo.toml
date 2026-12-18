@@ -4,7 +4,7 @@ name = "weftos-substrate-envelope"
 # firmware path-depends on this crate and its container build copies the
 # crate without the workspace root. Keep `version` equal to
 # [workspace.package] version.
-version = "0.8.5-rc.2"
+version = "0.8.5"
 # Published: clawft-substrate (publish = true) depends on it.
 publish = true
 edition = "2024"
@@ -29,4 +29,4 @@ blake3 = { version = "1.5", default-features = false }
 ed25519-dalek = { version = "2", default-features = false }
 # Optional and std-only; never loaded by the no_std firmware build. The
 # version makes the path dependency publishable.
-weftos-pq-sign = { version = "0.8.5-rc.2", path = "../weftos-pq-sign", default-features = false, optional = true }
+weftos-pq-sign = { version = "0.8.5", path = "../weftos-pq-sign", default-features = false, optional = true }

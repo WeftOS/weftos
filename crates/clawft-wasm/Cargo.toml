@@ -146,7 +146,7 @@ optional = true
 
 # chain.rs is compiled into the guest by #[path] and writes through weftos_fsutil.
 [dependencies.weftos-fsutil]
-version = "0.8.5-rc.2"
+version = "0.8.5"
 path = "../weftos-fsutil"
 optional = true
 

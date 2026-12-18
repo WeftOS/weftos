@@ -548,7 +548,7 @@ migrating from pre-rename builds; new installs always write to
 ## Docker
 
 ```bash
-docker pull ghcr.io/weftos/weftos:0.8.4     # pinned (no leading v)
+docker pull ghcr.io/weftos/weftos:0.8.5     # pinned (no leading v)
 docker pull ghcr.io/weftos/weftos:latest    # rolling
 ```
 
