@@ -5,6 +5,7 @@
 - **Updated**: 2026-10-30 (ADR-130: integrated master layers are published one way to a GCS seed bucket by one elected writer; PG is seed, standby writer and replica).
 - **Updated**: 2026-11-01 (ADR-131, Proposed, since Accepted 2026-11-10: the seed drive answers G2 for client nodes with a materialised native tree plus a watcher, not FUSE; the entry format gains mtime outside the layer name, explicit directories and chunk lists).
 - **Updated**: 2026-11-11 (T6 recorded: two-node retrieval is byte-identical; recall is 10/12 with the lexical embedder and 11/12 with a real 768-dim embedder, so T6 stays open. `docs/research/adr128-t6-compose-retrieval-2026-11-11.md`. The test needs an optional ONNX dependency and is not in the tree.)
+- **Updated**: 2026-12-17 (Lane 1, `lane/rvf-cow-compose`: `clawft-cow-memory` gains embedder_id and dimension stamp-and-enforce, durable per-vector text and tags, and `ComposedMemory` over sealed layers plus a writable tip with a deterministic `view_name`; U2 found already live in the locked rvf-runtime 0.5.5; U5 pinned by a tripwire test. `docs/research/adr128-compose-lane-notes-2026-12-17.md`.)
 - **Deciders**: owner
 - **Prior decisions**: the decision store, consulted on 2026-10-29, holds ADR-126 and ADR-127 on this topic.
 - **Builds on**:
