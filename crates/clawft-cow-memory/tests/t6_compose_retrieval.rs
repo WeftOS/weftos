@@ -158,7 +158,14 @@ mod real {
             let tok = tokenizers::Tokenizer::from_file(&tokf).expect("tokenizer.json");
             // Fixed thread count so the float reduction order does not
             // depend on the host core count.
-            let session = ort::session::Session::builder()
+            // ort rc.15 allows one environment per process and `Session::builder`
+            // takes it; this test binary is its own process, so a local cell does.
+            static ORT_ENV: OnceLock<ort::environment::Environment> = OnceLock::new();
+            if ORT_ENV.get().is_none() {
+                let _ = ORT_ENV.set(ort::init().build().expect("ort environment"));
+            }
+            let env = ORT_ENV.get().expect("ort environment is set");
+            let session = ort::session::Session::builder(env)
                 .expect("ort builder")
                 .with_intra_threads(4)
                 .expect("threads")
