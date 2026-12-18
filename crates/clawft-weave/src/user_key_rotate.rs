@@ -1,17 +1,31 @@
 //! `weaver migrate user-key --rotate`: replace the user key and keep
 //! verifying what the old one sealed (ADR-103 A13).
 //!
-//! Offline: the user daemon must be stopped (the user chain's lock is
-//! probed), because it holds the old key in memory and would go on signing
-//! with it. Steps, each idempotent so a crash is finished by running the
-//! verb again:
+//! Offline: the user daemon must be stopped (the user chain's lock is held
+//! for the whole rotation), because it holds the old key in memory and would
+//! go on signing with it. Boot verifies the user chain's `chain.rvf` with the
+//! key it signs with (ADR-129), so the rotation re-signs that checkpoint
+//! before it swaps the key. Before anything is written the chain must verify
+//! under the key in use; a chain it does not verify (tampered, foreign, or
+//! past the ML-DSA-65 cutover with no ML-DSA-65 key) refuses the rotation.
+//! Steps, each idempotent so a crash is finished by running the verb again:
 //!
 //! 1. the new seed is written to `user.key.next` (0600);
 //! 2. a dual-signed [`RotationRecord`] is appended to the rotation log in the
 //!    manifest store (`user-key-rotations.jsonl`);
-//! 3. the old `user.key` is moved to `user.key.retired-<seq>` (0600; never
+//! 3. the user chain is re-signed: the old `chain.rvf` is kept as
+//!    `chain.rvf.pre-rotate-<seq>`, then the file is replaced by the same
+//!    segments under the new Ed25519 key and the node's existing ML-DSA-65
+//!    key (a pre-cutover file stays legacy). An ML-DSA-65 key that lives
+//!    only beside `chain.key` is copied to `user.mldsa65` first, where the
+//!    daemon looks once `user.key` exists;
+//! 4. the old `user.key` is moved to `user.key.retired-<seq>` (0600; never
 //!    deleted by code: delete it yourself once you are satisfied) and
 //!    `user.key.next` becomes `user.key`.
+//!
+//! A crash after step 3 and before step 4 leaves a chain only the staged key
+//! verifies: the daemon refuses to boot until the verb is run again (or the
+//! backup is put back). There is no point at which neither key verifies.
 //!
 //! The daemon appends the record to the user chain (`user.key.rotated`) the
 //! next time it builds its certificate environment. A user key that lives
@@ -21,13 +35,16 @@
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
+use clawft_kernel::chain_resign::{ResignKeys, ResignPlan, commit_resign, plan_resign};
 use clawft_kernel::project_identity::{RotationLog, RotationRecord};
 use clawft_types::config::chain_paths::user_key_path;
-use ed25519_dalek::SigningKey;
+use clawft_types::project::canon::{hex_decode, hex_encode};
+use ed25519_dalek::{SigningKey, VerifyingKey};
 use rand::RngCore;
 use rand::rngs::OsRng;
+use weftos_pq_sign::mldsa65;
 
-use crate::user_key::{UserKeyError, read_seed, resolve_user_key};
+use crate::user_key::{UserKeyError, chain_key_path, read_seed, resolve_user_key};
 
 /// Suffix of the staged new key.
 pub const NEXT_SUFFIX: &str = "next";
@@ -53,6 +70,9 @@ pub enum RotateOutcome {
         /// `chain.key` still holds the retired key: the chain loader prefers
         /// `user.key`, but the old secret remains on disk there.
         chain_key_is_old: bool,
+        /// Where the user chain as the old key signed it was kept, when the
+        /// rotation re-signed it.
+        chain_backup: Option<PathBuf>,
     },
 }
 
@@ -68,6 +88,9 @@ pub enum RotateError {
     /// The rotation log refused the record.
     #[error(transparent)]
     Log(#[from] clawft_kernel::project_identity::RotationError),
+    /// The user chain cannot be carried over to the new key.
+    #[error("user chain: {0}; the key was not rotated past this point")]
+    Chain(String),
     /// Filesystem failure.
     #[error("{path}: {source}")]
     Io {
@@ -94,12 +117,77 @@ fn write_new(path: &Path, seed: &[u8; 32]) -> Result<(), RotateError> {
 
 /// Does `chain.key` still hold the key whose public half is `old_pubkey` (hex)?
 fn chain_key_matches(home: &Path, old_pubkey: &str) -> bool {
-    read_seed(&crate::user_key::chain_key_path(home))
-        .is_ok_and(|s| clawft_types::project::canon::hex_encode(&pk(&s)) == old_pubkey)
+    read_seed(&chain_key_path(home)).is_ok_and(|s| hex_encode(&pk(&s)) == old_pubkey)
+}
+
+/// Events per checkpoint for the throwaway chain the verifier builds; the
+/// value does not affect what verifies.
+const CHECKPOINT_INTERVAL: u64 = 1000;
+
+/// The user chain's re-sign, worked out before anything is written.
+struct ChainStep {
+    rvf: PathBuf,
+    plan: ResignPlan,
+    /// The node's ML-DSA-65 key must be copied here (it lives only beside
+    /// `chain.key`, and the daemon looks beside `user.key`).
+    carry_pq: Option<(PathBuf, mldsa65::SigningKey)>,
+}
+
+/// The node's ML-DSA-65 key for the user chain, and where it must be copied
+/// so the daemon finds it once `user.key` exists.
+fn user_pq_key(home: &Path) -> Result<(Option<mldsa65::SigningKey>, Option<PathBuf>), RotateError> {
+    let load = |p: &Path| {
+        weftos_pq_sign::keyfile::load(p).map_err(|e| RotateError::Chain(format!("ML-DSA-65 key {}: {e}", p.display())))
+    };
+    let after = clawft_kernel::chain_pq::pq_key_path_for(&user_key_path(home));
+    if std::fs::symlink_metadata(&after).is_ok() {
+        return Ok((Some(load(&after)?), None));
+    }
+    let before = clawft_kernel::chain_pq::pq_key_path_for(&chain_key_path(home));
+    if std::fs::symlink_metadata(&before).is_ok() {
+        return Ok((Some(load(&before)?), Some(after)));
+    }
+    Ok((None, None))
+}
+
+/// Verify the user chain under `old` and prepare it under `new`. `None` when
+/// there is no `chain.rvf`. Writes nothing.
+fn plan_chain(home: &Path, old: &VerifyingKey, new: &SigningKey) -> Result<Option<ChainStep>, RotateError> {
+    let rvf = clawft_types::runtime_paths::user_chain_checkpoint(home).with_extension("rvf");
+    if std::fs::symlink_metadata(&rvf).is_err() {
+        return Ok(None);
+    }
+    let (pq, carry_to) = user_pq_key(home)?;
+    let keys = ResignKeys { old_ed25519: old, new_ed25519: new, ml_dsa_65: pq.as_ref() };
+    let plan = plan_resign(&rvf, CHECKPOINT_INTERVAL, keys).map_err(|e| {
+        RotateError::Chain(format!(
+            "{e}. It does not verify under the key in use, so it is not re-signed and the key is not rotated"
+        ))
+    })?;
+    Ok(Some(ChainStep { rvf, plan, carry_pq: carry_to.zip(pq) }))
+}
+
+/// `<chain dir>/chain.rvf.pre-rotate-<seq>`.
+fn chain_backup_path(rvf: &Path, seq: u64) -> PathBuf {
+    rvf.with_file_name(format!("chain.rvf.pre-rotate-{seq}"))
+}
+
+/// Apply a planned re-sign. Returns the backup of the old file, if one exists.
+fn commit_chain(step: Option<ChainStep>, seq: u64) -> Result<Option<PathBuf>, RotateError> {
+    let Some(ChainStep { rvf, plan, carry_pq }) = step else { return Ok(None) };
+    if let Some((to, key)) = carry_pq {
+        weftos_pq_sign::keyfile::save_new(&to, &key)
+            .map_err(|e| RotateError::Chain(format!("copy the ML-DSA-65 key to {}: {e}", to.display())))?;
+    }
+    let backup = chain_backup_path(&rvf, seq);
+    if let ResignPlan::Rewrite { original, resigned, .. } = plan {
+        commit_resign(&rvf, &backup, &original, &resigned).map_err(io(&rvf))?;
+    }
+    Ok(Some(backup).filter(|p| p.exists()))
 }
 
 /// Rotate the user key under `home`, recording the handover in
-/// `manifests_dir`.
+/// `manifests_dir` and re-signing the user chain under the new key.
 pub fn rotate_user_key(
     home: &Path,
     manifests_dir: &Path,
@@ -122,17 +210,23 @@ pub fn rotate_user_key(
     let user = user_key_path(home);
     let next = user.with_file_name(format!("user.key.{NEXT_SUFFIX}"));
     let log = RotationLog::new(manifests_dir);
-    // Crash window: the record is appended and the old `user.key` was moved
-    // aside, but `user.key.next` never became `user.key`. Finish that step.
+    // Crash window: the record is appended, but `user.key.next` never became
+    // `user.key` (the old `user.key` was moved aside, or there never was one
+    // because the key lived in `chain.key`). Finish the chain and the swap.
     if std::fs::symlink_metadata(&user).is_err()
         && std::fs::symlink_metadata(&next).is_ok()
         && let Some(last) = log.read()?.last().cloned()
     {
         let seed = read_seed(&next)?;
-        if last.new_pubkey == clawft_types::project::canon::hex_encode(&pk(&seed)) {
+        if last.new_pubkey == hex_encode(&pk(&seed)) {
+            let old = hex_decode::<32>(&last.old_pubkey)
+                .and_then(|b| VerifyingKey::from_bytes(&b).ok())
+                .ok_or_else(|| RotateError::Chain(format!("rotation record {} names a malformed old key", last.seq)))?;
+            let chain = plan_chain(home, &old, &SigningKey::from_bytes(&seed))?;
             if dry_run {
                 return Ok(RotateOutcome::WouldRotate { old_key_id: last.old_key_id });
             }
+            let chain_backup = commit_chain(chain, last.seq)?;
             std::fs::rename(&next, &user).map_err(io(&next))?;
             return Ok(RotateOutcome::Rotated {
                 seq: last.seq,
@@ -140,6 +234,7 @@ pub fn rotate_user_key(
                 new_key_id: last.new_key_id,
                 retired: Some(user.with_file_name(format!("user.key.retired-{}", last.seq))).filter(|p| p.exists()),
                 chain_key_is_old: chain_key_matches(home, &last.old_pubkey),
+                chain_backup,
             });
         }
     }
@@ -149,42 +244,56 @@ pub fn rotate_user_key(
     let old_id = clawft_types::project::cert::key_id(&old_pk);
 
     // A half-finished rotation: the log already hands over from the key in
-    // use to the staged key (crash between steps 2 and 3).
+    // use to the staged key (crash after step 2).
     let staged = std::fs::symlink_metadata(&next).ok().map(|_| read_seed(&next)).transpose()?;
-    let pending = records.last().filter(|r| {
-        r.old_pubkey == clawft_types::project::canon::hex_encode(&old_pk)
-            && staged.is_some_and(|s| r.new_pubkey == clawft_types::project::canon::hex_encode(&pk(&s)))
-    });
+    let pending = records
+        .last()
+        .filter(|r| r.old_pubkey == hex_encode(&old_pk) && staged.is_some_and(|s| r.new_pubkey == hex_encode(&pk(&s))));
+    let new_seed = match (pending, staged) {
+        (Some(_), Some(s)) => s,
+        _ => {
+            let mut seed = [0u8; 32];
+            OsRng.fill_bytes(&mut seed);
+            seed
+        }
+    };
+    let new = SigningKey::from_bytes(&new_seed);
+    // The chain must verify under the key in use before anything is written.
+    let chain = plan_chain(home, &old.verifying_key(), &new)?;
     if dry_run {
         return Ok(RotateOutcome::WouldRotate { old_key_id: old_id });
     }
-    let (record, new_seed) = if let (Some(r), Some(s)) = (pending, staged) {
-        (r.clone(), s)
-    } else {
-        let mut seed = [0u8; 32];
-        OsRng.fill_bytes(&mut seed);
-        let new = SigningKey::from_bytes(&seed);
-        // The log must already end at the key in use (or be empty).
-        log.history(&old_pk)?;
-        let rec = RotationRecord::sign(&old, &new, records.last(), now);
-        write_new(&next, &seed)?;
-        log.append(&rec)?;
-        (rec, seed)
-    };
-    let retired = if std::fs::symlink_metadata(&user).is_ok() {
-        let to = user.with_file_name(format!("user.key.retired-{}", record.seq));
-        // Never clobber an earlier retired key.
-        if std::fs::symlink_metadata(&to).is_ok() {
-            return Err(RotateError::Io {
-                path: to.display().to_string(),
-                source: std::io::Error::new(std::io::ErrorKind::AlreadyExists, "a retired key is already there; move it away and run again"),
-            });
+    let record = match pending {
+        Some(r) => r.clone(),
+        None => {
+            // The log must already end at the key in use (or be empty).
+            log.history(&old_pk)?;
+            RotationRecord::sign(&old, &new, records.last(), now)
         }
-        std::fs::rename(&user, &to).map_err(io(&user))?;
-        Some(to)
+    };
+    let retire_to = user.with_file_name(format!("user.key.retired-{}", record.seq));
+    let has_user_key = std::fs::symlink_metadata(&user).is_ok();
+    // Never clobber an earlier retired key; checked before anything is written.
+    if has_user_key && std::fs::symlink_metadata(&retire_to).is_ok() {
+        return Err(RotateError::Io {
+            path: retire_to.display().to_string(),
+            source: std::io::Error::new(std::io::ErrorKind::AlreadyExists, "a retired key is already there; move it away and run again"),
+        });
+    }
+    if pending.is_none() {
+        write_new(&next, &new_seed)?;
+        log.append(&record)?;
+    }
+    fail_point(Step::Logged)?;
+    let chain_backup = commit_chain(chain, record.seq)?;
+    fail_point(Step::Resigned)?;
+    let retired = if has_user_key {
+        std::fs::rename(&user, &retire_to).map_err(io(&user))?;
+        Some(retire_to)
     } else {
         None
     };
+    fail_point(Step::Retired)?;
     std::fs::rename(&next, &user).map_err(io(&next))?;
     debug_assert_eq!(read_seed(&user).ok(), Some(new_seed));
     Ok(RotateOutcome::Rotated {
@@ -193,9 +302,44 @@ pub fn rotate_user_key(
         new_key_id: record.new_key_id,
         retired,
         chain_key_is_old: chain_key_matches(home, &record.old_pubkey),
+        chain_backup,
     })
+}
+
+/// Points where the crash tests stop a rotation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// The staged key is written and the record appended.
+    Logged,
+    /// The user chain is re-signed under the staged key.
+    Resigned,
+    /// The old `user.key` is moved aside.
+    Retired,
+}
+
+#[cfg(not(all(test, unix)))]
+#[inline]
+fn fail_point(_: Step) -> Result<(), RotateError> {
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+thread_local! {
+    static FAIL_AT: std::cell::Cell<Option<Step>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(all(test, unix))]
+fn fail_point(step: Step) -> Result<(), RotateError> {
+    if FAIL_AT.with(|f| f.get()) == Some(step) {
+        return Err(RotateError::Io { path: format!("{step:?}"), source: std::io::Error::other("injected crash") });
+    }
+    Ok(())
 }
 
 #[cfg(all(test, unix))]
 #[path = "user_key_rotate_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "user_key_rotate_chain_tests.rs"]
+mod chain_tests;
