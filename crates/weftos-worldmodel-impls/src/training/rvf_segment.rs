@@ -29,9 +29,20 @@ pub fn is_safetensors_blob(bytes: &[u8]) -> bool {
     let (Some(head), Some(&first)) = (bytes.first_chunk::<8>(), bytes.get(8)) else {
         return false;
     };
-    // `bytes.len() > 8` here, so the subtraction cannot underflow.
-    let n = u64::from_le_bytes(*head);
-    n >= 2 && n <= (bytes.len() - 8) as u64 && first == b'{' && bytes.len() >= 10
+    first == b'{' && safetensors_header_fits(u64::from_le_bytes(*head), bytes.len())
+}
+
+/// Whether a declared safetensors JSON header length `n` (a `u64` on the wire) fits in a
+/// buffer of `total_len` bytes after the 8-byte length prefix, and is at least `{}`.
+///
+/// The comparison is done in `usize` through `usize::try_from`, so a declared length above
+/// `usize::MAX` (any value over `u32::MAX` on a 32-bit target) is rejected rather than
+/// truncated by an `as` cast.
+fn safetensors_header_fits(n: u64, total_len: usize) -> bool {
+    let Some(room) = total_len.checked_sub(8) else {
+        return false;
+    };
+    usize::try_from(n).is_ok_and(|n| n >= 2 && n <= room)
 }
 
 /// Codec byte for a weight payload: safetensors (`0x03`) when the blob is shaped like one,
@@ -131,8 +142,31 @@ fn checked_weight_len(len: usize) -> WorldModelResult<u32> {
     u32::try_from(len).map_err(|_| WorldModelError::SegmentCodec)
 }
 
-fn write_wire(segment: &LewmModelSegment, len: u32) -> Vec<u8> {
-    let mut out = Vec::with_capacity(SEGMENT_HEADER_LEN + segment.weights.len());
+/// Total wire length (header plus `weight_len` payload bytes), or
+/// [`WorldModelError::SegmentCodec`] when the sum overflows `usize`.
+///
+/// On a 32-bit target `SEGMENT_HEADER_LEN + weight_len` can wrap for a payload within
+/// `SEGMENT_HEADER_LEN` bytes of `usize::MAX`; a plain `+` would panic in debug builds and
+/// wrap to a tiny capacity in release builds.
+fn checked_wire_len(weight_len: usize) -> WorldModelResult<usize> {
+    SEGMENT_HEADER_LEN
+        .checked_add(weight_len)
+        .ok_or(WorldModelError::SegmentCodec)
+}
+
+/// Declared wire weight length (`u32`) as a `usize`, or [`WorldModelError::SegmentCodec`]
+/// when it does not fit the target's address space.
+fn declared_weight_len(raw: u32) -> WorldModelResult<usize> {
+    usize::try_from(raw).map_err(|_| WorldModelError::SegmentCodec)
+}
+
+fn write_wire(segment: &LewmModelSegment, len: u32) -> WorldModelResult<Vec<u8>> {
+    let total = checked_wire_len(segment.weights.len())?;
+    let mut out = Vec::new();
+    // Reserve fallibly so a payload the allocator cannot hold (above `isize::MAX` bytes, or
+    // out of memory) is an error, not a `capacity overflow` panic.
+    out.try_reserve_exact(total)
+        .map_err(|_| WorldModelError::SegmentCodec)?;
     out.push(segment.kind as u8);
     out.push(segment.codec);
     out.push(segment.sensor_class as u8);
@@ -140,7 +174,7 @@ fn write_wire(segment: &LewmModelSegment, len: u32) -> Vec<u8> {
     out.extend_from_slice(&segment.weight_digest.to_le_bytes());
     out.extend_from_slice(&len.to_le_bytes());
     out.extend_from_slice(&segment.weights);
-    out
+    Ok(out)
 }
 
 /// Copy `N` bytes of `src` starting at `at`; `SegmentCodec` when out of range.
@@ -172,10 +206,10 @@ pub fn model_segment_to_wire(segment: &LewmModelSegment) -> Vec<u8> {
 /// # Errors
 ///
 /// Returns [`WorldModelError::SegmentCodec`] if the weights are longer than
-/// `u32::MAX` bytes.
+/// `u32::MAX` bytes, or if the framed length does not fit in memory.
 pub fn try_model_segment_to_wire(segment: &LewmModelSegment) -> WorldModelResult<Vec<u8>> {
     let len = checked_weight_len(segment.weights.len())?;
-    Ok(write_wire(segment, len))
+    write_wire(segment, len)
 }
 
 /// Parse wire bytes produced by [`model_segment_to_wire`].
@@ -190,8 +224,7 @@ pub fn model_segment_from_wire(bytes: &[u8]) -> WorldModelResult<LewmModelSegmen
     // Header offsets: 3..11 version tag, 11..19 digest, 19..23 weight length.
     let version_tag = u64::from_le_bytes(le_array(head, 3)?);
     let weight_digest = u64::from_le_bytes(le_array(head, 11)?);
-    let weight_len = usize::try_from(u32::from_le_bytes(le_array(head, 19)?))
-        .map_err(|_| WorldModelError::SegmentCodec)?;
+    let weight_len = declared_weight_len(u32::from_le_bytes(le_array(head, 19)?))?;
     let weights = rest
         .get(..weight_len)
         .ok_or(WorldModelError::SegmentCodec)?
@@ -353,6 +386,155 @@ mod tests {
         // Header-only input and garbage kind byte.
         assert_eq!(
             model_segment_from_wire(&[0xff; SEGMENT_HEADER_LEN]),
+            Err(WorldModelError::SegmentCodec)
+        );
+    }
+
+    // ---- 32-bit safety audit (BR follow-up FU-9) ----------------------------------------
+    //
+    // The 64-bit hosts that run CI cannot overflow `usize` with a real buffer, so these tests
+    // drive the checked helpers with the boundary values directly. They are written so the
+    // same assertions hold on 32-bit and 64-bit targets.
+
+    #[test]
+    fn checked_wire_len_rejects_usize_overflow_and_accepts_the_boundary() {
+        assert_eq!(checked_wire_len(0), Ok(SEGMENT_HEADER_LEN));
+        assert_eq!(
+            checked_wire_len(usize::MAX - SEGMENT_HEADER_LEN),
+            Ok(usize::MAX)
+        );
+        for over in [
+            usize::MAX - SEGMENT_HEADER_LEN + 1,
+            usize::MAX - 1,
+            usize::MAX,
+        ] {
+            assert_eq!(
+                checked_wire_len(over),
+                Err(WorldModelError::SegmentCodec),
+                "weight_len {over}"
+            );
+        }
+        // The widest `u32` weight length plus the header overflows `usize` on a 32-bit target
+        // (the case FU-9 describes) and fits on a 64-bit one.
+        assert_eq!(
+            checked_wire_len(u32::MAX as usize).is_ok(),
+            usize::BITS > 32
+        );
+    }
+
+    #[test]
+    fn declared_weight_len_handles_u32_max_without_truncation() {
+        assert_eq!(declared_weight_len(0), Ok(0));
+        assert_eq!(declared_weight_len(u32::MAX), Ok(u32::MAX as usize));
+        // Every `u32` fits `usize` on 32-bit and 64-bit targets; the helper must agree with
+        // a lossless conversion rather than with an `as` cast of a wider value.
+        assert_eq!(
+            declared_weight_len(u32::MAX).ok().map(|n| n as u64),
+            Some(u64::from(u32::MAX))
+        );
+    }
+
+    #[test]
+    fn weight_length_gate_rejects_every_value_past_u32_max() {
+        // `usize::try_from(u64)` is the 32-bit truncation hazard: `u64::MAX as usize` is
+        // `usize::MAX` on 64-bit and `u32::MAX` on 32-bit, and `(1 << 32) as u32` is 0.
+        for wide in [u64::from(u32::MAX) + 1, u64::MAX / 2, u64::MAX] {
+            let as_usize = usize::try_from(wide).unwrap_or(usize::MAX);
+            assert_eq!(
+                checked_weight_len(as_usize),
+                Err(WorldModelError::SegmentCodec),
+                "{wide} must not be accepted as a u32 length"
+            );
+        }
+        assert_eq!(checked_weight_len(0), Ok(0));
+        assert_eq!(checked_weight_len(u32::MAX as usize), Ok(u32::MAX));
+    }
+
+    #[test]
+    fn safetensors_header_fit_is_exact_at_the_boundaries() {
+        // room = total_len - 8
+        assert!(safetensors_header_fits(2, 10));
+        assert!(!safetensors_header_fits(2, 9));
+        assert!(!safetensors_header_fits(1, 100), "shorter than `{{}}`");
+        assert!(safetensors_header_fits(92, 100), "n == room");
+        assert!(!safetensors_header_fits(93, 100), "n == room + 1");
+        // Lengths below 8 cannot even hold the prefix.
+        assert!(!safetensors_header_fits(2, 0));
+        assert!(!safetensors_header_fits(2, 7));
+        // Hostile declared lengths never pass and never panic.
+        for n in [
+            u64::from(u32::MAX),
+            u64::from(u32::MAX) + 1,
+            u64::MAX - 1,
+            u64::MAX,
+        ] {
+            assert!(!safetensors_header_fits(n, 100), "n = {n}");
+        }
+        // n exactly at the largest representable room passes; one past it fails.
+        let max_room = usize::MAX - 8;
+        let n = u64::try_from(max_room).expect("usize fits u64");
+        assert!(safetensors_header_fits(n, usize::MAX));
+        assert!(!safetensors_header_fits(n + 1, usize::MAX));
+        assert!(!safetensors_header_fits(u64::MAX, usize::MAX));
+    }
+
+    #[test]
+    fn safetensors_probe_rejects_declared_u64_max_header() {
+        let mut blob = u64::MAX.to_le_bytes().to_vec();
+        blob.extend_from_slice(b"{}      ");
+        assert!(!is_safetensors_blob(&blob));
+        let mut blob = u64::from(u32::MAX).to_le_bytes().to_vec();
+        blob.extend_from_slice(b"{}      ");
+        assert!(!is_safetensors_blob(&blob));
+    }
+
+    #[test]
+    fn hostile_header_fields_at_integer_limits_are_errors() {
+        let cp = ModelCheckpoint::new(
+            SensorClass::Lidar,
+            SmallModelKind::TransmitGate,
+            1,
+            TrainingSurfaceKind::OfflineEdge,
+            alloc::vec![1, 2, 3, 4],
+            None,
+        );
+        let good = model_segment_to_wire(&encode_model_segment(&cp));
+        // Declared weight length at and around the `u32` limit against a short buffer.
+        for declared in [u32::MAX, u32::MAX - 1, u32::MAX / 2 + 1] {
+            let mut bad = good.clone();
+            bad[19..23].copy_from_slice(&declared.to_le_bytes());
+            assert_eq!(
+                model_segment_from_wire(&bad),
+                Err(WorldModelError::SegmentCodec),
+                "declared {declared}"
+            );
+        }
+        // `u64::MAX` in the version tag and digest fields: parsed as data, rejected by the
+        // digest check, never a panic.
+        let mut bad = good.clone();
+        bad[3..11].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert!(
+            model_segment_from_wire(&bad).is_ok(),
+            "version tag is opaque"
+        );
+        bad[11..19].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert_eq!(
+            model_segment_from_wire(&bad),
+            Err(WorldModelError::SegmentCodec)
+        );
+        // Safetensors codec with a `u64::MAX` header length is refused.
+        let mut st = u64::MAX.to_le_bytes().to_vec();
+        st.extend_from_slice(b"{}      ");
+        let seg = LewmModelSegment {
+            kind: SmallModelKind::Encode,
+            codec: LEWM_MODEL_SEGMENT_CODEC_SAFETENSORS,
+            sensor_class: SensorClass::Generic,
+            version_tag: 1,
+            weight_digest: fnv1a64(&st),
+            weights: st,
+        };
+        assert_eq!(
+            model_segment_from_wire(&model_segment_to_wire(&seg)),
             Err(WorldModelError::SegmentCodec)
         );
     }
