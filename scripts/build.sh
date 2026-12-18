@@ -3164,11 +3164,13 @@ cmd_gate() {
         passed=$((passed + 1))
     else
         local wrc=0
-        cmd_windows_check_impl >"$ROOT/target/gate-logs/check-23.log" 2>&1 || wrc=$?
+        local wlog_dir="${GATE_LOG_DIR:-$ROOT/target/gate-logs}"
+        mkdir -p "$wlog_dir"
+        cmd_windows_check_impl >"$wlog_dir/check-23.log" 2>&1 || wrc=$?
         case $wrc in
             0) pass "Windows compile check (cargo-dist apps)"; passed=$((passed + 1)) ;;
             2) skip "Windows compile check: needs mingw-w64 + rustup target x86_64-pc-windows-gnu"; skipped=$((skipped + 1)) ;;
-            *) fail "Windows compile check (cargo-dist apps)"; printf "  LOG   %s\n" "$ROOT/target/gate-logs/check-23.log"; failed=$((failed + 1)) ;;
+            *) fail "Windows compile check (cargo-dist apps)"; printf "  LOG   %s\n" "$wlog_dir/check-23.log"; failed=$((failed + 1)) ;;
         esac
     fi
     timer_end
