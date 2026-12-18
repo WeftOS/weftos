@@ -1,0 +1,18 @@
+[package]
+name = "ruvector-u5-repro"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Standalone reproductions of upstream RVF gaps U5a/U5b/U5c against the pinned rvf-runtime."
+
+# Own workspace root: this project must never join the WeftOS workspace.
+[workspace]
+
+[dependencies]
+# Exactly the version the WeftOS lockfile pins. The ed25519 feature is on here
+# only because case (b) needs `create_signed`; WeftOS itself builds rvf-runtime
+# with `std` alone, where `create_signed` fails closed.
+rvf-runtime = { version = "=0.5.5", default-features = false, features = ["std", "ed25519"] }
+rvf-types = { version = "=0.3.1", default-features = false, features = ["std"] }
+ed25519-dalek = { version = "2", default-features = false }
+tempfile = "3"
