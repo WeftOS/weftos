@@ -3612,7 +3612,9 @@ impl ChainLoggable for IpcDeadLetterEvent {
     }
 }
 
-#[cfg(test)]
+// The kernel's tests need dev-dependencies (tempfile) that the wasm project guest,
+// which includes this file, does not have; the guest never enables `exochain`.
+#[cfg(all(test, feature = "exochain"))]
 mod tests {
     use super::*;
 
