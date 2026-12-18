@@ -143,6 +143,32 @@ pub(crate) fn checkpoint_cbor(payload: &[u8]) -> Option<&[u8]> {
     decode_exochain_payload(payload).and_then(|(h, cbor)| (h.subtype == 0x41).then_some(cbor))
 }
 
+/// Check that a checkpoint describes `events`: same chain, same number of
+/// events, same head hash (in the CBOR body and in the segment header).
+///
+/// The checkpoint signatures cover only the checkpoint segment, so this is
+/// what ties a verified signature to the events loaded beside it: an event
+/// rewritten with its hash chain recomputed no longer matches the signed head.
+fn check_checkpoint_matches_events(
+    header: &ExoChainHeader,
+    cp: &serde_json::Value,
+    events: &[ChainEvent],
+) -> Result<(), String> {
+    let last = events.last().ok_or("checkpoint over an empty chain")?;
+    let head = hex_hash(&last.hash);
+    let count_ok = cp.get("event_count").and_then(serde_json::Value::as_u64) == Some(events.len() as u64);
+    let hash_ok = cp.get("last_hash").and_then(serde_json::Value::as_str) == Some(head.as_str());
+    if header.chain_id != last.chain_id || header.prev_hash != last.hash || !count_ok || !hash_ok {
+        return Err(format!(
+            "checkpoint does not match the chain it closes (chain {}, {} events): \
+             the events or the checkpoint were altered",
+            last.chain_id,
+            events.len()
+        ));
+    }
+    Ok(())
+}
+
 /// The ADR-129 cutover marker carried by an event segment payload, if it
 /// is one. A segment that is not an ExoChain event is `Ok(None)`.
 pub(crate) fn cutover_from_segment(
@@ -2691,11 +2717,37 @@ impl ChainManager {
         checkpoint_interval: u64,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let data = std::fs::read(path)?;
+        Self::load_from_rvf_bytes(&data, Some(path), checkpoint_interval)
+    }
+
+    /// Load a chain from the bytes of an RVF chain file already in memory.
+    ///
+    /// Same as [`Self::load_from_rvf`], for a caller that must check the
+    /// signatures on exactly the bytes it parsed (no second read of the
+    /// file). `path` is where the bytes came from: the ADR-129 cutover
+    /// record beside it is enforced, and it is named in the log. Footers are
+    /// only checked for presence here; signatures are not verified.
+    ///
+    /// The last checkpoint segment must describe the events before it
+    /// (event count, head hash, chain id), so a signed checkpoint vouches
+    /// for exactly the history that was loaded.
+    ///
+    /// # Errors
+    ///
+    /// Malformed segments, a broken hash chain, a checkpoint that does not
+    /// match the events, or an ADR-129 downgrade.
+    pub fn load_from_rvf_bytes(
+        data: &[u8],
+        path: Option<&Path>,
+        checkpoint_interval: u64,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let mut offset = 0;
         let mut events = Vec::new();
         let mut witness_entries = Vec::new();
         let mut sig_suite: Option<SigSuite> = None;
         let mut cp_start: Option<usize> = None;
+        // (header, CBOR body) of the last checkpoint segment.
+        let mut last_cp: Option<(ExoChainHeader, serde_json::Value)> = None;
 
         while offset < data.len() {
             // Need at least a segment header.
@@ -2764,6 +2816,7 @@ impl ChainManager {
                 sig_suite = crate::chain_pq::checkpoint_suite(cbor_bytes).ok();
                 let cp_obj: serde_json::Value =
                     ciborium::from_reader(cbor_bytes).unwrap_or_default();
+                last_cp = Some((exo_header.clone(), cp_obj.clone()));
                 if let Some(wc_hex) = cp_obj.get("witness_chain").and_then(|v| v.as_str())
                     && let Ok(wc_bytes) = hex_decode(wc_hex)
                 {
@@ -2808,8 +2861,8 @@ impl ChainManager {
             return Err("RVF file contains no chain events".into());
         }
         crate::chain_pq::check_cutover(
-            Some(path),
-            &data,
+            path,
+            data,
             has_dual_signature && sig_suite == Some(SigSuite::Ed25519MlDsa65V2),
         )?;
 
@@ -2841,9 +2894,13 @@ impl ChainManager {
             )
             .into());
         }
+        if let Some((cp_header, cp)) = &last_cp {
+            let chain = mgr.inner.lock().map_err(|e| format!("lock: {e}"))?;
+            check_checkpoint_matches_events(cp_header, cp, &chain.events)?;
+        }
 
         info!(
-            path = %path.display(),
+            path = %path.map_or_else(|| "<bytes>".into(), |p| p.display().to_string()),
             events = result.event_count,
             chain_id,
             has_signature,
@@ -3204,39 +3261,6 @@ impl ChainManager {
             return Ok(Verdict::Rejected(RejectReason::Downgrade));
         }
         Ok(verdict)
-    }
-
-    /// Check the checkpoint signatures of a chain file this node just loaded,
-    /// against this node's own Ed25519 and ML-DSA-65 verifying keys.
-    ///
-    /// `load_from_rvf` only checks that footers are present. This is the
-    /// boot-time check (post-quantum audit F9). Past the ML-DSA-65 cutover
-    /// (a cutover event in the file, or a cutover record beside it) the
-    /// checkpoint must be [`Verdict::Valid`] with [`PqStatus::Verified`].
-    /// Before the cutover a legacy or foreign-signed file stays loadable, so
-    /// existing nodes keep booting, and the returned `Ok(Some(note))` says
-    /// why it was not verified. `Ok(None)` means fully verified.
-    ///
-    /// # Errors
-    ///
-    /// Returns the refusal reason when the file is past its cutover and its
-    /// checkpoint does not verify under the node's keys.
-    pub fn verify_boot_checkpoint(
-        path: &Path,
-        ed_key: &VerifyingKey,
-        ml_key: &mldsa65::VerifyingKey,
-    ) -> Result<Option<String>, String> {
-        let data = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-        let past_cutover = crate::chain_pq::cutover_in_file(&data)?.is_some()
-            || crate::chain_pq::read_cutover_record(path)?.is_some();
-        match crate::chain_pq::verify_checkpoint(&data, ed_key, ml_key) {
-            Ok(Verdict::Valid(PqStatus::Verified)) => Ok(None),
-            other if past_cutover => Err(format!(
-                "checkpoint of {} is past the ML-DSA-65 cutover and did not verify under the node keys: {other:?}",
-                path.display()
-            )),
-            other => Ok(Some(format!("checkpoint not post-quantum verified: {other:?}"))),
-        }
     }
 
     /// Record, beside the chain file at `rvf_path`, where this chain cut

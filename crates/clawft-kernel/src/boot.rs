@@ -1252,8 +1252,25 @@ impl<P: Platform> Kernel<P> {
                     None
                 };
 
-                // Set when the chain was restored from an RVF file, so its
-                // checkpoint signatures are verified once the keys are loaded.
+                // The node's ML-DSA-65 key sits beside its Ed25519 key
+                // (ADR-129), generated on the first boot after the upgrade.
+                // It is loaded before the chain is restored so the restored
+                // checkpoint is verified with both of the node's keys
+                // (post-quantum audit F9).
+                let node_ed_vk = signing_key.as_ref().map(|(k, _)| k.verifying_key());
+                let pq_key = signing_key.as_ref().map(|(_, key_path)| {
+                    (
+                        crate::chain_pq::load_or_create_pq_key(key_path),
+                        crate::chain_pq::pq_key_path_for(key_path),
+                    )
+                });
+                let node_ml_vk = pq_key
+                    .as_ref()
+                    .and_then(|(loaded, _)| loaded.as_ref().ok())
+                    .map(|(k, _)| k.verifying_key().clone());
+
+                // Set when the chain was restored from an RVF file, so the
+                // write-ahead log only has to cover what came after it.
                 let mut rvf_restored_from: Option<std::path::PathBuf> = None;
                 let cm = if let Some(ref ckpt_path) = chain_config.effective_checkpoint_path() {
                     let json_path = std::path::PathBuf::from(ckpt_path);
@@ -1261,24 +1278,48 @@ impl<P: Platform> Kernel<P> {
                     let rvf_path = json_path.with_extension("rvf");
 
                     if rvf_path.exists() {
-                        // Prefer RVF format (cryptographic integrity verification)
-                        match crate::chain::ChainManager::load_from_rvf(
+                        // Prefer RVF: read once, parse, and verify the
+                        // checkpoint signatures on the same bytes.
+                        let node_keys = crate::chain_boot_verify::NodeChainKeys {
+                            ed25519: node_ed_vk.as_ref(),
+                            ml_dsa_65: node_ml_vk.as_ref(),
+                        };
+                        match crate::chain_boot_verify::restore_verified(
                             &rvf_path,
                             chain_config.checkpoint_interval,
+                            node_keys,
                         ) {
-                            Ok(restored) => {
+                            Ok((restored, signed)) => {
                                 let seq = restored.sequence();
+                                let how = match signed {
+                                    crate::chain_boot_verify::RestoredCheckpoint::PostQuantum => {
+                                        "Ed25519 + ML-DSA-65 verified".to_string()
+                                    }
+                                    crate::chain_boot_verify::RestoredCheckpoint::Legacy(status) => {
+                                        warn!(
+                                            path = %rvf_path.display(),
+                                            pq_legacy = true,
+                                            ?status,
+                                            "restored chain checkpoint is Ed25519-only (pre-cutover legacy file)"
+                                        );
+                                        format!("Ed25519 verified, pq_legacy ({status:?})")
+                                    }
+                                };
                                 boot_log.push(BootEvent::info(
                                     BootPhase::Services,
                                     format!(
-                                        "Chain restored from RVF (seq={}, chain_id={})",
+                                        "Chain restored from RVF (seq={}, chain_id={}, checkpoint {how})",
                                         seq, chain_config.chain_id,
                                     ),
                                 ));
                                 rvf_restored_from = Some(rvf_path.clone());
                                 Arc::new(restored)
                             }
-                            Err(e) => {
+                            Err(crate::chain_boot_verify::RestoreError::Refused(why)) => {
+                                error!(reason = %why, "restored chain checkpoint refused; refusing to boot");
+                                return Err(KernelError::Boot(unrestorable_chain_msg(&rvf_path, &why)));
+                            }
+                            Err(crate::chain_boot_verify::RestoreError::Unreadable(e)) => {
                                 error!(error = %e, "failed to restore RVF chain, trying JSON fallback");
                                 // Fall back to JSON, which is unsigned: never once
                                 // this node has cut over to ML-DSA-65 (ADR-129).
@@ -1309,10 +1350,7 @@ impl<P: Platform> Kernel<P> {
                                         }
                                     }
                                 } else {
-                                    return Err(KernelError::Boot(unrestorable_chain_msg(
-                                        &rvf_path,
-                                        &e.to_string(),
-                                    )));
+                                    return Err(KernelError::Boot(unrestorable_chain_msg(&rvf_path, &e)));
                                 }
                             }
                         }
@@ -1355,37 +1393,17 @@ impl<P: Platform> Kernel<P> {
                 };
 
                 // Attach the Ed25519 signing key and, beside it, the node's
-                // real ML-DSA-65 key (ADR-129): generated on the first boot
-                // after the upgrade, then reused. Without it the chain stays
+                // real ML-DSA-65 key loaded above. Without it the chain stays
                 // Ed25519-signed; nothing is derived from the Ed25519 key.
                 let mut cm = cm;
-                if let Some((key, key_path)) = signing_key
+                if let Some((key, _)) = signing_key
+                    && let Some((pq_loaded, pq_path)) = pq_key
                     && let Some(inner) = Arc::get_mut(&mut cm)
                 {
-                    let key_ed_verifying = key.verifying_key();
                     inner.set_signing_key(key);
-                    let pq_path = crate::chain_pq::pq_key_path_for(&key_path);
-                    match crate::chain_pq::load_or_create_pq_key(&key_path) {
+                    match pq_loaded {
                         Ok((ml_key, created)) => {
                             let id = ml_key.verifying_key().key_id();
-                            if let Some(rvf) = rvf_restored_from.as_ref() {
-                                match crate::chain::ChainManager::verify_boot_checkpoint(
-                                    rvf,
-                                    &key_ed_verifying,
-                                    ml_key.verifying_key(),
-                                ) {
-                                    Ok(None) => {}
-                                    Ok(Some(note)) => {
-                                        warn!(path = %rvf.display(), %note, "chain checkpoint not verified");
-                                    }
-                                    Err(reason) => {
-                                        error!(%reason, "chain checkpoint signature check failed; refusing to boot");
-                                        return Err(KernelError::Boot(format!(
-                                            "chain checkpoint signature check failed: {reason}"
-                                        )));
-                                    }
-                                }
-                            }
                             inner.set_ml_dsa_key(ml_key);
                             boot_log.push(BootEvent::info(
                                 BootPhase::Services,
@@ -4395,11 +4413,12 @@ mod tests {
             }
         }
 
-        // A legacy, Ed25519-only RVF chain with no record loads as before.
+        // A legacy, Ed25519-only RVF chain signed by the node's key, with no
+        // record, loads as before.
         let dir = tempfile::tempdir().unwrap();
         let ckpt = dir.path().join("chain.json");
-        let ek = ed25519_dalek::SigningKey::generate(&mut rand::rngs::OsRng);
-        let cm = crate::chain::ChainManager::new(0, 0).with_signing_key(ek);
+        let node = node_chain_keys(&ckpt);
+        let cm = crate::chain::ChainManager::new(0, 0).with_signing_key(node.ed.clone());
         cm.append("test", "legacy-rvf", None);
         cm.save_to_rvf(&ckpt.with_extension("rvf")).unwrap();
         let mut kc = test_kernel_config_exochain();
@@ -4407,6 +4426,86 @@ mod tests {
         let kernel = Kernel::boot(test_config(), kc, Arc::new(NativePlatform::new())).await.unwrap();
         let events = kernel.chain_manager().unwrap().tail(0);
         assert!(events.iter().any(|e| e.kind == "legacy-rvf"));
+    }
+
+    /// The keys boot finds for a checkpoint at `ckpt` (written beside it in
+    /// the test's temp dir), so a test can sign as the node.
+    #[cfg(all(feature = "exochain", unix))]
+    fn node_chain_keys(ckpt: &std::path::Path) -> crate::chain_boot_verify::tests::Keys {
+        let key_path = clawft_types::config::chain_paths::chain_key_for_checkpoint(ckpt);
+        let ed = crate::chain::ChainManager::load_or_create_key(&key_path).unwrap();
+        let (ml, _) = crate::chain_pq::load_or_create_pq_key(&key_path).unwrap();
+        crate::chain_boot_verify::tests::Keys { ed, ml }
+    }
+
+    /// Boot `ckpt`'s chain; `Ok` with the restored event kinds, or the error.
+    #[cfg(all(feature = "exochain", unix))]
+    async fn boot_chain_at(ckpt: &std::path::Path) -> Result<Vec<String>, String> {
+        let mut kc = test_kernel_config_exochain();
+        kc.chain.as_mut().unwrap().checkpoint_path = Some(ckpt.to_string_lossy().into_owned());
+        match Kernel::boot(test_config(), kc, Arc::new(NativePlatform::new())).await {
+            Ok(kernel) => Ok(kernel.chain_manager().unwrap().tail(0).into_iter().map(|e| e.kind).collect()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// Post-quantum audit F9: boot verifies the restored `chain.rvf` with the
+    /// node's own Ed25519 and ML-DSA-65 keys. A legitimate dual-signed file
+    /// boots; tampered events (junk footers, or a real signed checkpoint
+    /// spliced over recomputed events) and a legacy file signed by another
+    /// key are refused, the unsigned JSON beside them is not used, and the
+    /// file is left as it was.
+    #[cfg(all(feature = "exochain", unix))]
+    #[tokio::test]
+    async fn boot_verifies_the_restored_chain_with_the_node_keys() {
+        use crate::chain_boot_verify::tests::{Keys, chain_bytes, checkpoint_bounds, junk_footers, splice};
+
+        let dir = tempfile::tempdir().unwrap();
+        let ckpt = dir.path().join("chain.json");
+        let rvf = ckpt.with_extension("rvf");
+        let node = node_chain_keys(&ckpt);
+        std::fs::write(&rvf, chain_bytes(&node, "legit.event", true)).unwrap();
+        crate::chain::ChainManager::load_from_rvf(&rvf, 1000).unwrap().record_cutover(&rvf).unwrap();
+        let kinds = boot_chain_at(&ckpt).await.expect("a legitimate post-cutover chain boots");
+        assert!(kinds.iter().any(|k| k == "legit.event"), "{kinds:?}");
+
+        // Each case signs as its own node, whose keys boot finds beside the file.
+        let tampered_junk_footers = |_: &Keys| {
+            let forged = chain_bytes(&Keys::new(), "forged.event", true);
+            let mut junk = forged[..checkpoint_bounds(&forged).1].to_vec();
+            junk.extend_from_slice(&junk_footers());
+            junk
+        };
+        let tampered_under_node_signature =
+            |node: &Keys| splice(&chain_bytes(&Keys::new(), "forged.event", true), &chain_bytes(node, "legit.event", true));
+        let foreign_legacy = |_: &Keys| chain_bytes(&Keys::new(), "legit.event", false);
+        // (case, the file it writes, whether the node holds a cutover record)
+        type Case<'f> = (&'f str, &'f dyn Fn(&Keys) -> Vec<u8>, bool);
+        let cases: [Case<'_>; 3] = [
+            ("tampered event, junk footers", &tampered_junk_footers, true),
+            ("tampered event under the node's signed checkpoint", &tampered_under_node_signature, false),
+            ("pre-cutover file signed by another key", &foreign_legacy, false),
+        ];
+        for (case, make, with_record) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let ckpt = dir.path().join("chain.json");
+            let rvf = ckpt.with_extension("rvf");
+            let node = node_chain_keys(&ckpt);
+            let bytes = make(&node);
+            std::fs::write(&rvf, &bytes).unwrap();
+            if with_record {
+                let c = crate::chain_pq::cutover_in_file(&chain_bytes(&node, "legit.event", true)).unwrap().unwrap();
+                crate::chain_pq::write_cutover_record(&rvf, &c).unwrap();
+            }
+            // An unsigned JSON chain beside it must not be used instead.
+            let json = crate::chain::ChainManager::new(0, 0);
+            json.append("test", "from-json", None);
+            json.save_to_file(&ckpt).unwrap();
+
+            let msg = boot_chain_at(&ckpt).await.err().unwrap_or_else(|| panic!("{case}: boot must refuse"));
+            assert!(msg.contains("refusing to start a fresh chain"), "{case}: {msg}");
+            assert_eq!(std::fs::read(&rvf).unwrap(), bytes, "{case}: chain file changed");
+        }
     }
 
     #[cfg(feature = "exochain")]
