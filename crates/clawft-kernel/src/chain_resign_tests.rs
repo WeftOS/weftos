@@ -143,36 +143,33 @@ fn a_legacy_chain_stays_exactly_as_legacy_under_the_new_key() {
         (bare, PqStatus::Absent),
         (with_placeholder, PqStatus::LegacyPlaceholder),
     ] {
-        let c = Chain::with(&bytes);
         // Before the cutover the ML-DSA-65 key is optional.
         for ml in [None, Some(&a.ml)] {
-            let c2 = Chain::with(&bytes);
+            let case = format!("{status:?} ml={}", ml.is_some());
+            let c = Chain::with(&bytes);
             assert_eq!(
-                c2.resign(keys(&a.ed.verifying_key(), &b, ml)),
+                c.resign(keys(&a.ed.verifying_key(), &b, ml)),
                 Ok(RestoredCheckpoint::Legacy(status)),
-                "{status:?} ml={}",
-                ml.is_some()
+                "{case}"
+            );
+            let ml_vk = ml.map(mldsa65::SigningKey::verifying_key);
+            assert_eq!(
+                c.restore(&b.verifying_key(), ml_vk),
+                Ok(RestoredCheckpoint::Legacy(status)),
+                "{case}"
+            );
+            assert!(
+                c.restore(&a.ed.verifying_key(), ml_vk).is_err(),
+                "{case}: old key must no longer verify"
+            );
+            assert_eq!(c.bytes().len(), bytes.len(), "{case}: no footer added or dropped");
+            assert!(
+                crate::chain_pq::cutover_in_file(&c.bytes())
+                    .unwrap()
+                    .is_none(),
+                "{case}: the re-sign does not cut over"
             );
         }
-        assert_eq!(
-            c.resign(keys(&a.ed.verifying_key(), &b, None)),
-            Ok(RestoredCheckpoint::Legacy(status))
-        );
-        assert_eq!(
-            c.restore(&b.verifying_key(), None),
-            Ok(RestoredCheckpoint::Legacy(status))
-        );
-        assert!(
-            c.restore(&a.ed.verifying_key(), None).is_err(),
-            "{status:?}: old key must no longer verify"
-        );
-        assert_eq!(c.bytes().len(), bytes.len(), "no footer added or dropped");
-        assert!(
-            crate::chain_pq::cutover_in_file(&c.bytes())
-                .unwrap()
-                .is_none(),
-            "the re-sign does not cut over"
-        );
     }
 }
 
