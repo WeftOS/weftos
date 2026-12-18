@@ -159,11 +159,10 @@ fn plan_chain(home: &Path, old: &VerifyingKey, new: &SigningKey) -> Result<Optio
     }
     let (pq, carry_to) = user_pq_key(home)?;
     let keys = ResignKeys { old_ed25519: old, new_ed25519: new, ml_dsa_65: pq.as_ref() };
-    let plan = plan_resign(&rvf, CHECKPOINT_INTERVAL, keys).map_err(|e| {
-        RotateError::Chain(format!(
-            "{e}. It does not verify under the key in use, so it is not re-signed and the key is not rotated"
-        ))
-    })?;
+    // The boot check under the key in use, or the check of the re-signed
+    // bytes under the new key, refused it.
+    let plan = plan_resign(&rvf, CHECKPOINT_INTERVAL, keys)
+        .map_err(|e| RotateError::Chain(format!("{} is not re-signed: {e}", rvf.display())))?;
     Ok(Some(ChainStep { rvf, plan, carry_pq: carry_to.zip(pq) }))
 }
 
