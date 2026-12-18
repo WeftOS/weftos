@@ -99,7 +99,7 @@ pub enum CowMemoryError {
     LayerInvalid { index: usize, reason: String },
 
     /// `compact()` was called on a lineage or composed view. Compaction
-    /// rewrites a node's file in place, which is unsafe while other nodes
+    /// rewrites a node's file in place, which would corrupt the view while other nodes
     /// read through it copy-on-write (ADR-128 upstream item U1), so it is
     /// refused until that lands. Nothing on disk is touched.
     #[error("compaction is blocked over copy-on-write layers until upstream U1 lands")]
