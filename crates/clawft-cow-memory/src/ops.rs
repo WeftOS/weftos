@@ -259,6 +259,11 @@ impl BranchableMemory {
                     .ingest_batch_with_metadata(&vectors, &ids, &records)?;
                 ingested += ids.len();
                 for id in &ids {
+                    // A re-ingest un-hides the id in `base`, mirroring
+                    // `ingest`. Without this an id promoted as deleted and
+                    // later re-ingested stays masked by `base`'s own
+                    // tombstone and disappears.
+                    self.base.tombstones.remove(id);
                     if let Some(text) = texts.get(id) {
                         self.base.texts.insert(*id, text.clone());
                     }

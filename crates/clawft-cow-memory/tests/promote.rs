@@ -106,3 +106,88 @@ fn promote_report_parent_hash_probe() {
          (RVF default witness_ingest=true)"
     );
 }
+
+/// Found by the compose reference-model property test: an id deleted and
+/// promoted, then ingested again and promoted again, vanished, because the
+/// first promote left it in `base`'s tombstone set and the second promote's
+/// replay re-ingested it without clearing that mark.
+#[test]
+fn an_id_deleted_then_re_ingested_across_two_promotes_stays_visible() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut mem = common::new_memory(dir.path());
+    let dim = common::dim() as usize;
+    let mut rng = rand::thread_rng();
+    let first = common::random_vector(&mut rng, dim);
+    let second = common::random_vector(&mut rng, dim);
+
+    let id = mem.ingest(&[VectorItem::new(first.clone())]).unwrap()[0];
+    mem.promote().unwrap();
+    mem.delete(&[id]).unwrap();
+    mem.promote().unwrap();
+    assert!(!mem.query(&first, 5).unwrap().iter().any(|h| h.id == id));
+
+    mem.ingest(&[VectorItem::new(second.clone()).with_id(id)])
+        .unwrap();
+    mem.promote().unwrap();
+    let hits = mem.query(&second, 5).unwrap();
+    assert_eq!(
+        hits.first().map(|h| h.id),
+        Some(id),
+        "visible after the second promote"
+    );
+
+    // Durable: the same after a reopen.
+    drop(mem);
+    let reopened = clawft_cow_memory::BranchableMemory::open(dir.path()).expect("reopen");
+    let hits = reopened.query(&second, 5).unwrap();
+    assert_eq!(hits.first().map(|h| h.id), Some(id), "visible after reopen");
+}
+
+/// Found by the compose reference-model property test: after a reopen the
+/// restored checkpoints had an empty edit log, so `promote` discarded their
+/// files without replaying them and the checkpointed vectors were lost.
+#[test]
+fn promote_after_a_reopen_keeps_vectors_checkpointed_before_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let dim = common::dim() as usize;
+    let mut rng = rand::thread_rng();
+    let kept = common::random_vector(&mut rng, dim);
+    let removed = common::random_vector(&mut rng, dim);
+    let (kept_id, removed_id);
+    {
+        let mut mem = common::new_memory(dir.path());
+        let ids = mem
+            .ingest(&[
+                VectorItem::new(kept.clone()).with_text("kept"),
+                VectorItem::new(removed.clone()),
+            ])
+            .unwrap();
+        (kept_id, removed_id) = (ids[0], ids[1]);
+        mem.delete(&[removed_id]).unwrap();
+        mem.checkpoint("before restart").unwrap();
+    }
+    let mut mem = clawft_cow_memory::BranchableMemory::open(dir.path()).expect("reopen");
+    let report = mem.promote().expect("promote");
+    assert_eq!(
+        report.ingested, 1,
+        "only the live checkpointed vector replays"
+    );
+    assert_eq!(
+        mem.query(&kept, 5).unwrap().first().map(|h| h.id),
+        Some(kept_id)
+    );
+    assert_eq!(mem.text(kept_id), Some("kept"));
+    assert!(
+        !mem.query(&removed, 5)
+            .unwrap()
+            .iter()
+            .any(|h| h.id == removed_id)
+    );
+
+    drop(mem);
+    let again = clawft_cow_memory::BranchableMemory::open(dir.path()).expect("reopen");
+    assert_eq!(
+        again.query(&kept, 5).unwrap().first().map(|h| h.id),
+        Some(kept_id)
+    );
+}

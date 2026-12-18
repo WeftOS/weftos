@@ -39,14 +39,16 @@
 //!   lineage is reopened *not* paused -- `working` is always re-derived
 //!   fresh from the restored head in that case, same as the pre-manifest
 //!   `open()` behaved for `base`.
-//! - Every restored node's `edit_log` (the raw ingested vector floats, kept
-//!   in-process for `diff()`/`promote()`'s replay). This manifest does not
-//!   duplicate the raw vector data to avoid doubling every lineage's on-disk
-//!   footprint. Practical consequence: a restored ancestor/`base` node is
-//!   fully **queryable** (the physical file has its vectors) but a restored
-//!   ancestor is not **promotable** -- `promote()`'s replay reads from
-//!   `edit_log`, which is empty for a just-reopened node. (`rvf-runtime` 0.5's
-//!   `iter_vectors` could rebuild it; that is a separate change.)
+//! - `base`'s and inherited nodes' `edit_log` (the raw ingested vector
+//!   floats, kept in-process for `diff()`/`promote()`'s replay). Neither is
+//!   ever replayed: `base` is the replay target and inherited nodes are
+//!   frozen history, so they stay empty rather than doubling their memory.
+//!
+//! A restored **checkpoint**'s `edit_log` IS rebuilt, from the vectors in its
+//! own file (`rvf-runtime`'s `iter_vectors`, minus the node's tombstones).
+//! It has to be: `promote()` replays the checkpoint chain into `base` and then
+//! discards the checkpoint files, so an empty log there would silently lose
+//! every vector checkpointed before the restart.
 //!
 //! Per-vector `texts` and `tags` ARE restored, from per-record metadata in
 //! each node's own `.rvf` file -- see `crate::meta`. Lineages written before
@@ -260,6 +262,10 @@ impl BranchableMemory {
                 spec.as_ref(),
                 &unstamped_nodes,
             )?);
+        }
+
+        for node in &mut ancestors {
+            node.rebuild_edit_log();
         }
 
         let working = if manifest.paused {

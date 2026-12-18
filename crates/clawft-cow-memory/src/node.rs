@@ -220,6 +220,18 @@ impl MemoryNode {
         Ok(())
     }
 
+    /// Rebuild `edit_log` from the vectors this node's own file holds, minus
+    /// its tombstones. A node reopened from disk starts with an empty log; a
+    /// checkpoint needs the real one because `promote` replays it.
+    pub(crate) fn rebuild_edit_log(&mut self) {
+        self.edit_log = self
+            .store
+            .iter_vectors()
+            .filter(|(id, _)| !self.tombstones.contains(id))
+            .map(|(id, v)| (id, v.to_vec()))
+            .collect();
+    }
+
     /// Stamp a freshly created, writable node with the lineage's embedder.
     ///
     /// No-op for a lineage with no embedder. A native COW child that already

@@ -54,7 +54,8 @@ use crate::types::{LineageEntry, MemoryDiff, MemoryStatus, NodeRole, VectorItem,
 /// [`BranchableMemory::open`] restores from (see `crate::manifest`), and so
 /// are each vector's text and tags, stored as per-record metadata in the
 /// vector's own file (see `crate::meta`). What still isn't restored:
-/// `working`'s uncommitted edits, and every node's `edit_log`. A lineage that
+/// `working`'s uncommitted edits (a checkpoint's own edit log *is* rebuilt
+/// from its file, so a restored lineage can still `promote`). A lineage that
 /// predates the manifest, or was never checkpointed/paused/etc., falls back
 /// to the original lossy base-only reopen.
 ///
