@@ -52,13 +52,14 @@ impl BranchableMemory {
         let new_id = CheckpointId::alloc();
         let new_path = self.dir.join(format!("node-{}.working.rvf", new_id.0));
         let opts = self.opts.clone();
-        let new_working = MemoryNode::child_of(
+        let mut new_working = MemoryNode::child_of(
             new_id,
             self.working.as_mut().expect("checked above"),
             &new_path,
             opts,
             Some("working".into()),
         )?;
+        new_working.stamp_fresh(self.embedder.as_ref())?;
 
         let mut frozen = self.working.replace(new_working).expect("checked above");
         frozen.label = Some(label);
@@ -108,13 +109,14 @@ impl BranchableMemory {
         let new_id = CheckpointId::alloc();
         let new_path = self.dir.join(format!("node-{}.working.rvf", new_id.0));
         let opts = self.opts.clone();
-        let new_working = MemoryNode::child_of(
+        let mut new_working = MemoryNode::child_of(
             new_id,
             self.head_node_mut(),
             &new_path,
             opts,
             Some("working".into()),
         )?;
+        new_working.stamp_fresh(self.embedder.as_ref())?;
         self.working = Some(new_working);
         self.write_manifest()?;
         Ok(())
@@ -155,13 +157,14 @@ impl BranchableMemory {
         let new_id = CheckpointId::alloc();
         let new_path = self.dir.join(format!("node-{}.working.rvf", new_id.0));
         let opts = self.opts.clone();
-        let new_working = MemoryNode::child_of(
+        let mut new_working = MemoryNode::child_of(
             new_id,
             self.head_node_mut(),
             &new_path,
             opts,
             Some("working".into()),
         )?;
+        new_working.stamp_fresh(self.embedder.as_ref())?;
         let old_working = self.working.replace(new_working).expect("checked above");
 
         let mut to_remove: Vec<PathBuf> = discarded.iter().map(|n| n.path.clone()).collect();
@@ -269,13 +272,14 @@ impl BranchableMemory {
         let new_id = CheckpointId::alloc();
         let new_path = self.dir.join(format!("node-{}.working.rvf", new_id.0));
         let opts = self.opts.clone();
-        let new_working = MemoryNode::child_of(
+        let mut new_working = MemoryNode::child_of(
             new_id,
             &mut self.base,
             &new_path,
             opts,
             Some("working".into()),
         )?;
+        new_working.stamp_fresh(self.embedder.as_ref())?;
         let old_working = self.working.replace(new_working).expect("checked above");
 
         let mut to_remove: Vec<PathBuf> =
@@ -324,6 +328,9 @@ impl BranchableMemory {
     }
 
     fn spawn_independent(&self, source: ForkSource, target_dir: &Path) -> Result<BranchableMemory> {
+        // Fail closed before touching the target: every node about to be
+        // inherited must carry this lineage's embedder stamp.
+        self.verify_chain_stamps()?;
         std::fs::create_dir_all(target_dir)?;
 
         // The new lineage's `inherited` chain: read-only reopens of every
@@ -375,17 +382,19 @@ impl BranchableMemory {
             self.opts.clone(),
             Some("base".into()),
         )?;
+        new_base.stamp_fresh(self.embedder.as_ref())?;
 
         let new_working_id = CheckpointId::alloc();
         let new_working_path = target_dir.join(format!("node-{}.working.rvf", new_working_id.0));
         let opts = self.opts.clone();
-        let new_working = MemoryNode::child_of(
+        let mut new_working = MemoryNode::child_of(
             new_working_id,
             &mut new_base,
             &new_working_path,
             opts,
             Some("working".into()),
         )?;
+        new_working.stamp_fresh(self.embedder.as_ref())?;
 
         let child = BranchableMemory {
             dir: target_dir.to_path_buf(),
@@ -394,6 +403,8 @@ impl BranchableMemory {
             ancestors: Vec::new(),
             base: new_base,
             inherited,
+            embedder: self.embedder.clone(),
+            unstamped_nodes: self.unstamped_nodes.clone(),
         };
         child.write_manifest()?;
         Ok(child)

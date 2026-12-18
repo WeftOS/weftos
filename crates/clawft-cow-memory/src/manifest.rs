@@ -28,6 +28,11 @@
 //!   reopens still parked (`working` stays `None`); `resume()` afterward
 //!   works exactly as it would have pre-restart.
 //!
+//! - The embedder identity (`embedder_id`, with `dimension`) and the list of
+//!   node files that predate its stamp. Reopen verifies the manifest against
+//!   every node file's own file-level stamp and fails closed on any
+//!   disagreement -- see `crate::embedder`.
+//!
 //! # What is NOT restored (documented loss, not a bug)
 //!
 //! - `working`'s own uncommitted edits/tombstones/texts/tags, when the
@@ -56,11 +61,15 @@ use rvf_runtime::{RvfOptions, RvfStore};
 use serde::{Deserialize, Serialize};
 
 use crate::branchable_memory::BranchableMemory;
+use crate::embedder::{self, EmbedderSpec};
 use crate::error::{CowMemoryError, Result};
 use crate::id_gen;
 use crate::node::{CheckpointId, MemoryNode};
 
-const MANIFEST_SCHEMA_VERSION: u32 = 1;
+/// Written by this version. Schema 1 (no `embedder_id`/`unstamped_nodes`) is
+/// still read: it is a lineage with no embedder discipline.
+const MANIFEST_SCHEMA_VERSION: u32 = 2;
+const MANIFEST_MIN_SCHEMA_VERSION: u32 = 1;
 const MANIFEST_FILE_NAME: &str = "manifest.json";
 const MANIFEST_TMP_FILE_NAME: &str = "manifest.json.tmp";
 
@@ -88,6 +97,12 @@ struct LineageManifest {
     paused: bool,
     next_checkpoint_id: u64,
     next_vector_id: u64,
+    /// `None`: no embedder discipline (every schema-1 manifest).
+    #[serde(default)]
+    embedder_id: Option<String>,
+    /// Node files that predate the embedder stamp -- see `crate::embedder`.
+    #[serde(default)]
+    unstamped_nodes: Vec<String>,
     ancestors: Vec<ManifestNode>,
     base: ManifestNode,
     inherited: Vec<ManifestNode>,
@@ -111,12 +126,16 @@ fn manifest_node_for(node: &MemoryNode, role: ManifestRole) -> ManifestNode {
 
 impl BranchableMemory {
     fn build_manifest(&self) -> LineageManifest {
+        let mut unstamped_nodes: Vec<String> = self.unstamped_nodes.iter().cloned().collect();
+        unstamped_nodes.sort();
         LineageManifest {
             schema_version: MANIFEST_SCHEMA_VERSION,
             dimension: self.opts.dimension,
             paused: self.working.is_none(),
             next_checkpoint_id: CheckpointId::watermark(),
             next_vector_id: id_gen::watermark(),
+            embedder_id: self.embedder.as_ref().map(|e| e.id().to_string()),
+            unstamped_nodes,
             ancestors: self
                 .ancestors
                 .iter()
@@ -169,12 +188,14 @@ impl BranchableMemory {
                 path: path.clone(),
                 reason: format!("failed to parse manifest json: {e}"),
             })?;
-        if manifest.schema_version != MANIFEST_SCHEMA_VERSION {
+        if !(MANIFEST_MIN_SCHEMA_VERSION..=MANIFEST_SCHEMA_VERSION)
+            .contains(&manifest.schema_version)
+        {
             return Err(CowMemoryError::ManifestCorrupt {
                 path,
                 reason: format!(
-                    "unsupported manifest schema_version {} (expected {})",
-                    manifest.schema_version, MANIFEST_SCHEMA_VERSION
+                    "unsupported manifest schema_version {} (expected {}..={})",
+                    manifest.schema_version, MANIFEST_MIN_SCHEMA_VERSION, MANIFEST_SCHEMA_VERSION
                 ),
             });
         }
@@ -203,14 +224,42 @@ impl BranchableMemory {
             ..Default::default()
         };
 
-        let mut base = Self::reopen_node(dir, &manifest.base, false)?;
+        let spec = manifest
+            .embedder_id
+            .as_ref()
+            .map(|id| EmbedderSpec::new(id.clone(), manifest.dimension))
+            .transpose()?;
+        let unstamped_nodes: HashSet<String> = manifest.unstamped_nodes.iter().cloned().collect();
+
+        let mut base = Self::reopen_node(
+            dir,
+            &manifest.base,
+            false,
+            manifest.dimension,
+            spec.as_ref(),
+            &unstamped_nodes,
+        )?;
         let mut ancestors: Vec<MemoryNode> = Vec::with_capacity(manifest.ancestors.len());
         for n in &manifest.ancestors {
-            ancestors.push(Self::reopen_node(dir, n, true)?);
+            ancestors.push(Self::reopen_node(
+                dir,
+                n,
+                true,
+                manifest.dimension,
+                spec.as_ref(),
+                &unstamped_nodes,
+            )?);
         }
         let mut inherited = Vec::with_capacity(manifest.inherited.len());
         for n in &manifest.inherited {
-            inherited.push(Self::reopen_node(dir, n, true)?);
+            inherited.push(Self::reopen_node(
+                dir,
+                n,
+                true,
+                manifest.dimension,
+                spec.as_ref(),
+                &unstamped_nodes,
+            )?);
         }
 
         let working = if manifest.paused {
@@ -222,13 +271,15 @@ impl BranchableMemory {
             };
             let working_id = CheckpointId::alloc();
             let working_path = dir.join(format!("node-{}.working.rvf", working_id.0));
-            Some(MemoryNode::child_of(
+            let mut working = MemoryNode::child_of(
                 working_id,
                 head,
                 &working_path,
                 opts.clone(),
                 Some("working".into()),
-            )?)
+            )?;
+            working.stamp_fresh(spec.as_ref())?;
+            Some(working)
         };
 
         Ok(Some(BranchableMemory {
@@ -238,16 +289,34 @@ impl BranchableMemory {
             ancestors,
             base,
             inherited,
+            embedder: spec,
+            unstamped_nodes,
         }))
     }
 
-    fn reopen_node(dir: &Path, n: &ManifestNode, read_only: bool) -> Result<MemoryNode> {
+    fn reopen_node(
+        dir: &Path,
+        n: &ManifestNode,
+        read_only: bool,
+        dimension: u16,
+        spec: Option<&EmbedderSpec>,
+        unstamped_nodes: &HashSet<String>,
+    ) -> Result<MemoryNode> {
         let path = dir.join(&n.file_name);
         let store = if read_only {
             RvfStore::open_readonly(&path)?
         } else {
             RvfStore::open(&path)?
         };
+        // The manifest is authoritative for the lineage's identity, but a
+        // node file that disagrees with it is a lineage we cannot trust.
+        embedder::verify_node(spec, &store, unstamped_nodes.contains(&n.file_name))?;
+        if store.dimension() != dimension {
+            return Err(CowMemoryError::DimensionMismatch {
+                expected: usize::from(dimension),
+                got: usize::from(store.dimension()),
+            });
+        }
         let mut node = MemoryNode::adopt(CheckpointId::alloc(), store, path, n.label.clone());
         node.created_at_ms = n.created_at_ms;
         node.frozen = read_only;

@@ -44,14 +44,20 @@
 //!   `crate::manifest`), but `working`'s uncommitted edits between
 //!   checkpoints are still lost on an unclean restart, by design (a
 //!   manifest write is not triggered per-`ingest`).
-//! - The `embedder_id` stamp-and-enforce discipline the plan calls for
-//!   (§3, "DESIGN CONSTRAINT") -- `RvfOptions` has no field for it and this
-//!   crate does not yet add a sidecar for one; see the crate's test/report
-//!   notes for why this is flagged as a Phase 2 open question rather than
-//!   silently skipped.
+//!
+//! # Embedder discipline
+//!
+//! A lineage made with [`BranchableMemory::create_with_embedder`] records its
+//! `embedder_id` and dimension in its manifest and in every node file, and
+//! `open_with_embedder`, `branch`, `fork` and composition fail closed with
+//! [`CowMemoryError::EmbedderMismatch`] on any disagreement. A lineage made
+//! with plain `create` has no embedder discipline and is never treated as
+//! compatible with a stamped one; [`BranchableMemory::adopt_embedder`] is the
+//! explicit migration. See `crate::embedder` for the full policy.
 
 mod branchable_memory;
 mod chain_walk;
+mod embedder;
 mod error;
 mod id_gen;
 mod manifest;
@@ -62,6 +68,7 @@ mod types;
 
 pub use branchable_memory::BranchableMemory;
 pub use chain_walk::ScoredId;
+pub use embedder::EmbedderSpec;
 pub use error::{CowMemoryError, Result};
 pub use node::CheckpointId;
 pub use types::{

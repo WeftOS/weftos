@@ -4,12 +4,14 @@
 //! `branch`/`fork`) live in `ops.rs` as a second `impl` block, split out
 //! purely to keep any one file under ~500 lines.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use rvf_runtime::options::DistanceMetric;
 use rvf_runtime::{QueryOptions, RvfOptions};
 
 use crate::chain_walk::{self, ScoredId};
+use crate::embedder::{self, EmbedderSpec};
 use crate::error::{CowMemoryError, Result};
 use crate::id_gen::next_vector_id;
 use crate::node::{CheckpointId, MemoryNode};
@@ -72,11 +74,23 @@ pub struct BranchableMemory {
     pub(crate) ancestors: Vec<MemoryNode>,
     pub(crate) base: MemoryNode,
     pub(crate) inherited: Vec<MemoryNode>,
+    /// The embedder this lineage is stamped with, or `None` for a lineage
+    /// with no embedder discipline (see `crate::embedder`).
+    pub(crate) embedder: Option<EmbedderSpec>,
+    /// File names of nodes that predate the embedder stamp (only ever
+    /// non-empty after [`BranchableMemory::adopt_embedder`]); a stamped
+    /// lineage tolerates a missing file stamp for exactly these.
+    pub(crate) unstamped_nodes: HashSet<String>,
 }
 
 impl BranchableMemory {
     /// Create a new lineage at `dir` (created if missing) for vectors of the
     /// given `dimension`. Forces `DistanceMetric::L2` (see crate docs).
+    ///
+    /// The lineage has **no embedder discipline**: nothing records which
+    /// model produced its vectors, so nothing stops it being mixed with
+    /// vectors from another. Prefer [`BranchableMemory::create_with_embedder`];
+    /// see `crate::embedder` for how unstamped lineages are treated.
     pub fn create(dir: impl AsRef<Path>, dimension: u16) -> Result<Self> {
         let mut opts = RvfOptions {
             dimension,
@@ -86,32 +100,69 @@ impl BranchableMemory {
         Self::create_with_options(dir, opts)
     }
 
+    /// Create a new lineage stamped with `embedder_id` at `dimension`.
+    ///
+    /// The identity is recorded in the manifest and in every node file, and
+    /// [`open_with_embedder`](Self::open_with_embedder), `branch`, `fork` and
+    /// `ComposedMemory` refuse to cross a disagreement. See `crate::embedder`.
+    ///
+    /// # Errors
+    ///
+    /// [`CowMemoryError::InvalidEmbedderId`] / [`CowMemoryError::InvalidDimension`]
+    /// for an unusable id or a zero dimension, plus the usual I/O and RVF errors.
+    pub fn create_with_embedder(
+        dir: impl AsRef<Path>,
+        embedder_id: impl Into<String>,
+        dimension: u16,
+    ) -> Result<Self> {
+        let spec = EmbedderSpec::new(embedder_id, dimension)?;
+        let opts = RvfOptions {
+            dimension,
+            metric: DistanceMetric::L2,
+            ..Default::default()
+        };
+        Self::create_inner(dir.as_ref(), opts, Some(spec))
+    }
+
     /// Create a new lineage with caller-supplied `RvfOptions` (HNSW
     /// parameters, witness config, security policy, ...). `metric` is
     /// always overridden to `L2` regardless of what's passed in -- see
-    /// `crate::normalize` for why this is not optional.
-    pub fn create_with_options(dir: impl AsRef<Path>, mut opts: RvfOptions) -> Result<Self> {
+    /// `crate::normalize` for why this is not optional. Like
+    /// [`create`](Self::create), the lineage has no embedder discipline.
+    pub fn create_with_options(dir: impl AsRef<Path>, opts: RvfOptions) -> Result<Self> {
+        Self::create_inner(dir.as_ref(), opts, None)
+    }
+
+    fn create_inner(
+        dir: &Path,
+        mut opts: RvfOptions,
+        embedder: Option<EmbedderSpec>,
+    ) -> Result<Self> {
         if opts.dimension == 0 {
             return Err(CowMemoryError::InvalidDimension);
         }
         opts.metric = DistanceMetric::L2;
 
-        let dir = dir.as_ref().to_path_buf();
+        let dir = dir.to_path_buf();
         std::fs::create_dir_all(&dir)?;
 
         let base_id = CheckpointId::alloc();
         let base_path = dir.join(format!("node-{}.base.rvf", base_id.0));
-        let mut base = MemoryNode::create_root(base_id, &base_path, opts.clone(), Some("base".into()))?;
+        let mut base =
+            MemoryNode::create_root(base_id, &base_path, opts.clone(), Some("base".into()))?;
+        // Stamp the root before `child_of` freezes it; children inherit.
+        base.stamp_fresh(embedder.as_ref())?;
 
         let working_id = CheckpointId::alloc();
         let working_path = dir.join(format!("node-{}.working.rvf", working_id.0));
-        let working = MemoryNode::child_of(
+        let mut working = MemoryNode::child_of(
             working_id,
             &mut base,
             &working_path,
             opts.clone(),
             Some("working".into()),
         )?;
+        working.stamp_fresh(embedder.as_ref())?;
 
         let mem = Self {
             dir,
@@ -120,6 +171,8 @@ impl BranchableMemory {
             ancestors: Vec::new(),
             base,
             inherited: Vec::new(),
+            embedder,
+            unstamped_nodes: HashSet::new(),
         };
         mem.write_manifest()?;
         Ok(mem)
@@ -155,6 +208,10 @@ impl BranchableMemory {
         let base_id = CheckpointId::alloc();
         let mut base = MemoryNode::adopt(base_id, base_store, base_path, Some("base".into()));
 
+        // A pre-manifest lineage predates the embedder stamp: a base that
+        // carries one is a lineage we cannot vouch for, so fail closed.
+        embedder::verify_node(None, &base.store, false)?;
+
         let working_id = CheckpointId::alloc();
         let working_path = dir.join(format!("node-{}.working.rvf", working_id.0));
         let working = MemoryNode::child_of(
@@ -172,7 +229,104 @@ impl BranchableMemory {
             ancestors: Vec::new(),
             base,
             inherited: Vec::new(),
+            embedder: None,
+            unstamped_nodes: HashSet::new(),
         })
+    }
+
+    /// Reopen a lineage and require it to be stamped with exactly
+    /// `embedder_id` at `dimension`.
+    ///
+    /// # Errors
+    ///
+    /// [`CowMemoryError::EmbedderMismatch`] if the lineage is stamped with a
+    /// different embedder or dimension, or has no embedder discipline at all
+    /// (`"<none>"`; see [`adopt_embedder`](Self::adopt_embedder) for the
+    /// explicit migration), plus everything [`open`](Self::open) can return.
+    pub fn open_with_embedder(
+        dir: impl AsRef<Path>,
+        embedder_id: impl Into<String>,
+        dimension: u16,
+    ) -> Result<Self> {
+        let want = EmbedderSpec::new(embedder_id, dimension)?;
+        let mem = Self::open(dir)?;
+        mem.require_embedder(&want)?;
+        Ok(mem)
+    }
+
+    /// Explicit migration: stamp a lineage that has no embedder discipline
+    /// with `embedder_id` at `dimension`, then return it open.
+    ///
+    /// Only a lineage with no embedder can be adopted -- a lineage already
+    /// stamped (with this or any other embedder) fails with
+    /// [`CowMemoryError::EmbedderMismatch`], so a stamp is never overwritten.
+    /// The lineage's dimension must equal `dimension`. Existing node files
+    /// are frozen and cannot be re-stamped; they are recorded in the manifest
+    /// as predating the stamp, and every node created from here on is stamped.
+    /// This is a one-way, caller-asserted claim: this crate cannot verify
+    /// that the vectors really came from `embedder_id`.
+    pub fn adopt_embedder(
+        dir: impl AsRef<Path>,
+        embedder_id: impl Into<String>,
+        dimension: u16,
+    ) -> Result<Self> {
+        let want = EmbedderSpec::new(embedder_id, dimension)?;
+        let mut mem = Self::open(dir)?;
+        if let Some(have) = &mem.embedder {
+            return Err(embedder::mismatch(embedder::NONE_LABEL, have));
+        }
+        if mem.opts.dimension != dimension {
+            return Err(embedder::mismatch(
+                &want,
+                format!("{}@{}", embedder::NONE_LABEL, mem.opts.dimension),
+            ));
+        }
+        // Every frozen node predates the stamp; `working` was derived by
+        // `open` just now and is stamped below.
+        let legacy: HashSet<String> = mem
+            .ancestors
+            .iter()
+            .chain(std::iter::once(&mem.base))
+            .chain(mem.inherited.iter())
+            .filter_map(|n| n.path.file_name().and_then(|f| f.to_str()))
+            .map(str::to_string)
+            .collect();
+        mem.embedder = Some(want);
+        mem.unstamped_nodes = legacy;
+        if let Some(working) = mem.working.as_mut() {
+            working.stamp_fresh(mem.embedder.as_ref())?;
+        }
+        mem.write_manifest()?;
+        Ok(mem)
+    }
+
+    /// The embedder this lineage is stamped with, or `None` for a lineage
+    /// with no embedder discipline (see `crate::embedder`).
+    pub fn embedder(&self) -> Option<&EmbedderSpec> {
+        self.embedder.as_ref()
+    }
+
+    /// Fail closed unless this lineage is stamped with exactly `want`.
+    pub(crate) fn require_embedder(&self, want: &EmbedderSpec) -> Result<()> {
+        match &self.embedder {
+            Some(have) if have == want => Ok(()),
+            Some(have) => Err(embedder::mismatch(want, have)),
+            None => Err(embedder::mismatch(want, embedder::NONE_LABEL)),
+        }
+    }
+
+    /// Check every node in the chain against the lineage's embedder. Used
+    /// before a `branch`/`fork` hands this lineage's history to a new one.
+    pub(crate) fn verify_chain_stamps(&self) -> Result<()> {
+        for n in self.chain_priority_order() {
+            let listed = n
+                .path
+                .file_name()
+                .and_then(|f| f.to_str())
+                .is_some_and(|f| self.unstamped_nodes.contains(f));
+            embedder::verify_node(self.embedder.as_ref(), &n.store, listed)?;
+        }
+        Ok(())
     }
 
     fn find_base_file(dir: &Path) -> Result<PathBuf> {
@@ -299,7 +453,9 @@ impl BranchableMemory {
             &self.working,
             self.ancestors.is_empty(),
             self.inherited.is_empty(),
-            self.working.as_ref().is_some_and(|w| w.store.is_cow_child()),
+            self.working
+                .as_ref()
+                .is_some_and(|w| w.store.is_cow_child()),
         ) {
             return chain_walk::query_single_parent(working, &self.base, &normalized, k, &qopts);
         }

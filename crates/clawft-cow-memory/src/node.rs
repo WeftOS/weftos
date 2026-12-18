@@ -11,6 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rvf_runtime::RvfStore;
 use rvf_types::DerivationType;
 
+use crate::embedder::{self, EmbedderSpec};
 use crate::error::{CowMemoryError, Result};
 use crate::types::VectorTags;
 
@@ -216,6 +217,22 @@ impl MemoryNode {
         self.store = RvfStore::open(&self.path)?;
         self.frozen = false;
         Ok(())
+    }
+
+    /// Stamp a freshly created, writable node with the lineage's embedder.
+    ///
+    /// No-op for a lineage with no embedder. A native COW child that already
+    /// reads the exact stamp through its parent is also skipped: it inherits
+    /// it on every reopen, so a write would only add a metadata snapshot. A
+    /// `derive`d child inherits only in memory, so it always writes.
+    pub(crate) fn stamp_fresh(&mut self, spec: Option<&EmbedderSpec>) -> Result<()> {
+        let Some(spec) = spec else {
+            return Ok(());
+        };
+        if self.store.is_cow_child() && embedder::has_stamp(&self.store, spec) {
+            return Ok(());
+        }
+        embedder::write_stamp(&mut self.store, spec)
     }
 
     /// Whether `id` is in this node's own slab (not read through from a

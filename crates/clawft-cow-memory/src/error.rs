@@ -55,6 +55,23 @@ pub enum CowMemoryError {
         path: std::path::PathBuf,
         reason: String,
     },
+
+    /// Two embedder identities that must agree do not: a lineage opened
+    /// under a different `embedder_id`/`dimension` than the caller expects,
+    /// a layer in a branch/fork/compose stack stamped differently from the
+    /// rest, or a stamp that is missing or unreadable where one is required.
+    /// Both sides are rendered `"<embedder_id>@<dimension>"`, or `"<none>"`
+    /// (a lineage with no embedder discipline), `"<unstamped>"` (a node file
+    /// with no stamp) or `"<corrupt stamp>"`. Vectors from different
+    /// embedders are not comparable, so this always fails closed -- see
+    /// `crate::embedder`.
+    #[error("embedder mismatch: expected {expected}, found {actual}")]
+    EmbedderMismatch { expected: String, actual: String },
+
+    /// An `embedder_id` that cannot be stamped: empty, or longer than the
+    /// 256-byte limit.
+    #[error("invalid embedder id: {reason}")]
+    InvalidEmbedderId { reason: String },
 }
 
 impl From<rvf_types::RvfError> for CowMemoryError {
