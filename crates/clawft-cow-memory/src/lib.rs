@@ -45,6 +45,18 @@
 //!   checkpoints are still lost on an unclean restart, by design (a
 //!   manifest write is not triggered per-`ingest`).
 //!
+//! # Composition
+//!
+//! [`ComposedMemory`] stacks immutable, content-named sealed layers (written
+//! by [`seal_layer`], named by [`layer_digest`]) under a writable
+//! [`BranchableMemory`] tip and answers one query across all of them with a
+//! fixed precedence: the topmost layer's vector for an id wins, a tombstone
+//! hides everything below it, and ties break by layer then id. Its
+//! [`view_name`](ComposedMemory::view_name) is a deterministic SHAKE-256 over
+//! the layer names and the tip's committed content. Compaction over any of
+//! this is refused ([`CowMemoryError::CompactionBlockedUntilU1`]) until the
+//! upstream copy-on-write fix lands. See `crate::compose`.
+//!
 //! # Embedder discipline
 //!
 //! A lineage made with [`BranchableMemory::create_with_embedder`] records its
@@ -57,6 +69,8 @@
 
 mod branchable_memory;
 mod chain_walk;
+mod compose;
+mod compose_query;
 mod embedder;
 mod error;
 mod id_gen;
@@ -65,13 +79,18 @@ mod meta;
 mod node;
 mod normalize;
 mod ops;
+mod sealed;
+mod shake;
+mod tip;
 mod types;
 
 pub use branchable_memory::BranchableMemory;
 pub use chain_walk::ScoredId;
+pub use compose::{ComposedHit, ComposedMemory, LayerInfo, LayerRole, SealedLayerSpec};
 pub use embedder::EmbedderSpec;
 pub use error::{CowMemoryError, Result};
 pub use node::CheckpointId;
+pub use sealed::{layer_digest, seal_layer};
 pub use types::{
     LineageEntry, MemoryDiff, MemoryStatus, NodeRole, PromoteReport, VectorItem, VectorTags,
 };

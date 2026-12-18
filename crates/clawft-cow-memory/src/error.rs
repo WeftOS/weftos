@@ -79,6 +79,31 @@ pub enum CowMemoryError {
     /// 256-byte limit.
     #[error("invalid embedder id: {reason}")]
     InvalidEmbedderId { reason: String },
+
+    /// A sealed layer's file does not hash to the name it was given. The
+    /// layer is not opened. `index` is its position in the layer list handed
+    /// to `ComposedMemory::open`; `expected` and `actual` are the 32-byte
+    /// SHAKE-256 digests in lowercase hex. See `crate::compose`.
+    #[error("sealed layer {index} digest mismatch: expected {expected}, found {actual}")]
+    LayerDigestMismatch {
+        index: usize,
+        expected: String,
+        actual: String,
+    },
+
+    /// A sealed layer (or the layer list) is unusable even though its digest
+    /// matched: not a standalone RVF file, wrong metric, vectors that are not
+    /// unit length, a malformed tombstone set, a vector that is also
+    /// tombstoned, or the same layer named twice.
+    #[error("sealed layer {index} is invalid: {reason}")]
+    LayerInvalid { index: usize, reason: String },
+
+    /// `compact()` was called on a lineage or composed view. Compaction
+    /// rewrites a node's file in place, which is unsafe while other nodes
+    /// read through it copy-on-write (ADR-128 upstream item U1), so it is
+    /// refused until that lands. Nothing on disk is touched.
+    #[error("compaction is blocked over copy-on-write layers until upstream U1 lands")]
+    CompactionBlockedUntilU1,
 }
 
 impl From<rvf_types::RvfError> for CowMemoryError {
