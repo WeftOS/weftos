@@ -131,7 +131,7 @@ pub enum VoiceMode {
 }
 
 impl VoiceMode {
-    /// True when this mode would prefer an hosted path (subject to key + health).
+    /// True when this mode would prefer a hosted path (subject to key + health).
     pub fn prefers_hosted(self) -> bool {
         matches!(self, Self::HostedS2s | Self::HostedHybrid)
     }

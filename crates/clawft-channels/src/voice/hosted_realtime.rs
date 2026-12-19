@@ -339,7 +339,7 @@ pub async fn connect_hello(
     })
 }
 
-/// Outcome of starting an hosted session with graceful local fallback (WEFT-691).
+/// Outcome of starting a hosted session with graceful local fallback (WEFT-691).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostedSessionStart {
     /// Realtime hello succeeded; use cloud path.

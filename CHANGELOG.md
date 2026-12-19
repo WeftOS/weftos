@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Vendor-name pass: the hosted API and the agent host are named by role, not by vendor.**
+  New names: provider id and config key `hosted` (was `xai`), `voice.hosted` and voice modes
+  `hosted_s2s` / `hosted_hybrid` (were `voice.xai`, `xai_s2s`, `xai_hybrid`), `WEFTOS_HOSTED_API_KEY`
+  (was `XAI_API_KEY`), Cargo feature `voice-hosted` (was `voice-xai`), `weftos init --tapestry` and
+  `weftos team --tapestry` (were `--grok`), host name `tapestry` (was `grok`), and the project
+  config directory `.tapestry/` (was `.grok/`; an existing `.grok/` directory is not migrated). The old config keys, mode values, host names,
+  CLI flags and the old API-key variable are still read, so existing configs keep loading; new
+  writes use the new names. The hosted provider and the hosted voice path no longer have a built-in
+  endpoint or model: set `providers.hosted.apiBase` and `voice.hosted.endpoint` / `realtime_model`.
+  `scripts/vendor-marks-check.sh` (gate check 19, `scripts/build.sh vendor-marks-check`) keeps the
+  removed names out of code, config, scripts and live docs.
+
 ## [0.8.5] - 2026-12-19
 
 Release notes for 0.8.5. The range is `v0.8.4` to the 0.8.5 tip. `v0.8.5-rc.1` was tagged but

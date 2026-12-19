@@ -12,6 +12,7 @@
 
 ## alias: deprecated names still read (see each file for the exact names)
 
+crates/clawft-llm/src/router.rs 5   # deprecated model prefix `<old>/<model>` in released configs, still routed to the hosted provider
 crates/clawft-services/src/mcp/session_cap.rs 10   # X-MCP-Client / clientInfo.name values and audit records written by installed clients
 crates/clawft-types/src/config/mod.rs 8   # config key providers.<old>, provider_fallback_order entry, in released configs
 crates/clawft-types/src/config/voice.rs 10   # voice.mode values, [voice.<old>] table and the API-key env var, in released configs and shells
@@ -93,7 +94,7 @@ docs/tapestry-hub/weft-hub.md 20   # third-party name: the `xai-tool-protocol` /
 .planning/symposiums/liber-de-ludo-aleae/studies/S2-two-circuits-darwin-and-floors.md 6   # history; planning archive
 .planning/symposiums/liber-de-ludo-aleae/workshops/nova/index.html 1   # history; planning archive
 .planning/weftos.weavelogic.ai/06-interactive-playground-plan.md 1   # history; planning archive
-CHANGELOG.md 17   # history
+CHANGELOG.md 27   # history
 docs/adr/README.md 6   # history; ADR decision record
 docs/adr/adr-073-agent-workspace-cnvs-principles.md 5   # history; ADR decision record
 docs/adr/adr-074-interim-hosted-voice.md 54   # history; ADR decision record

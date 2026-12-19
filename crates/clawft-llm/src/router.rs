@@ -45,6 +45,18 @@ pub struct ProviderRouter {
     placement: Option<Arc<CachedResolver>>,
 }
 
+/// Deprecated model prefix of the hosted provider before the 2026-11
+/// vendor-name pass. Models configured as `<old>/<model>` still route to it.
+const LEGACY_HOSTED_PREFIX: &str = "xai/";
+
+/// Rewrite the deprecated hosted prefix to `hosted/`; `None` when `model` has
+/// no deprecated prefix.
+fn rename_legacy_prefix(model: &str) -> Option<String> {
+    model
+        .strip_prefix(LEGACY_HOSTED_PREFIX)
+        .map(|rest| format!("hosted/{rest}"))
+}
+
 impl ProviderRouter {
     /// Create a router from a list of provider configurations.
     ///
@@ -129,6 +141,8 @@ impl ProviderRouter {
     /// Returns `None` if no provider could be found (neither by prefix
     /// nor default).
     pub fn route(&self, model: &str) -> Option<(&dyn Provider, String)> {
+        let renamed = rename_legacy_prefix(model);
+        let model = renamed.as_deref().unwrap_or(model);
         // Check prefix matches first
         for (prefix, provider_name) in &self.prefix_map {
             if model.starts_with(prefix.as_str()) {
@@ -162,6 +176,8 @@ impl ProviderRouter {
     /// assert_eq!(model, "gpt-4o");
     /// ```
     pub fn strip_prefix(model: &str) -> (Option<String>, String) {
+        let renamed = rename_legacy_prefix(model);
+        let model = renamed.as_deref().unwrap_or(model);
         if let Some(slash_pos) = model.find('/') {
             let prefix = model[..slash_pos].to_string();
             let rest = model[slash_pos + 1..].to_string();
@@ -271,6 +287,31 @@ mod tests {
         let (provider, model) = router.route("unknown/model-x").unwrap();
         assert_eq!(provider.name(), "openai"); // falls back to default
         assert_eq!(model, "unknown/model-x"); // full string preserved
+    }
+
+    #[test]
+    fn deprecated_hosted_prefix_routes_to_hosted() {
+        let mut configs = test_configs();
+        configs.push(LlmProviderConfig {
+            name: "hosted".into(),
+            base_url: "https://hosted.example.invalid/v1".into(),
+            api_key_env: "WEFTOS_HOSTED_API_KEY".into(),
+            model_prefix: Some("hosted/".into()),
+            default_model: None,
+            headers: HashMap::new(),
+            timeout_secs: None,
+        });
+        let router = ProviderRouter::from_configs(configs);
+
+        let (provider, model) = router.route("xai/model-a").unwrap();
+        assert_eq!(provider.name(), "hosted");
+        assert_eq!(model, "model-a");
+
+        let (prefix, bare) = ProviderRouter::strip_prefix("xai/model-a");
+        assert_eq!(prefix.as_deref(), Some("hosted"));
+        assert_eq!(bare, "model-a");
+        // An unrelated prefix that merely contains the old name is untouched.
+        assert_eq!(ProviderRouter::strip_prefix("xaix/m").0.as_deref(), Some("xaix"));
     }
 
     #[test]
