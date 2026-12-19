@@ -148,7 +148,7 @@ weftos-pq-sign = { workspace = true, optional = true }
 ciborium = { workspace = true, optional = true }
 cognitum-gate-tilezero = { workspace = true, optional = true }
 ed25519-dalek = { workspace = true, optional = true }
-weftos-leaf-types = { version = "0.1.1", path = "../weftos-leaf-types", optional = true }
+weftos-leaf-types = { version = "0.1.2", path = "../weftos-leaf-types", optional = true }
 # ADR-063 E4: decode and verify compact edge envelopes from certified leaves.
 weftos-substrate-envelope = { workspace = true, optional = true }
 rand = { workspace = true, optional = true }

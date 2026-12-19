@@ -1,6 +1,6 @@
 [package]
 name = "eml-core"
-version = "0.1.0"
+version = "0.1.1"
 publish = true
 edition = "2021"
 description = "EML (exp-ln) universal function approximation — O(1) learned functions from data"
