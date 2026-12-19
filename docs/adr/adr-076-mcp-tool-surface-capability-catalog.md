@@ -2,7 +2,7 @@
 
 **Date**: 2026-07-30  
 **Status**: Accepted — implemented  
-**Updated**: 2026-12-04 (status audit); 2026-11-07 (`agent_list` now serves the joined agent directory over `agent.list`, `expose.list` and the catalog; `agent_get` added; see docs/grok-build-fork/agent-directory-design.md)  
+**Updated**: 2026-12-04 (status audit); 2026-11-07 (`agent_list` now serves the joined agent directory over `agent.list`, `expose.list` and the catalog; `agent_get` added; see docs/tapestry-fork/agent-directory-design.md)  
 **Deciders**: product + integration (owner: outbound MCP must be a designed API, not a dump of the agent registry)  
 **Depends-On**: ADR-070 (MCP registry ownership), ADR-075 (Grok/peer MCP clients)  
 **Relates-To**: ADR-073 (`WindowIntent`), ADR-074 (voice frontends), weave capabilities (`clawft-weave` capability map), HTTP `/api/*` facade

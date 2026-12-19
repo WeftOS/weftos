@@ -36,6 +36,19 @@ package.json 3   # ruflo host id `--host <id>` / spawnPlan.host.<id> / branch na
 scripts/tapestry-subagent-stop-hook.mjs 4   # ruflo host id `--host <id>` / spawnPlan.host.<id> / branch name / GROK_WORKSPACE_ROOT alias
 scripts/tapestry-team-bus.interop.test.mjs 5   # ruflo host id `--host <id>` / spawnPlan.host.<id> / branch name / GROK_WORKSPACE_ROOT alias
 scripts/tapestry-team-bus.mjs 4   # ruflo host id `--host <id>` / spawnPlan.host.<id> / branch name / GROK_WORKSPACE_ROOT alias
+Cargo.lock 6   # third-party name: the `xai-tool-protocol` / `xai-tool-types` crates and the WeftOS/grok-build fork URL (a git dependency; cannot be renamed here)
+crates/clawft-weave/Cargo.toml 2   # third-party name: the `xai-tool-protocol` / `xai-tool-types` crates and the WeftOS/grok-build fork URL (a git dependency; cannot be renamed here)
+crates/weft-computer-hub/Cargo.lock 6   # third-party name: the `xai-tool-protocol` / `xai-tool-types` crates and the WeftOS/grok-build fork URL (a git dependency; cannot be renamed here)
+crates/weft-computer-hub/Cargo.toml 6   # third-party name: the `xai-tool-protocol` / `xai-tool-types` crates and the WeftOS/grok-build fork URL (a git dependency; cannot be renamed here)
+crates/weft-computer-hub/src/config.rs 2   # third-party name: the `xai-tool-protocol` / `xai-tool-types` crates and the WeftOS/grok-build fork URL (a git dependency; cannot be renamed here)
+crates/weft-computer-hub/src/hub.rs 4   # third-party name: the `xai-tool-protocol` / `xai-tool-types` crates and the WeftOS/grok-build fork URL (a git dependency; cannot be renamed here)
+crates/weft-computer-hub/src/lib.rs 1   # third-party name: the `xai-tool-protocol` / `xai-tool-types` crates and the WeftOS/grok-build fork URL (a git dependency; cannot be renamed here)
+crates/weft-computer-hub/src/passkey.rs 1   # third-party name: the `xai-tool-protocol` / `xai-tool-types` crates and the WeftOS/grok-build fork URL (a git dependency; cannot be renamed here)
+crates/weft-computer-hub/src/relay.rs 2   # third-party name: the `xai-tool-protocol` / `xai-tool-types` crates and the WeftOS/grok-build fork URL (a git dependency; cannot be renamed here)
+crates/weft-computer-hub/src/server.rs 1   # third-party name: the `xai-tool-protocol` / `xai-tool-types` crates and the WeftOS/grok-build fork URL (a git dependency; cannot be renamed here)
+crates/weft-computer-hub/src/wire.rs 4   # third-party name: the `xai-tool-protocol` / `xai-tool-types` crates and the WeftOS/grok-build fork URL (a git dependency; cannot be renamed here)
+crates/weft-computer-hub/tests/refusals.rs 1   # third-party name: the `xai-tool-protocol` / `xai-tool-types` crates and the WeftOS/grok-build fork URL (a git dependency; cannot be renamed here)
+docs/tapestry-hub/weft-hub.md 20   # third-party name: the `xai-tool-protocol` / `xai-tool-types` crates and the WeftOS/grok-build fork URL (a git dependency; cannot be renamed here)
 
 ## history: archived or dated documents, not rewritten (owner rule 2026-11-11)
 
@@ -82,18 +95,18 @@ scripts/tapestry-team-bus.mjs 4   # ruflo host id `--host <id>` / spawnPlan.host
 .planning/weftos.weavelogic.ai/06-interactive-playground-plan.md 1   # history; planning archive
 CHANGELOG.md 17   # history
 docs/adr/README.md 6   # history; ADR decision record
-docs/adr/adr-073-agent-workspace-cnvs-principles.md 3   # history; ADR decision record
-docs/adr/adr-074-interim-hosted-voice.md 43   # history; ADR decision record
-docs/adr/adr-075-tapestry-weftos-mcp-client-bridge.md 47   # history; ADR decision record
+docs/adr/adr-073-agent-workspace-cnvs-principles.md 5   # history; ADR decision record
+docs/adr/adr-074-interim-hosted-voice.md 54   # history; ADR decision record
+docs/adr/adr-075-tapestry-weftos-mcp-client-bridge.md 51   # history; ADR decision record
 docs/adr/adr-076-mcp-tool-surface-capability-catalog.md 8   # history; ADR decision record
 docs/adr/adr-079-urth-digital-twin.md 1   # history; ADR decision record
-docs/adr/adr-096-metaharness-foundation.md 10   # history; ADR decision record
+docs/adr/adr-096-metaharness-foundation.md 11   # history; ADR decision record
 docs/adr/adr-097-metaharness-data-governance.md 2   # history; ADR decision record
 docs/adr/adr-101-inference-workload-kind.md 5   # history; ADR decision record
 docs/adr/adr-102-gateway-health-and-api-playground.md 1   # history; ADR decision record
 docs/adr/adr-109-agent-environment-profiles-and-local-doctor.md 3   # history; ADR decision record
 docs/adr/adr-110-agent-transcript-collection.md 3   # history; ADR decision record
-docs/adr/adr-112-agent-teams-define-apply-run.md 7   # history; ADR decision record
+docs/adr/adr-112-agent-teams-define-apply-run.md 8   # history; ADR decision record
 docs/adr/adr-126-mesh-object-store.md 1   # history; ADR decision record
 docs/handoff-tracker-ci-memory.md 2   # history
 docs/handoff.md 1   # history
@@ -249,3 +262,25 @@ docs/research/team-bus-codex-weftos-hosts.md 49   # history; dated research or h
 docs/research/team-bus-codex-weftos-review.md 17   # history; dated research or handoff
 docs/src/content/docs/weftos/vision/releases.mdx 17   # history
 docs/weftos/sprint11-symposium/v0.1.0-release-notes.md 1   # history
+config/diff-gate-approvals.toml 3   # owner-written approval ledger; agents never edit it
+docs/grok-build-fork/adr/gbf-002-mesh-bots-and-cos-top-bot.md 20   # history; design docs of the Tapestry fork that name its upstream; directory rename deferred (see lane report)
+docs/grok-build-fork/adr/gbf-003-computer-workload-and-desktops.md 5   # history; design docs of the Tapestry fork that name its upstream; directory rename deferred (see lane report)
+docs/grok-build-fork/features/mathew-decisions-1-16.md 6   # history; design docs of the Tapestry fork that name its upstream; directory rename deferred (see lane report)
+docs/grok-build-fork/features/rooms-and-doors-contract.md 2   # history; design docs of the Tapestry fork that name its upstream; directory rename deferred (see lane report)
+docs/grok-build-fork/features/surface-ir-figma-review.md 1   # history; design docs of the Tapestry fork that name its upstream; directory rename deferred (see lane report)
+docs/grok-build-fork/features/surface-ir-in-figma-brief.md 1   # history; design docs of the Tapestry fork that name its upstream; directory rename deferred (see lane report)
+docs/grok-build-fork/features/surface-ir-in-figma-handoff.md 2   # history; design docs of the Tapestry fork that name its upstream; directory rename deferred (see lane report)
+docs/grok-build-fork/pdr-mesh-bots.md 23   # history; design docs of the Tapestry fork that name its upstream; directory rename deferred (see lane report)
+docs/grok-build-fork/research/10-tapestry-control-plane.md 270   # history; design docs of the Tapestry fork that name its upstream; directory rename deferred (see lane report)
+docs/grok-build-fork/research/11-cos-as-top-level-bot.md 23   # history; design docs of the Tapestry fork that name its upstream; directory rename deferred (see lane report)
+docs/grok-build-fork/research/12-weftos-substrate-for-mesh-bots.md 16   # history; design docs of the Tapestry fork that name its upstream; directory rename deferred (see lane report)
+docs/grok-build-fork/research/13-grok-bot-usage-today.md 33   # history; design docs of the Tapestry fork that name its upstream; directory rename deferred (see lane report)
+docs/grok-build-fork/research/14-client-hq-orchestration.md 37   # history; design docs of the Tapestry fork that name its upstream; directory rename deferred (see lane report)
+docs/plans/lanes-2026-12-13/batch6-progress.md 4   # history; dated plan or board export
+docs/plans/lanes-2026-12-13/progress-mq-cogbus.md 3   # history; dated plan or board export
+docs/research/adr-status-audit-2026-12-04.md 1   # history; dated research or handoff
+docs/research/apple-foundation-models-2026-11-10.md 11   # history; dated research or handoff
+docs/research/macos-sandbox-route-2026-11-15.md 1   # history; dated research or handoff
+docs/research/personal-vault-2026-11-15.md 1   # history; dated research or handoff
+docs/tapestry-leader/u1-bot-host-plan.md 2   # history; design docs of the Tapestry fork that name its upstream; directory rename deferred (see lane report)
+reports/readiness-hub-land-20261115.md 5   # history; dated report

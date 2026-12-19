@@ -2,7 +2,7 @@
 
 **Date**: 2026-07-30  
 **Status**: Accepted — partially implemented  
-**Updated**: 2026-12-04  
+**Updated**: 2026-12-19 (file renamed by role in the vendor-name pass; vendor names in the body are history; 2026-12-04 status audit)  
 **Deciders**: product + voice (owner: local stack is acceptable long-term but currently **sub-par** for realtime agent control; use best available cloud voice in the interim)  
 **Depends-On**: ADR-053 (STT backend seam), ADR-061 (conversational loop shape), ADR-068 (full-duplex edge)  
 **Relates-To**: ADR-060 (local Hermes LLM), ADR-073 (voice → `WindowIntent`), xAI Voice docs (`wss://api.x.ai/v1/realtime`, Grok STT/TTS APIs)

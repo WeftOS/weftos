@@ -2,7 +2,7 @@
 
 **Date**: 2026-07-30  
 **Status**: Accepted — partially implemented  
-**Updated**: 2026-12-04  
+**Updated**: 2026-12-19 (file renamed by role in the vendor-name pass; vendor names in the body are history; 2026-12-04 status audit)  
 **Deciders**: product + integration (owner: Grok CLI must drive a live WeftOS instance as a first-class agent client)  
 **Depends-On**: ADR-070 (MCP registry ownership), existing `weft mcp-server` / `McpServerShell`  
 **Relates-To**: ADR-054 (claude-flow via MCP), ADR-073 (`WindowIntent` + MCP as equal intent source), ADR-074 (xAI voice; separate from CLI MCP), **ADR-076** (tool surface principles + capability catalog), Claude outbound bridge in `docs/guides/tool-calls.md`

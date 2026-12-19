@@ -1,4 +1,4 @@
-//! The watched inbox: one append-only status log per Grok Bot under
+//! The watched inbox: one append-only status log per Tapestry Bot under
 //! `~/.config/weftos/cos/inbox/<bot>.md`.
 //!
 //! Bots append one line per update. The CoS keeps a persisted cursor per file
@@ -494,6 +494,6 @@ mod tests {
 
     #[test]
     fn bot_names_are_validated() {
-        assert!(valid_bot_name("grok-1_a") && !valid_bot_name("") && !valid_bot_name("a.b") && !valid_bot_name("a b") && !valid_bot_name(&"x".repeat(65)));
+        assert!(valid_bot_name("bot-1_a") && !valid_bot_name("") && !valid_bot_name("a.b") && !valid_bot_name("a b") && !valid_bot_name(&"x".repeat(65)));
     }
 }

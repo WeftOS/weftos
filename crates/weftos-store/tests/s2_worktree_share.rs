@@ -14,7 +14,7 @@ fn publish_shares_docs_skips_secrets_symlinks_and_bad_paths() {
     std::os::unix::fs::symlink("/etc/passwd", d.path().join("link")).unwrap();
     let b = setup();
     let ps = paths(&[
-        "docs/grok-build-fork/rooms.md",
+        "docs/tapestry-fork/rooms.md",
         ".planning/plan.md",
         "src/lib.rs",
         ".env",
@@ -51,7 +51,7 @@ fn publish_shares_docs_skips_secrets_symlinks_and_bad_paths() {
     // findable by title or path, from the manifest alone
     let hits = find_docs(&m, "rooms and doors");
     assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].path, "docs/grok-build-fork/rooms.md");
+    assert_eq!(hits[0].path, "docs/tapestry-fork/rooms.md");
     assert_eq!(find_docs(&m, "").len(), 2);
     // never visible through the asset overlay, never promoted as an asset
     assert!(
@@ -59,7 +59,7 @@ fn publish_shares_docs_skips_secrets_symlinks_and_bad_paths() {
             .list("")
             .unwrap()
             .iter()
-            .all(|m| !m.key.contains("grok-build-fork") && !m.key.starts_with(".wt/"))
+            .all(|m| !m.key.contains("tapestry-fork") && !m.key.starts_with(".wt/"))
     );
     assert!(b.get(WT, ".wt/tree/.env").unwrap().is_none());
 }
@@ -68,7 +68,7 @@ fn publish_shares_docs_skips_secrets_symlinks_and_bad_paths() {
 fn republish_is_incremental_and_removes_deleted_files() {
     let d = tree_dir();
     let b = setup();
-    let ps = paths(&["docs/grok-build-fork/rooms.md", "src/lib.rs"]);
+    let ps = paths(&["docs/tapestry-fork/rooms.md", "src/lib.rs"]);
     fn mk<'a>(d: &'a std::path::Path, ps: &'a [String], head: &'a str) -> TreeSource<'a> {
         TreeSource {
             root: d,
@@ -88,7 +88,7 @@ fn republish_is_incremental_and_removes_deleted_files() {
     let r = publish_tree(&b, WT, &mk(d.path(), &ps, "b2"), &Limits::default(), 7_000).unwrap();
     assert_eq!((r.uploaded, r.unchanged), (1, 1));
     let lib = obj(&b, "src/lib.rs");
-    let ps2 = paths(&["docs/grok-build-fork/rooms.md"]);
+    let ps2 = paths(&["docs/tapestry-fork/rooms.md"]);
     let r = publish_tree(&b, WT, &mk(d.path(), &ps2, "b3"), &Limits::default(), 8_000).unwrap();
     // lane D3: the dropped file is retired (kept for the grace), then swept by a later publish
     assert_eq!((r.removed, r.retired), (0, 1));
@@ -104,7 +104,7 @@ fn limits_are_enforced() {
     let d = tree_dir();
     let b = setup();
     let ps = paths(&[
-        "docs/grok-build-fork/rooms.md",
+        "docs/tapestry-fork/rooms.md",
         "src/lib.rs",
         ".planning/plan.md",
     ]);
@@ -137,7 +137,7 @@ fn second_agent_on_second_machine_fetches_tree_and_bundle_then_merges() {
     let b = setup();
     let bundle = d.path().join("branch.bundle");
     std::fs::write(&bundle, b"BUNDLE-BYTES").unwrap();
-    let ps = paths(&["docs/grok-build-fork/rooms.md", "src/lib.rs"]);
+    let ps = paths(&["docs/tapestry-fork/rooms.md", "src/lib.rs"]);
     let writer = me("writer", "maxbook");
     let src = TreeSource {
         root: d.path(),
@@ -165,7 +165,7 @@ fn second_agent_on_second_machine_fetches_tree_and_bundle_then_merges() {
 
     let other = tempfile::tempdir().unwrap();
     let fr = fetch_tree(&b, WT, other.path(), Select::DocsOnly, false).unwrap();
-    assert_eq!(fr.written, ["docs/grok-build-fork/rooms.md"]);
+    assert_eq!(fr.written, ["docs/tapestry-fork/rooms.md"]);
     assert!(!other.path().join("src/lib.rs").exists());
     let fr = fetch_tree(&b, WT, other.path(), Select::All, false).unwrap();
     assert_eq!((fr.written.len(), fr.unchanged.len()), (1, 1));

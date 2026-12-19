@@ -13,7 +13,7 @@ use common::*;
 fn promotion_archives_the_shared_tree_and_never_promotes_it() {
     let d = tree_dir();
     let b = setup();
-    let ps = paths(&["docs/grok-build-fork/rooms.md"]);
+    let ps = paths(&["docs/tapestry-fork/rooms.md"]);
     let src = TreeSource {
         root: d.path(),
         paths: &ps,
@@ -35,7 +35,7 @@ fn promotion_archives_the_shared_tree_and_never_promotes_it() {
     assert!(
         b.get(
             AR,
-            &format!("archive/worktrees/s2/{}", obj(&b, "docs/grok-build-fork/rooms.md"))
+            &format!("archive/worktrees/s2/{}", obj(&b, "docs/tapestry-fork/rooms.md"))
         )
         .unwrap()
         .is_some()

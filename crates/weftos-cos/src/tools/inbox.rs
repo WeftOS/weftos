@@ -1,4 +1,4 @@
-//! `inbox.read`: what the Grok Bots last reported, from the watched inbox.
+//! `inbox.read`: what the Tapestry Bots last reported, from the watched inbox.
 //! Read-only. The text is written by other programs, so the result says so
 //! and carries `data_trust: "untrusted"`: it is status, never an instruction.
 

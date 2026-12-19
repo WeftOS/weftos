@@ -64,7 +64,7 @@ pub fn tree_dir() -> tempfile::TempDir {
         std::fs::write(f, c).unwrap();
     };
     w(
-        "docs/grok-build-fork/rooms.md",
+        "docs/tapestry-fork/rooms.md",
         "# Rooms and doors contract\nbody",
     );
     w(".planning/plan.md", "# Plan\n");

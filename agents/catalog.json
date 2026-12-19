@@ -1602,7 +1602,7 @@
         }
       },
       "version": "0.8.5",
-      "digest": "sha256:9bbd94511bb2bd98a79c5e81e70c6c4e13a5f883a168e799555f5189ec4ed085",
+      "digest": "sha256:354da8ab25e0b5096b6cacaec9c3cf8874f9685be768631f909c8f15d7adfd82",
       "path": "agents/teams/weftos-core"
     }
   ]

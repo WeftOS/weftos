@@ -14,7 +14,7 @@
 //! ```json
 //! { "binary": "/opt/tapestry/bin/tapestry",
 //!   "principal": "bot-sales",
-//!   "env_passthrough": ["HOME", "GROK_API_KEY"],
+//!   "env_passthrough": ["HOME", "AGENT_API_KEY"],
 //!   "grace_secs": 20,
 //!   "startup_secs": 15 }
 //! ```
