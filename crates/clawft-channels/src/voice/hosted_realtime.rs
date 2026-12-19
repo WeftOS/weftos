@@ -567,11 +567,19 @@ mod tests {
 
     #[test]
     fn connect_params_from_voice_hosted() {
-        let hosted = VoiceHostedConfig::default();
+        let hosted = VoiceHostedConfig {
+            endpoint: "wss://hosted.example.invalid/v1/realtime".into(),
+            realtime_model: "voice-model-a".into(),
+            ..VoiceHostedConfig::default()
+        };
         let p = HostedRealtimeConnectParams::from_voice_hosted(&hosted, "k");
         assert!(p.url.contains("wss://hosted.example.invalid/v1/realtime"));
         assert!(p.url.contains("model=voice-model-a"));
         assert_eq!(p.api_key, "k");
+
+        // No built-in endpoint: an unconfigured config gives an empty URL, never a vendor default.
+        let none = HostedRealtimeConnectParams::from_voice_hosted(&VoiceHostedConfig::default(), "k");
+        assert!(none.url.is_empty());
     }
 
     #[test]

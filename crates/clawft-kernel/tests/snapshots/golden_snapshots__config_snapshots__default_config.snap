@@ -254,6 +254,13 @@ expression: json
       "cors_proxy": null,
       "extra_headers": null
     },
+    "hosted": {
+      "api_base": null,
+      "api_key": "",
+      "browser_direct": false,
+      "cors_proxy": null,
+      "extra_headers": null
+    },
     "local": {
       "api_base": null,
       "api_key": "",
@@ -305,13 +312,6 @@ expression: json
     },
     "provider_fallback_order": [],
     "vllm": {
-      "api_base": null,
-      "api_key": "",
-      "browser_direct": false,
-      "cors_proxy": null,
-      "extra_headers": null
-    },
-    "hosted": {
       "api_base": null,
       "api_key": "",
       "browser_direct": false,
@@ -480,6 +480,11 @@ expression: json
       "transcript_topic": ""
     },
     "enabled": false,
+    "hosted": {
+      "api_key_env": "WEFTOS_HOSTED_API_KEY",
+      "endpoint": "",
+      "realtime_model": ""
+    },
     "mode": "hosted_s2s",
     "personalities": {},
     "rate_limit": {
@@ -519,11 +524,6 @@ expression: json
       "model_path": null,
       "phrase": "hey weft",
       "sensitivity": 0.5
-    },
-    "hosted": {
-      "api_key_env": "WEFTOS_HOSTED_API_KEY",
-      "endpoint": "wss://hosted.example.invalid/v1/realtime",
-      "realtime_model": "voice-model-a"
     }
   }
 }
