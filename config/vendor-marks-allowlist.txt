@@ -285,3 +285,4 @@ docs/research/macos-sandbox-route-2026-11-15.md 1   # history; dated research or
 docs/research/personal-vault-2026-11-15.md 1   # history; dated research or handoff
 docs/tapestry-leader/u1-bot-host-plan.md 2   # history; design docs of the Tapestry fork that name its upstream; directory rename deferred (see lane report)
 reports/readiness-hub-land-20261115.md 5   # history; dated report
+docs/plans/lanes-2026-12-19/progress-vendornames.md 23   # history; lane report for this pass, names the removed terms
