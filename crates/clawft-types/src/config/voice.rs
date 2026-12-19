@@ -177,16 +177,16 @@ pub fn hosted_api_key_from_env(name: &str) -> Option<String> {
     if let Some(v) = get(name) {
         return Some(v);
     }
-    if name == DEFAULT_HOSTED_API_KEY_ENV {
-        if let Some(v) = get(LEGACY_HOSTED_API_KEY_ENV) {
-            static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                eprintln!(
-                    "warning: {LEGACY_HOSTED_API_KEY_ENV} is deprecated; set {DEFAULT_HOSTED_API_KEY_ENV} instead"
-                );
-            }
-            return Some(v);
+    if name == DEFAULT_HOSTED_API_KEY_ENV
+        && let Some(v) = get(LEGACY_HOSTED_API_KEY_ENV)
+    {
+        static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            eprintln!(
+                "warning: {LEGACY_HOSTED_API_KEY_ENV} is deprecated; set {DEFAULT_HOSTED_API_KEY_ENV} instead"
+            );
         }
+        return Some(v);
     }
     None
 }

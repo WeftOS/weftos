@@ -1593,7 +1593,8 @@ cmd_clippy() {
 # Workspace clippy plus the feature-gated lanes a bare --workspace run skips.
 cmd_clippy_gate() {
     cargo clippy --keep-going --all-targets --workspace -- -D warnings || return $?
-    cargo clippy --all-targets -p clawft-voice-onnx --features onnx -- -D warnings
+    cargo clippy --all-targets -p clawft-voice-onnx --features onnx -- -D warnings || return $?
+    cargo clippy --all-targets -p clawft-channels --features voice-hosted -- -D warnings
 }
 
 cmd_bench() {

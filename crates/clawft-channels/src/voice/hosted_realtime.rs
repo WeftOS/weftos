@@ -198,13 +198,13 @@ pub fn session_update_payload_with_tools(
             "output": { "format": { "type": "audio/pcm", "rate": 16000 } }
         }
     });
-    if let Some(tools) = tools {
-        if !tools.is_empty() {
-            session
-                .as_object_mut()
-                .expect("session object")
-                .insert("tools".into(), Value::Array(tools.to_vec()));
-        }
+    if let Some(tools) = tools
+        && !tools.is_empty()
+    {
+        session
+            .as_object_mut()
+            .expect("session object")
+            .insert("tools".into(), Value::Array(tools.to_vec()));
     }
     json!({
         "type": "session.update",
@@ -299,7 +299,7 @@ pub async fn connect_hello(
     );
 
     write
-        .send(Message::Text(payload.to_string().into()))
+        .send(Message::Text(payload.to_string()))
         .await
         .map_err(|e| HostedRealtimeError::Send(e.to_string()))?;
 

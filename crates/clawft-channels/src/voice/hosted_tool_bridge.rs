@@ -653,11 +653,8 @@ impl IntentHandler for DemoIntentHandler {
                     .unwrap_or_else(|| "unknown".into());
                 // Prefer exact pane_id match in our demo list.
                 if let Some(id) = pane_id {
-                    if self.panes.iter().any(|p| p == id) || !self.panes.is_empty() {
-                        self.focused = Some(id.clone());
-                    } else {
-                        self.focused = Some(id.clone());
-                    }
+                    // The demo list accepts any pane id (known or not).
+                    self.focused = Some(id.clone());
                 } else if let Some(t) = title {
                     let found = self
                         .panes
