@@ -1,4 +1,4 @@
-//! hosted Realtime → WeftOS tool bridge (ADR-074 V1 / WEFT-690).
+//! Hosted Realtime → WeftOS tool bridge (ADR-074 V1 / WEFT-690).
 //!
 //! Registers custom **function** tools on `session.update`, maps
 //! `response.function_call_arguments.done` events to typed

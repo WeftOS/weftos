@@ -137,7 +137,7 @@ impl VoiceMode {
     }
 }
 
-/// hosted Realtime configuration under `[voice.hosted]` (ADR-074 / WEFT-689).
+/// Hosted Realtime configuration under `[voice.hosted]` (ADR-074 / WEFT-689).
 ///
 /// Secrets are never stored here — only the **name** of the env var that holds
 /// the API key. Never log the key or raw audio.
@@ -261,7 +261,7 @@ impl VoiceHostedConfig {
 pub enum ResolvedVoiceTransport {
     /// Local ADR-061 pipeline.
     Local,
-    /// hosted full speech-to-speech Realtime.
+    /// Hosted full speech-to-speech Realtime.
     HostedS2s,
     /// Hybrid cloud/local mix.
     HostedHybrid,
@@ -293,7 +293,7 @@ pub enum VoiceFallbackReason {
 pub enum HybridVoiceLeg {
     /// Local ADR-061 component.
     Local,
-    /// hosted cloud component.
+    /// Hosted cloud component.
     Hosted,
 }
 

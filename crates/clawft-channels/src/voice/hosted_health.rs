@@ -1,4 +1,4 @@
-//! hosted voice health probe stub (ADR-074 V2 / WEFT-691).
+//! Hosted voice health probe stub (ADR-074 V2 / WEFT-691).
 //!
 //! Pre-dial gate for [`super::hosted_realtime`] and transport selection.
 //! The default path is a **pure stub** (no network) so unit tests and offline

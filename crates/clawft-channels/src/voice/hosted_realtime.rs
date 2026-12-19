@@ -1,4 +1,4 @@
-//! hosted Realtime WebSocket client (ADR-074 V0–V2 / WEFT-689 / WEFT-690 / WEFT-691).
+//! Hosted Realtime WebSocket client (ADR-074 V0–V2 / WEFT-689 / WEFT-690 / WEFT-691).
 //!
 //! Feature-gated behind `voice-hosted`.
 //!
