@@ -159,7 +159,7 @@ function collectDocs() {
     }
   }
 
-  // MetaHarness + Grok surface
+  // MetaHarness + Tapestry surface
   for (const p of walk(join(ROOT, ".metaharness"), (path, n) =>
     n.endsWith(".md") || n.endsWith(".yaml") || n.endsWith(".yml") || n.endsWith(".json"),
   )) {
@@ -168,8 +168,8 @@ function collectDocs() {
     const d = makeDoc(p, "metaharness");
     if (d) docs.push(d);
   }
-  for (const p of walk(join(ROOT, ".grok"), (path, n) => n.endsWith(".md"))) {
-    const d = makeDoc(p, "grok");
+  for (const p of walk(join(ROOT, ".tapestry"), (path, n) => n.endsWith(".md"))) {
+    const d = makeDoc(p, "tapestry");
     if (d) docs.push(d);
   }
 

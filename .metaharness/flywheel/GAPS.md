@@ -9,7 +9,7 @@ SEE → WIRE → BUILD → UPSTREAM
 **Primary docs:** `.metaharness/flywheel/STRING.md` ·
 `docs/research/ruv-ecosystem-synergy-flywheel.md`  
 **Not the goal:** hacking ADR-041 scorecard dimensions.  
-**Goal:** cross-compatibility with **rUv + Cognitum** + **Grok+Ruflo** pathfinding
+**Goal:** cross-compatibility with **rUv + Cognitum** + **Tapestry+Ruflo** pathfinding
 (+ Cognitum gates/MaaS when cloud). Darwin: **traverse → compare → classify →
 mutate harness → measure → promote.** Optional: WeftOS brain (S7) so compare is
 a graph join with ruvbrain.
@@ -23,7 +23,7 @@ mcp-scan / threat / oia     .metaharness/variants only   Ed25519 + lineage
                             --confirm required           holdout + frozen anchor
 ```
 
-Grok = executor · Ruflo = orchestrator · MH = evolve/promote · WeftOS Rust = product.
+Tapestry = executor · Ruflo = orchestrator · MH = evolve/promote · WeftOS Rust = product.
 
 ## Intervention modes (prefer in order)
 
@@ -32,7 +32,7 @@ Grok = executor · Ruflo = orchestrator · MH = evolve/promote · WeftOS Rust = 
 | **SEE** | Already built; agents can’t find it (index, patterns, tasks, doctor) |
 | **WIRE** | Exists but not on agent path (MCP, gate, seed, score+genome together) |
 | **BUILD** | Missing product capability |
-| **UPSTREAM** | Must live in rUv/Cognitum (host-grok, inventory, Seed/Fugu contracts) |
+| **UPSTREAM** | Must live in rUv/Cognitum (host-tapestry, inventory, Seed/Fugu contracts) |
 
 Many “gaps” are SEE/WIRE on assets we already have (crates, TileZero, genome, team bus).
 
@@ -40,8 +40,8 @@ Many “gaps” are SEE/WIRE on assets we already have (crates, TileZero, genome
 
 | Axis | Proof | Status |
 |------|-------|--------|
-| Dual-host pattern recall | Grok store → Claude/Ruflo retrieve (patterns ns) | Partial (seed + rules; no automated round-trip) |
-| Grok+Ruflo pathfinding | Feature work without Claude Code host | **In progress** (`.grok/`, team bus) — pathfinder |
+| Dual-host pattern recall | Tapestry store → Claude/Ruflo retrieve (patterns ns) | Partial (seed + rules; no automated round-trip) |
+| Tapestry+Ruflo pathfinding | Feature work without Claude Code host | **In progress** (`.tapestry/`, team bus) — pathfinder |
 | Fusion promote discipline | ViewSpec eval → receipt → human promote | Partial (eval+measure; no formal promote) |
 | Removability (ADR-150) | `build.sh gate` without Node MH | **Have** |
 | World twin vocabulary | Views ↔ WorldGraph provenance map | Research only |
@@ -60,15 +60,15 @@ Many “gaps” are SEE/WIRE on assets we already have (crates, TileZero, genome
 | Flywheel measure + signed receipts | Have (`flywheel-measure.mjs`) |
 | Multi-gen promote with real proposers | Gap |
 | Darwin WRITE | Gap (needs approval) |
-| Upstream `host-grok` | **Missing in rUv** — we invent overlay |
-| MCP metaharness_* from Grok | Partial / scripts fallback |
+| Upstream `host-tapestry` | **Missing in rUv** — we invent overlay |
+| MCP metaharness_* from Tapestry | Partial / scripts fallback |
 | Production promote keys | Gap |
 
 ## Big changes — need your approval
 
 | ID | Change | Why |
 |----|--------|-----|
-| **S1** | Package **Grok host reference** for upstream contribution | Pathfinder → rUv host matrix |
+| **S1** | Package **Tapestry host reference** for upstream contribution | Pathfinder → rUv host matrix |
 | **S2** | Optional `@metaharness/router` + savings ledger | Align ADR-148/149 |
 | **S3** | Darwin evolve wrapper (`--confirm`, variants only) | WRITE layer |
 | **S4** | ViewSpec ↔ WorldGraph schema bridge | Twin stack interop |

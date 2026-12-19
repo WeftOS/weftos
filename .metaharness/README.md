@@ -46,7 +46,7 @@ as `mcp-server-harness` via shallow inventory. Always run `score.sh` (both).
 - **State** (new sensor samples, files) flows freely under ACL.
 - **Policy** (ViewSpec, retention, substrate denylist, soft-edge thresholds)
   is promote-gated (ADR-097).
-- Grok: `.grok/rules/metaharness.md`
+- Tapestry: `.tapestry/rules/metaharness.md`
 - Triple loop (research / development / ops): `docs/guides/agent-harness-triple-loop.md`, ADR-098
 
 ## Do not

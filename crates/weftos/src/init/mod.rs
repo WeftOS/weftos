@@ -1,7 +1,7 @@
 //! Project initialization for WeftOS.
 //!
 //! `init_project` sets up `.weftos/` and `weave.toml`. The host renderer
-//! (`weftos init --claude|--grok|--codex`) lives in the submodules: it renders
+//! (`weftos init --claude|--tapestry|--codex`) lives in the submodules: it renders
 //! the WeftOS agent packages into each host's layout ([`plan::plan`], then
 //! [`apply::apply`]).
 
@@ -15,7 +15,7 @@ pub mod plan;
 pub mod render;
 mod render_claude;
 mod render_codex;
-mod render_grok;
+mod render_tapestry;
 pub mod source;
 pub mod team;
 pub mod teamspec;

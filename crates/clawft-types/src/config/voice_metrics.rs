@@ -16,8 +16,8 @@ use super::voice::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct VoiceTransportMetricsSnapshot {
     pub select_local: u64,
-    pub select_xai_s2s: u64,
-    pub select_xai_hybrid: u64,
+    pub select_hosted_s2s: u64,
+    pub select_hosted_hybrid: u64,
     pub fallback_no_key: u64,
     pub fallback_unhealthy: u64,
     pub fallback_runtime: u64,
@@ -40,7 +40,7 @@ impl VoiceTransportMetricsSnapshot {
 
     /// Total transport selections recorded.
     pub fn total_selections(self) -> u64 {
-        self.select_local + self.select_xai_s2s + self.select_xai_hybrid
+        self.select_local + self.select_hosted_s2s + self.select_hosted_hybrid
     }
 
     /// Total fail-open / runtime fallback events.
@@ -56,8 +56,8 @@ impl VoiceTransportMetricsSnapshot {
 #[derive(Debug, Default)]
 pub struct VoiceTransportMetrics {
     select_local: AtomicU64,
-    select_xai_s2s: AtomicU64,
-    select_xai_hybrid: AtomicU64,
+    select_hosted_s2s: AtomicU64,
+    select_hosted_hybrid: AtomicU64,
     fallback_no_key: AtomicU64,
     fallback_unhealthy: AtomicU64,
     fallback_runtime: AtomicU64,
@@ -85,11 +85,11 @@ impl VoiceTransportMetrics {
             ResolvedVoiceTransport::Local => {
                 self.select_local.fetch_add(1, Ordering::Relaxed);
             }
-            ResolvedVoiceTransport::XaiS2s => {
-                self.select_xai_s2s.fetch_add(1, Ordering::Relaxed);
+            ResolvedVoiceTransport::HostedS2s => {
+                self.select_hosted_s2s.fetch_add(1, Ordering::Relaxed);
             }
-            ResolvedVoiceTransport::XaiHybrid => {
-                self.select_xai_hybrid.fetch_add(1, Ordering::Relaxed);
+            ResolvedVoiceTransport::HostedHybrid => {
+                self.select_hosted_hybrid.fetch_add(1, Ordering::Relaxed);
             }
         }
         if let Some(reason) = decision.fallback_reason {
@@ -107,7 +107,7 @@ impl VoiceTransportMetrics {
         }
     }
 
-    /// Successful xAI Realtime connect / hello.
+    /// Successful hosted Realtime connect / hello.
     pub fn record_connect_ok(&self) {
         self.connect_ok.fetch_add(1, Ordering::Relaxed);
     }
@@ -132,8 +132,8 @@ impl VoiceTransportMetrics {
     pub fn snapshot(&self) -> VoiceTransportMetricsSnapshot {
         VoiceTransportMetricsSnapshot {
             select_local: self.select_local.load(Ordering::Relaxed),
-            select_xai_s2s: self.select_xai_s2s.load(Ordering::Relaxed),
-            select_xai_hybrid: self.select_xai_hybrid.load(Ordering::Relaxed),
+            select_hosted_s2s: self.select_hosted_s2s.load(Ordering::Relaxed),
+            select_hosted_hybrid: self.select_hosted_hybrid.load(Ordering::Relaxed),
             fallback_no_key: self.fallback_no_key.load(Ordering::Relaxed),
             fallback_unhealthy: self.fallback_unhealthy.load(Ordering::Relaxed),
             fallback_runtime: self.fallback_runtime.load(Ordering::Relaxed),
@@ -150,10 +150,10 @@ impl VoiceTransportMetrics {
 pub fn resolve_voice_transport_with_metrics(
     mode: VoiceMode,
     api_key_present: bool,
-    xai_healthy: bool,
+    hosted_healthy: bool,
     metrics: &VoiceTransportMetrics,
 ) -> VoiceTransportDecision {
-    let decision = resolve_voice_transport(mode, api_key_present, xai_healthy);
+    let decision = resolve_voice_transport(mode, api_key_present, hosted_healthy);
     metrics.record_decision(&decision);
     decision
 }
@@ -171,7 +171,7 @@ pub fn record_runtime_fallback(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::voice::{VOICE_NOTICE_XAI_NO_KEY, VOICE_NOTICE_XAI_UNHEALTHY};
+    use crate::config::voice::{VOICE_NOTICE_HOSTED_NO_KEY, VOICE_NOTICE_HOSTED_UNHEALTHY};
 
     #[test]
     fn metrics_record_selections_and_fallbacks() {
@@ -182,26 +182,26 @@ mod tests {
         assert!(!local.is_fallback());
 
         let no_key =
-            resolve_voice_transport_with_metrics(VoiceMode::XaiS2s, false, true, &m);
-        assert_eq!(no_key.notice, Some(VOICE_NOTICE_XAI_NO_KEY));
+            resolve_voice_transport_with_metrics(VoiceMode::HostedS2s, false, true, &m);
+        assert_eq!(no_key.notice, Some(VOICE_NOTICE_HOSTED_NO_KEY));
 
         let unhealthy =
-            resolve_voice_transport_with_metrics(VoiceMode::XaiHybrid, true, false, &m);
-        assert_eq!(unhealthy.notice, Some(VOICE_NOTICE_XAI_UNHEALTHY));
+            resolve_voice_transport_with_metrics(VoiceMode::HostedHybrid, true, false, &m);
+        assert_eq!(unhealthy.notice, Some(VOICE_NOTICE_HOSTED_UNHEALTHY));
         assert_eq!(unhealthy.transport, ResolvedVoiceTransport::Local);
 
         let hybrid_ok =
-            resolve_voice_transport_with_metrics(VoiceMode::XaiHybrid, true, true, &m);
-        assert_eq!(hybrid_ok.transport, ResolvedVoiceTransport::XaiHybrid);
+            resolve_voice_transport_with_metrics(VoiceMode::HostedHybrid, true, true, &m);
+        assert_eq!(hybrid_ok.transport, ResolvedVoiceTransport::HostedHybrid);
 
-        let s2s_ok = resolve_voice_transport_with_metrics(VoiceMode::XaiS2s, true, true, &m);
-        assert_eq!(s2s_ok.transport, ResolvedVoiceTransport::XaiS2s);
+        let s2s_ok = resolve_voice_transport_with_metrics(VoiceMode::HostedS2s, true, true, &m);
+        assert_eq!(s2s_ok.transport, ResolvedVoiceTransport::HostedS2s);
 
         let snap = m.snapshot();
         // local ok + no_key fallback local + unhealthy fallback local = 3 local selections
         assert_eq!(snap.select_local, 3);
-        assert_eq!(snap.select_xai_s2s, 1);
-        assert_eq!(snap.select_xai_hybrid, 1);
+        assert_eq!(snap.select_hosted_s2s, 1);
+        assert_eq!(snap.select_hosted_hybrid, 1);
         assert_eq!(snap.fallback_no_key, 1);
         assert_eq!(snap.fallback_unhealthy, 1);
         assert_eq!(snap.fallback_runtime, 0);
@@ -212,7 +212,7 @@ mod tests {
     #[test]
     fn runtime_fallback_increments_runtime_counter() {
         let m = VoiceTransportMetrics::new();
-        let d = record_runtime_fallback(VoiceMode::XaiS2s, &m);
+        let d = record_runtime_fallback(VoiceMode::HostedS2s, &m);
         assert!(d.is_fallback());
         assert_eq!(d.fallback_reason, Some(VoiceFallbackReason::RuntimeFailure));
 
@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn connect_ok_does_not_count_as_fallback() {
         let m = VoiceTransportMetrics::shared();
-        let d = resolve_voice_transport_with_metrics(VoiceMode::XaiS2s, true, true, &m);
+        let d = resolve_voice_transport_with_metrics(VoiceMode::HostedS2s, true, true, &m);
         m.record_connect_ok();
         assert!(!d.is_fallback());
         let snap = m.snapshot();

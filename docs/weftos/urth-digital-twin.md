@@ -4,7 +4,7 @@
 **Name:** **Urth** — WeftOS planetary twin (not “Earth” / map-brand product naming)  
 **North star:** A navigable **digital twin** of the planet that starts empty and densifies where we observe — Snow Crash–scale ambition, engineering-honest sparsity.  
 **ADR:** [ADR-079](../adr/adr-079-urth-digital-twin.md)  
-**Expert:** `.grok/agents/world-builder.md` · `.claude/agents/world-builder.md`
+**Expert:** `.tapestry/agents/world-builder.md` · `.claude/agents/world-builder.md`
 
 Geodesy under the hood remains **WGS84 / ECEF** (the real planet). **Urth** is the software world graph.
 

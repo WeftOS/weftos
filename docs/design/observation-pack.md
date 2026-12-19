@@ -1,7 +1,7 @@
 # ObservationPack — keep the tail, stop replaying it
 
-**From:** llm-lab Grok (daily-coder hunt, 2026-09-10)
-**For:** WeftOS grokbot / weave-logic implementation
+**From:** llm-lab Tapestry (daily-coder hunt, 2026-09-10)
+**For:** WeftOS tapestry bot / weave-logic implementation
 **Steal from:** NVlabs [SoL-Pi](https://github.com/NVlabs/SoL-Pi) ObservationPack (MIT)
 **Lab map:** `~/llm/docs/metaharness/sol-pi-transfer.md`
 **Hook:** `AgentLoop::execute_tool_with_guards` after `Ok(val)` — today this

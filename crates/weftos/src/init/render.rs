@@ -6,13 +6,13 @@
 use serde::{Deserialize, Serialize};
 
 use super::package::Package;
-use super::{render_claude, render_codex, render_grok};
+use super::{render_claude, render_codex, render_tapestry};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Host {
     Claude,
-    Grok,
+    Tapestry,
     Codex,
 }
 
@@ -20,7 +20,7 @@ impl Host {
     pub fn as_str(self) -> &'static str {
         match self {
             Host::Claude => "claude",
-            Host::Grok => "grok",
+            Host::Tapestry => "tapestry",
             Host::Codex => "codex",
         }
     }
@@ -93,7 +93,7 @@ pub fn render_host(host: Host, packages: &[Package], layout: Layout) -> Vec<Rend
         .iter()
         .flat_map(|p| match host {
             Host::Claude => render_claude::render(p),
-            Host::Grok => render_grok::render(p),
+            Host::Tapestry => render_tapestry::render(p),
             Host::Codex => render_codex::render(p, layout),
         })
         .collect();

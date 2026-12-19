@@ -28,8 +28,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ClientLabel {
-    /// Grok Build CLI / TUI.
-    Grok,
+    /// Tapestry CLI / TUI. Old audit and token records spell it `grok`.
+    #[serde(alias = "grok")]
+    Tapestry,
     /// Claude Code / Claude CLI.
     Claude,
     /// Unrecognized or omitted.
@@ -44,8 +45,10 @@ impl ClientLabel {
         if lower.is_empty() {
             return Self::Unknown;
         }
-        if lower.contains("grok") || lower == "xai" {
-            return Self::Grok;
+        // `grok` and `xai` are the deprecated pre-rename client names that
+        // already-installed clients still send in `X-MCP-Client`.
+        if lower.contains("tapestry") || lower.contains("grok") || lower == "xai" {
+            return Self::Tapestry;
         }
         if lower.contains("claude") || lower.contains("anthropic") {
             return Self::Claude;
@@ -56,7 +59,7 @@ impl ClientLabel {
     /// Stable string for audit logs.
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Grok => "grok",
+            Self::Tapestry => "tapestry",
             Self::Claude => "claude",
             Self::Unknown => "unknown",
         }
@@ -608,8 +611,15 @@ mod tests {
 
     #[test]
     fn client_label_parse() {
-        assert_eq!(ClientLabel::parse("grok"), ClientLabel::Grok);
-        assert_eq!(ClientLabel::parse("Grok Build"), ClientLabel::Grok);
+        assert_eq!(ClientLabel::parse("tapestry"), ClientLabel::Tapestry);
+        assert_eq!(ClientLabel::parse("Tapestry"), ClientLabel::Tapestry);
+        // Deprecated pre-rename names from already-installed clients.
+        assert_eq!(ClientLabel::parse("grok"), ClientLabel::Tapestry);
+        assert_eq!(ClientLabel::parse("grok-build"), ClientLabel::Tapestry);
+        assert_eq!(ClientLabel::parse("xai"), ClientLabel::Tapestry);
+        let old: ClientLabel = serde_json::from_str("\"grok\"").unwrap();
+        assert_eq!(old, ClientLabel::Tapestry);
+        assert_eq!(serde_json::to_string(&ClientLabel::Tapestry).unwrap(), "\"tapestry\"");
         assert_eq!(ClientLabel::parse("claude-code"), ClientLabel::Claude);
         assert_eq!(ClientLabel::parse("Claude"), ClientLabel::Claude);
         assert_eq!(ClientLabel::parse("cursor"), ClientLabel::Unknown);
@@ -660,11 +670,11 @@ mod tests {
             agent_spawn: false,
         };
         let tok = store
-            .issue(scopes, ClientLabel::Grok, Some(Duration::from_secs(60)))
+            .issue(scopes, ClientLabel::Tapestry, Some(Duration::from_secs(60)))
             .unwrap();
         assert!(tok.starts_with("wft_"));
         let cap = store.validate(Some(&tok)).unwrap();
-        assert_eq!(cap.client_label, ClientLabel::Grok);
+        assert_eq!(cap.client_label, ClientLabel::Tapestry);
         assert!(cap.scopes.allows_tool("read_file"));
         assert!(cap.scopes.allows_tool("skill_list"));
         assert!(!cap.scopes.allows_tool("agent_spawn"));
@@ -692,9 +702,9 @@ mod tests {
         let store = SessionTokenStore::new(true);
         store.add_static_token("t");
         let cap = store
-            .validate_with_label(Some("t"), Some("grok-build"))
+            .validate_with_label(Some("t"), Some("tapestry-build"))
             .unwrap();
-        assert_eq!(cap.client_label, ClientLabel::Grok);
+        assert_eq!(cap.client_label, ClientLabel::Tapestry);
     }
 
     #[test]

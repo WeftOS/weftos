@@ -413,9 +413,9 @@ mod tests {
                     .uri("/mcp")
                     .header("content-type", "application/json")
                     .header("authorization", "Bearer sekret")
-                    .header("x-mcp-client", "grok")
+                    .header("x-mcp-client", "tapestry")
                     .body(Body::from(
-                        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"grok","version":"1"}}}"#,
+                        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"tapestry","version":"1"}}}"#,
                     ))
                     .unwrap(),
             )
@@ -459,7 +459,7 @@ mod tests {
         };
         let tok = state
             .tokens
-            .issue(scopes, ClientLabel::Grok, None)
+            .issue(scopes, ClientLabel::Tapestry, None)
             .unwrap();
 
         // initialize

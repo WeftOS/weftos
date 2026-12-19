@@ -136,12 +136,12 @@ pub struct McpServerArgs {
 
     /// Issue a one-shot capability token to stdout and exit (JSON:
     /// `{ "token", "scopes", "client_label" }`). Useful for minting remote
-    /// Grok headers without running the server. Does not print secrets of
+    /// Tapestry headers without running the server. Does not print secrets of
     /// other sessions.
     #[arg(long, default_value_t = false)]
     pub issue_token: bool,
 
-    /// Client label to stamp on `--issue-token` (`grok` | `claude` | `unknown`).
+    /// Client label to stamp on `--issue-token` (`tapestry` | `claude` | `unknown`).
     #[arg(long, default_value = "unknown")]
     pub client_label: String,
 }

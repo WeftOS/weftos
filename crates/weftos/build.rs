@@ -1,5 +1,5 @@
 //! Embeds the repo's `agents/` package tree into the `weftos` binary so a
-//! released `weftos init --claude|--grok|--codex` carries the agent set of its
+//! released `weftos init --claude|--tapestry|--codex` carries the agent set of its
 //! own release (agent-directory ADR, D3). Also stamps the git commit.
 //!
 //! Only package directories (a top-level dir with `weftos-package.yaml`) and

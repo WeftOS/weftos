@@ -71,7 +71,7 @@ function main() {
           ".metaharness/commands/",
           ".metaharness/patterns-manifest.md",
           "docs/research/",
-          ".grok/",
+          ".tapestry/",
         ],
         forbidden: ["crates/", "docs/adr/adr-090*", "scripts/build.sh gate phases"],
       },

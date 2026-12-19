@@ -26,7 +26,7 @@ wires those into the same **triple loop** the Forge lead uses.
           └──── one board (WeftOS dashboard) ─────┘
 ```
 
-The master controller is a long-lived Grok (or Claude) session that **does
+The master controller is a long-lived Tapestry (or Claude) session that **does
 not implement everything**. It drains, scores, routes, and judges. Lane
 agents do the work.
 
@@ -38,8 +38,8 @@ are the 2026-08-17 contract.
 | path | role |
 |---|---|
 | `AGENTS.md` | Master + lanes, loop verbs, hard rules |
-| `.grok/rules/agent-harness.md` | Short rule the host actually loads |
-| `.grok/rules/metaharness.md` | Score / flywheel / no silent promote |
+| `.tapestry/rules/agent-harness.md` | Short rule the host actually loads |
+| `.tapestry/rules/metaharness.md` | Score / flywheel / no silent promote |
 | Dashboard + `scripts/dashboard-board.mjs` | Incoming WeftOS work SoT |
 | `process-compose.yaml` | This project's servers + jobs |
 | `compose/desired.yaml` | Up/down flags |
@@ -53,7 +53,7 @@ WeftOS mapping of Forge verbs:
 
 | Forge | WeftOS |
 |---|---|
-| `forge-loop.mjs say/hand/work` | `scripts/grok-team-bus.mjs` + dashboard ticket notes |
+| `forge-loop.mjs say/hand/work` | `scripts/tapestry-team-bus.mjs` + dashboard ticket notes |
 | `forge-harness` board | Dashboard (`dashboard-board.mjs ready/claim/done`) |
 | `/harness-score` | `scripts/metaharness/score.sh` |
 | `/harness-research` | `scripts/metaharness/crosscut.mjs` + dashboard board hunt |
@@ -136,7 +136,7 @@ harness host its own credential. Each host's heartbeat reporter reads a
 separate `wft_` credential from `~/.config/weftos/node-token` and its dashboard
 node UUID from `~/.config/weftos/node-id`; it runs as `dashboard-heartbeat` in
 process-compose or a host-local systemd user service. Keep these host-local
-files off Grokbot sync.
+files off Tapestrybot sync.
 The dashboard retains imported `WEFT-N` references but no longer writes Plane.
 Shasta software harnesses use a Shasta-scoped dashboard credential from their
 own repo. Shasta restoration, BakeOS production tasks, and a client
@@ -170,7 +170,7 @@ process-compose process list -p 18090 --address 127.0.0.1 -o json
 ```
 
 Mutations need a reason. Prefer a small wrapper later; until then log
-the action in `.grok/compose/` or ExoChain when the kernel is up.
+the action in `.tapestry/compose/` or ExoChain when the kernel is up.
 
 ## Environment-wide pane (planned, not built)
 

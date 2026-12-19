@@ -736,7 +736,7 @@ pub fn default_provider_fallback_order() -> Vec<String> {
         "groq".into(),
         "deepseek".into(),
         "gemini".into(),
-        "xai".into(),
+        "hosted".into(),
     ]
 }
 
@@ -799,9 +799,11 @@ pub struct ProvidersConfig {
     #[serde(default)]
     pub openai_codex: ProviderConfig,
 
-    /// xAI (Grok).
-    #[serde(default)]
-    pub xai: ProviderConfig,
+    /// Hosted OpenAI-compatible API (`hosted/` model prefix). Set `apiBase`
+    /// and the model; there is no built-in vendor default. The key `xai` is
+    /// the deprecated pre-rename name and is still read.
+    #[serde(default, alias = "xai")]
+    pub hosted: ProviderConfig,
 
     /// ElevenLabs (TTS).
     #[serde(default)]
@@ -824,7 +826,7 @@ pub struct ProvidersConfig {
     /// builtin prefix (browser `resolve_provider` fallback, WEFT-404).
     ///
     /// Default: `openrouter` → `openai` → `anthropic` → `groq` →
-    /// `deepseek` → `gemini` → `xai`. Empty / missing values resolve to
+    /// `deepseek` → `gemini` → `hosted`. Empty / missing values resolve to
     /// that default via [`Self::effective_provider_fallback_order`].
     #[serde(
         default = "default_provider_fallback_order",
@@ -842,7 +844,11 @@ impl ProvidersConfig {
         if self.provider_fallback_order.is_empty() {
             default_provider_fallback_order()
         } else {
-            self.provider_fallback_order.clone()
+            // Deprecated pre-rename entry `xai` means `hosted`.
+            self.provider_fallback_order
+                .iter()
+                .map(|n| if n == "xai" { "hosted".to_string() } else { n.clone() })
+                .collect()
         }
     }
 
@@ -865,7 +871,7 @@ impl ProvidersConfig {
             "minimax" => &self.minimax,
             "aihubmix" => &self.aihubmix,
             "openai_codex" | "openai-codex" => &self.openai_codex,
-            "xai" => &self.xai,
+            "hosted" | "xai" => &self.hosted,
             "elevenlabs" => &self.elevenlabs,
             "local" => &self.local,
             "ollama" => &self.ollama,
@@ -1491,7 +1497,7 @@ mod tests {
             "groq",
             "deepseek",
             "gemini",
-            "xai",
+            "hosted",
         ];
         assert_eq!(default_provider_fallback_order(), expected);
 
@@ -1526,13 +1532,23 @@ mod tests {
         );
 
         let camel = r#"{
-            "providerFallbackOrder": ["xai", "groq", "openrouter"],
-            "xai": { "apiKey": "xai-key" },
+            "providerFallbackOrder": ["hosted", "groq", "openrouter"],
+            "hosted": { "apiKey": "hosted-key" },
             "groq": { "apiKey": "groq-key" }
         }"#;
         let cfg: ProvidersConfig = serde_json::from_str(camel).unwrap();
-        assert_eq!(cfg.provider_fallback_order, vec!["xai", "groq", "openrouter"]);
-        assert_eq!(cfg.first_fallback_with_api_key().as_deref(), Some("xai"));
+        assert_eq!(cfg.provider_fallback_order, vec!["hosted", "groq", "openrouter"]);
+        assert_eq!(cfg.first_fallback_with_api_key().as_deref(), Some("hosted"));
+
+        // The deprecated pre-rename key and fallback entry still resolve.
+        let legacy = r#"{
+            "providerFallbackOrder": ["xai", "groq"],
+            "xai": { "apiKey": "legacy-key" }
+        }"#;
+        let cfg: ProvidersConfig = serde_json::from_str(legacy).unwrap();
+        assert_eq!(cfg.effective_provider_fallback_order(), vec!["hosted", "groq"]);
+        assert_eq!(cfg.provider_config("xai").api_key.expose(), "legacy-key");
+        assert_eq!(cfg.provider_config("hosted").api_key.expose(), "legacy-key");
 
         // Nested under root Config.
         let root = r#"{
@@ -1710,11 +1726,10 @@ mod tests {
     fn voice_config_defaults() {
         let cfg: VoiceConfig = serde_json::from_str("{}").unwrap();
         assert!(!cfg.enabled);
-        // ADR-074 / WEFT-689: product default mode is xai_s2s (fails open to local).
-        assert_eq!(cfg.mode, VoiceMode::XaiS2s);
-        assert_eq!(cfg.xai.api_key_env, DEFAULT_XAI_API_KEY_ENV);
-        assert_eq!(cfg.xai.realtime_model, DEFAULT_XAI_REALTIME_MODEL);
-        assert_eq!(cfg.xai.endpoint, DEFAULT_XAI_REALTIME_ENDPOINT);
+        // ADR-074 / WEFT-689: product default mode is hosted_s2s (fails open to local).
+        assert_eq!(cfg.mode, VoiceMode::HostedS2s);
+        assert_eq!(cfg.hosted.api_key_env, DEFAULT_HOSTED_API_KEY_ENV);
+        assert!(cfg.hosted.realtime_model.is_empty() && cfg.hosted.endpoint.is_empty());
         assert_eq!(cfg.audio.sample_rate, 16000);
         assert_eq!(cfg.audio.chunk_size, 512);
         assert_eq!(cfg.audio.channels, 1);

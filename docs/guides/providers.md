@@ -73,7 +73,7 @@ Each requires only its corresponding environment variable to be set.
 | `together` | `https://api.together.xyz/v1` | `TOGETHER_API_KEY` | (none) | Open-source model hosting. Specify model explicitly. |
 | `openrouter` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | (none) | Multi-provider gateway. Specify model explicitly. |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | `GOOGLE_GEMINI_API_KEY` | `gemini-2.5-flash` | Google Gemini via OpenAI-compatible endpoint. |
-| `xai` | `https://api.x.ai/v1` | `XAI_API_KEY` | `grok-3-mini` | xAI Grok models. |
+| `hosted` | (none: set `providers.hosted.apiBase`) | `WEFTOS_HOSTED_API_KEY` | (none) | Any hosted OpenAI-compatible API. Specify the base URL and model explicitly. The pre-rename config key `xai` and variable `XAI_API_KEY` are still read. |
 
 All built-in providers have a model prefix of `<name>/` (e.g. `openai/`,
 `anthropic/`, `groq/`). Every prefix ends with a forward slash.
@@ -285,7 +285,7 @@ For rate-limited responses, the provider parses the `Retry-After` HTTP
 header (numeric seconds) or `retry_after_ms` / `retry_after` fields from
 the JSON error body. If neither is present, a default of 1000 ms is used.
 
-Some providers (e.g. xAI, OpenAI) return HTTP 429 for permanent credit
+Some providers (e.g. hosted, OpenAI) return HTTP 429 for permanent credit
 or spending limit exhaustion. These are detected by keyword matching
 (e.g. "exhausted", "billing", "insufficient_quota") and are **not**
 retried -- they produce a `RequestFailed` error immediately.
@@ -524,8 +524,8 @@ off unless `<runtime>/inference.json` exists.
 - `mode: "remote"` serves a role from a hosted OpenAI-compatible API through
   the same proxy. The key is named by environment variable, never stored:
   `{"role": "hard-task", "mode": "remote", "proxy_port": 8095, "remote":
-  {"base_url": "https://api.x.ai/v1", "api_key_env": "GROK_API_KEY", "model":
-  "grok-4"}}`. The model is always pinned, the client's `Authorization` is
+  {"base_url": "https://api.hosted.example/v1", "api_key_env": "HOSTED_API_KEY", "model":
+  "model-a"}}`. The model is always pinned, the client's `Authorization` is
   replaced with the key, and the role is never exposed or shared over the
   mesh. See ADR-101 (update 2026-11-04).
 - A role can be served by a cog data plane service instead of an HTTP server:

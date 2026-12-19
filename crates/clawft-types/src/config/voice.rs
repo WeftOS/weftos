@@ -18,15 +18,18 @@ pub struct VoiceConfig {
 
     /// Voice transport mode (ADR-074).
     ///
-    /// Wire values: `"local"`, `"xai_s2s"`, `"xai_hybrid"`. Product default
-    /// is [`VoiceMode::XaiS2s`]; without a key or on health failure the
+    /// Wire values: `"local"`, `"hosted_s2s"`, `"hosted_hybrid"`. Product default
+    /// is [`VoiceMode::HostedS2s`]; without a key or on health failure the
     /// selection rule fails open to local (see [`resolve_voice_transport`]).
     #[serde(default)]
     pub mode: VoiceMode,
 
-    /// xAI Realtime / speech-to-speech settings (ADR-074).
-    #[serde(default)]
-    pub xai: VoiceXaiConfig,
+    /// Hosted Realtime / speech-to-speech settings (ADR-074).
+    ///
+    /// The table was named after the provider before the 2026-11 vendor-name
+    /// pass; the old key is still read.
+    #[serde(default, alias = "xai")]
+    pub hosted: VoiceHostedConfig,
 
     /// Audio capture settings.
     #[serde(default)]
@@ -109,100 +112,137 @@ pub struct VoiceConfig {
 /// | Mode | Behavior |
 /// |------|----------|
 /// | [`Local`](Self::Local) | ADR-061 pipeline only (offline / private) |
-/// | [`XaiS2s`](Self::XaiS2s) | Full-duplex xAI Realtime speech-to-speech (interim primary when key + healthy) |
-/// | [`XaiHybrid`](Self::XaiHybrid) | Local or xAI STT + agent + xAI TTS (transition / cost control) |
+/// | [`HostedS2s`](Self::HostedS2s) | Full-duplex hosted Realtime speech-to-speech (interim primary when key + healthy) |
+/// | [`HostedHybrid`](Self::HostedHybrid) | Local or hosted STT + agent + hosted TTS (transition / cost control) |
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VoiceMode {
     /// Always use the local ADR-061 pipeline.
     Local,
-    /// xAI Realtime speech-to-speech (interim product default; fails open to local).
+    /// Hosted Realtime speech-to-speech (interim product default; fails open to local).
+    /// Deprecated wire value `xai_s2s` is still read.
     #[default]
-    XaiS2s,
+    #[serde(alias = "xai_s2s")]
+    HostedS2s,
     /// Hybrid: mix local STT/agent with cloud TTS (or similar).
-    XaiHybrid,
+    /// Deprecated wire value `xai_hybrid` is still read.
+    #[serde(alias = "xai_hybrid")]
+    HostedHybrid,
 }
 
 impl VoiceMode {
-    /// True when this mode would prefer an xAI path (subject to key + health).
-    pub fn prefers_xai(self) -> bool {
-        matches!(self, Self::XaiS2s | Self::XaiHybrid)
+    /// True when this mode would prefer an hosted path (subject to key + health).
+    pub fn prefers_hosted(self) -> bool {
+        matches!(self, Self::HostedS2s | Self::HostedHybrid)
     }
 }
 
-/// xAI Realtime configuration under `[voice.xai]` (ADR-074 / WEFT-689).
+/// hosted Realtime configuration under `[voice.hosted]` (ADR-074 / WEFT-689).
 ///
 /// Secrets are never stored here — only the **name** of the env var that holds
 /// the API key. Never log the key or raw audio.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct VoiceXaiConfig {
-    /// Environment variable that holds the xAI API key.
-    /// Empty string means inherit the default [`DEFAULT_XAI_API_KEY_ENV`].
-    #[serde(default = "default_xai_api_key_env", alias = "apiKeyEnv")]
+pub struct VoiceHostedConfig {
+    /// Environment variable that holds the hosted API key.
+    /// Empty string means inherit the default [`DEFAULT_HOSTED_API_KEY_ENV`].
+    #[serde(default = "default_hosted_api_key_env", alias = "apiKeyEnv")]
     pub api_key_env: String,
 
-    /// Realtime model alias (e.g. `grok-voice-latest`).
-    #[serde(default = "default_xai_realtime_model", alias = "realtimeModel")]
+    /// Realtime model alias (e.g. `voice-model-a`).
+    #[serde(default = "default_hosted_realtime_model", alias = "realtimeModel")]
     pub realtime_model: String,
 
     /// WebSocket endpoint for Realtime (OpenAI-Realtime-compatible shape).
-    #[serde(default = "default_xai_endpoint")]
+    #[serde(default = "default_hosted_endpoint")]
     pub endpoint: String,
 }
 
-/// Default env var for the xAI API key (matches LLM provider story).
-pub const DEFAULT_XAI_API_KEY_ENV: &str = "XAI_API_KEY";
+/// Default env var for the hosted API key.
+pub const DEFAULT_HOSTED_API_KEY_ENV: &str = "WEFTOS_HOSTED_API_KEY";
 
-/// Default xAI Realtime model alias (tracks think-fast line).
-pub const DEFAULT_XAI_REALTIME_MODEL: &str = "grok-voice-latest";
+/// Deprecated name of the hosted API key variable before the vendor-name pass.
+/// Read only as a fallback when the default variable is unset; see
+/// [`hosted_api_key_from_env`].
+pub const LEGACY_HOSTED_API_KEY_ENV: &str = "XAI_API_KEY";
 
-/// Default xAI Realtime WebSocket endpoint.
-pub const DEFAULT_XAI_REALTIME_ENDPOINT: &str = "wss://api.x.ai/v1/realtime";
-
-fn default_xai_api_key_env() -> String {
-    DEFAULT_XAI_API_KEY_ENV.into()
+/// Read the hosted API key named `name` from the environment.
+///
+/// Empty values count as unset. When `name` is the default variable and it is
+/// unset, the deprecated [`LEGACY_HOSTED_API_KEY_ENV`] is read instead and a
+/// one-line warning (names only, never a value) is printed once per process.
+pub fn hosted_api_key_from_env(name: &str) -> Option<String> {
+    fn get(n: &str) -> Option<String> {
+        std::env::var(n).ok().filter(|v| !v.trim().is_empty())
+    }
+    if let Some(v) = get(name) {
+        return Some(v);
+    }
+    if name == DEFAULT_HOSTED_API_KEY_ENV {
+        if let Some(v) = get(LEGACY_HOSTED_API_KEY_ENV) {
+            static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                eprintln!(
+                    "warning: {LEGACY_HOSTED_API_KEY_ENV} is deprecated; set {DEFAULT_HOSTED_API_KEY_ENV} instead"
+                );
+            }
+            return Some(v);
+        }
+    }
+    None
 }
-fn default_xai_realtime_model() -> String {
-    DEFAULT_XAI_REALTIME_MODEL.into()
+
+fn default_hosted_api_key_env() -> String {
+    DEFAULT_HOSTED_API_KEY_ENV.into()
 }
-fn default_xai_endpoint() -> String {
-    DEFAULT_XAI_REALTIME_ENDPOINT.into()
+// The endpoint and model have no built-in default: they name a provider, so
+// they come from `[voice.hosted]`. Unset means "not configured" and the
+// selection rule falls back to local voice.
+fn default_hosted_realtime_model() -> String {
+    String::new()
+}
+fn default_hosted_endpoint() -> String {
+    String::new()
 }
 
-impl Default for VoiceXaiConfig {
+impl Default for VoiceHostedConfig {
     fn default() -> Self {
         Self {
-            api_key_env: default_xai_api_key_env(),
-            realtime_model: default_xai_realtime_model(),
-            endpoint: default_xai_endpoint(),
+            api_key_env: default_hosted_api_key_env(),
+            realtime_model: default_hosted_realtime_model(),
+            endpoint: default_hosted_endpoint(),
         }
     }
 }
 
-impl VoiceXaiConfig {
-    /// Resolved env var name (falls back to [`DEFAULT_XAI_API_KEY_ENV`] when empty).
+impl VoiceHostedConfig {
+    /// Resolved env var name (falls back to [`DEFAULT_HOSTED_API_KEY_ENV`] when empty).
     pub fn api_key_env_name(&self) -> &str {
         if self.api_key_env.trim().is_empty() {
-            DEFAULT_XAI_API_KEY_ENV
+            DEFAULT_HOSTED_API_KEY_ENV
         } else {
             self.api_key_env.as_str()
         }
     }
 
+    /// True when both the endpoint and the model are set. Without them the
+    /// hosted path cannot be used and the selection rule falls back to local.
+    pub fn is_configured(&self) -> bool {
+        !self.endpoint.trim().is_empty() && !self.realtime_model.trim().is_empty()
+    }
+
     /// Build the Realtime WebSocket URL with `?model=…` query parameter.
     ///
-    /// Does not include credentials. Safe to log.
+    /// Empty when the endpoint is not configured. Does not include
+    /// credentials. Safe to log.
     pub fn realtime_url(&self) -> String {
-        let base = if self.endpoint.trim().is_empty() {
-            DEFAULT_XAI_REALTIME_ENDPOINT
-        } else {
-            self.endpoint.trim()
-        };
-        let model = if self.realtime_model.trim().is_empty() {
-            DEFAULT_XAI_REALTIME_MODEL
-        } else {
-            self.realtime_model.trim()
-        };
+        let base = self.endpoint.trim();
+        if base.is_empty() {
+            return String::new();
+        }
+        let model = self.realtime_model.trim();
+        if model.is_empty() {
+            return base.to_string();
+        }
         // Preserve any existing query string; append or set model.
         if base.contains('?') {
             if base.contains("model=") {
@@ -221,16 +261,16 @@ impl VoiceXaiConfig {
 pub enum ResolvedVoiceTransport {
     /// Local ADR-061 pipeline.
     Local,
-    /// xAI full speech-to-speech Realtime.
-    XaiS2s,
+    /// hosted full speech-to-speech Realtime.
+    HostedS2s,
     /// Hybrid cloud/local mix.
-    XaiHybrid,
+    HostedHybrid,
 }
 
 impl ResolvedVoiceTransport {
-    /// True when the resolved path uses xAI cloud voice.
-    pub fn is_xai(self) -> bool {
-        matches!(self, Self::XaiS2s | Self::XaiHybrid)
+    /// True when the resolved path uses hosted cloud voice.
+    pub fn is_hosted(self) -> bool {
+        matches!(self, Self::HostedS2s | Self::HostedHybrid)
     }
 }
 
@@ -240,7 +280,7 @@ impl ResolvedVoiceTransport {
 /// and control flow; notice is the single user-visible string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VoiceFallbackReason {
-    /// Configured xAI mode but API key env was missing/empty.
+    /// Configured hosted mode but API key env was missing/empty.
     NoApiKey,
     /// Pre-dial health probe reported unhealthy (or stub injected fail).
     HealthFailed,
@@ -253,13 +293,13 @@ pub enum VoiceFallbackReason {
 pub enum HybridVoiceLeg {
     /// Local ADR-061 component.
     Local,
-    /// xAI cloud component.
-    Xai,
+    /// hosted cloud component.
+    Hosted,
 }
 
-/// Composition for [`ResolvedVoiceTransport::XaiHybrid`] (or all-local after fallback).
+/// Composition for [`ResolvedVoiceTransport::HostedHybrid`] (or all-local after fallback).
 ///
-/// ADR-074 hybrid: **local STT + local agent (Hermes) + xAI TTS** when healthy.
+/// ADR-074 hybrid: **local STT + local agent (Hermes) + hosted TTS** when healthy.
 /// On any fail-open, every leg is [`HybridVoiceLeg::Local`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HybridVoiceComposition {
@@ -276,18 +316,18 @@ impl HybridVoiceComposition {
         tts: HybridVoiceLeg::Local,
     };
 
-    /// Default healthy hybrid: local STT + Hermes agent + xAI TTS.
+    /// Default healthy hybrid: local STT + Hermes agent + hosted TTS.
     pub const HYBRID_DEFAULT: Self = Self {
         stt: HybridVoiceLeg::Local,
         agent: HybridVoiceLeg::Local,
-        tts: HybridVoiceLeg::Xai,
+        tts: HybridVoiceLeg::Hosted,
     };
 
-    /// True when any leg still uses xAI.
-    pub fn uses_xai(self) -> bool {
-        matches!(self.stt, HybridVoiceLeg::Xai)
-            || matches!(self.agent, HybridVoiceLeg::Xai)
-            || matches!(self.tts, HybridVoiceLeg::Xai)
+    /// True when any leg still uses hosted.
+    pub fn uses_hosted(self) -> bool {
+        matches!(self.stt, HybridVoiceLeg::Hosted)
+            || matches!(self.agent, HybridVoiceLeg::Hosted)
+            || matches!(self.tts, HybridVoiceLeg::Hosted)
     }
 }
 
@@ -321,29 +361,29 @@ impl VoiceTransportDecision {
     }
 }
 
-/// User-visible notice when xAI was requested but key is missing.
-pub const VOICE_NOTICE_XAI_NO_KEY: &str =
-    "xAI voice requested but API key not found; using local voice pipeline.";
+/// User-visible notice when hosted was requested but key is missing.
+pub const VOICE_NOTICE_HOSTED_NO_KEY: &str =
+    "hosted voice requested but the API key or endpoint is not configured; using local voice pipeline.";
 
-/// User-visible notice when xAI was requested but health check failed.
-pub const VOICE_NOTICE_XAI_UNHEALTHY: &str =
-    "xAI voice requested but endpoint health check failed; using local voice pipeline.";
+/// User-visible notice when hosted was requested but health check failed.
+pub const VOICE_NOTICE_HOSTED_UNHEALTHY: &str =
+    "hosted voice requested but endpoint health check failed; using local voice pipeline.";
 
-/// User-visible notice when xAI was selected but failed at runtime (connect/session).
-pub const VOICE_NOTICE_XAI_RUNTIME_FALLBACK: &str =
-    "xAI voice session failed; falling back to local voice pipeline.";
+/// User-visible notice when hosted was selected but failed at runtime (connect/session).
+pub const VOICE_NOTICE_HOSTED_RUNTIME_FALLBACK: &str =
+    "hosted voice session failed; falling back to local voice pipeline.";
 
 /// Pure health-probe result (V2 stub — no I/O). Callers supply the boolean
 /// from a real probe later; unit tests inject fail/success directly.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct XaiHealthProbeResult {
-    /// Whether the xAI voice endpoint is considered healthy.
+pub struct HostedHealthProbeResult {
+    /// Whether the hosted voice endpoint is considered healthy.
     pub healthy: bool,
     /// Safe-to-log detail (never credentials or raw audio).
     pub detail: &'static str,
 }
 
-impl XaiHealthProbeResult {
+impl HostedHealthProbeResult {
     /// Inject a healthy result (default when probing is skipped).
     pub fn healthy_stub() -> Self {
         Self {
@@ -374,14 +414,14 @@ impl XaiHealthProbeResult {
 ///
 /// 1. `mode = local` → always local.
 /// 2. Else if no API key **or** health fails → fail open to local with one notice.
-/// 3. Else use the xAI path corresponding to `mode` (hybrid keeps local STT/agent).
+/// 3. Else use the hosted path corresponding to `mode` (hybrid keeps local STT/agent).
 ///
-/// `api_key_present` and `xai_healthy` are supplied by the caller so unit tests
+/// `api_key_present` and `hosted_healthy` are supplied by the caller so unit tests
 /// can mock env / health without process-global state.
 pub fn resolve_voice_transport(
     mode: VoiceMode,
     api_key_present: bool,
-    xai_healthy: bool,
+    hosted_healthy: bool,
 ) -> VoiceTransportDecision {
     if mode == VoiceMode::Local {
         return VoiceTransportDecision::local_ok();
@@ -390,16 +430,16 @@ pub fn resolve_voice_transport(
     if !api_key_present {
         return VoiceTransportDecision {
             transport: ResolvedVoiceTransport::Local,
-            notice: Some(VOICE_NOTICE_XAI_NO_KEY),
+            notice: Some(VOICE_NOTICE_HOSTED_NO_KEY),
             fallback_reason: Some(VoiceFallbackReason::NoApiKey),
             hybrid: HybridVoiceComposition::LOCAL_ALL,
         };
     }
 
-    if !xai_healthy {
+    if !hosted_healthy {
         return VoiceTransportDecision {
             transport: ResolvedVoiceTransport::Local,
-            notice: Some(VOICE_NOTICE_XAI_UNHEALTHY),
+            notice: Some(VOICE_NOTICE_HOSTED_UNHEALTHY),
             fallback_reason: Some(VoiceFallbackReason::HealthFailed),
             hybrid: HybridVoiceComposition::LOCAL_ALL,
         };
@@ -407,19 +447,19 @@ pub fn resolve_voice_transport(
 
     match mode {
         VoiceMode::Local => VoiceTransportDecision::local_ok(),
-        VoiceMode::XaiS2s => VoiceTransportDecision {
-            transport: ResolvedVoiceTransport::XaiS2s,
+        VoiceMode::HostedS2s => VoiceTransportDecision {
+            transport: ResolvedVoiceTransport::HostedS2s,
             notice: None,
             fallback_reason: None,
-            // S2S is full cloud; hybrid composition unused but all-xai-ish for TTS/STT.
+            // S2S is full cloud; hybrid composition unused but all-hosted-ish for TTS/STT.
             hybrid: HybridVoiceComposition {
-                stt: HybridVoiceLeg::Xai,
-                agent: HybridVoiceLeg::Xai,
-                tts: HybridVoiceLeg::Xai,
+                stt: HybridVoiceLeg::Hosted,
+                agent: HybridVoiceLeg::Hosted,
+                tts: HybridVoiceLeg::Hosted,
             },
         },
-        VoiceMode::XaiHybrid => VoiceTransportDecision {
-            transport: ResolvedVoiceTransport::XaiHybrid,
+        VoiceMode::HostedHybrid => VoiceTransportDecision {
+            transport: ResolvedVoiceTransport::HostedHybrid,
             notice: None,
             fallback_reason: None,
             hybrid: HybridVoiceComposition::HYBRID_DEFAULT,
@@ -431,20 +471,20 @@ pub fn resolve_voice_transport(
 pub fn resolve_voice_transport_with_health(
     mode: VoiceMode,
     api_key_present: bool,
-    health: &XaiHealthProbeResult,
+    health: &HostedHealthProbeResult,
 ) -> VoiceTransportDecision {
     resolve_voice_transport(mode, api_key_present, health.healthy)
 }
 
 /// Graceful mid-session / connect failure fallback to local (WEFT-691).
 ///
-/// Always returns local with [`VOICE_NOTICE_XAI_RUNTIME_FALLBACK`]. Safe to call
+/// Always returns local with [`VOICE_NOTICE_HOSTED_RUNTIME_FALLBACK`]. Safe to call
 /// when `mode` was already local (still reports runtime reason for metrics).
 pub fn resolve_voice_transport_runtime_fallback(mode: VoiceMode) -> VoiceTransportDecision {
     let _ = mode; // preferred mode is abandoned; local wins
     VoiceTransportDecision {
         transport: ResolvedVoiceTransport::Local,
-        notice: Some(VOICE_NOTICE_XAI_RUNTIME_FALLBACK),
+        notice: Some(VOICE_NOTICE_HOSTED_RUNTIME_FALLBACK),
         fallback_reason: Some(VoiceFallbackReason::RuntimeFailure),
         hybrid: HybridVoiceComposition::LOCAL_ALL,
     }
@@ -453,32 +493,33 @@ pub fn resolve_voice_transport_runtime_fallback(mode: VoiceMode) -> VoiceTranspo
 impl VoiceConfig {
     /// Apply ADR-074 selection using an env lookup for the configured key name.
     ///
-    /// `xai_healthy` is a precomputed health flag (V2: wire via
-    /// [`XaiHealthProbeResult`] / channels probe stub). Never logs secret values.
+    /// `hosted_healthy` is a precomputed health flag (V2: wire via
+    /// [`HostedHealthProbeResult`] / channels probe stub). Never logs secret values.
     pub fn resolve_transport(
         &self,
         env_lookup: impl FnOnce(&str) -> Option<String>,
-        xai_healthy: bool,
+        hosted_healthy: bool,
     ) -> VoiceTransportDecision {
-        let key_name = self.xai.api_key_env_name();
+        let key_name = self.hosted.api_key_env_name();
         let api_key_present = env_lookup(key_name)
             .map(|v| !v.trim().is_empty())
-            .unwrap_or(false);
-        resolve_voice_transport(self.mode, api_key_present, xai_healthy)
+            .unwrap_or(false)
+            && self.hosted.is_configured();
+        resolve_voice_transport(self.mode, api_key_present, hosted_healthy)
     }
 
     /// Resolve using a structured health probe result (V2).
     pub fn resolve_transport_with_health(
         &self,
         env_lookup: impl FnOnce(&str) -> Option<String>,
-        health: &XaiHealthProbeResult,
+        health: &HostedHealthProbeResult,
     ) -> VoiceTransportDecision {
         self.resolve_transport(env_lookup, health.healthy)
     }
 
     /// Convenience: read the configured env var via `std::env::var`.
-    pub fn resolve_transport_from_env(&self, xai_healthy: bool) -> VoiceTransportDecision {
-        self.resolve_transport(|name| std::env::var(name).ok(), xai_healthy)
+    pub fn resolve_transport_from_env(&self, hosted_healthy: bool) -> VoiceTransportDecision {
+        self.resolve_transport(hosted_api_key_from_env, hosted_healthy)
     }
 
     /// Resolve per-agent TTS voice parameters from [`Self::personalities`]
@@ -1348,30 +1389,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn voice_mode_prefers_xai_only_for_xai_variants() {
+    fn voice_mode_prefers_hosted_only_for_hosted_variants() {
         // Exhaustive match (no wildcard): a new variant fails to compile here.
-        for mode in [VoiceMode::Local, VoiceMode::XaiS2s, VoiceMode::XaiHybrid] {
+        for mode in [VoiceMode::Local, VoiceMode::HostedS2s, VoiceMode::HostedHybrid] {
             let expected = match mode {
                 VoiceMode::Local => false,
-                VoiceMode::XaiS2s | VoiceMode::XaiHybrid => true,
+                VoiceMode::HostedS2s | VoiceMode::HostedHybrid => true,
             };
-            assert_eq!(mode.prefers_xai(), expected, "{mode:?}");
+            assert_eq!(mode.prefers_hosted(), expected, "{mode:?}");
         }
     }
 
     #[test]
-    fn resolved_voice_transport_is_xai_only_for_xai_variants() {
+    fn resolved_voice_transport_is_hosted_only_for_hosted_variants() {
         // Exhaustive match (no wildcard): a new variant fails to compile here.
         for transport in [
             ResolvedVoiceTransport::Local,
-            ResolvedVoiceTransport::XaiS2s,
-            ResolvedVoiceTransport::XaiHybrid,
+            ResolvedVoiceTransport::HostedS2s,
+            ResolvedVoiceTransport::HostedHybrid,
         ] {
             let expected = match transport {
                 ResolvedVoiceTransport::Local => false,
-                ResolvedVoiceTransport::XaiS2s | ResolvedVoiceTransport::XaiHybrid => true,
+                ResolvedVoiceTransport::HostedS2s | ResolvedVoiceTransport::HostedHybrid => true,
             };
-            assert_eq!(transport.is_xai(), expected, "{transport:?}");
+            assert_eq!(transport.is_hosted(), expected, "{transport:?}");
         }
     }
 
@@ -1382,38 +1423,64 @@ mod tests {
             "\"local\""
         );
         assert_eq!(
-            serde_json::to_string(&VoiceMode::XaiS2s).unwrap(),
-            "\"xai_s2s\""
+            serde_json::to_string(&VoiceMode::HostedS2s).unwrap(),
+            "\"hosted_s2s\""
         );
         assert_eq!(
-            serde_json::to_string(&VoiceMode::XaiHybrid).unwrap(),
-            "\"xai_hybrid\""
+            serde_json::to_string(&VoiceMode::HostedHybrid).unwrap(),
+            "\"hosted_hybrid\""
         );
-        let m: VoiceMode = serde_json::from_str("\"xai_s2s\"").unwrap();
-        assert_eq!(m, VoiceMode::XaiS2s);
+        let m: VoiceMode = serde_json::from_str("\"hosted_s2s\"").unwrap();
+        assert_eq!(m, VoiceMode::HostedS2s);
     }
 
     #[test]
-    fn voice_xai_config_defaults_and_url() {
-        let xai = VoiceXaiConfig::default();
-        assert_eq!(xai.api_key_env, DEFAULT_XAI_API_KEY_ENV);
-        assert_eq!(xai.realtime_model, DEFAULT_XAI_REALTIME_MODEL);
-        assert_eq!(xai.endpoint, DEFAULT_XAI_REALTIME_ENDPOINT);
-        assert_eq!(
-            xai.realtime_url(),
-            "wss://api.x.ai/v1/realtime?model=grok-voice-latest"
-        );
+    fn voice_hosted_config_defaults_and_url() {
+        let hosted = VoiceHostedConfig::default();
+        assert_eq!(hosted.api_key_env, DEFAULT_HOSTED_API_KEY_ENV);
+        // No built-in provider endpoint or model: not configured, empty URL.
+        assert!(hosted.endpoint.is_empty() && hosted.realtime_model.is_empty());
+        assert!(!hosted.is_configured());
+        assert_eq!(hosted.realtime_url(), "");
 
-        let custom = VoiceXaiConfig {
+        let custom = VoiceHostedConfig {
             api_key_env: String::new(),
-            realtime_model: "grok-voice-think-fast-2.0".into(),
-            endpoint: "wss://api.x.ai/v1/realtime".into(),
+            realtime_model: "voice-model-b".into(),
+            endpoint: "wss://hosted.example.invalid/v1/realtime".into(),
         };
-        assert_eq!(custom.api_key_env_name(), DEFAULT_XAI_API_KEY_ENV);
+        assert!(custom.is_configured());
+        assert_eq!(custom.api_key_env_name(), DEFAULT_HOSTED_API_KEY_ENV);
         assert_eq!(
             custom.realtime_url(),
-            "wss://api.x.ai/v1/realtime?model=grok-voice-think-fast-2.0"
+            "wss://hosted.example.invalid/v1/realtime?model=voice-model-b"
         );
+    }
+
+    /// The pre-rename wire values and table name still load.
+    #[test]
+    fn legacy_voice_names_still_parse() {
+        let m: VoiceMode = serde_json::from_str("\"xai_s2s\"").unwrap();
+        assert_eq!(m, VoiceMode::HostedS2s);
+        let m: VoiceMode = serde_json::from_str("\"xai_hybrid\"").unwrap();
+        assert_eq!(m, VoiceMode::HostedHybrid);
+        // Serializes under the new name.
+        assert_eq!(serde_json::to_string(&VoiceMode::HostedS2s).unwrap(), "\"hosted_s2s\"");
+        let cfg: VoiceConfig = serde_json::from_str(
+            r#"{"mode":"xai_hybrid","xai":{"api_key_env":"MY_KEY","realtime_model":"m","endpoint":"wss://e.invalid/rt"}}"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.mode, VoiceMode::HostedHybrid);
+        assert_eq!(cfg.hosted.api_key_env, "MY_KEY");
+        assert!(cfg.hosted.is_configured());
+    }
+
+    /// An unconfigured endpoint is "not configured": local voice, no network.
+    #[test]
+    fn hosted_without_endpoint_falls_back_to_local() {
+        let cfg = VoiceConfig::default();
+        let d = cfg.resolve_transport(|_| Some("k".into()), true);
+        assert_eq!(d.transport, ResolvedVoiceTransport::Local);
+        assert_eq!(d.fallback_reason, Some(VoiceFallbackReason::NoApiKey));
     }
 
     #[test]
@@ -1442,30 +1509,30 @@ mod tests {
     }
 
     #[test]
-    fn voice_config_parses_mode_and_xai() {
+    fn voice_config_parses_mode_and_hosted() {
         let json = r#"{
             "enabled": true,
             "mode": "local",
-            "xai": {
-                "api_key_env": "MY_XAI_KEY",
-                "realtime_model": "grok-voice-latest",
-                "endpoint": "wss://api.x.ai/v1/realtime"
+            "hosted": {
+                "api_key_env": "MY_HOSTED_KEY",
+                "realtime_model": "voice-model-a",
+                "endpoint": "wss://hosted.example.invalid/v1/realtime"
             }
         }"#;
         let cfg: VoiceConfig = serde_json::from_str(json).unwrap();
         assert!(cfg.enabled);
         assert_eq!(cfg.mode, VoiceMode::Local);
-        assert_eq!(cfg.xai.api_key_env, "MY_XAI_KEY");
-        assert_eq!(cfg.xai.realtime_model, "grok-voice-latest");
+        assert_eq!(cfg.hosted.api_key_env, "MY_HOSTED_KEY");
+        assert_eq!(cfg.hosted.realtime_model, "voice-model-a");
 
         // camelCase aliases
         let camel = r#"{
-            "mode": "xai_hybrid",
-            "xai": { "apiKeyEnv": "XAI_API_KEY", "realtimeModel": "grok-voice-latest" }
+            "mode": "hosted_hybrid",
+            "hosted": { "apiKeyEnv": "WEFTOS_HOSTED_API_KEY", "realtimeModel": "voice-model-a" }
         }"#;
         let cfg2: VoiceConfig = serde_json::from_str(camel).unwrap();
-        assert_eq!(cfg2.mode, VoiceMode::XaiHybrid);
-        assert_eq!(cfg2.xai.api_key_env, "XAI_API_KEY");
+        assert_eq!(cfg2.mode, VoiceMode::HostedHybrid);
+        assert_eq!(cfg2.hosted.api_key_env, "WEFTOS_HOSTED_API_KEY");
     }
 
     #[test]
@@ -1486,74 +1553,74 @@ mod tests {
 
     #[test]
     fn selection_fail_open_no_key() {
-        let d = resolve_voice_transport(VoiceMode::XaiS2s, false, true);
+        let d = resolve_voice_transport(VoiceMode::HostedS2s, false, true);
         assert_eq!(d.transport, ResolvedVoiceTransport::Local);
-        assert_eq!(d.notice, Some(VOICE_NOTICE_XAI_NO_KEY));
+        assert_eq!(d.notice, Some(VOICE_NOTICE_HOSTED_NO_KEY));
         assert_eq!(d.fallback_reason, Some(VoiceFallbackReason::NoApiKey));
         assert!(d.is_fallback());
 
-        let d2 = resolve_voice_transport(VoiceMode::XaiHybrid, false, true);
+        let d2 = resolve_voice_transport(VoiceMode::HostedHybrid, false, true);
         assert_eq!(d2.transport, ResolvedVoiceTransport::Local);
-        assert_eq!(d2.notice, Some(VOICE_NOTICE_XAI_NO_KEY));
+        assert_eq!(d2.notice, Some(VOICE_NOTICE_HOSTED_NO_KEY));
         assert_eq!(d2.fallback_reason, Some(VoiceFallbackReason::NoApiKey));
         assert_eq!(d2.hybrid, HybridVoiceComposition::LOCAL_ALL);
     }
 
     #[test]
     fn selection_fail_open_unhealthy() {
-        let d = resolve_voice_transport(VoiceMode::XaiS2s, true, false);
+        let d = resolve_voice_transport(VoiceMode::HostedS2s, true, false);
         assert_eq!(d.transport, ResolvedVoiceTransport::Local);
-        assert_eq!(d.notice, Some(VOICE_NOTICE_XAI_UNHEALTHY));
+        assert_eq!(d.notice, Some(VOICE_NOTICE_HOSTED_UNHEALTHY));
         assert_eq!(d.fallback_reason, Some(VoiceFallbackReason::HealthFailed));
     }
 
     #[test]
-    fn hybrid_falls_back_local_when_xai_unhealthy() {
+    fn hybrid_falls_back_local_when_hosted_unhealthy() {
         // WEFT-691: hybrid mode must fail open to local STT+agent+TTS.
-        let d = resolve_voice_transport(VoiceMode::XaiHybrid, true, false);
+        let d = resolve_voice_transport(VoiceMode::HostedHybrid, true, false);
         assert_eq!(d.transport, ResolvedVoiceTransport::Local);
-        assert_eq!(d.notice, Some(VOICE_NOTICE_XAI_UNHEALTHY));
+        assert_eq!(d.notice, Some(VOICE_NOTICE_HOSTED_UNHEALTHY));
         assert_eq!(d.fallback_reason, Some(VoiceFallbackReason::HealthFailed));
         assert_eq!(d.hybrid, HybridVoiceComposition::LOCAL_ALL);
-        assert!(!d.hybrid.uses_xai());
+        assert!(!d.hybrid.uses_hosted());
     }
 
     #[test]
-    fn selection_xai_path_when_key_and_healthy() {
-        let d = resolve_voice_transport(VoiceMode::XaiS2s, true, true);
-        assert_eq!(d.transport, ResolvedVoiceTransport::XaiS2s);
+    fn selection_hosted_path_when_key_and_healthy() {
+        let d = resolve_voice_transport(VoiceMode::HostedS2s, true, true);
+        assert_eq!(d.transport, ResolvedVoiceTransport::HostedS2s);
         assert!(d.notice.is_none());
         assert!(d.fallback_reason.is_none());
-        assert!(d.hybrid.uses_xai());
+        assert!(d.hybrid.uses_hosted());
 
-        let d2 = resolve_voice_transport(VoiceMode::XaiHybrid, true, true);
-        assert_eq!(d2.transport, ResolvedVoiceTransport::XaiHybrid);
+        let d2 = resolve_voice_transport(VoiceMode::HostedHybrid, true, true);
+        assert_eq!(d2.transport, ResolvedVoiceTransport::HostedHybrid);
         assert!(d2.notice.is_none());
         assert_eq!(d2.hybrid, HybridVoiceComposition::HYBRID_DEFAULT);
         assert_eq!(d2.hybrid.stt, HybridVoiceLeg::Local);
         assert_eq!(d2.hybrid.agent, HybridVoiceLeg::Local);
-        assert_eq!(d2.hybrid.tts, HybridVoiceLeg::Xai);
-        assert!(d2.hybrid.uses_xai());
+        assert_eq!(d2.hybrid.tts, HybridVoiceLeg::Hosted);
+        assert!(d2.hybrid.uses_hosted());
     }
 
     #[test]
     fn resolve_with_health_probe_stub() {
-        let healthy = XaiHealthProbeResult::healthy_stub();
-        let d = resolve_voice_transport_with_health(VoiceMode::XaiHybrid, true, &healthy);
-        assert_eq!(d.transport, ResolvedVoiceTransport::XaiHybrid);
+        let healthy = HostedHealthProbeResult::healthy_stub();
+        let d = resolve_voice_transport_with_health(VoiceMode::HostedHybrid, true, &healthy);
+        assert_eq!(d.transport, ResolvedVoiceTransport::HostedHybrid);
 
-        let sick = XaiHealthProbeResult::unhealthy_stub();
-        let d2 = resolve_voice_transport_with_health(VoiceMode::XaiHybrid, true, &sick);
+        let sick = HostedHealthProbeResult::unhealthy_stub();
+        let d2 = resolve_voice_transport_with_health(VoiceMode::HostedHybrid, true, &sick);
         assert_eq!(d2.transport, ResolvedVoiceTransport::Local);
         assert_eq!(d2.fallback_reason, Some(VoiceFallbackReason::HealthFailed));
     }
 
     #[test]
     fn runtime_fallback_always_local_with_notice() {
-        for mode in [VoiceMode::Local, VoiceMode::XaiS2s, VoiceMode::XaiHybrid] {
+        for mode in [VoiceMode::Local, VoiceMode::HostedS2s, VoiceMode::HostedHybrid] {
             let d = resolve_voice_transport_runtime_fallback(mode);
             assert_eq!(d.transport, ResolvedVoiceTransport::Local);
-            assert_eq!(d.notice, Some(VOICE_NOTICE_XAI_RUNTIME_FALLBACK));
+            assert_eq!(d.notice, Some(VOICE_NOTICE_HOSTED_RUNTIME_FALLBACK));
             assert_eq!(d.fallback_reason, Some(VoiceFallbackReason::RuntimeFailure));
             assert_eq!(d.hybrid, HybridVoiceComposition::LOCAL_ALL);
             assert!(d.is_fallback());
@@ -1563,25 +1630,29 @@ mod tests {
     #[test]
     fn resolve_transport_uses_env_lookup_mock() {
         let cfg = VoiceConfig {
-            mode: VoiceMode::XaiS2s,
-            xai: VoiceXaiConfig::default(),
+            mode: VoiceMode::HostedS2s,
+            hosted: VoiceHostedConfig {
+                endpoint: "wss://hosted.example.invalid/v1/realtime".into(),
+                realtime_model: "voice-model-a".into(),
+                ..VoiceHostedConfig::default()
+            },
             ..Default::default()
         };
 
         let no_key = cfg.resolve_transport(|_| None, true);
         assert_eq!(no_key.transport, ResolvedVoiceTransport::Local);
-        assert_eq!(no_key.notice, Some(VOICE_NOTICE_XAI_NO_KEY));
+        assert_eq!(no_key.notice, Some(VOICE_NOTICE_HOSTED_NO_KEY));
 
         let empty_key = cfg.resolve_transport(|_| Some(String::new()), true);
         assert_eq!(empty_key.transport, ResolvedVoiceTransport::Local);
 
-        let present = cfg.resolve_transport(|_| Some("xai-test-key".into()), true);
-        assert_eq!(present.transport, ResolvedVoiceTransport::XaiS2s);
+        let present = cfg.resolve_transport(|_| Some("hosted-test-key".into()), true);
+        assert_eq!(present.transport, ResolvedVoiceTransport::HostedS2s);
         assert!(present.notice.is_none());
 
         // Custom env name
         let mut custom = cfg.clone();
-        custom.xai.api_key_env = "CUSTOM_XAI".into();
+        custom.hosted.api_key_env = "CUSTOM_HOSTED".into();
         let mut saw = String::new();
         let d = custom.resolve_transport(
             |name| {
@@ -1590,19 +1661,19 @@ mod tests {
             },
             true,
         );
-        assert_eq!(saw, "CUSTOM_XAI");
-        assert_eq!(d.transport, ResolvedVoiceTransport::XaiS2s);
+        assert_eq!(saw, "CUSTOM_HOSTED");
+        assert_eq!(d.transport, ResolvedVoiceTransport::HostedS2s);
 
-        let health = XaiHealthProbeResult::from_flag(false);
+        let health = HostedHealthProbeResult::from_flag(false);
         let sick = cfg.resolve_transport_with_health(|_| Some("k".into()), &health);
         assert_eq!(sick.fallback_reason, Some(VoiceFallbackReason::HealthFailed));
     }
 
     #[test]
-    fn voice_config_default_mode_is_xai_s2s() {
+    fn voice_config_default_mode_is_hosted_s2s() {
         let cfg = VoiceConfig::default();
-        assert_eq!(cfg.mode, VoiceMode::XaiS2s);
-        assert_eq!(cfg.xai.api_key_env, DEFAULT_XAI_API_KEY_ENV);
+        assert_eq!(cfg.mode, VoiceMode::HostedS2s);
+        assert_eq!(cfg.hosted.api_key_env, DEFAULT_HOSTED_API_KEY_ENV);
     }
 
     /// WEFT-222: two configured personalities resolve distinct voice_id/speed/pitch.

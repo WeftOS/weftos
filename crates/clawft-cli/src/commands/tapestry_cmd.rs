@@ -1,5 +1,5 @@
 //! `weft tapestry plugin --out <dir>`: materialise a Tapestry plugin directory
-//! from the agent directory (R6 step 1, docs/grok-build-fork/plan.md).
+//! from the agent directory (R6 step 1, docs/tapestry-fork/plan.md).
 //!
 //! Layout written under `<dir>` (the format `tapestry --plugin-dir <dir>` loads):
 //!

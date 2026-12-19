@@ -13,8 +13,8 @@ field, a wrong type or an unknown value refuses the run and names the field. Wha
 | `lead`, `shared_skills`, `members[].agent` | Selected for install; `agent@version` must equal the catalog version. |
 | `members[].active`, `phase` | Inactive members are not installed; the plan names their phase. `active` must be a boolean. |
 | `members[].position` | Order of the lock slots. |
-| `members[].tools` | Claude `tools:` (narrowing only). Refused on grok and codex, whose agent files have no tool list. |
-| `members[].model_tier` | Claude `model:` (`top` opus, `mid` sonnet, `small` haiku). Not applied on grok or codex; the plan warns. |
+| `members[].tools` | Claude `tools:` (narrowing only). Refused on tapestry and codex, whose agent files have no tool list. |
+| `members[].model_tier` | Claude `model:` (`top` opus, `mid` sonnet, `small` haiku). Not applied on tapestry or codex; the plan warns. |
 | `members[].nickname`, `one_job`, `authority`, `owner`, `tiers`, `must_not` | "Team charter" section in the rendered agent, every host. |
 | `edges`, `write_authority`, `team_rules` | Same section: the member's own edges, all write holders, all rules. |
 | `hosts` | The host's `tool_map` in that section, on that host only. |
@@ -49,7 +49,7 @@ Method only: no project facts, client names or memory in a team file (ADR-112 se
 | `write_authority` | Resource to exactly one member. All of `board`, `card_history`, `memory`, `docs`, `code`, `production_read` are required. |
 | `team_rules[]` | `{name, statement}`; all eight names required: `board-is-for-humans`, `pickup-is-a-claim`, `worktree-per-lane`, `result-header`, `refuse-not-empty`, `stand-down`, `handoff-ritual`, `injection-stop-the-line`. Statement is one line. |
 | `presets` | Name to `{active: {member: bool}, hosts: {member: host}}`. Only declared presets are valid; unknown members, hosts or keys are refused, and a preset may not deactivate a write-authority holder. |
-| `hosts` | `claude`, `codex`, `grok`, each with a `tool_map` for `Task`, `SendMessage`, `TodoWrite`. |
+| `hosts` | `claude`, `codex`, `tapestry`, each with a `tool_map` for `Task`, `SendMessage`, `TodoWrite`. |
 
 ## What a holder must be able to do
 
@@ -92,5 +92,5 @@ hosts:
     tool_map: {Task: spawn_agent, SendMessage: send_input, TodoWrite: update_plan}
 ```
 
-The Codex and Grok tool names in `weftos-core` are working assumptions, not yet checked
+The Codex and Tapestry tool names in `weftos-core` are working assumptions, not yet checked
 against each host's tool list (AD-3 evals will).

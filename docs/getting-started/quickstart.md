@@ -80,7 +80,7 @@ a compound identifier in the form `provider/model-name` -- for example
 | Together     | `TOGETHER_API_KEY`      | `together/meta-llama/Llama-3.3-70B-Instruct` |
 | OpenRouter   | `OPENROUTER_API_KEY`    | `openrouter/google/gemini-2.5-pro-preview`   |
 | Gemini       | `GOOGLE_GEMINI_API_KEY` | `gemini/gemini-2.5-flash`                    |
-| xAI          | `XAI_API_KEY`           | `xai/grok-3-mini`                            |
+| hosted          | `WEFTOS_HOSTED_API_KEY`           | `hosted/<model-id>`                            |
 
 To change the default model, update the `model` field in your config file:
 

@@ -17,9 +17,9 @@ pub struct Hosts {
     /// Render for Claude Code (default when no host flag is given)
     #[arg(long)]
     claude: bool,
-    /// Render for Grok Build
-    #[arg(long)]
-    grok: bool,
+    /// Render for Tapestry
+    #[arg(long, alias = "grok")] // `--grok`: deprecated pre-rename flag
+    tapestry: bool,
     /// Render for Codex
     #[arg(long)]
     codex: bool,
@@ -84,7 +84,7 @@ pub enum TeamCmd {
 }
 
 fn hosts(h: &Hosts) -> Vec<Host> {
-    let v: Vec<Host> = [(h.claude, Host::Claude), (h.grok, Host::Grok), (h.codex, Host::Codex)]
+    let v: Vec<Host> = [(h.claude, Host::Claude), (h.tapestry, Host::Tapestry), (h.codex, Host::Codex)]
         .into_iter()
         .filter_map(|(on, x)| on.then_some(x))
         .collect();

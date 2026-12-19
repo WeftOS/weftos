@@ -189,7 +189,7 @@ Full living table lives in `docs/weftos/mcp-capability-catalog.md`.
 - `crates/clawft-cli/src/commands/mcp_server.rs`  
 - `crates/clawft-services/src/mcp/*`  
 - `crates/clawft-weave/src/capability.rs`  
-- `docs/guides/grok-weftos-mcp.md`  
+- `docs/guides/tapestry-weftos-mcp.md`  
 - `docs/weftos/mcp-capability-catalog.md`  
 
 ## Implementation status (2026-12-04)

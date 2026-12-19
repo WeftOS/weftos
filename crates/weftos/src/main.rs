@@ -10,7 +10,7 @@ use std::path::PathBuf;
 enum Cli {
     /// Initialize WeftOS in the current directory
     ///
-    /// With --claude/--grok/--codex, renders the WeftOS agent packages into
+    /// With --claude/--tapestry/--codex, renders the WeftOS agent packages into
     /// those hosts' layouts instead (plan by default; --apply writes, and
     /// never commits or pushes).
     Init {
@@ -23,9 +23,9 @@ enum Cli {
         /// Render agents for Claude Code (.claude/agents, .claude/skills)
         #[arg(long)]
         claude: bool,
-        /// Render agents for Grok Build (.grok/agents, .grok/skills)
-        #[arg(long)]
-        grok: bool,
+        /// Render agents for Tapestry (.tapestry/agents, .tapestry/skills)
+        #[arg(long, alias = "grok")] // `--grok`: deprecated pre-rename flag
+        tapestry: bool,
         /// Render agents for Codex (.codex/agents, .agents/skills, AGENTS.md)
         #[arg(long)]
         codex: bool,
@@ -35,7 +35,7 @@ enum Cli {
         /// Write the rendered files and .weftos/agents.lock.json
         #[arg(long)]
         apply: bool,
-        /// Render into ~/.claude, ~/.grok, ~/.codex instead of the project
+        /// Render into ~/.claude, ~/.tapestry, ~/.codex instead of the project
         #[arg(long)]
         global: bool,
         /// Use an agents/ source tree on disk instead of the embedded one
@@ -85,7 +85,7 @@ async fn main() {
             path,
             force,
             claude,
-            grok,
+            tapestry,
             codex,
             plan,
             apply,
@@ -98,7 +98,7 @@ async fn main() {
         } => {
             let hosts: Vec<weftos::init::Host> = [
                 (claude, weftos::init::Host::Claude),
-                (grok, weftos::init::Host::Grok),
+                (tapestry, weftos::init::Host::Tapestry),
                 (codex, weftos::init::Host::Codex),
             ]
             .into_iter()
@@ -135,7 +135,7 @@ async fn main() {
             }
             if agent_flags {
                 eprintln!(
-                    "--plan/--apply/--global/--from/--team/--preset/--agent need a host flag: --claude, --grok and/or --codex"
+                    "--plan/--apply/--global/--from/--team/--preset/--agent need a host flag: --claude, --tapestry and/or --codex"
                 );
                 std::process::exit(2);
             }
@@ -208,7 +208,7 @@ async fn main() {
     }
 }
 
-/// `weftos init --claude|--grok|--codex`: plan, optionally apply, report.
+/// `weftos init --claude|--tapestry|--codex`: plan, optionally apply, report.
 fn run_agent_init(opts: &weftos::init::AgentInitOptions) -> i32 {
     use weftos::init::{apply, plan};
     let plan = match plan::plan(opts) {

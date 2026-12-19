@@ -25,7 +25,7 @@ weft assess init
 
 `weftos init` writes `weave.toml` (language and source patterns are detected from `Cargo.toml`, `package.json`, `pyproject.toml` or `setup.py`, and a git source is added when `.git` exists), creates `.weftos/` with `chain/`, `tree/`, `logs/` and `artifacts/`, and appends `.weftos/` to an existing `.gitignore`. `weft assess init` writes the assessment configuration under `.weftos/`; pass `--force` to overwrite it.
 
-`weftos init` can also install WeftOS agent packages for Claude Code, Grok Build and Codex with `--claude`, `--grok` or `--codex` (a plan by default; `--apply` writes). It never commits or pushes.
+`weftos init` can also install WeftOS agent packages for Claude Code, Tapestry and Codex with `--claude`, `--tapestry` or `--codex` (a plan by default; `--apply` writes). It never commits or pushes.
 
 ### Quality gate
 

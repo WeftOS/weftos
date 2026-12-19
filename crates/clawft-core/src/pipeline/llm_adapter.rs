@@ -558,7 +558,7 @@ fn apply_config_overrides(
         "deepseek" => &app_config.providers.deepseek,
         "openrouter" => &app_config.providers.openrouter,
         "gemini" => &app_config.providers.gemini,
-        "xai" => &app_config.providers.xai,
+        "hosted" => &app_config.providers.hosted,
         "local" => &app_config.providers.local,
         "ollama" => &app_config.providers.ollama,
         "vllm" => &app_config.providers.vllm,
@@ -659,6 +659,13 @@ fn create_adapter_for_provider(provider_name: &str, config: &Config) -> Arc<dyn 
 /// Returns `Some(key)` if the config has a non-empty `api_key` for the
 /// provider, `None` otherwise (the provider will fall back to its env var).
 fn resolve_app_api_key(provider_name: &str, config: &Config) -> Option<String> {
+    // The hosted provider also honours the deprecated pre-rename env variable
+    // (see `hosted_api_key_from_env`); the value is never logged.
+    if provider_name == "hosted" && config.providers.hosted.api_key.is_empty() {
+        return clawft_types::config::hosted_api_key_from_env(
+            clawft_types::config::DEFAULT_HOSTED_API_KEY_ENV,
+        );
+    }
     let key = match provider_name {
         "openai" => &config.providers.openai.api_key,
         "anthropic" => &config.providers.anthropic.api_key,
@@ -666,7 +673,7 @@ fn resolve_app_api_key(provider_name: &str, config: &Config) -> Option<String> {
         "deepseek" => &config.providers.deepseek.api_key,
         "openrouter" => &config.providers.openrouter.api_key,
         "gemini" => &config.providers.gemini.api_key,
-        "xai" => &config.providers.xai.api_key,
+        "hosted" => &config.providers.hosted.api_key,
         "local" => &config.providers.local.api_key,
         "ollama" => &config.providers.ollama.api_key,
         "vllm" => &config.providers.vllm.api_key,

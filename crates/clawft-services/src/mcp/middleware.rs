@@ -440,7 +440,7 @@ impl Middleware for ResultGuard {
 /// tool results; this middleware only logs a truncated args summary.
 #[derive(Debug, Clone, Default)]
 pub struct AuditLog {
-    /// Shared client label slot (e.g. `"grok"`, `"claude"`, `"unknown"`).
+    /// Shared client label slot (e.g. `"tapestry"`, `"claude"`, `"unknown"`).
     client_label: std::sync::Arc<std::sync::RwLock<String>>,
 }
 

@@ -1,0 +1,36 @@
+# WeftOS project — Tapestry MCP (ADR-075)
+# Folder must be trusted in Tapestry for project config to apply.
+# Docs: docs/guides/tapestry-weftos-mcp.md
+
+# WeftOS control / tool surface (requires `weft` on PATH)
+[mcp_servers.weftos]
+command = "weft"
+args = ["mcp-server"]
+enabled = true
+startup_timeout_sec = 60
+tool_timeout_sec = 600
+
+# Optional: pin a config file
+# args = ["mcp-server", "--config", "/path/to/config.json"]
+
+# Ruflo harness — LOCAL feat/grok-host CLI (ADR-320 team_*). This is the
+# Tapestry path. Do not use npx ruflo@latest / registry 3.42.4 here: published
+# tarballs do not carry team_* until a host-adapter release. Rebuild:
+#   ~/dev/ruflo/scripts/use-local-ruflo.sh
+# Claude Code still uses tracked .mcp.json (npx --no-install); WEFT-684
+# forbids putting this absolute path in .mcp.json.
+[mcp_servers.ruflo]
+command = "node"
+args = ["/Users/mathewbeane/dev/ruflo/v3/@claude-flow/cli/bin/cli.js", "mcp", "start"]
+enabled = true
+startup_timeout_sec = 120
+tool_timeout_sec = 180
+
+[permission]
+allow = [
+  "Bash(ruflo*)",
+  "Bash(npx --no-install ruflo*)",
+  "Bash(node scripts/tapestry-team-bus.mjs*)",
+  "MCPTool(ruflo__*)",
+  "MCPTool(weftos__*)",
+]

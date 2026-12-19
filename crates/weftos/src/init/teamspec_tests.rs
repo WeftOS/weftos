@@ -53,7 +53,7 @@ fn opts(l: &Lab, hosts: &[Host]) -> AgentInitOptions {
     }
 }
 
-const ALL: [Host; 3] = [Host::Claude, Host::Grok, Host::Codex];
+const ALL: [Host; 3] = [Host::Claude, Host::Tapestry, Host::Codex];
 
 fn refused(y: &str) -> String {
     let l = lab(y);
@@ -69,7 +69,7 @@ fn text(p: &Plan, path: &str) -> String {
 fn files(p: &Plan, id: &str) -> [String; 3] {
     [
         text(p, &format!(".claude/agents/{id}.md")),
-        text(p, &format!(".grok/agents/{id}.md")),
+        text(p, &format!(".tapestry/agents/{id}.md")),
         text(p, &format!(".codex/agents/{id}.toml")),
     ]
 }
@@ -207,9 +207,9 @@ fn tools_narrow_the_claude_tool_list_and_never_widen_it() {
 }
 
 #[test]
-fn tools_cannot_be_enforced_on_grok_or_codex_so_the_run_is_refused() {
+fn tools_cannot_be_enforced_on_tapestry_or_codex_so_the_run_is_refused() {
     let l = lab(&team("  - agent: a\n    tools: [Read]\n", ""));
-    for h in [Host::Grok, Host::Codex] {
+    for h in [Host::Tapestry, Host::Codex] {
         let e = plan(&opts(&l, &[h])).unwrap_err().to_string();
         assert!(e.contains("only the claude host can enforce"), "{e}");
     }
@@ -222,7 +222,7 @@ fn model_tier_sets_the_claude_model_and_is_reported_elsewhere() {
     assert!(text(&p, ".claude/agents/a.md").contains("model: haiku\n"));
     assert!(text(&p, ".claude/agents/b.md").contains("model: opus\n"));
     assert!(text(&p, ".claude/agents/c.md").contains("model: sonnet\n"));
-    for h in ["codex", "grok"] {
+    for h in ["codex", "tapestry"] {
         let w = p.warnings.iter().find(|w| w.contains(&format!("not applied on {h}"))).expect("a warning");
         assert!(w.contains("a, b, c"), "{w}");
     }
@@ -284,7 +284,7 @@ fn host_tool_maps_are_applied_per_host_and_checked() {
     let p = plan(&opts(&l, &ALL)).unwrap();
     assert!(text(&p, ".codex/agents/a.toml").contains("Task is `spawn_agent`"));
     assert!(text(&p, ".claude/agents/a.md").contains("Tool names on claude:\n- Task is `Task`"));
-    assert!(!text(&p, ".grok/agents/a.md").contains("Tool names on"));
+    assert!(!text(&p, ".tapestry/agents/a.md").contains("Tool names on"));
     assert!(refused(&team(AB, "hosts:\n  zed:\n    tool_map: {Task: t}\n")).contains("unknown field `zed`"));
     assert!(refused(&team(AB, "hosts:\n  codex: {}\n")).contains("needs a tool_map"));
 }

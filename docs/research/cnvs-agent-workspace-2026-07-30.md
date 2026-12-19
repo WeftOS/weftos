@@ -1,7 +1,7 @@
 # Research: CNVS (cnvs.dev) × WeftOS Agent Workspace
 
 **Date:** 2026-07-30  
-**Decision records:** [ADR-073](../adr/adr-073-agent-workspace-cnvs-principles.md), [ADR-074](../adr/adr-074-interim-xai-grok-voice.md)  
+**Decision records:** [ADR-073](../adr/adr-073-agent-workspace-cnvs-principles.md), [ADR-074](../adr/adr-074-interim-hosted-voice.md)  
 **Primary demo:** [@_MaxBlade — Grok Voice Think Fast 2.0 in CNVS](https://x.com/_MaxBlade/status/2082679537377144936)
 
 ## Product snapshot

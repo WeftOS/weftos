@@ -35,10 +35,10 @@
 //!   without alsa / CoreAudio / WASAPI dev headers; CI runs tests on it.
 //! - `voice-real-audio`   — also pulls in `cpal` for real I/O.
 //! - `real-audio-test`    — turns on cpal-touching tests (skipped on CI).
-//! - `voice-xai`          — ADR-074 xAI Realtime WebSocket client
-//!   ([`xai_realtime`]): connect + `session.update` hello + V1 tool bridge
-//!   ([`xai_tool_bridge`] → WindowIntent spawn/focus/summarize; WEFT-690)
-//!   + V2 hybrid/metrics/health ([`xai_health`]; WEFT-691).
+//! - `voice-hosted`          — ADR-074 hosted Realtime WebSocket client
+//!   ([`hosted_realtime`]): connect + `session.update` hello + V1 tool bridge
+//!   ([`hosted_tool_bridge`] → WindowIntent spawn/focus/summarize; WEFT-690)
+//!   + V2 hybrid/metrics/health ([`hosted_health`]; WEFT-691).
 
 pub mod analysis;
 pub mod capture;
@@ -60,13 +60,13 @@ pub mod types;
 pub mod vad;
 pub mod voiceness;
 pub mod wav;
-// ADR-074 / WEFT-689 + WEFT-690 + WEFT-691: xAI Realtime + tools + health/fallback.
-#[cfg(feature = "voice-xai")]
-pub mod xai_health;
-#[cfg(feature = "voice-xai")]
-pub mod xai_realtime;
-#[cfg(feature = "voice-xai")]
-pub mod xai_tool_bridge;
+// ADR-074 / WEFT-689 + WEFT-690 + WEFT-691: hosted Realtime + tools + health/fallback.
+#[cfg(feature = "voice-hosted")]
+pub mod hosted_health;
+#[cfg(feature = "voice-hosted")]
+pub mod hosted_realtime;
+#[cfg(feature = "voice-hosted")]
+pub mod hosted_tool_bridge;
 
 pub use analysis::{
     AudioAnalysis, Confidence, EmotionAnalysis, EmotionSource, EndpointAnalysis,
@@ -113,21 +113,21 @@ pub use vad::{EnergyVad, VadEvent};
 pub use clawft_types::config::{AdaptiveSilenceConfig, AdaptiveSilenceTimeout};
 pub use voiceness::{SpectralVoiceness, Voiceness};
 
-#[cfg(feature = "voice-xai")]
-pub use xai_health::{
-    graceful_local_fallback_after_failure, health_probe_endpoint_label, probe_xai_voice_health,
-    select_voice_transport, XaiHealthProbeMode,
+#[cfg(feature = "voice-hosted")]
+pub use hosted_health::{
+    graceful_local_fallback_after_failure, health_probe_endpoint_label, probe_hosted_voice_health,
+    select_voice_transport, HostedHealthProbeMode,
 };
-#[cfg(feature = "voice-xai")]
-pub use xai_realtime::{
+#[cfg(feature = "voice-hosted")]
+pub use hosted_realtime::{
     build_realtime_request, connect_hello, connect_hello_or_fallback, default_conductor_instructions,
-    default_endpoint, default_model, load_api_key_from_env, session_update_payload,
-    session_update_payload_with_tools, session_update_with_weftos_tools, XaiRealtimeConnectParams,
-    XaiRealtimeError, XaiRealtimeHelloResult, XaiSessionStart, DEFAULT_CONNECT_TIMEOUT,
+    load_api_key_from_env, session_update_payload,
+    session_update_payload_with_tools, session_update_with_weftos_tools, HostedRealtimeConnectParams,
+    HostedRealtimeError, HostedRealtimeHelloResult, HostedSessionStart, DEFAULT_CONNECT_TIMEOUT,
     DEFAULT_HELLO_EVENT_TIMEOUT,
 };
-#[cfg(feature = "voice-xai")]
-pub use xai_tool_bridge::{
+#[cfg(feature = "voice-hosted")]
+pub use hosted_tool_bridge::{
     aec_in_front_of_mic_required, aec_pipeline_ready, default_weftos_tools,
     function_call_output_event, handle_function_call_event, map_function_call_to_intent,
     map_to_window_intent, parse_function_call_event, response_create_event, summarize_spoken_safe,

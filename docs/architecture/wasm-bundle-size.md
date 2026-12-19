@@ -115,7 +115,7 @@ the bundle now legitimately includes:
 
 - `AgentLoop` + `MessageBus` + `SessionManager`.
 - All six pipeline stages (classifier, router, assembler, transport, scorer, learner).
-- Builtin LLM provider registry (Anthropic, OpenAI, OpenRouter, DeepSeek, Groq, Gemini, xAI).
+- Builtin LLM provider registry (Anthropic, OpenAI, OpenRouter, DeepSeek, Groq, Gemini, hosted).
 - Tool registry (file, web-fetch, web-search, memory) with `UrlPolicy` SSRF guards.
 - `BrowserPlatform`: `Fetch` HTTP, in-memory FS, in-memory env.
 

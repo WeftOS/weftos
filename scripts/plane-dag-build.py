@@ -514,7 +514,7 @@ def write_wave_plan(root: Path, dag: dict) -> None:
         f"> Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}",
         "> Full inventory: [`plane-board-inventory.md`](./plane-board-inventory.md)",
         "> DAG data: [`plane-dag.json`](./plane-dag.json)",
-        "> Skill: `.grok/skills/plane-dag/SKILL.md`",
+        "> Skill: `.tapestry/skills/plane-dag/SKILL.md`",
         "> Helper: `scripts/plane-dag.sh`",
         "",
         "## Graph model",

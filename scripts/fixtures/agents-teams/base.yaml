@@ -120,7 +120,7 @@ hosts:
       Task: t
       SendMessage: s
       TodoWrite: w
-  grok:
+  tapestry:
     tool_map:
       Task: t
       SendMessage: s

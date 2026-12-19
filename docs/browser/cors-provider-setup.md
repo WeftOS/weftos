@@ -80,7 +80,7 @@ When users enter a CORS proxy in the browser-mode setup screen:
 | **Groq** | `https://api.groq.com/openai/v1` | `groq/` | No | `corsProxy` required |
 | **DeepSeek** | `https://api.deepseek.com/v1` | `deepseek/` | No | `corsProxy` required |
 | **Gemini** | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini/` | No | `corsProxy` required |
-| **xAI** | `https://api.x.ai/v1` | `xai/` | No | `corsProxy` required |
+| **hosted** | none (set `apiBase`) | `hosted/` | No | `corsProxy` required |
 
 Local endpoints (not in the AC list, but same transport):
 
@@ -313,20 +313,21 @@ REST shape).
 
 ---
 
-## xAI / Grok (CORS proxy)
+## hosted (CORS proxy)
 
 ```json
 {
   "providers": {
-    "xai": {
-      "apiKey": "xai-…",
+    "hosted": {
+      "apiKey": "…",
+      "apiBase": "https://api.example.com/v1",
       "browserDirect": false,
       "corsProxy": "https://cors-proxy.example.com"
     }
   },
   "agents": {
     "defaults": {
-      "model": "xai/grok-3-mini",
+      "model": "hosted/<model-id>",
       "maxTokens": 4096
     }
   }
@@ -335,9 +336,9 @@ REST shape).
 
 | Item | Value |
 |------|--------|
-| Default base | `https://api.x.ai/v1` |
-| Env var (native) | `XAI_API_KEY` |
-| Proxy allowlist host | `api.x.ai` |
+| Default base | none: set `providers.hosted.apiBase` to your provider's OpenAI-compatible root |
+| Env var (native) | `WEFTOS_HOSTED_API_KEY` (deprecated alias still read: `XAI_API_KEY`) |
+| Proxy allowlist host | the host of `apiBase` |
 
 ---
 
@@ -370,8 +371,9 @@ REST shape).
       "apiKey": "AIza…",
       "corsProxy": "https://cors-proxy.example.com"
     },
-    "xai": {
-      "apiKey": "xai-…",
+    "hosted": {
+      "apiKey": "…",
+      "apiBase": "https://api.example.com/v1",
       "corsProxy": "https://cors-proxy.example.com"
     }
   },

@@ -1140,7 +1140,7 @@ export default function WasmSandbox() {
         deepseek: { api_key: mdl.startsWith('deepseek/') ? key : '' },
         groq: { api_key: mdl.startsWith('groq/') ? key : '' },
         gemini: { api_key: mdl.startsWith('gemini/') ? key : '' },
-        xai: { api_key: mdl.startsWith('xai/') ? key : '' },
+        hosted: { api_key: mdl.startsWith('hosted/') ? key : '' },
         custom: { api_key: '' },
       },
     };
@@ -1537,7 +1537,7 @@ export default function WasmSandbox() {
                   className="w-full rounded-lg border border-fd-border bg-fd-background px-3 py-2 text-sm text-fd-foreground placeholder:text-fd-muted-foreground focus:border-fd-primary focus:outline-none"
                 />
                 <p className="mt-1 text-xs text-fd-muted-foreground">
-                  Prefix with provider: anthropic/, openai/, openrouter/, groq/, deepseek/, gemini/, xai/
+                  Prefix with provider: anthropic/, openai/, openrouter/, groq/, deepseek/, gemini/, hosted/
                 </p>
               </div>
               <div>

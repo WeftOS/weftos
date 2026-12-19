@@ -32,7 +32,7 @@ const NODES = [
     domain: "orchestrator",
     ruv: "Ruflo/claude-flow swarm, MCP, memory, team bus, hooks",
     query: "ruflo swarm mcp team bus memory hooks orchestration",
-    weftHints: [".grok/rules/ruflo-grok.md", "scripts/grok-team-bus.mjs", "package.json"],
+    weftHints: [".tapestry/rules/ruflo-tapestry.md", "scripts/tapestry-team-bus.mjs", "package.json"],
   },
   {
     id: "agentdb",
@@ -72,9 +72,9 @@ const NODES = [
   {
     id: "metaharness-hosts",
     domain: "host",
-    ruv: "9 host adapters; no host-grok upstream",
-    query: "host-grok grok build ruflo executor host adapter",
-    weftHints: [".grok", "docs/adr/adr-075-grok-weftos-mcp-client-bridge.md"],
+    ruv: "9 host adapters; no host-tapestry upstream",
+    query: "host-tapestry tapestry build ruflo executor host adapter",
+    weftHints: [".tapestry", "docs/adr/adr-075-tapestry-weftos-mcp-client-bridge.md"],
   },
   {
     id: "metaharness-router",
@@ -265,17 +265,17 @@ function classify(node, hits) {
 
   // Heuristic overrides for known pathfinder cases
   if (node.id === "metaharness-hosts") {
-    if (pathExists(".metaharness/hosts/grok/README.md")) {
+    if (pathExists(".metaharness/hosts/tapestry/README.md")) {
       mode = "SEE";
       next =
-        "Grok host reference present — agents can SEE pathfinder; UPSTREAM host-grok package still open (S1 publish)";
-    } else if (pathExists(".grok/rules/ruflo-grok.md")) {
+        "Tapestry host reference present — agents can SEE pathfinder; UPSTREAM host-tapestry package still open (S1 publish)";
+    } else if (pathExists(".tapestry/rules/ruflo-tapestry.md")) {
       mode = "WIRE";
       next =
-        "Grok overlay exists; add .metaharness/hosts/grok reference for agents/upstream";
+        "Tapestry overlay exists; add .metaharness/hosts/tapestry reference for agents/upstream";
     } else {
       mode = "BUILD";
-      next = "Missing Grok host overlay";
+      next = "Missing Tapestry host overlay";
     }
   }
   if (node.id === "metaharness-darwin") {

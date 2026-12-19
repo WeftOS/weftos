@@ -6,7 +6,7 @@
 
 | Key | Purpose |
 |-----|---------|
-| `pattern-metaharness-foundation` | ADR-096/097 doctrine, Grok rules, scripts |
+| `pattern-metaharness-foundation` | ADR-096/097 doctrine, Tapestry rules, scripts |
 | `pattern-graph-views-fusion` | Graph Views = sensor fusion F1–F10 |
 | `pattern-release-gate` | `scripts/build.sh gate` / weft-gate task |
 | `pattern-plane-dag` | Plane DAG claim/close discipline |
@@ -14,7 +14,7 @@
 | `pattern-data-surface-governance` | ADR-097 universal surfaces |
 | `pattern-ruv-worldgraph` | WorldGraph / OccWorld crosswalk |
 | `pattern-see-wire-build-upstream` | Flywheel string SEE→WIRE→BUILD→UPSTREAM |
-| `pattern-grok-host-pathfinder` | Grok+Ruflo host reference `.metaharness/hosts/grok` |
+| `pattern-tapestry-host-pathfinder` | Tapestry+Ruflo host reference `.metaharness/hosts/tapestry` |
 | `pattern-weftos-brain-crosscut` | Local brain + crosscut for Darwin traverse/compare |
 
 ## Rules
@@ -25,4 +25,4 @@
 
 ## Hosts
 
-Grok and Claude both recall via ruflo/claude-flow `memory_search` on namespace `patterns`.
+Tapestry and Claude both recall via ruflo/claude-flow `memory_search` on namespace `patterns`.

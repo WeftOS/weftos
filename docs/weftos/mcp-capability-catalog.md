@@ -1,7 +1,7 @@
 # WeftOS MCP capability catalog
 
 **Authority:** [ADR-076](../adr/adr-076-mcp-tool-surface-capability-catalog.md)  
-**Related:** [ADR-075](../adr/adr-075-grok-weftos-mcp-client-bridge.md) (Grok attach), [grok-weftos-mcp.md](../guides/grok-weftos-mcp.md)
+**Related:** [ADR-075](../adr/adr-075-tapestry-weftos-mcp-client-bridge.md) (Tapestry attach), [tapestry-weftos-mcp.md](../guides/tapestry-weftos-mcp.md)
 
 Living map of product capabilities → MCP tools, weave methods, and HTTP (where known).  
 **Rule:** new external-facing capability gets a row here first.
@@ -101,6 +101,6 @@ When adding a tool or weave method:
 
 ## History
 
-- 2026-07-30: Seeded from ADR-076 audit (Grok MCP surface review).
+- 2026-07-30: Seeded from ADR-076 audit (Tapestry MCP surface review).
 - 2026-07-30: WEFT-700 (C2) — public wire: flat names, `process_spawn`, skill façades, `--reexport-mcp`.
 - 2026-07-31: WEFT-695 / WEFT-702 (C4) — `window_*` MCP tools → `WindowIntent` (`submit_mcp`); media profile gating for `voice_*`/`render_ui` asserted; catalog rows `live`.

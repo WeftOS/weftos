@@ -15,7 +15,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const MODEL_TIERS = new Set(["top", "mid", "small"]);
 export const AUTHORITIES = new Set(["autonomous", "supervised", "escalated"]);
 export const EDGE_KINDS = new Set(["consumes", "delegates_to", "consults"]);
-export const HOSTS = new Set(["claude", "codex", "grok"]);
+export const HOSTS = new Set(["claude", "codex", "tapestry"]);
 export const TIERS = new Set(["public", "internal", "restricted"]);
 export const REQUIRED_RESOURCES = ["board", "card_history", "memory", "docs", "code", "production_read"];
 export const TEAM_RULES = new Set([
@@ -208,7 +208,7 @@ export function validateTeamV1(team, ctx) {
   // hosts
   const hosts = isMap(team.hosts) ? team.hosts : null;
   if (!hosts) {
-    fail("hosts must declare the claude, codex and grok targets");
+    fail("hosts must declare the claude, codex and tapestry targets");
   } else {
     for (const h of HOSTS) {
       const tm = hosts[h]?.tool_map;

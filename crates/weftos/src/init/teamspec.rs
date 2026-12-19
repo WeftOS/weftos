@@ -110,7 +110,7 @@ fn bad(path: &str, msg: impl AsRef<str>) -> InitError {
 fn host_of(s: &str) -> Option<Host> {
     match s {
         "claude" => Some(Host::Claude),
-        "grok" => Some(Host::Grok),
+        "tapestry" | "grok" => Some(Host::Tapestry), // `grok`: deprecated pre-rename host name
         "codex" => Some(Host::Codex),
         _ => None,
     }
@@ -272,7 +272,7 @@ pub fn read(src: &AgentSource, team: &str) -> Result<Option<TeamSpec>, InitError
     match v.get("hosts") {
         None => {}
         Some(h @ Value::Mapping(m)) => {
-            only_keys(&path, "hosts", h, &["claude", "codex", "grok"])?;
+            only_keys(&path, "hosts", h, &["claude", "codex", "tapestry", "grok"])?;
             for (k, body) in m {
                 let name = k.as_str().unwrap_or_default();
                 only_keys(&path, &format!("hosts.{name}"), body, &["tool_map"])?;

@@ -707,6 +707,9 @@ jobs:
             scripts/build.sh agents-catalog --check
             scripts/build.sh agents-leak-check'
 
+      - name: vendor-name marks check
+        run: scripts/build.sh vendor-marks-check
+
   # -------------------------------------------------------------------
   # Assessment: run weft assess on PR changes. The `::warning` annotations the command prints reach the
   # runner log through the wrapper.

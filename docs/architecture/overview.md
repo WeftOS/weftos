@@ -178,7 +178,7 @@ Standalone LLM provider abstraction with no internal crate dependencies.
 
 `ProviderRouter` resolves model names (e.g. `"anthropic/claude-opus-4-5"`) to providers via longest-prefix matching. `OpenAiCompatProvider` is the sole `Provider` implementation, targeting any OpenAI-compatible endpoint. API keys are resolved from environment variables at request time.
 
-**Built-in providers (9):** openai, anthropic, groq, deepseek, mistral, together, openrouter, gemini, xai. Each has a prefix, base URL, and API key env var. Users can override per-provider settings in the config file.
+**Built-in providers (9):** openai, anthropic, groq, deepseek, mistral, together, openrouter, gemini, hosted. Each has a prefix, base URL, and API key env var. Users can override per-provider settings in the config file.
 
 `ClawftLlmAdapter` bridges the pipeline's `LlmProvider` trait (`serde_json::Value`) to `clawft-llm`'s typed `ChatRequest`/`ChatResponse`. `create_adapter_from_config()` resolves the provider and returns `Arc<dyn LlmProvider>`.
 

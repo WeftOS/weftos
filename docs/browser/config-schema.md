@@ -202,7 +202,7 @@ Named map of provider credentials. Keys that matter for browser WASM:
     "deepseek": { "apiKey": "" },
     "groq": { "apiKey": "" },
     "gemini": { "apiKey": "" },
-    "xai": { "apiKey": "" },
+    "hosted": { "apiKey": "" },
     "custom": {
       "apiKey": "",
       "apiBase": "https://api.example.com/v1",
@@ -251,7 +251,7 @@ From `clawft_llm::config::builtin_providers()`:
 | `deepseek` | `https://api.deepseek.com/v1` | `deepseek/` | `deepseek-chat` |
 | `openrouter` | `https://openrouter.ai/api/v1` | `openrouter/` | *(none)* |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini/` | `gemini-2.5-flash` |
-| `xai` | `https://api.x.ai/v1` | `xai/` | `grok-3-mini` |
+| `hosted` | none (set `apiBase`) | `hosted/` | none |
 | `ollama` | `http://localhost:11434/v1` | `ollama/` | `llama3.2` |
 | `local` | Hermes default (`DEFAULT_LOCAL_LLM_API_BASE`) | `local/` | Hermes default model |
 | `mistral` | `https://api.mistral.ai/v1` | `mistral/` | `mistral-large-latest` |
@@ -264,7 +264,7 @@ From `clawft_llm::config::builtin_providers()`:
 3. If no prefix matches, walk `providers.provider_fallback_order`
    (`providerFallbackOrder`) and pick the first with a non-empty `apiKey`
    (model string sent as-is). **Default** (WEFT-404 back-compat):
-   `openrouter` → `openai` → `anthropic` → `groq` → `deepseek` → `gemini` → `xai`.
+   `openrouter` → `openai` → `anthropic` → `groq` → `deepseek` → `gemini` → `hosted`.
 
 ```json
 {
@@ -510,8 +510,8 @@ await init(
       "apiKey": "AIza…",
       "corsProxy": "https://cors-proxy.example.com"
     },
-    "xai": {
-      "apiKey": "xai-…",
+    "hosted": {
+      "apiKey": "…",
       "corsProxy": "https://cors-proxy.example.com"
     },
     "ollama": {

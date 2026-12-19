@@ -24,7 +24,7 @@ clawft-channels = "0.8.4"
 - `voice`
 - `voice-real-audio`
 - `real-audio-test`
-- `voice-xai`
+- `voice-hosted`
 - `diarization-sherpa`
 - `discord-voice`
 

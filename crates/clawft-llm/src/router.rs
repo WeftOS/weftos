@@ -340,7 +340,7 @@ mod tests {
         assert!(providers.contains(&"together".to_string()));
         assert!(providers.contains(&"openrouter".to_string()));
         assert!(providers.contains(&"gemini".to_string()));
-        assert!(providers.contains(&"xai".to_string()));
+        assert!(providers.contains(&"hosted".to_string()));
         assert!(providers.contains(&"local".to_string()));
         assert!(providers.contains(&"ollama".to_string()));
     }

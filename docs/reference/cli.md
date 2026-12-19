@@ -6228,10 +6228,10 @@ Options:
           Enterprise reduced scopes: force no `agent_spawn` and a restricted tool pattern set on every session token (WEFT-697)
 
       --issue-token
-          Issue a one-shot capability token to stdout and exit (JSON: `{ "token", "scopes", "client_label" }`). Useful for minting remote Grok headers without running the server. Does not print secrets of other sessions
+          Issue a one-shot capability token to stdout and exit (JSON: `{ "token", "scopes", "client_label" }`). Useful for minting remote Tapestry headers without running the server. Does not print secrets of other sessions
 
       --client-label <CLIENT_LABEL>
-          Client label to stamp on `--issue-token` (`grok` | `claude` | `unknown`)
+          Client label to stamp on `--issue-token` (`tapestry` | `claude` | `unknown`)
 
           [default: unknown]
 

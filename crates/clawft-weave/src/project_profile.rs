@@ -72,6 +72,8 @@ pub const PROVIDER_SECRET_ENV: &[&str] = &[
     "DEEPSEEK_API_KEY",
     "GEMINI_API_KEY",
     "GOOGLE_API_KEY",
+    "WEFTOS_HOSTED_API_KEY",
+    // Deprecated pre-rename name; still a credential, so still scrubbed.
     "XAI_API_KEY",
     "ZHIPU_API_KEY",
     "DASHSCOPE_API_KEY",
@@ -151,7 +153,7 @@ fn clear_keys(p: &mut ProvidersConfig) {
         &mut p.minimax,
         &mut p.aihubmix,
         &mut p.openai_codex,
-        &mut p.xai,
+        &mut p.hosted,
         &mut p.elevenlabs,
         &mut p.local,
         &mut p.ollama,
@@ -204,7 +206,7 @@ pub fn adjust_services(config: &mut Config, kernel_config: &mut KernelConfig) {
     if !apply_to_config(config, kernel_config) {
         return;
     }
-    let extra = vec![config.voice.xai.api_key_env_name().to_owned()];
+    let extra = vec![config.voice.hosted.api_key_env_name().to_owned()];
     let scrubbed = scrub_provider_secrets_from_env(&extra);
     if !scrubbed.is_empty() {
         info!(count = scrubbed.len(), "project profile: credential variables removed from this process's environment (best effort; the supervisor must spawn the child with a cleared env)");

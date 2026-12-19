@@ -17,7 +17,7 @@ SEE → WIRE → BUILD → UPSTREAM
 - Vanity ADR-041 hacks without a mode are **rejected**.  
 - Darwin view of the loop: **traverse the capability graph → compare WeftOS ↔ rUv/Cognitum → classify each node SEE|WIRE|BUILD|UPSTREAM → mutate harness/policy only → measure → promote.**
 
-**Pathfinder:** Grok (executor) + Ruflo (orchestrator) + MetaHarness (promote) + Cognitum (gates/meter when cloud) + WeftOS (kernel/edge).
+**Pathfinder:** Tapestry (executor) + Ruflo (orchestrator) + MetaHarness (promote) + Cognitum (gates/meter when cloud) + WeftOS (kernel/edge).
 
 **Sensor-synergy analogy (for code/features):** multi-source fusion over the capability DAG — not one score sensor. Layer signals (foundation, genome, alignment axes, dual-host, TileZero, crates) the way Graph Views layer BVH + live + chain.
 
@@ -35,7 +35,7 @@ npm run metaharness:loop:forever  # hygiene loop every 10s
 |------|----------|
 | Foundation | `weftosFoundationScore >= 80` (target 100) |
 | Genome | publish_readiness ≥ 0.8 and test_confidence ≥ 0.8 |
-| Alignment | flywheel measure `ok` (Grok path, patterns, Cognitum gate, pins, …) |
+| Alignment | flywheel measure `ok` (Tapestry path, patterns, Cognitum gate, pins, …) |
 | Graph maturity | crosscut has **no blocking BUILD** on pathfinder nodes, or only approved deferred |
 | Open WIRE | Prefer drive WIRE → SEE each generation; UPSTREAM tracked not blocked |
 

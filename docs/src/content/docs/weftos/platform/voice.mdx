@@ -59,8 +59,8 @@ ADR-074 records an interim decision (2026-07-30). Its deciders line says the
 local stack is acceptable long-term but currently sub-par for realtime agent
 control, so the product default is a cloud speech-to-speech path with the local
 stack as the offline fallback. The default
-mode is `xai_s2s`, asserted in `crates/clawft-types/src/config/mod.rs` (the test
-at line 1701 to 1702). The modes are `local`, `xai_s2s` and `xai_hybrid`. If no
+mode is `hosted_s2s`, asserted in `crates/clawft-types/src/config/mod.rs` (the test
+at line 1701 to 1702). The modes are `local`, `hosted_s2s` and `hosted_hybrid`. If no
 API key is present or the health check fails, the transport falls open to local
 with a visible notice, and a runtime session error also falls back to local
 (`docs/guides/voice.md`, "Transport mode").
@@ -73,8 +73,8 @@ enabled = true
 mode = "local"
 ```
 
-The key is read from the environment variable named in `voice.xai.api_key_env`
-(default `XAI_API_KEY`) and is never stored in the config.
+The key is read from the environment variable named in `voice.hosted.api_key_env`
+(default `WEFTOS_HOSTED_API_KEY`) and is never stored in the config.
 
 ## Commands and build features
 

@@ -120,11 +120,13 @@ pub fn builtin_providers() -> Vec<LlmProviderConfig> {
             timeout_secs: None,
         },
         LlmProviderConfig {
-            name: "xai".into(),
-            base_url: "https://api.x.ai/v1".into(),
-            api_key_env: "XAI_API_KEY".into(),
-            model_prefix: Some("xai/".into()),
-            default_model: Some("grok-3-mini".into()),
+            // No vendor default: `providers.hosted.apiBase` and the model
+            // come from config (see `apply_config_overrides`).
+            name: "hosted".into(),
+            base_url: String::new(),
+            api_key_env: "WEFTOS_HOSTED_API_KEY".into(),
+            model_prefix: Some("hosted/".into()),
+            default_model: None,
             headers: HashMap::new(),
             timeout_secs: None,
         },
@@ -175,7 +177,7 @@ mod tests {
         assert!(names.contains(&"together"));
         assert!(names.contains(&"openrouter"));
         assert!(names.contains(&"gemini"));
-        assert!(names.contains(&"xai"));
+        assert!(names.contains(&"hosted"));
         assert!(names.contains(&"local"));
         assert!(names.contains(&"ollama"));
     }

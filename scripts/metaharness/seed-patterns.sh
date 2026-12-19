@@ -28,7 +28,7 @@ store() {
 }
 
 store "pattern-metaharness-foundation" \
-  "ADR-096/097: MetaHarness foundational for agent+fusion+ALL data surfaces under same governance. Freeze model; evolve harness/ViewSpec/policies. Flywheel evaluate→receipt→promote. Grok: .grok/rules/metaharness.md. Scripts: scripts/metaharness/*. weft runtime must not require MH. Plane WEFT-724+"
+  "ADR-096/097: MetaHarness foundational for agent+fusion+ALL data surfaces under same governance. Freeze model; evolve harness/ViewSpec/policies. Flywheel evaluate→receipt→promote. Tapestry: .tapestry/rules/metaharness.md. Scripts: scripts/metaharness/*. weft runtime must not require MH. Plane WEFT-724+"
 
 store "pattern-graph-views-fusion" \
   "Sensor fusion operationally = Graph Views (docs/research/graph-views.md F1-F10). Purpose-scoped multi-source live graphs; caps; promote to BVH+chain (ADR-078). Batch WCC/PageRank per View edge table (ADR-095). Not one global unbounded graph. rUv WorldGraph analogue."
@@ -48,8 +48,8 @@ store "pattern-data-surface-governance" \
 store "pattern-see-wire-build-upstream" \
   "Flywheel string: SEE → WIRE → BUILD → UPSTREAM. Prefer see/wire existing WeftOS+rUv assets before build. Darwin: traverse capability DAG, compare, classify, mutate harness only, measure, promote. Alignment and honest scores are compatible. Vanity ADR-041 hacks rejected."
 
-store "pattern-grok-host-pathfinder" \
-  "Grok Build = executor; Ruflo = orchestrator. No upstream @metaharness/host-grok yet. Reference: .metaharness/hosts/grok/README.md, .grok/rules/ruflo-grok.md, scripts/grok-team-bus.mjs, ADR-075 MCP client. Dual-host patterns namespace."
+store "pattern-tapestry-host-pathfinder" \
+  "Tapestry = executor; Ruflo = orchestrator. No upstream @metaharness/host-tapestry yet. Reference: .metaharness/hosts/tapestry/README.md, .tapestry/rules/ruflo-tapestry.md, scripts/tapestry-team-bus.mjs, ADR-075 MCP client. Dual-host patterns namespace."
 
 store "pattern-weftos-brain-crosscut" \
   "WeftOS brain (ruvbrain-like): node scripts/metaharness/weftos-brain.mjs index|search. Crosscut: crosscut.mjs. Loop: npm run metaharness:loop. Sensor synergy on code/features not single score."

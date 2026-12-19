@@ -108,15 +108,15 @@ impl AgentInstallPayload {
             return Err(refuse("digest must be sha256:<64 lowercase hex> (or the bare hex)"));
         }
         if self.hosts.is_empty() || self.hosts.len() > 3 {
-            return Err(refuse("hosts must name one to three of claude, grok, codex"));
+            return Err(refuse("hosts must name one to three of claude, tapestry, codex"));
         }
         let mut hosts = Vec::new();
         for h in &self.hosts {
             let host = match h.as_str() {
                 "claude" => Host::Claude,
-                "grok" => Host::Grok,
+                "tapestry" | "grok" => Host::Tapestry, // `grok`: deprecated pre-rename host name
                 "codex" => Host::Codex,
-                _ => return Err(refuse("hosts must name one to three of claude, grok, codex")),
+                _ => return Err(refuse("hosts must name one to three of claude, tapestry, codex")),
             };
             if !hosts.contains(&host) {
                 hosts.push(host);

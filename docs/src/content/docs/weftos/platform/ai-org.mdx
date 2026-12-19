@@ -4,7 +4,7 @@ description: The agent catalog with versions and digests, the definition-install
 ---
 
 WeftOS ships a directory of agent packages, a way to group them into **teams**,
-and a way to apply a team to a project on Claude Code, Grok Build or Codex. This
+and a way to apply a team to a project on Claude Code, Tapestry or Codex. This
 page covers the model (ADR-121), team definitions and apply (ADR-112), and the
 commands.
 
@@ -102,7 +102,7 @@ applied.
 
 ```bash
 weftos team apply weftos-core --plan
-weftos team apply weftos-core --claude --grok --codex
+weftos team apply weftos-core --claude --tapestry --codex
 weftos team apply weftos-core --pin sha256:<hex>
 weftos team status
 weftos team uninstall weftos-core --plan
@@ -114,7 +114,7 @@ weftos team uninstall weftos-core --plan
 - With no host flag, `apply` renders for Claude Code.
 - `uninstall` removes exactly what the lock lists.
 
-`weftos init --claude|--grok|--codex --team <team>` is the older entry point:
+`weftos init --claude|--tapestry|--codex --team <team>` is the older entry point:
 plan by default, `--apply` writes, and it never commits or pushes. The daemon's
 `agent.install` node action, which the dashboard can queue, runs the same apply
 path.

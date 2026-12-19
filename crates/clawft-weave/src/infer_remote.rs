@@ -3,8 +3,8 @@
 //!
 //! ```json
 //! { "role": "hard-task", "mode": "remote", "proxy_port": 8095,
-//!   "remote": { "base_url": "https://api.x.ai/v1", "api_key_env": "GROK_API_KEY",
-//!               "model": "grok-4" },
+//!   "remote": { "base_url": "https://api.hosted.example/v1", "api_key_env": "HOSTED_API_KEY",
+//!               "model": "model-a" },
 //!   "stall_timeout_s": 300 }
 //! ```
 //!
@@ -30,7 +30,7 @@ pub const MIN_STALL_SECS: u64 = 10;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RemoteCfg {
-    /// API root with its version: `https://api.x.ai/v1`. `https://`, or
+    /// API root with its version: `https://api.hosted.example/v1`. `https://`, or
     /// `http://` for a loopback IP literal only.
     pub base_url: String,
     /// Name of the daemon environment variable that holds the API key.

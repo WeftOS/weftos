@@ -81,7 +81,7 @@ fn another_node_sees_unmerged_docs_before_any_merge() {
         "h1",
         &[
             (
-                "docs/grok-build-fork/rooms.md",
+                "docs/tapestry-fork/rooms.md",
                 "# Rooms and doors contract\n",
             ),
             ("src/a.rs", "x"),
@@ -100,7 +100,7 @@ fn another_node_sees_unmerged_docs_before_any_merge() {
     assert_eq!(r.hits.len(), 1);
     assert_eq!(
         (r.hits[0].slug.as_str(), r.hits[0].path.as_str()),
-        ("tapestry", "docs/grok-build-fork/rooms.md")
+        ("tapestry", "docs/tapestry-fork/rooms.md")
     );
     assert!(r.unreadable.is_empty());
     // all docs across worktrees, deterministic order

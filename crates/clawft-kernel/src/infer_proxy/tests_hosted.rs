@@ -19,7 +19,7 @@ fn key() -> String {
 }
 
 fn route(base: &str, var: &str) -> HostedRoute {
-    HostedRoute { base_url: format!("{base}/v1"), api_key_env: var.into(), model: "grok-test".into() }
+    HostedRoute { base_url: format!("{base}/v1"), api_key_env: var.into(), model: "model-test".into() }
 }
 
 fn table() -> Arc<PlacementTable> {
@@ -55,7 +55,7 @@ async fn a_hosted_role_replaces_the_auth_and_pins_the_model() {
     assert_eq!(seen.header("authorization"), Some(format!("Bearer {}", key()).as_str()));
     assert!(!format!("{seen:?}").contains("client-secret"));
     let sent: serde_json::Value = serde_json::from_slice(&seen.body).unwrap();
-    assert_eq!(sent["model"], "grok-test");
+    assert_eq!(sent["model"], "model-test");
     assert_eq!(sent["messages"][0]["content"], "hi");
     assert_eq!(sent["stream"], false);
 }
@@ -138,23 +138,23 @@ async fn the_key_value_is_in_no_error_debug_or_audit() {
 
 #[test]
 fn base_urls_are_https_or_a_loopback_literal() {
-    for ok in ["https://api.x.ai/v1", "https://example.com:8443", "http://127.0.0.1:9/v1", "http://[::1]:9"] {
+    for ok in ["https://api.hosted.example/v1", "https://example.com:8443", "http://127.0.0.1:9/v1", "http://[::1]:9"] {
         assert!(parse_hosted_base(ok).is_ok(), "{ok}");
     }
     for bad in [
-        "http://api.x.ai/v1",
+        "http://api.hosted.example/v1",
         "http://localhost:9",
         "http://10.0.0.1",
         "ftp://x",
-        "https://user:pw@api.x.ai/v1",
-        "https://api.x.ai/v1?k=v",
-        "https://api.x.ai/v1#f",
-        "api.x.ai",
+        "https://user:pw@api.hosted.example/v1",
+        "https://api.hosted.example/v1?k=v",
+        "https://api.hosted.example/v1#f",
+        "api.hosted.example",
         "",
     ] {
         assert!(parse_hosted_base(bad).is_err(), "{bad}");
     }
-    assert!(valid_env_name("GROK_API_KEY") && valid_env_name("_k1"));
+    assert!(valid_env_name("HOSTED_API_KEY") && valid_env_name("_k1"));
     assert!(!valid_env_name("") && !valid_env_name("1K") && !valid_env_name("A B") && !valid_env_name("A=b") && !valid_env_name("sk-live-abc"));
 }
 
@@ -188,7 +188,7 @@ async fn a_pinned_local_role_rewrites_the_model_and_refuses_a_non_json_body() {
     t.register_local("hard", &up.base(), Some("loaded".into()), "openai-v1", "MlxLm").unwrap();
     t.set_role_policy("hard", RolePolicy { stall: None, pin_model: Some("loaded".into()) });
     let p = start(&t, small_limits()).await;
-    let resp = raw(p.addr(), &post(p.addr(), "/v1/chat/completions", r#"{"model":"grok-4.6","x":1}"#)).await;
+    let resp = raw(p.addr(), &post(p.addr(), "/v1/chat/completions", r#"{"model":"model-b","x":1}"#)).await;
     assert_eq!(status(&resp), 200, "{resp}");
     let sent: serde_json::Value = serde_json::from_slice(&up.last().body).unwrap();
     assert_eq!((sent["model"].as_str(), sent["x"].as_i64()), (Some("loaded"), Some(1)));
@@ -198,7 +198,7 @@ async fn a_pinned_local_role_rewrites_the_model_and_refuses_a_non_json_body() {
     assert_eq!(up.count(), n);
     // Unpinned roles still pass the body through untouched.
     t.set_role_policy("hard", RolePolicy::default());
-    let body_in = r#"{"model":"grok-4.6"}"#;
+    let body_in = r#"{"model":"model-b"}"#;
     raw(p.addr(), &post(p.addr(), "/v1/chat/completions", body_in)).await;
     assert_eq!(up.last().body, body_in.as_bytes());
 }

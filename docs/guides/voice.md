@@ -53,64 +53,65 @@ panel and talk mode controls.
 
 ### 2.1 Transport mode (ADR-074 / WEFT-689)
 
-Talk-Mode and agent conductor demos can use **xAI Grok Voice** as the interim
+Talk-Mode and agent conductor demos can use **a hosted speech-to-speech service** as the interim
 primary cloud speech-to-speech path, with the local ADR-061 stack as offline
 fallback.
 
 ```toml
 [voice]
 enabled = true
-# local | xai_s2s | xai_hybrid
-# Product default: xai_s2s (fails open to local without key / on health fail)
-mode = "xai_s2s"
+# local | hosted_s2s | hosted_hybrid
+# Product default: hosted_s2s (fails open to local without key / on health fail)
+mode = "hosted_s2s"
 
-[voice.xai]
-# empty → inherit XAI_API_KEY / providers.xai
-api_key_env = "XAI_API_KEY"
-realtime_model = "grok-voice-latest"
-endpoint = "wss://api.x.ai/v1/realtime"
+[voice.hosted]
+# empty → inherit WEFTOS_HOSTED_API_KEY / providers.hosted
+api_key_env = "WEFTOS_HOSTED_API_KEY"
+# both are required: there is no built-in provider default
+realtime_model = "<model-id>"
+endpoint = "wss://<host>/v1/realtime"
 ```
 
 | Field | Default | Meaning |
 |-------|---------|---------|
-| `voice.mode` | `xai_s2s` | Transport: `local` always local; `xai_s2s` full Realtime S2S; `xai_hybrid` hybrid STT/TTS |
-| `voice.xai.api_key_env` | `XAI_API_KEY` | Env var name holding the key (key never stored in config / never logged) |
-| `voice.xai.realtime_model` | `grok-voice-latest` | Realtime model alias |
-| `voice.xai.endpoint` | `wss://api.x.ai/v1/realtime` | WebSocket base URL |
+| `voice.mode` | `hosted_s2s` | Transport: `local` always local; `hosted_s2s` full Realtime S2S; `hosted_hybrid` hybrid STT/TTS |
+| `voice.hosted.api_key_env` | `WEFTOS_HOSTED_API_KEY` | Env var name holding the key (key never stored in config / never logged) |
+| `voice.hosted.realtime_model` | (unset) | Realtime model alias. Required for the hosted path |
+| `voice.hosted.endpoint` | (unset) | WebSocket base URL. Required for the hosted path; without it voice stays local |
 
 **Selection rule** (`resolve_voice_transport` in `clawft-types`):
 
 1. `mode = local` → local only.
-2. Else if no API key / health check fails → **fail open to local** with a
+2. Else if no API key, no configured endpoint or model, or the health check fails → **fail open to local** with a
    single user-visible notice (not silent forever).
-3. Else use the xAI path.
+3. Else use the hosted path.
 4. **Runtime** (connect/session error) → fail open to local via
    `resolve_voice_transport_runtime_fallback` /
    `connect_hello_or_fallback` (never leave Talk-Mode without a path).
 
-**Hybrid composition** (`mode = xai_hybrid`, when key + healthy):
+**Hybrid composition** (`mode = hosted_hybrid`, when key + healthy):
 
 | Leg | Backend |
 |-----|---------|
 | STT | Local (ADR-061) |
 | Agent | Local Hermes / configured LLM |
-| TTS | xAI |
+| TTS | hosted |
 
 When hybrid fails open (no key / unhealthy / runtime), **all three legs** become local.
 
-**Health probe (V2 stub):** `probe_xai_voice_health` / `XaiHealthProbeMode` in
-`clawft-channels` (`voice-xai`). Default is a pure stub (no network) so CI stays
+**Health probe (V2 stub):** `probe_hosted_voice_health` / `HostedHealthProbeMode` in
+`clawft-channels` (`voice-hosted`). Default is a pure stub (no network) so CI stays
 deterministic; inject `Stub { healthy: false }` to force failover in tests.
 Wire a real pre-dial probe later without changing the selection rule.
 
 **Metrics (V2):** `VoiceTransportMetrics` in `clawft-types` — atomic counters for
-transport selection (`select_local` / `select_xai_s2s` / `select_xai_hybrid`),
+transport selection (`select_local` / `select_hosted_s2s` / `select_hosted_hybrid`),
 fallback reasons (`fallback_no_key` / `fallback_unhealthy` / `fallback_runtime`),
 connect ok/fail, disconnects, and TTFA samples. Use
 `resolve_voice_transport_with_metrics` or `select_voice_transport(..., Some(&metrics))`.
 
 **Feature flag:** compile the Realtime client with
-`clawft-channels` feature `voice-xai` (implies `voice`).
+`clawft-channels` feature `voice-hosted` (implies `voice`).
 
 | Phase | Scope |
 |-------|--------|
@@ -126,16 +127,16 @@ scripts/build.sh test -p clawft-types voice_
 # or focused:
 cargo test -p clawft-types voice_
 cargo test -p clawft-types voice_metrics
-cargo test -p clawft-channels --features voice-xai xai_realtime
-cargo test -p clawft-channels --features voice-xai xai_tool_bridge
-cargo test -p clawft-channels --features voice-xai xai_health
+cargo test -p clawft-channels --features voice-hosted hosted_realtime
+cargo test -p clawft-channels --features voice-hosted hosted_tool_bridge
+cargo test -p clawft-channels --features voice-hosted hosted_health
 
 # Manual live hello (requires network + key)
-XAI_API_KEY=... cargo test -p clawft-channels --features voice-xai \
-  xai_realtime_live_hello -- --ignored --nocapture
+WEFTOS_HOSTED_API_KEY=... cargo test -p clawft-channels --features voice-hosted \
+  hosted_realtime_live_hello -- --ignored --nocapture
 ```
 
-Privacy: in `xai_s2s` / hybrid modes audio leaves the machine. Enterprise
+Privacy: in `hosted_s2s` / hybrid modes audio leaves the machine. Enterprise
 profiles may force `mode = "local"`. Never log API keys or raw audio.
 
 ---

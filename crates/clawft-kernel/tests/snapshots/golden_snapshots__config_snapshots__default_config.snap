@@ -311,7 +311,7 @@ expression: json
       "cors_proxy": null,
       "extra_headers": null
     },
-    "xai": {
+    "hosted": {
       "api_base": null,
       "api_key": "",
       "browser_direct": false,
@@ -480,7 +480,7 @@ expression: json
       "transcript_topic": ""
     },
     "enabled": false,
-    "mode": "xai_s2s",
+    "mode": "hosted_s2s",
     "personalities": {},
     "rate_limit": {
       "commands_per_minute": 10,
@@ -520,10 +520,10 @@ expression: json
       "phrase": "hey weft",
       "sensitivity": 0.5
     },
-    "xai": {
-      "api_key_env": "XAI_API_KEY",
-      "endpoint": "wss://api.x.ai/v1/realtime",
-      "realtime_model": "grok-voice-latest"
+    "hosted": {
+      "api_key_env": "WEFTOS_HOSTED_API_KEY",
+      "endpoint": "wss://hosted.example.invalid/v1/realtime",
+      "realtime_model": "voice-model-a"
     }
   }
 }

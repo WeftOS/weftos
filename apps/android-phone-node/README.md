@@ -56,7 +56,7 @@ Generated files (`jniLibs/`, `generated-uniffi/`) are gitignored. The debug APK 
 
 ## First real run (S24 Ultra and the glasses)
 
-For the owner and Grok. The token is issued from the dashboard by the lead; this app does not
+For the owner and the Tapestry agent. The token is issued from the dashboard by the lead; this app does not
 mint one. Nothing below is baked in: addresses and serials are yours.
 
 1. **Token.** The lead issues a node token from the dashboard and hands it over (a string, or a
@@ -142,7 +142,7 @@ play the error chime and flash red. A turn with no speech returns the glasses qu
 
 | Gate | Test (design section 9) | Status | Needs |
 |---|---|---|---|
-| G0 | Glasses mic after foreground launch, 30 min idle | not started | glasses agent APK, glasses (Grok owns the unit) |
+| G0 | Glasses mic after foreground launch, 30 min idle | not started | glasses agent APK, glasses (the Tapestry agent owns the unit) |
 | G1 | Glasses speaker streaming without adb | not started | glasses agent APK, glasses |
 | G2 | Coexistence with the stock client (BLE, mic, camera) | not started | glasses agent APK, glasses |
 | G-LED | RGB LED via BES serial: claim, `cs_ledon`, `cs_ledoff`, release | stubbed | core renders the lines (tested); glasses agent writes them; eyes-on check |

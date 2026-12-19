@@ -11,7 +11,7 @@ use crate::infer_wire_tests::{free_port, http_get, parts, write_cfg};
 
 fn remote() -> Value {
     json!({"role": "hard", "mode": "remote", "proxy_port": 18_491,
-           "remote": {"base_url": "https://api.x.ai/v1", "api_key_env": "GROK_API_KEY", "model": "grok-4"}})
+           "remote": {"base_url": "https://api.hosted.example/v1", "api_key_env": "HOSTED_API_KEY", "model": "model-a"}})
 }
 
 fn with(f: impl FnOnce(&mut Value)) -> Value {
@@ -30,9 +30,9 @@ fn a_remote_role_is_validated() {
         let e = load_config(dir.path()).unwrap_err();
         assert!(e.contains(want), "{e} should mention {want}");
     };
-    bad(with(|r| r["remote"]["base_url"] = "http://api.x.ai/v1".into()), "https");
+    bad(with(|r| r["remote"]["base_url"] = "http://api.hosted.example/v1".into()), "https");
     bad(with(|r| r["remote"]["base_url"] = "http://localhost:9".into()), "https");
-    bad(with(|r| r["remote"]["base_url"] = "https://u:p@api.x.ai/v1".into()), "credentials");
+    bad(with(|r| r["remote"]["base_url"] = "https://u:p@api.hosted.example/v1".into()), "credentials");
     bad(with(|r| r["remote"]["base_url"] = "nope".into()), "URL");
     bad(with(|r| r["remote"]["api_key_env"] = "sk-live-abc".into()), "NAME");
     bad(with(|r| r["remote"]["api_key_env"] = "".into()), "NAME");
@@ -85,7 +85,7 @@ fn a_remote_role_resolves_without_a_server() {
     let cfg: FileCfg = serde_json::from_value(json!({"roles": [remote()]})).unwrap();
     let r = resolve_roles(&cfg, None).unwrap();
     assert!(!r[0].managed);
-    assert_eq!(r[0].spec.model.as_deref(), Some("grok-4"));
+    assert_eq!(r[0].spec.model.as_deref(), Some("model-a"));
 }
 
 #[tokio::test]
@@ -96,7 +96,7 @@ async fn a_remote_role_forwards_through_the_daemon_wiring() {
     write_cfg(
         dir.path(),
         json!({"roles": [{"role": "hard", "mode": "remote", "proxy_port": port, "stall_timeout_s": 30,
-            "remote": {"base_url": format!("http://{}/v1", up.addr), "api_key_env": "PATH", "model": "grok-4"}}]}),
+            "remote": {"base_url": format!("http://{}/v1", up.addr), "api_key_env": "PATH", "model": "model-a"}}]}),
     );
     let (state, _cfg) = build(parts(dir.path(), None, false, None)).await.unwrap().unwrap();
     let st = state.role_json_for_test("hard");
@@ -113,7 +113,7 @@ async fn status_reports_a_missing_key_variable_by_name() {
     write_cfg(
         dir.path(),
         json!({"roles": [{"role": "hard", "mode": "remote", "proxy_port": free_port(),
-            "remote": {"base_url": "https://api.x.ai/v1", "api_key_env": "WEFTOS_TEST_KEY_NOT_SET", "model": "grok-4"}}]}),
+            "remote": {"base_url": "https://api.hosted.example/v1", "api_key_env": "WEFTOS_TEST_KEY_NOT_SET", "model": "model-a"}}]}),
     );
     let (state, _cfg) = build(parts(dir.path(), None, false, None)).await.unwrap().unwrap();
     let st = state.role_json_for_test("hard");

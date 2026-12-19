@@ -38,7 +38,7 @@ impl Tool for WorkKickoff {
                     "card": {"type": "string", "description": "WEFT-N or ticket id."},
                     "team": {"type": "string", "default": "weftos-core"},
                     "lane": {"type": "string", "description": "A member id such as developer; whole team when omitted."},
-                    "host": {"type": "string", "enum": ["claude", "codex", "grok"]}
+                    "host": {"type": "string", "enum": ["claude", "codex", "tapestry"]}
                 }
             }),
             gate: Gate::Confirm,

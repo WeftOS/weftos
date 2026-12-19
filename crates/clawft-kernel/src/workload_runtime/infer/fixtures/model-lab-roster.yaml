@@ -14,7 +14,7 @@ roster:
   backend: mlx_lm
   port: 8081
   serve: bin/serve example-org/Qwen3-Coder-Next-4bit --port 8081 --host 0.0.0.0 --temp 1.0
-  grok: local-coder
+  tapestry: local-coder
   why: Live. Fixture text.
   status: live
 - id: coder-next
@@ -26,7 +26,7 @@ roster:
   backend: mlx_lm
   port: 8081
   serve: bin/serve example-org/Qwen3-Coder-Next-4bit --port 8081
-  grok: local-coder-next
+  tapestry: local-coder-next
   why: Same process as coder-daily.
   status: live
 - id: coder-compact

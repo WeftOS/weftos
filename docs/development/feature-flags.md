@@ -330,7 +330,7 @@ Default: `native` → `clawft-plugin/native`.
 | `voice` | rustfft; **fake audio by default** (CI-friendly) |
 | `voice-real-audio` | voice + cpal |
 | `real-audio-test` | voice-real-audio + device tests |
-| `voice-xai` | xAI Realtime WS + tool bridge (implies `voice`) |
+| `voice-hosted` | hosted Realtime WS + tool bridge (implies `voice`) |
 | `diarization-sherpa` | reserved (implies `voice`; not staged) |
 | `discord-voice` | Discord VC bridge scaffold (implies `voice`) |
 

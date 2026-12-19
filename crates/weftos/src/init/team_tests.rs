@@ -75,7 +75,7 @@ fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
-const ALL: [Host; 3] = [Host::Claude, Host::Grok, Host::Codex];
+const ALL: [Host; 3] = [Host::Claude, Host::Tapestry, Host::Codex];
 
 #[test]
 fn apply_writes_active_members_only_and_records_the_lock() {

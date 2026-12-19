@@ -40,7 +40,7 @@ const build = (cross?.rows || []).filter((r) => r.mode === "BUILD");
 const blockingWire = wire.filter(
   (r) =>
     !["metaharness-hosts"].includes(r.id) ||
-    !existsSync(join(ROOT, ".metaharness/hosts/grok/README.md")),
+    !existsSync(join(ROOT, ".metaharness/hosts/tapestry/README.md")),
 );
 
 const goals = {
@@ -49,7 +49,7 @@ const goals = {
     genome?.degraded ||
     (Number(publish) >= 0.8 && Number(testC) >= 0.8),
   measure: measureOk || Number(foundation) >= 80,
-  hostGrokRef: existsSync(join(ROOT, ".metaharness/hosts/grok/README.md")),
+  hostTapestryRef: existsSync(join(ROOT, ".metaharness/hosts/tapestry/README.md")),
   noBlockingBuild: build.length === 0 || build.every((b) => b.id === "metaharness-darwin"),
   // Darwin BUILD is deferred by design until S3 approved — not a hard fail
   openWireCount: wire.length,
@@ -58,7 +58,7 @@ const goals = {
 const met =
   goals.foundation &&
   goals.genome &&
-  goals.hostGrokRef &&
+  goals.hostTapestryRef &&
   goals.noBlockingBuild;
 
 const out = {

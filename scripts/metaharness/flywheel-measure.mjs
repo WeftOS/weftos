@@ -94,9 +94,9 @@ function evaluatePolicy(policy) {
 
   // Ecosystem alignment (not ADR-041 vanity) — pathfinding + cross-compat
   const alignment = {
-    grokRufloPath:
-      existsSync(join(ROOT, ".grok/rules/ruflo-grok.md")) &&
-      existsSync(join(ROOT, "scripts/grok-team-bus.mjs")),
+    tapestryRufloPath:
+      existsSync(join(ROOT, ".tapestry/rules/ruflo-tapestry.md")) &&
+      existsSync(join(ROOT, "scripts/tapestry-team-bus.mjs")),
     dualHostPatterns: (() => {
       if (
         !existsSync(join(MH, "patterns-manifest.md")) ||
@@ -150,7 +150,7 @@ function evaluatePolicy(policy) {
   };
 
   const requireAlign = {
-    grok: (policy.require_grok_ruflo_path ?? "true") === "true",
+    tapestry: (policy.require_tapestry_ruflo_path ?? "true") === "true",
     patterns: (policy.require_dual_host_patterns ?? "true") === "true",
     world: (policy.require_worldgraph_crosswalk ?? "true") === "true",
     pin: (policy.require_ruflo_pin_doc ?? "true") === "true",
@@ -158,7 +158,7 @@ function evaluatePolicy(policy) {
   };
 
   const alignmentChecks = [
-    !requireAlign.grok || alignment.grokRufloPath,
+    !requireAlign.tapestry || alignment.tapestryRufloPath,
     !requireAlign.patterns || alignment.dualHostPatterns,
     !requireAlign.world || alignment.worldgraphCrosswalk,
     !requireAlign.pin || alignment.rufloPinDoc,
@@ -209,7 +209,7 @@ function evaluatePolicy(policy) {
       scorecardArchetype: scorecard.archetype ?? null,
       scorecardHarnessFit: scorecard.harnessFit ?? null,
       alignment,
-      note: "SEE → WIRE → BUILD → UPSTREAM · rUv+Cognitum+Grok+Ruflo · not ADR-041 hacks",
+      note: "SEE → WIRE → BUILD → UPSTREAM · rUv+Cognitum+Tapestry+Ruflo · not ADR-041 hacks",
       flywheel_string: policy.flywheel_string || "SEE → WIRE → BUILD → UPSTREAM",
     },
   };

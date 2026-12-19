@@ -129,7 +129,7 @@ the key fields are:
 
 | Doc | Contents |
 |-----|----------|
-| [cors-provider-setup.md](./cors-provider-setup.md) | Per-provider CORS recipes (OpenRouter, OpenAI, Anthropic, Groq, DeepSeek, Gemini, xAI), proxy URL rewrite rules, security checklist |
+| [cors-provider-setup.md](./cors-provider-setup.md) | Per-provider CORS recipes (OpenRouter, OpenAI, Anthropic, Groq, DeepSeek, Gemini, hosted), proxy URL rewrite rules, security checklist |
 | [config-schema.md](./config-schema.md) | Full annotated browser-mode `config.json` schema (every root key, provider fields, dashboard quirks) |
 | [deployment.md](./deployment.md) | Static hosting headers + sample CORS Worker |
 | [security.md](./security.md) | Threat model: API keys in JS-readable WASM memory (WEFT-406) |

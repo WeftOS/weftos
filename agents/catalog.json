@@ -18,7 +18,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [],
@@ -53,7 +53,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [
@@ -97,7 +97,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [],
@@ -135,7 +135,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [
@@ -200,7 +200,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [],
@@ -236,7 +236,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [
@@ -279,7 +279,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [
@@ -323,7 +323,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [],
@@ -358,7 +358,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [
@@ -405,7 +405,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [
@@ -449,7 +449,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [],
@@ -485,7 +485,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [
@@ -536,7 +536,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [
@@ -577,7 +577,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [
@@ -621,7 +621,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [],
@@ -659,7 +659,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [],
@@ -691,7 +691,7 @@
       "capabilities": [],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [
@@ -729,7 +729,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [
@@ -769,7 +769,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [
@@ -813,7 +813,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [],
@@ -847,7 +847,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [
@@ -887,7 +887,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [
@@ -931,7 +931,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [],
@@ -965,7 +965,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [
@@ -1009,7 +1009,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [],
@@ -1046,7 +1046,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [
@@ -1090,7 +1090,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [],
@@ -1126,7 +1126,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [
@@ -1170,7 +1170,7 @@
       ],
       "hosts": [
         "claude",
-        "grok",
+        "tapestry",
         "codex"
       ],
       "skills": [],
@@ -1593,7 +1593,7 @@
             "TodoWrite": "update_plan"
           }
         },
-        "grok": {
+        "tapestry": {
           "tool_map": {
             "Task": "task",
             "SendMessage": "send_message",

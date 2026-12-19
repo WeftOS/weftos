@@ -53,7 +53,7 @@ Agent work is first-class in-tree — not a post-hoc scaffold:
 | Score flywheel (evaluate-only) | `scripts/metaharness/flywheel-score-eval.sh` |
 | Graph ViewSpecs (sensor fusion fixtures) | `config/views/` + `validate-views.sh` |
 | AgentDB patterns | `scripts/metaharness/seed-patterns.sh` |
-| Grok rules | `.grok/rules/metaharness.md` |
+| Tapestry rules | `.tapestry/rules/metaharness.md` |
 | Claude / host skills | `.claude/skills/`, project skills trees |
 
 ```bash

@@ -4,7 +4,7 @@
 //! `window_close`, `window_summarize`, `window_attach`) map onto the shared
 //! [`WindowIntent`] enum and submit via [`ExternalIntentTx::submit_mcp`].
 //!
-//! No Grok-specific layout paths: MCP is just another producer on the same
+//! No Tapestry-specific layout paths: MCP is just another producer on the same
 //! bus as keyboard, GUI chrome, and voice (ADR-073).
 //!
 //! When no shell is attached, intents still serialize and enqueue on an

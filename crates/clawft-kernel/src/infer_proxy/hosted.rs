@@ -15,7 +15,7 @@ use super::types::ProxyError;
 /// Where a role's hosted API lives and how it is called.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostedRoute {
-    /// API root including the version (`https://api.x.ai/v1`); request
+    /// API root including the version (`https://api.hosted.example/v1`); request
     /// `/v1/<rest>` goes to `<base_url>/<rest>`.
     pub base_url: String,
     /// Name of the environment variable that holds the API key.

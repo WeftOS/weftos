@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Hardware-in-the-loop helper for the edge pad's chief-of-staff console
-# (ADR-117 / ADR-118). Written so the owner or Grok can run it when the pad
+# (ADR-117 / ADR-118). Written so the owner or Tapestry can run it when the pad
 # is reconnected; `rehearse` runs the same flow against the host-side pad
 # emulator so every step can be checked first without hardware.
 #

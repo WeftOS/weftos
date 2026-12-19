@@ -29,10 +29,10 @@ Sources. Files marked "main checkout" are untracked files in `~/weftos`, not in 
 
 - Tapestry Phase 3 prep, section 5 E-1 and work item 10 ("E3 / R9 Linux backend"):
   `/Volumes/ai-models/research/tapestry-wt/p3-prep-docs/docs/tapestry/phase3-prep.md`.
-- Tapestry plan, row R9 (main checkout): `docs/grok-build-fork/plan.md`.
-- Owner decision Q9 (main checkout): `docs/grok-build-fork/decisions-2026-11-02.md`.
+- Tapestry plan, row R9 (main checkout): `docs/tapestry-fork/plan.md`.
+- Owner decision Q9 (main checkout): `docs/tapestry-fork/decisions-2026-11-02.md`.
 - Computer spike plan, section 1, points 2 and 3, the bwrap composition (main checkout):
-  `docs/grok-build-fork/rustfs-computer-spike-plan-2026-11-02.md`.
+  `docs/tapestry-fork/rustfs-computer-spike-plan-2026-11-02.md`.
 - Seed drive plan, section 4 item 6, "the bwrap scoped view" (main checkout):
   `docs/plans/seed-drive-finish-and-integrate-plan-2026-11-07.md`.
 - The drive the view is built on, with its design and live timings:

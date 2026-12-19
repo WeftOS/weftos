@@ -68,7 +68,7 @@ function buildCatalog(results, teams) {
         description,
         trust_tier: pkg.trust_tier ?? null,
         capabilities: Array.isArray(pkg.capabilities) ? pkg.capabilities : [],
-        hosts: ["claude", "grok", "codex"],
+        hosts: ["claude", "tapestry", "codex"],
         skills,
         requires: Array.isArray(pkg.requires) ? pkg.requires : [],
         provenance: pkg.provenance ?? {},

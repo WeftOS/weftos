@@ -42,7 +42,7 @@ reports whether product code is correct. It was lying in three ways.
   said `@claude-flow/cli@latest`, so the process owning the store resolved a
   different version per machine, per day. Nobody chose the schema migration;
   npx took it. Now pinned to `3.32.38`, with a machine-local override in
-  `~/.claude.json` for the local grok build.
+  `~/.claude.json` for the local tapestry build.
 - **The CI hard gates had NEVER RUN** (WEFT-674). `pr-gates.yml` was
   pull_request-only; work lands on feature branches with no PR, and master is a
   month stale — `gh run list` showed zero runs across 211 commits. Fixed with

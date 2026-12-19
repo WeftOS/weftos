@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 const REPO = dirname(dirname(fileURLToPath(import.meta.url)));
 const YAML = join(REPO, "process-compose.yaml");
 const DESIRED = join(REPO, "compose", "desired.yaml");
-const DIR = join(REPO, ".grok", "compose");
+const DIR = join(REPO, ".tapestry", "compose");
 const PC_PORT = 18090;
 
 function die(m) {

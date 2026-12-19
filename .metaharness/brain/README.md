@@ -4,7 +4,7 @@ Local, removable corpus for **SEE → WIRE → BUILD → UPSTREAM** and Darwin
 **traverse → compare**.
 
 Mirrors the *role* of ruvbrain (`search_ruvnet`): agents can crawl **our** graph
-(ADRs, crates, research, MetaHarness, Grok rules, ViewSpecs) without grepping
+(ADRs, crates, research, MetaHarness, Tapestry rules, ViewSpecs) without grepping
 the whole monorepo.
 
 ## Commands

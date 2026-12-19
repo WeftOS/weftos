@@ -139,7 +139,7 @@ impl Provider for OpenAiCompatProvider {
                 let header_ms = parse_retry_after_header(&response);
                 let body = response.text().await.unwrap_or_default();
 
-                // Some providers (e.g. xAI) use 429 for exhausted credits/quota,
+                // Some providers (e.g. hosted) use 429 for exhausted credits/quota,
                 // which is not a transient rate limit and should not be retried.
                 if is_quota_exhausted(&body) {
                     let msg = extract_error_message(&body)
@@ -355,7 +355,7 @@ impl Provider for OpenAiCompatProvider {
 }
 
 /// Check if a 429 response body indicates a permanent quota/credit exhaustion
-/// rather than a transient rate limit. Some providers (xAI, OpenAI) return 429
+/// rather than a transient rate limit. Some providers (hosted, OpenAI) return 429
 /// for billing issues that will never resolve with retries.
 fn is_quota_exhausted(body: &str) -> bool {
     let lower = body.to_lowercase();
@@ -375,7 +375,7 @@ fn extract_error_message(body: &str) -> Option<String> {
         v.get("message")
             .and_then(|m| m.as_str())
             .map(String::from)
-            // xAI format: {"error": "..."}
+            // hosted format: {"error": "..."}
             .or_else(|| v.as_str().map(String::from))
     })
 }

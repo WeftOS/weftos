@@ -133,7 +133,7 @@ pub struct Applied {
 /// Verify the pin, refuse collisions, write, then verify by re-planning.
 pub fn apply_request(req: &ApplyRequest) -> Result<Applied, TeamError> {
     if req.hosts.is_empty() {
-        return Err(refuse("name at least one host: claude, grok or codex"));
+        return Err(refuse("name at least one host: claude, tapestry or codex"));
     }
     if !req.root.is_dir() {
         return Err(refuse("the project directory does not exist"));

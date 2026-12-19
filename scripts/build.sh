@@ -1711,7 +1711,8 @@ cmd_serve() {
         "DEEPSEEK_API_KEY:deepseek" \
         "GROQ_API_KEY:groq" \
         "GOOGLE_GEMINI_API_KEY:gemini" \
-        "XAI_API_KEY:xai"; do
+        "WEFTOS_HOSTED_API_KEY:hosted" \
+        "XAI_API_KEY:hosted"; do
         local env_var="${pair%%:*}"
         local provider="${pair##*:}"
         local val="${!env_var:-}"
@@ -2012,6 +2013,20 @@ cmd_agents_catalog() {
         return 0
     fi
     node "$ROOT/scripts/agents-catalog.mjs" ${args[@]+"${args[@]}"}
+    local rc=$?
+    timer_end
+    return $rc
+}
+
+cmd_vendor_marks_check() {
+    header "vendor-name marks check (2026-11 vendor-name pass)"
+    timer_start
+    if [ "$DRY_RUN" = true ]; then
+        printf "  ${YELLOW}DRY${NC}   scripts/vendor-marks-check.sh\n"
+        timer_end
+        return 0
+    fi
+    bash "$ROOT/scripts/vendor-marks-check.sh"
     local rc=$?
     timer_end
     return $rc
@@ -3133,8 +3148,8 @@ cmd_gate() {
         skip "node not installed"
         skipped=$((skipped + 1))
     fi
-    run_gate_check 19 "agents/ confidentiality leak check (AD-2)" \
-        bash "$ROOT/scripts/agents-leak-check.sh"
+    run_gate_check 19 "agents/ confidentiality leak check (AD-2) + vendor-name marks check" \
+        bash -c 'bash "$1/scripts/agents-leak-check.sh" && bash "$1/scripts/vendor-marks-check.sh"' _ "$ROOT"
 
     # 20. P3-S "must not own": the machine mesh service owns no chain,
     # governance or operator-CLI state (dependency tree + direct-dep allowlist).
@@ -3416,6 +3431,11 @@ ${BOLD}Commands:${NC}
                   Scan agents/ for client-identifying content (AD-2): client/org
                   names, client paths, roster entries, credential shapes. The
                   repo is public — see scripts/agents-leak-check.sh.
+  vendor-marks-check
+                  Fail when a vendor or product name removed in the 2026-11
+                  vendor-name pass (the hosted API, voice and agent host names)
+                  appears outside config/vendor-marks-allowlist.txt. Also part of
+                  gate check 19. See scripts/vendor-marks-check.sh.
   cogs-conformance <sweep|probe|summarize|selftest> [opts]
                   Cog conformance harness (ADR-100, ADR-099): run cogs against
                   a fake ESP32 UDP feed + stub ingest on docker, apple-container,
@@ -3810,6 +3830,7 @@ main() {
         agents-validate)    cmd_agents_validate ;;
         agents-catalog)     cmd_agents_catalog ;;
         agents-leak-check)  cmd_agents_leak_check ;;
+        vendor-marks-check) cmd_vendor_marks_check ;;
         cogs-conformance)   cmd_cogs_conformance ;;
         cogs-launcher)      cmd_cogs_launcher ;;
         licence-cross)      cmd_licence_cross ;;

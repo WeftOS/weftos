@@ -33,10 +33,10 @@ browser-test-duration.json
 bench-results.json
 
 # process-compose runtime (yaml + compose/*.yaml stay tracked)
-.grok/compose/logs/
-.grok/compose/*.jsonl
-.grok/compose/process-compose.log
-.grok/compose/weaver-note.json
+.tapestry/compose/logs/
+.tapestry/compose/*.jsonl
+.tapestry/compose/process-compose.log
+.tapestry/compose/weaver-note.json
 
 # WeftOS runtime state
 weave.toml
@@ -149,12 +149,12 @@ docs/research/agent-directory/private/
 crates/weftos-cog-market/catalog/mouser-pool.json
 # design-taste-frontend skill: per-project draw history and Chrome profiles
 .taste-skill/
-# Claude-Grok mailbox: local only. The records live in the private weftos-weavelogic repo.
+# Claude-Tapestry mailbox: local only. The records live in the private weftos-weavelogic repo.
 docs/comms/
 # Local tool output
 __pycache__/
 supabase/.temp/
-.grok/compose/*.log
+.tapestry/compose/*.log
 
 # Top-level working reports stay local (owner 2026-11-18); write-ups for the repo go in docs/
 /reports/

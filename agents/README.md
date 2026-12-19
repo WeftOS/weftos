@@ -60,8 +60,8 @@ a doctrine-only package, `SKILL.md`), a `skills/` directory, an optional `script
 `weftos-package.yaml` sidecar (capabilities, required project-context keys, secret
 placeholders, trust tier, and a `provenance` block), and `evals/scenarios.md` with
 behavioral eval scenarios. Packages hold no host-specific output: `weftos init
---claude | --grok | --codex` renders them into each host's files (use `--plan` to preview,
-`--apply` to write; `--global` installs into `~/.claude`, `~/.grok` and `~/.codex`).
+--claude | --tapestry | --codex` renders them into each host's files (use `--plan` to preview,
+`--apply` to write; `--global` installs into `~/.claude`, `~/.tapestry` and `~/.codex`).
 
 Every package's `weftos-package.yaml` names its source as `"user harness (private
 engagement repo)"`, never a client name, per each package's `provenance` block. Personas
@@ -96,7 +96,7 @@ below.
 
 Both declare `~/llm`'s helpers (`bin/eikon`, `bin/sam`, `bin/depth`) as runtime requirements
 through the `llm_home` project-context key; the models and helpers stay owned by `~/llm`.
-Install with `weftos init --claude --grok --codex --agent eikon --agent eikon-specialist`.
+Install with `weftos init --claude --tapestry --codex --agent eikon --agent eikon-specialist`.
 
 ### CAN expert (2026-10-27)
 
@@ -105,7 +105,7 @@ Install with `weftos init --claude --grok --codex --agent eikon --agent eikon-sp
 | `can-expert/` | specialist | Graded CAN-family brain. Corpus is `skills/can-brain/references/`. |
 
 The Desktop `CAN-STANDARDS.md` draft is a proposal layer inside that corpus, not an accepted
-bus map. `.grok/agents/can-expert.md` and `.grok/skills/can-brain/` are checked in for Grok.
+bus map. `.tapestry/agents/can-expert.md` and `.tapestry/skills/can-brain/` are checked in for Tapestry.
 Claude and Codex get theirs from `weftos init --claude --codex --agent can-expert`
 (`.claude/agents/` and `.claude/skills/` are rendered, not tracked).
 

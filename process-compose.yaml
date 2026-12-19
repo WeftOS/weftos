@@ -32,7 +32,7 @@ processes:
       timeout_seconds: 2
       failure_threshold: 20
     success_exit_codes: [143]
-    log_location: .grok/compose/logs/weft-kernel.log
+    log_location: .tapestry/compose/logs/weft-kernel.log
 
   ruflo-daemon:
     description: One Ruflo worker daemon for WeftOS (memory). Not MCP stdio.
@@ -44,7 +44,7 @@ processes:
       backoff_seconds: 4
       max_restarts: 3
     success_exit_codes: [143]
-    log_location: .grok/compose/logs/ruflo-daemon.log
+    log_location: .tapestry/compose/logs/ruflo-daemon.log
 
   weft-docs:
     description: Fumadocs dev (port 4000, not Forge :3000)
@@ -67,7 +67,7 @@ processes:
       timeout_seconds: 3
       failure_threshold: 20
     success_exit_codes: [143]
-    log_location: .grok/compose/logs/weft-docs.log
+    log_location: .tapestry/compose/logs/weft-docs.log
 
   weft-serve:
     description: scripts/build.sh serve on :8081
@@ -78,7 +78,7 @@ processes:
     environment:
       - "PORT=8081"
     success_exit_codes: [143]
-    log_location: .grok/compose/logs/weft-serve.log
+    log_location: .tapestry/compose/logs/weft-serve.log
 
   dashboard-heartbeat:
     description: Report this installation and MetaHarness receipts to the dashboard
@@ -89,7 +89,7 @@ processes:
       backoff_seconds: 5
       max_restarts: 3
     success_exit_codes: [143]
-    log_location: .grok/compose/logs/dashboard-heartbeat.log
+    log_location: .tapestry/compose/logs/dashboard-heartbeat.log
 
   job_score:
     description: MetaHarness score + genome
@@ -99,7 +99,7 @@ processes:
     namespace: jobs
     mcp:
       type: tool
-    log_location: .grok/compose/logs/job-score.log
+    log_location: .tapestry/compose/logs/job-score.log
 
   job_board_ready:
     description: List WeftOS dashboard board ready tickets
@@ -109,7 +109,7 @@ processes:
     namespace: jobs
     mcp:
       type: tool
-    log_location: .grok/compose/logs/job-board-ready.log
+    log_location: .tapestry/compose/logs/job-board-ready.log
 
   job_crosscut:
     description: Research crosscut
@@ -119,7 +119,7 @@ processes:
     namespace: jobs
     mcp:
       type: tool
-    log_location: .grok/compose/logs/job-crosscut.log
+    log_location: .tapestry/compose/logs/job-crosscut.log
 
   job_fusion:
     description: Fusion ViewSpec + anchors
@@ -129,7 +129,7 @@ processes:
     namespace: jobs
     mcp:
       type: tool
-    log_location: .grok/compose/logs/job-fusion.log
+    log_location: .tapestry/compose/logs/job-fusion.log
 
   job_gate:
     description: scripts/build.sh gate (long)
@@ -139,4 +139,4 @@ processes:
     namespace: jobs
     mcp:
       type: tool
-    log_location: .grok/compose/logs/job-gate.log
+    log_location: .tapestry/compose/logs/job-gate.log

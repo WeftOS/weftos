@@ -1,7 +1,7 @@
 # Graphify MCP server (WEFT-369)
 
 stdio MCP server that exposes **clawft-graphify** knowledge-graph tools to
-MCP clients (Claude Desktop, Cursor, Grok, etc.). Implements Phase 6 of the
+MCP clients (Claude Desktop, Cursor, Tapestry, etc.). Implements Phase 6 of the
 graphify Rust port (`.planning/graphify-rs/`).
 
 ## Transport

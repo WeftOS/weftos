@@ -1,0 +1,251 @@
+# vendor-marks allowlist (scripts/vendor-marks-check.sh)
+#
+# Format: <path> <max matching lines>   # reason
+# A file listed here may hold the vendor and product names the 2026-11 vendor-name pass removed, up to
+# its cap. Anything else fails the gate. Three kinds of entry are allowed, and only these:
+#   history     archived or dated documents that record what was decided or done; not rewritten
+#   third-party names a third party's interface fixes (the ruflo host id and branch, a host's env var)
+#   alias       a deprecated pre-rename name that is still READ so existing configs, clients and
+#               environments keep working; new names are preferred and the alias is read-only
+# To remove an entry: delete the term from the file, then the gate reports the stale line.
+
+
+## alias: deprecated names still read (see each file for the exact names)
+
+crates/clawft-services/src/mcp/session_cap.rs 10   # X-MCP-Client / clientInfo.name values and audit records written by installed clients
+crates/clawft-types/src/config/mod.rs 8   # config key providers.<old>, provider_fallback_order entry, in released configs
+crates/clawft-types/src/config/voice.rs 10   # voice.mode values, [voice.<old>] table and the API-key env var, in released configs and shells
+crates/clawft-weave/src/agent_install.rs 2   # agent-install hosts list value, sent by older callers
+crates/clawft-weave/src/project_profile.rs 1   # credential env var name that must still be scrubbed from a child environment
+crates/weftos/src/init/teamspec.rs 3   # team spec hosts key in existing team.yaml files
+crates/weftos/src/main.rs 2   # weftos init --<old> flag in scripts and docs of released versions
+crates/weftos/src/team_cmd.rs 2   # weftos team --<old> flag in scripts and docs of released versions
+docs/browser/cors-provider-setup.md 1   # documents the deprecated env var alias
+docs/guides/providers.md 2   # documents the deprecated config key and env var aliases
+scripts/build.sh 1   # serve onboarding still detects the old API-key env var
+
+## third-party names: the rUv ruflo fork's host id and branch, and a host's env var, cannot be renamed here
+
+.tapestry/config.toml 1   # ruflo host id `--host <id>` / spawnPlan.host.<id> / branch name / GROK_WORKSPACE_ROOT alias
+.tapestry/rules/ruflo-tapestry.md 2   # ruflo host id `--host <id>` / spawnPlan.host.<id> / branch name / GROK_WORKSPACE_ROOT alias
+.tapestry/skills/agent-teams-tapestry/SKILL.md 5   # ruflo host id `--host <id>` / spawnPlan.host.<id> / branch name / GROK_WORKSPACE_ROOT alias
+CLAUDE.md 1   # ruflo host id `--host <id>` / spawnPlan.host.<id> / branch name / GROK_WORKSPACE_ROOT alias
+docs/guides/tapestry-weftos-mcp.md 4   # ruflo host id `--host <id>` / spawnPlan.host.<id> / branch name / GROK_WORKSPACE_ROOT alias
+docs/tapestry/README.md 10   # ruflo host id `--host <id>` / spawnPlan.host.<id> / branch name / GROK_WORKSPACE_ROOT alias
+package.json 3   # ruflo host id `--host <id>` / spawnPlan.host.<id> / branch name / GROK_WORKSPACE_ROOT alias
+scripts/tapestry-subagent-stop-hook.mjs 4   # ruflo host id `--host <id>` / spawnPlan.host.<id> / branch name / GROK_WORKSPACE_ROOT alias
+scripts/tapestry-team-bus.interop.test.mjs 5   # ruflo host id `--host <id>` / spawnPlan.host.<id> / branch name / GROK_WORKSPACE_ROOT alias
+scripts/tapestry-team-bus.mjs 4   # ruflo host id `--host <id>` / spawnPlan.host.<id> / branch name / GROK_WORKSPACE_ROOT alias
+
+## history: archived or dated documents, not rewritten (owner rule 2026-11-11)
+
+.planning/01-business-requirements.md 1   # history; planning archive
+.planning/06-provider-layer-options.md 6   # history; planning archive
+.planning/development_notes/00-initial-sprint/planning-summary.md 1   # history; planning archive
+.planning/development_notes/01-tiered-router/consensus-log.md 2   # history; planning archive
+.planning/development_notes/02-improvements-overview/element-03/notes.md 1   # history; planning archive
+.planning/improvements.md 1   # history; planning archive
+.planning/reviews/0.7.0-release-gate/03-pipeline-routing.md 2   # history; planning archive
+.planning/reviews/0.7.0-release-gate/16-browser-wasm.md 1   # history; planning archive
+.planning/reviews/0.7.0-release-gate/17-research-streams.md 2   # history; planning archive
+.planning/reviews/0.7.0-release-gate/triage/ws11-12-16.json 2   # history; planning archive
+.planning/sparc/00-initial-sprint/1a-types-platform-plugin-api.md 1   # history; planning archive
+.planning/sparc/00-initial-sprint/1c-provider-tools-cli-telegram.md 4   # history; planning archive
+.planning/sparc/phase4/02-improvements-overview/dev-assignment-03-critical-fixes.md 1   # history; planning archive
+.planning/sparc/phase4/03-critical-fixes-cleanup/04-workstream-J-doc-sync.md 26   # history; planning archive
+.planning/symposiums/cold-case-ecc/ecc-xai-infographic-v2.png 1   # history; here XAI means explainable AI, not the vendor
+.planning/symposiums/cold-case-ecc/ecc-xai-infographic.png 1   # history; here XAI means explainable AI, not the vendor
+.planning/symposiums/compositional-ui/session-2-agentic-ui-sota.md 2   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/AGENDA.md 2   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/README.md 5   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/decks/keynote/OUTLINE.md 2   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/decks/keynote/SCORE-pass2-A.md 2   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/decks/keynote/SCORE-pass2-B.md 1   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/decks/keynote/SCORE-pass3-1.md 3   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/decks/keynote/SCORE-pass3-2.md 2   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/decks/keynote/SCORE-pass3-3.md 3   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/decks/keynote/SCORE-pass4-1.md 3   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/decks/keynote/SCORE-pass4-2.md 2   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/decks/keynote/SCORE-pass4-3.md 1   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/decks/keynote/SCORE-pass4-4.md 3   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/decks/keynote/index.html 2   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/deliverables/01-research-synthesis.md 1   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/demos/examples.md 1   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/experts/girolamo-cardano.md 1   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/index.html 1   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/panels/P0-mc-cardano.md 5   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/panels/P2-vetus.md 1   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/panels/P3-coniunctio.md 1   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/studies/2026-08-14-overnight-metaharness-sidecar.md 6   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/studies/S2-two-circuits-darwin-and-floors.md 6   # history; planning archive
+.planning/symposiums/liber-de-ludo-aleae/workshops/nova/index.html 1   # history; planning archive
+.planning/weftos.weavelogic.ai/06-interactive-playground-plan.md 1   # history; planning archive
+CHANGELOG.md 17   # history
+docs/adr/README.md 6   # history; ADR decision record
+docs/adr/adr-073-agent-workspace-cnvs-principles.md 3   # history; ADR decision record
+docs/adr/adr-074-interim-hosted-voice.md 43   # history; ADR decision record
+docs/adr/adr-075-tapestry-weftos-mcp-client-bridge.md 47   # history; ADR decision record
+docs/adr/adr-076-mcp-tool-surface-capability-catalog.md 8   # history; ADR decision record
+docs/adr/adr-079-urth-digital-twin.md 1   # history; ADR decision record
+docs/adr/adr-096-metaharness-foundation.md 10   # history; ADR decision record
+docs/adr/adr-097-metaharness-data-governance.md 2   # history; ADR decision record
+docs/adr/adr-101-inference-workload-kind.md 5   # history; ADR decision record
+docs/adr/adr-102-gateway-health-and-api-playground.md 1   # history; ADR decision record
+docs/adr/adr-109-agent-environment-profiles-and-local-doctor.md 3   # history; ADR decision record
+docs/adr/adr-110-agent-transcript-collection.md 3   # history; ADR decision record
+docs/adr/adr-112-agent-teams-define-apply-run.md 7   # history; ADR decision record
+docs/adr/adr-126-mesh-object-store.md 1   # history; ADR decision record
+docs/handoff-tracker-ci-memory.md 2   # history
+docs/handoff.md 1   # history
+docs/plans/adr-103-leaf-implementation.md 1   # history; dated plan or board export
+docs/plans/adr126-131-shared-filesystem-status-2026-11-08.md 1   # history; dated plan or board export
+docs/plans/ai-org-model.md 6   # history; dated plan or board export
+docs/plans/ai-org-page.md 3   # history; dated plan or board export
+docs/plans/android-splat-capture-edge-node.md 1   # history; dated plan or board export
+docs/plans/board-triage-2026-10-12.md 2   # history; dated plan or board export
+docs/plans/combined-release-readiness.md 43   # history; dated plan or board export
+docs/plans/cos-cloud-migration.md 5   # history; dated plan or board export
+docs/plans/cos-dashboard-bridge.md 1   # history; dated plan or board export
+docs/plans/phone-parent-node.md 3   # history; dated plan or board export
+docs/plans/plane-board-inventory.md 5   # history; dated plan or board export
+docs/plans/plane-dag.json 71   # history; dated plan or board export
+docs/plans/plane-issues-raw.json 72   # history; dated plan or board export
+docs/plans/plane-wave-plan.md 1   # history; dated plan or board export
+docs/plans/release-0.8-readiness-review-2026-07-31.md 1   # history; dated plan or board export
+docs/plans/seed-drive-finish-and-integrate-plan-2026-11-07.md 7   # history; dated plan or board export
+docs/plans/trajectory-atlas.md 3   # history; dated plan or board export
+docs/plans/wave-0-WEFT-11-result.md 2   # history; dated plan or board export
+docs/plans/wave-0-WEFT-197-199-200-201-result.md 2   # history; dated plan or board export
+docs/plans/wave-0-WEFT-282-result.md 1   # history; dated plan or board export
+docs/plans/wave-0-WEFT-284-result.md 1   # history; dated plan or board export
+docs/plans/wave-0-WEFT-285-result.md 1   # history; dated plan or board export
+docs/plans/wave-0-WEFT-356-result.md 1   # history; dated plan or board export
+docs/plans/wave-0-WEFT-85-result.md 1   # history; dated plan or board export
+docs/plans/wave-0a-WEFT-605-result.md 1   # history; dated plan or board export
+docs/plans/wave-0a-WEFT-660-result.md 1   # history; dated plan or board export
+docs/plans/wave-0a-WEFT-671-result.md 1   # history; dated plan or board export
+docs/plans/wave-0a-WEFT-684-result.md 8   # history; dated plan or board export
+docs/plans/wave-0a-integration-summary.md 2   # history; dated plan or board export
+docs/plans/wave-0b-WEFT-651-result.md 1   # history; dated plan or board export
+docs/plans/wave-0b-WEFT-661-result.md 1   # history; dated plan or board export
+docs/plans/wave-0b-integration-summary.md 1   # history; dated plan or board export
+docs/plans/wave-0c-WEFT-134-result.md 1   # history; dated plan or board export
+docs/plans/wave-0c-WEFT-552-result.md 1   # history; dated plan or board export
+docs/plans/wave-0c-WEFT-640-result.md 1   # history; dated plan or board export
+docs/plans/wave-0d-WEFT-154-result.md 1   # history; dated plan or board export
+docs/plans/wave-0d-WEFT-159-result.md 1   # history; dated plan or board export
+docs/plans/wave-0d-WEFT-44-result.md 1   # history; dated plan or board export
+docs/plans/wave-0d-WEFT-71-result.md 1   # history; dated plan or board export
+docs/plans/wave-0d-WEFT-83-result.md 1   # history; dated plan or board export
+docs/plans/wave-0e-WEFT-127-result.md 1   # history; dated plan or board export
+docs/plans/wave-0e-WEFT-136-result.md 1   # history; dated plan or board export
+docs/plans/wave-0e-WEFT-169-result.md 1   # history; dated plan or board export
+docs/plans/wave-0e-WEFT-220-result.md 2   # history; dated plan or board export
+docs/plans/wave-0e-WEFT-47-result.md 1   # history; dated plan or board export
+docs/plans/wave-0e-WEFT-67-result.md 1   # history; dated plan or board export
+docs/plans/wave-0e-WEFT-73-result.md 1   # history; dated plan or board export
+docs/plans/wave-0e-WEFT-84-result.md 1   # history; dated plan or board export
+docs/plans/wave-0e-WEFT-86-result.md 1   # history; dated plan or board export
+docs/plans/wave-0f-WEFT-108-result.md 1   # history; dated plan or board export
+docs/plans/wave-0f-WEFT-148-result.md 1   # history; dated plan or board export
+docs/plans/wave-0f-WEFT-187-result.md 1   # history; dated plan or board export
+docs/plans/wave-0f-WEFT-188-result.md 1   # history; dated plan or board export
+docs/plans/wave-0f-WEFT-323-result.md 1   # history; dated plan or board export
+docs/plans/wave-0f-WEFT-75-result.md 1   # history; dated plan or board export
+docs/plans/wave-0g-WEFT-117-result.md 1   # history; dated plan or board export
+docs/plans/wave-0g-WEFT-151-result.md 1   # history; dated plan or board export
+docs/plans/wave-0g-WEFT-191-result.md 1   # history; dated plan or board export
+docs/plans/wave-0g-WEFT-324-result.md 1   # history; dated plan or board export
+docs/plans/wave-0g-WEFT-328-result.md 1   # history; dated plan or board export
+docs/plans/wave-0h-WEFT-119-result.md 1   # history; dated plan or board export
+docs/plans/wave-0h-WEFT-120-result.md 1   # history; dated plan or board export
+docs/plans/wave-0h-WEFT-137-result.md 1   # history; dated plan or board export
+docs/plans/wave-0h-WEFT-150-result.md 1   # history; dated plan or board export
+docs/plans/wave-0h-WEFT-342-result.md 1   # history; dated plan or board export
+docs/plans/wave-0h-WEFT-345-result.md 1   # history; dated plan or board export
+docs/plans/wave-0h-WEFT-412-result.md 1   # history; dated plan or board export
+docs/plans/wave-0i-WEFT-145-result.md 1   # history; dated plan or board export
+docs/plans/wave-0i-WEFT-185-result.md 1   # history; dated plan or board export
+docs/plans/wave-0i-WEFT-347-result.md 1   # history; dated plan or board export
+docs/plans/wave-0i-WEFT-38-result.md 1   # history; dated plan or board export
+docs/plans/wave-0i-WEFT-391-result.md 1   # history; dated plan or board export
+docs/plans/wave-0j-WEFT-392-result.md 1   # history; dated plan or board export
+docs/plans/wave-0j-WEFT-493-result.md 1   # history; dated plan or board export
+docs/plans/wave-0j-WEFT-494-result.md 1   # history; dated plan or board export
+docs/plans/wave-0j-WEFT-683-result.md 1   # history; dated plan or board export
+docs/plans/wave-0k-WEFT-216-result.md 1   # history; dated plan or board export
+docs/plans/wave-0k-WEFT-223-result.md 1   # history; dated plan or board export
+docs/plans/wave-0k-WEFT-495-result.md 1   # history; dated plan or board export
+docs/plans/wave-0k-WEFT-496-result.md 1   # history; dated plan or board export
+docs/plans/wave-0k-WEFT-604-result.md 1   # history; dated plan or board export
+docs/plans/wave-0k-WEFT-662-result.md 1   # history; dated plan or board export
+docs/plans/wave-0l-WEFT-254-result.md 1   # history; dated plan or board export
+docs/plans/wave-0l-WEFT-256-result.md 1   # history; dated plan or board export
+docs/plans/wave-0l-WEFT-258-result.md 1   # history; dated plan or board export
+docs/plans/wave-0l-WEFT-331-result.md 1   # history; dated plan or board export
+docs/plans/wave-0l-WEFT-390-result.md 1   # history; dated plan or board export
+docs/plans/wave-0l-WEFT-558-result.md 1   # history; dated plan or board export
+docs/plans/wave-0l-WEFT-577-result.md 1   # history; dated plan or board export
+docs/plans/wave-0m-WEFT-13-14-result.md 1   # history; dated plan or board export
+docs/plans/wave-0m-WEFT-217-result.md 2   # history; dated plan or board export
+docs/plans/wave-ws05-WEFT-170-result.md 2   # history; dated plan or board export
+docs/plans/wave-ws05-WEFT-175-result.md 1   # history; dated plan or board export
+docs/plans/wave-ws10-WEFT-613-result.md 1   # history; dated plan or board export
+docs/research/adr126-e1-scoped-view-handoff-weftos-pg-2026-11-08.md 1   # history; dated research or handoff
+docs/research/adr126-e3-scoped-view-alignment-2026-11-08.md 3   # history; dated research or handoff
+docs/research/agent-directory/adr-draft-agent-directory.md 12   # history; dated research or handoff
+docs/research/agent-directory/design.md 26   # history; dated research or handoff
+docs/research/agent-skills-design/higgsfield-format-standard.md 19   # history; dated research or handoff
+docs/research/agent-skills-design/nexus-map.md 1   # history; dated research or handoff
+docs/research/cheap-model-routing-2026-10-27.md 8   # history; dated research or handoff
+docs/research/cnvs-agent-workspace-2026-07-30.md 4   # history; dated research or handoff
+docs/research/communication-style/01-academic-research.md 1   # history; dated research or handoff
+docs/research/communication-style/02-prior-art-and-tools.md 3   # history; dated research or handoff
+docs/research/communication-style/03-tells-by-surface.md 1   # history; dated research or handoff
+docs/research/communication-style/04-skillset-design.md 2   # history; dated research or handoff
+docs/research/communication-style/05-interfaces-and-tests.md 1   # history; dated research or handoff
+docs/research/crosscut-latest.md 2   # history; dated research or handoff
+docs/research/crosscut-weftos-ruv-2026-08-01.md 31   # history; dated research or handoff
+docs/research/daemon-topology/completion-runs/combined-tests-r1.log 5   # history; dated research or handoff
+docs/research/daemon-topology/completion-runs/leaf-agent.log 2   # history; dated research or handoff
+docs/research/daemon-topology/completion-runs/p4-agent.log 2   # history; dated research or handoff
+docs/research/episteme/adoption-notes.md 26   # history; dated research or handoff
+docs/research/episteme/inventory.md 1   # history; dated research or handoff
+docs/research/episteme/security-review.md 1   # history; dated research or handoff
+docs/research/mcp-2026-07-28-audit.md 4   # history; dated research or handoff
+docs/research/metaharness-foundation.md 27   # history; dated research or handoff
+docs/research/ruflo-federation-for-boards.md 3   # history; dated research or handoff
+docs/research/ruv-ecosystem-synergy-flywheel.md 34   # history; dated research or handoff
+docs/research/ruv-worldgraph-vs-weftos.md 1   # history; dated research or handoff
+docs/research/skill-3d/README.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/analysis/001-gemini-robotics-1-5.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/analysis/020-tiger.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/analysis/021-openclaw-language-infra.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/analysis/024-robobrain.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/analysis/026-agentic-proposing.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/analysis/030-skillsbench.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/analysis/032-skillnet.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/analysis/034-olympus.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/analysis/046-skillos-sage.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/analysis/049-riemind.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/analysis/053-hugginggpt.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/analysis/059-objectmllm-video-objects.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/analysis/060-robobrain-2.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/analysis/062-cambrian-1.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/analysis/064-mllm-tool.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/analysis/068-chat-3d.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/analysis/071-visual-chatgpt.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/analysis/078-agent-skills-survey.md 2   # history; dated research or handoff
+docs/research/skill-3d/papers/analysis/087-meta-context-engineering.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/analysis/091-deep-video-discovery.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/analysis/099-revpt-reinforced-visual-perception.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/analysis/100-segagent.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/skills-memory.md 1   # history; dated research or handoff
+docs/research/skill-3d/papers/tool-agents.md 3   # history; dated research or handoff
+docs/research/skill-3d/weftos-adaptation-plan.md 20   # history; dated research or handoff
+docs/research/tapestry-weftos-mcp-bridge-2026-07-30.md 8   # history; dated research or handoff
+docs/research/team-bus-codex-weftos-design.md 50   # history; dated research or handoff
+docs/research/team-bus-codex-weftos-hosts.md 49   # history; dated research or handoff
+docs/research/team-bus-codex-weftos-review.md 17   # history; dated research or handoff
+docs/src/content/docs/weftos/vision/releases.mdx 17   # history
+docs/weftos/sprint11-symposium/v0.1.0-release-notes.md 1   # history

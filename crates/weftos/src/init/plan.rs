@@ -1,4 +1,4 @@
-//! `weftos init --claude|--grok|--codex`: select packages, render per host,
+//! `weftos init --claude|--tapestry|--codex`: select packages, render per host,
 //! and diff against disk and the lock into a change plan. Writing happens in
 //! [`super::apply`]; `--plan` stops here.
 

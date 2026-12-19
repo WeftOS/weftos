@@ -114,7 +114,7 @@ For large board operations, run a hierarchical team:
 | **implementers** | Claim → code → tests → close (worktrees) |
 | **tracker** | Refresh DAG; keep comments current |
 
-Bus: `scripts/grok-team-bus.mjs` / skill `agent-teams-grok`.
+Bus: `scripts/tapestry-team-bus.mjs` / skill `agent-teams-tapestry`.
 
 ## Related
 

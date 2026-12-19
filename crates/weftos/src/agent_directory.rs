@@ -1,5 +1,5 @@
 //! Agent directory: one view that joins declared, running and exposed agents
-//! (design note `docs/grok-build-fork/agent-directory-design.md`).
+//! (design note `docs/tapestry-fork/agent-directory-design.md`).
 //!
 //! - declared: the `agents/<id>/` packages and `agents/teams/<team>/team.yaml`
 //!   teams, loaded through `crate::init::source::AgentSource` (the checkout's

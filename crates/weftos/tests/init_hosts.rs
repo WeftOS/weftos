@@ -1,4 +1,4 @@
-//! `weftos init --claude --grok --codex`: render a synthetic agents/ tree into
+//! `weftos init --claude --tapestry --codex`: render a synthetic agents/ tree into
 //! a temp project for all three hosts and check the file set, frontmatter,
 //! idempotence and drift handling.
 
@@ -101,7 +101,7 @@ fn env() -> Env {
 fn opts(e: &Env, apply: bool) -> AgentInitOptions {
     AgentInitOptions {
         root: e.project.clone(),
-        hosts: vec![Host::Claude, Host::Grok, Host::Codex],
+        hosts: vec![Host::Claude, Host::Tapestry, Host::Codex],
         apply,
         from: Some(e.agents.clone()),
         team: Some("core".into()),
@@ -148,12 +148,12 @@ fn renders_expected_file_set_for_all_hosts() {
         ".claude/skills/review/SKILL.md",
         ".codex/agents/rev.toml",
         ".codex/agents/stew.toml",
-        ".grok/agents/rev.md",
-        ".grok/agents/stew.md",
-        ".grok/skills/board/SKILL.md",
-        ".grok/skills/board/references/notes.md",
-        ".grok/skills/lead/SKILL.md",
-        ".grok/skills/review/SKILL.md",
+        ".tapestry/agents/rev.md",
+        ".tapestry/agents/stew.md",
+        ".tapestry/skills/board/SKILL.md",
+        ".tapestry/skills/board/references/notes.md",
+        ".tapestry/skills/lead/SKILL.md",
+        ".tapestry/skills/review/SKILL.md",
         "AGENTS.md",
     ];
     assert_eq!(paths, expected);
@@ -180,11 +180,11 @@ fn host_frontmatter_matches_each_host() {
     assert!(claude.contains("\nmodel: inherit\n---\n\n# Stew\n\nBody text.\n"));
     assert!(!claude.contains("model_hint"));
 
-    let grok = read(&e.project, ".grok/agents/stew.md");
-    assert!(grok.starts_with("---\nname: stew\ndescription: "));
-    assert!(grok.contains("\nprompt_mode: full\nagents_md: true\n---\n"));
-    assert!(!grok.contains("\ntools:"));
-    assert!(grok.ends_with("# Stew\n\nBody text.\n"));
+    let tapestry = read(&e.project, ".tapestry/agents/stew.md");
+    assert!(tapestry.starts_with("---\nname: stew\ndescription: "));
+    assert!(tapestry.contains("\nprompt_mode: full\nagents_md: true\n---\n"));
+    assert!(!tapestry.contains("\ntools:"));
+    assert!(tapestry.ends_with("# Stew\n\nBody text.\n"));
 
     let codex: toml::Value = toml::from_str(&read(&e.project, ".codex/agents/stew.toml")).unwrap();
     assert_eq!(codex["name"].as_str(), Some("stew"));
@@ -308,11 +308,11 @@ fn source_update_and_removal_are_applied() {
     let action = |path: &str| p.items.iter().find(|i| i.path == path).map(|i| i.action);
     assert_eq!(action(".claude/agents/stew.md"), Some(Action::Update));
     assert_eq!(
-        action(".grok/skills/board/references/notes.md"),
+        action(".tapestry/skills/board/references/notes.md"),
         Some(Action::Delete)
     );
     assert!(
-        !e.project.join(".grok/skills/board/references").exists(),
+        !e.project.join(".tapestry/skills/board/references").exists(),
         "empty dir pruned"
     );
     assert!(read(&e.project, ".codex/agents/stew.toml").contains("New body."));
@@ -339,7 +339,7 @@ fn single_agent_install_is_cumulative_and_plan_writes_nothing() {
     let p = run(&o);
     assert_eq!(p.selected, vec!["rev", "stew"]);
     assert!(e.project.join(".claude/agents/rev.md").is_file());
-    assert!(!e.project.join(".grok").exists());
+    assert!(!e.project.join(".tapestry").exists());
 
     o.agents = vec!["nope".into()];
     assert!(plan(&o).is_err());
@@ -363,7 +363,7 @@ fn cli_plan_then_apply_then_noop() {
         let out = Command::new(bin)
             .arg("init")
             .arg(&e.project)
-            .args(["--claude", "--grok", "--codex", "--team", "core", "--from"])
+            .args(["--claude", "--tapestry", "--codex", "--team", "core", "--from"])
             .arg(&e.agents)
             .args(extra)
             .output()

@@ -282,7 +282,7 @@ Default settings applied to every agent instance.
 Credentials and endpoint overrides for LLM providers. Each provider section
 has the same structure. Named providers: `anthropic`, `openai`, `openrouter`,
 `deepseek`, `groq`, `zhipu`, `dashscope`, `vllm`, `gemini`, `moonshot`,
-`minimax`, `aihubmix`, `openai_codex`, `xai`, `elevenlabs`, `custom`.
+`minimax`, `aihubmix`, `openai_codex`, `hosted`, `elevenlabs`, `custom`.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -306,7 +306,7 @@ Built-in provider routing:
 | Together | `together/` | `TOGETHER_API_KEY` | `https://api.together.xyz/v1` |
 | OpenRouter | `openrouter/` | `OPENROUTER_API_KEY` | `https://openrouter.ai/api/v1` |
 | Gemini | `gemini/` | `GOOGLE_GEMINI_API_KEY` | `https://generativelanguage.googleapis.com/v1beta/openai` |
-| xAI | `xai/` | `XAI_API_KEY` | `https://api.x.ai/v1` |
+| hosted | `hosted/` | `WEFTOS_HOSTED_API_KEY` | none (set `apiBase`) |
 
 ### gateway
 
@@ -1036,7 +1036,7 @@ evaluated in order (first match wins).
 | `TOGETHER_API_KEY` | API key for Together AI models. |
 | `OPENROUTER_API_KEY` | API key for OpenRouter gateway. |
 | `GOOGLE_GEMINI_API_KEY` | API key for Google Gemini models. |
-| `XAI_API_KEY` | API key for xAI (Grok) models. |
+| `WEFTOS_HOSTED_API_KEY` | API key for hosted models. |
 | **Channel Tokens** | |
 | `DISCORD_BOT_TOKEN` | Bot token for the Discord channel. Referenced via `token_env` in the channel config. |
 | `SLACK_BOT_TOKEN` | Bot User OAuth Token for the Slack channel. Referenced via `bot_token_env`. |
