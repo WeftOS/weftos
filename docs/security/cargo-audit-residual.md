@@ -40,7 +40,8 @@ refuses symlink entries, with a test for the symlink and traversal refusals.
 
 New ignores in `CARGO_AUDIT_IGNORES`:
 
-- **RUSTSEC-2023-0071** (rsa 0.9.10, Marvin timing attack, no fix exists). Reached through
+- **RUSTSEC-2023-0071** (rsa 0.9.10, Marvin timing attack). Cleared 2026-12-19, see the
+  last section. Original disposition: no fix existed. Reached through
   `jsonwebtoken` 10 `rust_crypto` in `clawft-channels` (`teams` feature). Marvin is a timing
   leak of private-key operations. Production code only verifies RS256 signatures with
   public keys (`EncodingKey` appears only in `teams/jwt_tests.rs` with throwaway test keys).
@@ -55,7 +56,7 @@ New ignores in `CARGO_AUDIT_IGNORES`:
 
 ## 2026-10-25: advisories published after rc.15
 
-- **RUSTSEC-2026-0387, crypto-bigint 0.5.5** (timing variability in constant-time
+- **RUSTSEC-2026-0387, crypto-bigint 0.5.5** (cleared 2026-12-19, see the last section; timing variability in constant-time
   operations; fixed only in 0.7.6+). Reach: `jsonwebtoken` 10 with `rust_crypto` pulls
   `p256`/`p384` -> `elliptic-curve` 0.13 -> `crypto-bigint` 0.5, behind the `teams` feature
   of `clawft-channels`. The Teams verifier rejects every algorithm except RS256 before
@@ -136,3 +137,14 @@ New ignores in `CARGO_AUDIT_IGNORES`, re-check by 2027-01-15:
 Existing ignores that now also appear in the workflow (unchanged, still justified above):
 RUSTSEC-2026-0194/-0195 (quick-xml), -2023-0071 (rsa), -2026-0387 (crypto-bigint 0.5),
 -2026-0374 (basic-toml), -2024-0449 (unsafe-libyaml), -2023-0086 (lexical-core), -2026-0221.
+
+## 2026-12-19: rsa and crypto-bigint ignores removed (0.8.6, lane deps-rust)
+
+`rsa` 0.10.0 is a stable release and carries the fix for RUSTSEC-2023-0071 (GHSA-c38w-74pg-36hr,
+patched `>= 0.10.0`). `jsonwebtoken` 12.0.0 depends on `rsa` ^0.10 and on `p256`/`p384` ^0.14
+(`crypto-bigint` 0.7), so moving `clawft-channels` (teams feature) from `jsonwebtoken` 10.4 to 12
+removes `rsa` 0.9.10 and `crypto-bigint` 0.5.5 from `Cargo.lock` entirely. The dev-dependency
+`rsa` (Teams JWT test keys) moves to 0.10 in the same change. The `RUSTSEC-2023-0071` and
+`RUSTSEC-2026-0387` entries are removed from `CARGO_AUDIT_IGNORES`; `scripts/build.sh audit`
+passes without them. Teams verification behaviour is unchanged (RS256 only, public keys only);
+the 20 `teams::jwt_tests` cases pass against the new stack.

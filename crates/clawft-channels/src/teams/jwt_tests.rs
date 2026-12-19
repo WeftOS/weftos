@@ -11,7 +11,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use rsa::pkcs1::EncodeRsaPrivateKey;
 use rsa::traits::PublicKeyParts;
-use rsa::RsaPrivateKey;
+use rsa::{Generate, PrivateKey};
 
 use super::jwt::*;
 
@@ -26,14 +26,13 @@ struct TestKey {
 }
 
 fn make_key(kid: &'static str) -> TestKey {
-    let mut rng = rand::thread_rng();
-    let sk = RsaPrivateKey::new(&mut rng, 2048).expect("keygen");
+    let sk = PrivateKey::generate();
     let der = sk.to_pkcs1_der().expect("der");
     TestKey {
         kid,
         enc: EncodingKey::from_rsa_der(der.as_bytes()),
-        n: B64.encode(sk.n().to_bytes_be()),
-        e: B64.encode(sk.e().to_bytes_be()),
+        n: B64.encode(sk.n().to_be_bytes_trimmed_vartime()),
+        e: B64.encode(sk.e().to_be_bytes_trimmed_vartime()),
     }
 }
 
@@ -249,7 +248,7 @@ async fn hs256_alg_confusion_rejected() {
     let src = StubSource::new(&[key_a()]);
     let mut h = Header::new(Algorithm::HS256);
     h.kid = Some("key-a".into());
-    let secret = EncodingKey::from_secret(key_a().n.as_bytes());
+    let secret = EncodingKey::from_secret(key_a().n.as_bytes()).expect("non-empty hmac secret");
     let tok = jsonwebtoken::encode(&h, &good_claims(), &secret).unwrap();
     let err = verifier(&src).verify(&tok).await.unwrap_err();
     assert!(err.contains("RS256 only"), "{err}");
