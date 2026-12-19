@@ -1,8 +1,8 @@
 # Mesh bots Phase A: design note
 
-- **Status**: Ported onto the 0.8.5 release candidate on branch `lane/port-mesh-bots`,
-  2026-12-17 (first written for `feat/mesh-bots-phase-a`, 2026-11-06). Not merged; see §9 for
-  what the port changed.
+- **Status**: Landed on the 0.8.6 base on lane branch `lane/086-meshbots`, 2026-12-19 (ported
+  onto the 0.8.5 candidate on `lane/port-mesh-bots`, 2026-12-17; first written for
+  `feat/mesh-bots-phase-a`, 2026-11-06). Not merged; see §9 for what the port changed.
 - **Source**: PDR `pdr-mesh-bots.md` §9 Phase A (MB-1 to MB-3, MB-12 to MB-17), GBF-002,
   research 12 (substrate), owner decisions 1, 2 and 4 (`features/mathew-decisions-1-16.md`).
 - **Board**: card `734e1b92` (stable key `mesh-bots-phase-a`).
