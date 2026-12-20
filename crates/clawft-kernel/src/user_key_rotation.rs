@@ -17,6 +17,22 @@
 //! actually holds, otherwise the history is refused (a record forged with a
 //! stolen old key alone names a key nobody holds).
 //!
+//! # Post-quantum cutover
+//!
+//! Ed25519 alone does not survive a quantum attacker: from an old public key
+//! one can derive the private key and forge a handover. A version-2 record
+//! ([`ROTATION_VERSION_PQ`], built by [`RotationRecord::sign_pq`]) also
+//! carries the identity's ML-DSA-65 verifying key and ML-DSA-65 signatures
+//! over the same bytes. The first such record in a history is the identity's
+//! one-time **cutover**. After it every record must be version 2 and signed
+//! by the previous record's ML-DSA-65 key; an Ed25519-only record is
+//! [`RotationError::Downgrade`] (ADR-129 [`RejectReason::Downgrade`]). The
+//! Ed25519 signatures cover the ML-DSA-65 key, so the PQ fields cannot be
+//! stripped from a record without breaking them. Material sealed by a
+//! retired key and dated after the cutover is accepted only when dual-signed
+//! ([`UserKeyHistory::accepts_dual`]); [`UserKeyHistory::accepts`] refuses it.
+//! Pre-cutover histories are unchanged and verify byte-for-byte as before.
+//!
 //! Honest limit: the rotation point is a wall-clock time, compared with the
 //! time a record claims (a certificate's `issued_at`, an anchor statement's
 //! `at`). Someone who still holds the OLD private key can backdate such a
@@ -33,11 +49,19 @@ use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use weftos_pq_sign::{RejectReason, mldsa65};
+
+#[path = "user_key_rotation_pq.rs"]
+mod pq;
 
 /// Domain tag of both signatures of a rotation record.
 pub const ROTATION_DOMAIN: &str = "weftos-user-key-rotation-v1\n";
-/// Record format version.
+/// Record format version of an Ed25519-only record.
 pub const ROTATION_VERSION: u32 = 1;
+/// Record format version of a record that also carries ML-DSA-65.
+pub const ROTATION_VERSION_PQ: u32 = 2;
+/// FIPS 204 context of the ML-DSA-65 signatures on a rotation record.
+pub const ROTATION_PQ_CONTEXT: &[u8] = b"weftos/user-key-rotation/ml-dsa-65/v2";
 /// Chain event kind appended by the user daemon for every record.
 pub const KIND_ROTATED: &str = "user.key.rotated";
 /// Name of the append-only log inside the manifest store.
@@ -78,6 +102,14 @@ pub enum RotationError {
         /// `key_id` of the key in use.
         current: String,
     },
+    /// An Ed25519-only record, or a version-2 record without the previous
+    /// ML-DSA-65 key's signature, after the identity's PQ cutover
+    /// ([`RejectReason::Downgrade`]).
+    #[error("rotation record {seq}: {}", RejectReason::Downgrade)]
+    Downgrade {
+        /// Record sequence.
+        seq: u64,
+    },
     /// The log file cannot be read or parsed.
     #[error("rotation log {path}: {why}; refusing to verify until it is repaired")]
     Log {
@@ -113,11 +145,22 @@ pub struct RotationRecord {
     pub sig_old: String,
     /// Hex signature by the new key.
     pub sig_new: String,
+    /// Version 2 only: the ML-DSA-65 verifying key that goes with
+    /// `new_pubkey`, hex. Covered by every signature on the record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_mldsa65_vk: Option<String>,
+    /// Version 2 after the cutover: hex ML-DSA-65 signature by the previous
+    /// record's `new_mldsa65_vk`. Absent on the cutover record itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sig_pq_old: Option<String>,
+    /// Version 2 only: hex ML-DSA-65 signature by `new_mldsa65_vk`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sig_pq_new: Option<String>,
 }
 
 impl RotationRecord {
     fn body(&self) -> Value {
-        json!({
+        let mut body = json!({
             "v": self.v,
             "seq": self.seq,
             "old_pubkey": self.old_pubkey,
@@ -126,7 +169,12 @@ impl RotationRecord {
             "new_key_id": self.new_key_id,
             "rotated_at": self.rotated_at,
             "prev": self.prev,
-        })
+        });
+        // Version 1 bodies stay byte-identical to the pre-PQ format.
+        if let Some(vk) = &self.new_mldsa65_vk {
+            body["new_mldsa65_vk"] = json!(vk);
+        }
+        body
     }
 
     fn signed_bytes(&self) -> Vec<u8> {
@@ -154,6 +202,9 @@ impl RotationRecord {
             prev: prev.map(Self::hash),
             sig_old: String::new(),
             sig_new: String::new(),
+            new_mldsa65_vk: None,
+            sig_pq_old: None,
+            sig_pq_new: None,
         };
         let bytes = r.signed_bytes();
         r.sig_old = hex_encode(&old.sign(&bytes).to_bytes());
@@ -166,6 +217,11 @@ impl RotationRecord {
         let mut v = self.body();
         v["sig_old"] = json!(self.sig_old);
         v["sig_new"] = json!(self.sig_new);
+        for (k, sig) in [("sig_pq_old", &self.sig_pq_old), ("sig_pq_new", &self.sig_pq_new)] {
+            if let Some(sig) = sig {
+                v[k] = json!(sig);
+            }
+        }
         hex_encode(&Sha256::digest(canonical_json(&v).as_bytes()))
     }
 
@@ -180,8 +236,13 @@ impl RotationRecord {
     /// Shape and both signatures.
     pub fn verify(&self) -> Result<(), RotationError> {
         let bad = |why: &str| RotationError::Malformed { seq: self.seq, why: why.to_owned() };
-        if self.v != ROTATION_VERSION {
-            return Err(bad("unsupported version"));
+        match self.v {
+            ROTATION_VERSION if self.new_mldsa65_vk.is_some() || self.sig_pq_old.is_some() || self.sig_pq_new.is_some() => {
+                return Err(bad("a version 1 record carries ML-DSA-65 fields"));
+            }
+            ROTATION_VERSION => {}
+            ROTATION_VERSION_PQ => self.verify_pq_new()?,
+            _ => return Err(bad("unsupported version")),
         }
         let op: [u8; 32] = hex_decode(&self.old_pubkey).ok_or_else(|| bad("old_pubkey is not 64 lowercase hex"))?;
         let np: [u8; 32] = hex_decode(&self.new_pubkey).ok_or_else(|| bad("new_pubkey is not 64 lowercase hex"))?;
@@ -210,6 +271,8 @@ impl RotationRecord {
 struct Retired {
     pubkey: [u8; 32],
     rotated_at: DateTime<Utc>,
+    /// The ML-DSA-65 key bound to `pubkey`, when it was retired after the cutover.
+    mldsa65: Option<mldsa65::VerifyingKey>,
 }
 
 /// The current user key plus every key it replaced and when.
@@ -217,21 +280,30 @@ struct Retired {
 pub struct UserKeyHistory {
     current: [u8; 32],
     retired: Vec<Retired>,
+    /// The ML-DSA-65 key bound to `current`, after the cutover.
+    current_mldsa65: Option<mldsa65::VerifyingKey>,
+    /// The cutover record's rotation point.
+    cutover_at: Option<DateTime<Utc>>,
 }
 
 impl UserKeyHistory {
     /// No rotation ever happened.
     pub fn single(current: &[u8; 32]) -> Self {
-        Self { current: *current, retired: Vec::new() }
+        Self { current: *current, retired: Vec::new(), current_mldsa65: None, cutover_at: None }
     }
 
     /// Fold `records` (oldest first) into a history ending at `current`.
-    /// Every record must verify, link to its predecessor and continue its key.
+    /// Every record must verify, link to its predecessor and continue its
+    /// key. After the PQ cutover every record must be version 2 and signed by
+    /// the previous ML-DSA-65 key ([`RotationError::Downgrade`] otherwise).
     pub fn from_records(current: &[u8; 32], records: &[RotationRecord]) -> Result<Self, RotationError> {
         let mut retired: Vec<Retired> = Vec::new();
         let mut prev: Option<&RotationRecord> = None;
+        let mut pq_key: Option<mldsa65::VerifyingKey> = None;
+        let mut cutover_at: Option<DateTime<Utc>> = None;
         for r in records {
             r.verify()?;
+            let new_pq_key = r.check_pq_chain(pq_key.as_ref())?;
             let broken = |why: &str| RotationError::Broken { seq: r.seq, why: why.to_owned() };
             match prev {
                 None if r.seq != 1 || r.prev.is_some() => return Err(broken("the first record must be seq 1 with no prev")),
@@ -253,7 +325,11 @@ impl UserKeyHistory {
             }
             let op = hex_decode::<32>(&r.old_pubkey).ok_or_else(|| broken("old_pubkey"))?;
             let when = r.rotated().ok_or_else(|| broken("rotated_at"))?;
-            retired.push(Retired { pubkey: op, rotated_at: when });
+            if pq_key.is_none() && new_pq_key.is_some() {
+                cutover_at = Some(when);
+            }
+            retired.push(Retired { pubkey: op, rotated_at: when, mldsa65: pq_key.take() });
+            pq_key = new_pq_key;
             prev = Some(r);
         }
         let end = match prev {
@@ -263,7 +339,7 @@ impl UserKeyHistory {
         if &end != current {
             return Err(RotationError::NotCurrent { history: key_id(&end), current: key_id(current) });
         }
-        Ok(Self { current: *current, retired })
+        Ok(Self { current: *current, retired, current_mldsa65: pq_key, cutover_at })
     }
 
     /// The key currently in use.
@@ -284,13 +360,16 @@ impl UserKeyHistory {
         self.retired.iter().find(|r| key_id(&r.pubkey) == user_key_id).map(|r| r.pubkey)
     }
 
-    /// May `pubkey` have sealed something dated `at`? The current key always;
-    /// a retired key only up to (and including) its rotation point.
+    /// May `pubkey` have sealed Ed25519-only material dated `at`? The
+    /// current key always; a retired key only up to (and including) its
+    /// rotation point, and never for material dated after the PQ cutover
+    /// (use [`Self::accepts_dual`] for that).
     pub fn accepts(&self, pubkey: &[u8; 32], at: DateTime<Utc>) -> bool {
         if pubkey == &self.current {
             return true;
         }
-        self.retired.iter().any(|r| &r.pubkey == pubkey && at <= r.rotated_at)
+        let before_cutover = self.cutover_at.is_none_or(|c| at <= c);
+        before_cutover && self.retired.iter().any(|r| &r.pubkey == pubkey && at <= r.rotated_at)
     }
 
     /// Public keys of every retired key, oldest first.
@@ -379,3 +458,7 @@ impl RotationLog {
 #[cfg(test)]
 #[path = "user_key_rotation_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "user_key_rotation_pq_tests.rs"]
+mod pq_tests;

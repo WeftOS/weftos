@@ -11,6 +11,21 @@
 //!
 //! The dual signature lives in the chain event **payload**. Event hash
 //! linking remains SHAKE-256 as for every other ExoChain entry.
+//!
+//! # Post-quantum cutover
+//!
+//! Ed25519 handovers can be forged by a quantum attacker from the old public
+//! key alone (audit F6). A payload may carry a [`PqHandover`]: the node's new
+//! ML-DSA-65 key, a possession signature by it and, after the first one, a
+//! signature by the node's previous ML-DSA-65 key. The Ed25519 signatures
+//! then sign a v2 canonical message that includes the ML-DSA-65 key, so the
+//! PQ half cannot be stripped. The first PQ rotation a
+//! [`KeyRotationVerifier`] applies for a node is that node's one-time
+//! cutover: from then on an Ed25519-only rotation, or one not signed by the
+//! pinned ML-DSA-65 key, is [`KeyRotationError::Downgrade`] (ADR-129
+//! [`weftos_pq_sign::RejectReason::Downgrade`]). Pre-0.8.6 verifiers reject a
+//! PQ payload (its Ed25519 signatures cover the v2 message), so a node cuts
+//! over only once its peers run a verifier that understands it.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -23,6 +38,11 @@ use tracing::info;
 
 use crate::chain::{ChainEvent, ChainManager};
 use crate::mesh_clock::{Clock, RealClock};
+use weftos_pq_sign::mldsa65;
+
+#[path = "key_rotation_pq.rs"]
+mod pq;
+pub use pq::{KEY_ROTATION_PQ_CONTEXT, PqHandover, build_pq_key_rotation_payload};
 
 /// Chain event kind for S10 key rotation.
 pub const KIND_KEY_ROTATION: &str = "identity.key_rotation";
@@ -57,6 +77,13 @@ pub enum KeyRotationError {
     /// Old key is past its grace period and cannot sign further rotations.
     #[error("old key is past grace period and has been revoked")]
     KeyRevoked,
+    /// An Ed25519-only rotation, or one not signed by the pinned ML-DSA-65
+    /// key, for a node that has cut over to ML-DSA-65.
+    #[error("key rotation refused: {}", weftos_pq_sign::RejectReason::Downgrade)]
+    Downgrade,
+    /// The ML-DSA-65 half is malformed or does not verify.
+    #[error("key rotation ML-DSA-65 half invalid: {0}")]
+    PqInvalid(String),
     /// Internal lock poison.
     #[error("lock poisoned")]
     LockPoisoned,
@@ -97,6 +124,10 @@ pub struct KeyRotationPayload {
     pub grace_period_secs: u64,
     /// Unix timestamp (seconds) when the rotation was produced.
     pub rotated_at_unix: u64,
+    /// The ML-DSA-65 half; absent on Ed25519-only (pre-cutover) rotations,
+    /// whose wire form is unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pq: Option<PqHandover>,
 }
 
 impl KeyRotationPayload {
@@ -186,6 +217,7 @@ pub fn build_key_rotation_payload(
         new_signature_hex: bytes_to_hex(&new_sig.to_bytes()),
         grace_period_secs,
         rotated_at_unix,
+        pq: None,
     }
 }
 
@@ -212,12 +244,7 @@ pub fn verify_key_rotation_payload(
     let new_vk = VerifyingKey::from_bytes(&new_pk)
         .map_err(|e| KeyRotationError::BadPublicKey(e.to_string()))?;
 
-    let msg = KeyRotationPayload::canonical_message(
-        &old_pk,
-        &new_pk,
-        payload.grace_period_secs,
-        payload.rotated_at_unix,
-    );
+    let msg = payload.signed_message(&old_pk, &new_pk);
 
     let old_sig = Signature::from_bytes(&old_sig_bytes);
     let new_sig = Signature::from_bytes(&new_sig_bytes);
@@ -229,6 +256,9 @@ pub fn verify_key_rotation_payload(
         .verify_strict(&msg, &new_sig)
         .map_err(|_| KeyRotationError::Verification("new-key signature invalid".into()))?;
 
+    if let Some(handover) = &payload.pq {
+        handover.verify_possession(&msg)?;
+    }
     Ok(())
 }
 
@@ -304,6 +334,8 @@ pub struct KeyRotationVerifier {
     trusted: Mutex<HashMap<String, Vec<TrustedKey>>>,
     /// Fingerprints of applied rotations (old||new hex) for replay defense.
     applied: Mutex<HashMap<String, u64>>,
+    /// node_id → pinned ML-DSA-65 key, once the node has cut over.
+    pq_keys: Mutex<HashMap<String, mldsa65::VerifyingKey>>,
     clock: std::sync::Arc<dyn Clock>,
 }
 
@@ -321,6 +353,7 @@ impl KeyRotationVerifier {
         Self {
             trusted: Mutex::new(HashMap::new()),
             applied: Mutex::new(HashMap::new()),
+            pq_keys: Mutex::new(HashMap::new()),
             clock,
         }
     }
@@ -346,10 +379,33 @@ impl KeyRotationVerifier {
         Ok(())
     }
 
+    /// Seed a peer's current Ed25519 key and its ML-DSA-65 key (no expiry):
+    /// the peer is treated as already cut over.
+    pub fn trust_peer_pq(
+        &self,
+        node_id: &str,
+        pubkey: [u8; 32],
+        mldsa65_vk: mldsa65::VerifyingKey,
+    ) -> Result<(), KeyRotationError> {
+        self.trust_peer(node_id, pubkey)?;
+        self.pq_keys
+            .lock()
+            .map_err(|_| KeyRotationError::LockPoisoned)?
+            .insert(node_id.to_string(), mldsa65_vk);
+        Ok(())
+    }
+
+    /// The ML-DSA-65 key pinned for `node_id`, once it has cut over.
+    pub fn pq_key(&self, node_id: &str) -> Option<mldsa65::VerifyingKey> {
+        self.pq_keys.lock().ok()?.get(node_id).cloned()
+    }
+
     /// Apply a verified key-rotation event for `node_id`.
     ///
     /// Rejects:
     /// - Invalid dual signatures
+    /// - An Ed25519-only rotation, or one not signed by the pinned
+    ///   ML-DSA-65 key, after the node's PQ cutover ([`KeyRotationError::Downgrade`])
     /// - Replay of the same (old, new) pair
     /// - Rotations where the claimed old key is not currently trusted
     /// - Rotations where the old key is past its grace period
@@ -375,6 +431,15 @@ impl KeyRotationVerifier {
                 return Err(KeyRotationError::Replay);
             }
         }
+
+        let next_pq = {
+            let pinned = self
+                .pq_keys
+                .lock()
+                .map_err(|_| KeyRotationError::LockPoisoned)?;
+            let msg = payload.signed_message(&old_pk, &new_pk);
+            pq::check_pq_chain(payload.pq.as_ref(), pinned.get(node_id), &msg)?
+        };
 
         let now = self.clock.unix_time_us() / 1_000_000;
         {
@@ -417,6 +482,12 @@ impl KeyRotationVerifier {
             }
         }
 
+        if let Some(vk) = next_pq {
+            self.pq_keys
+                .lock()
+                .map_err(|_| KeyRotationError::LockPoisoned)?
+                .insert(node_id.to_string(), vk);
+        }
         self.applied
             .lock()
             .map_err(|_| KeyRotationError::LockPoisoned)?
@@ -474,130 +545,5 @@ pub fn format_rotation_summary(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::mesh_clock::MockClock;
-    use std::time::Duration;
-
-    fn test_keys() -> (SigningKey, SigningKey) {
-        let old = SigningKey::from_bytes(&[1u8; 32]);
-        let new = SigningKey::from_bytes(&[2u8; 32]);
-        (old, new)
-    }
-
-    #[test]
-    fn dual_sign_happy_path() {
-        let (old, new) = test_keys();
-        let payload = build_key_rotation_payload(&old, &new, 3600, 1_700_000_000);
-        assert!(verify_key_rotation_payload(&payload).is_ok());
-    }
-
-    #[test]
-    fn rejects_missing_old_signature() {
-        let (old, new) = test_keys();
-        let mut payload = build_key_rotation_payload(&old, &new, 3600, 1_700_000_000);
-        payload.old_signature_hex = bytes_to_hex(&[0u8; 64]);
-        let err = verify_key_rotation_payload(&payload).unwrap_err();
-        assert!(err.to_string().contains("old-key"));
-    }
-
-    #[test]
-    fn rejects_missing_new_signature() {
-        let (old, new) = test_keys();
-        let mut payload = build_key_rotation_payload(&old, &new, 3600, 1_700_000_000);
-        // Sign with wrong key for new slot.
-        let wrong = SigningKey::from_bytes(&[9u8; 32]);
-        let old_pk = old.verifying_key().to_bytes();
-        let new_pk = new.verifying_key().to_bytes();
-        let msg = KeyRotationPayload::canonical_message(&old_pk, &new_pk, 3600, 1_700_000_000);
-        payload.new_signature_hex = bytes_to_hex(&wrong.sign(&msg).to_bytes());
-        let err = verify_key_rotation_payload(&payload).unwrap_err();
-        assert!(err.to_string().contains("new-key"));
-    }
-
-    #[test]
-    fn rejects_only_one_of_two_signatures() {
-        let (old, new) = test_keys();
-        let mut payload = build_key_rotation_payload(&old, &new, 3600, 1_700_000_000);
-        // Valid-length garbage sig.
-        payload.new_signature_hex = bytes_to_hex(&[0xAAu8; 64]);
-        assert!(verify_key_rotation_payload(&payload).is_err());
-    }
-
-    #[test]
-    fn chain_rotate_appends_and_swaps_key() {
-        let old = SigningKey::from_bytes(&[3u8; 32]);
-        let mut cm = ChainManager::new(0, 1000).with_signing_key(old.clone());
-        let old_vk = cm.verifying_key().unwrap();
-        let (event, new_key) = rotate_chain_signing_key_now(&mut cm, 7200).unwrap();
-        assert_eq!(event.kind, KIND_KEY_ROTATION);
-        assert_eq!(event.source, SOURCE_IDENTITY);
-        let payload = verify_key_rotation_event(&event).unwrap();
-        assert_eq!(
-            payload.old_pubkey_hex,
-            bytes_to_hex(&old_vk.to_bytes())
-        );
-        assert_eq!(
-            payload.new_pubkey_hex,
-            bytes_to_hex(&new_key.verifying_key().to_bytes())
-        );
-        // Manager now holds the new key.
-        assert_eq!(
-            cm.verifying_key().unwrap().to_bytes(),
-            new_key.verifying_key().to_bytes()
-        );
-    }
-
-    #[test]
-    fn verifier_accepts_then_rejects_replay() {
-        let clock = MockClock::new();
-        clock.set_unix_us(1_700_000_000_000_000);
-        let verifier = KeyRotationVerifier::new(clock.clone().shared());
-
-        let old = SigningKey::from_bytes(&[4u8; 32]);
-        let mut cm = ChainManager::new(0, 1000).with_signing_key(old);
-        let (event, _) = rotate_chain_signing_key(&mut cm, 3600, &clock).unwrap();
-
-        let node = "n-test";
-        verifier.apply_rotation(node, &event).unwrap();
-        assert_eq!(verifier.applied_count(), 1);
-
-        // Replay of same event must fail.
-        let err = verifier.apply_rotation(node, &event).unwrap_err();
-        assert!(matches!(err, KeyRotationError::Replay));
-    }
-
-    #[test]
-    fn grace_period_revokes_old_key() {
-        let clock = MockClock::new();
-        clock.set_unix_us(1_000_000_000_000_000); // 1e9 seconds
-        let verifier = KeyRotationVerifier::new(clock.clone().shared());
-
-        let old = SigningKey::from_bytes(&[5u8; 32]);
-        let old_pk = old.verifying_key().to_bytes();
-        verifier.trust_peer("peer-a", old_pk).unwrap();
-        assert!(verifier.is_trusted("peer-a", &old_pk));
-
-        let mut cm = ChainManager::new(0, 1000).with_signing_key(old);
-        let grace = 100u64;
-        let (event, new_key) = rotate_chain_signing_key(&mut cm, grace, &clock).unwrap();
-        let new_pk = new_key.verifying_key().to_bytes();
-        verifier.apply_rotation("peer-a", &event).unwrap();
-
-        // During grace both keys trusted.
-        assert!(verifier.is_trusted("peer-a", &old_pk));
-        assert!(verifier.is_trusted("peer-a", &new_pk));
-
-        // Advance past grace.
-        clock.advance(Duration::from_secs(grace + 1));
-        assert!(!verifier.is_trusted("peer-a", &old_pk));
-        assert!(verifier.is_trusted("peer-a", &new_pk));
-    }
-
-    #[test]
-    fn rotate_without_key_errors() {
-        let mut cm = ChainManager::new(0, 1000);
-        let err = rotate_chain_signing_key_now(&mut cm, 60).unwrap_err();
-        assert!(matches!(err, KeyRotationError::NoSigningKey));
-    }
-}
+#[path = "key_rotation_tests.rs"]
+mod tests;
