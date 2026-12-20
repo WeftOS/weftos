@@ -69,16 +69,36 @@ output.
 
 ## Gate
 
-See the final message for the run on the committed tree. Failures that remain are files this lane did not
-touch (mesh-bot docs and sources added after the vendor-name pass): `native_bot_host.rs`, `bot_cmd.rs`,
+`scripts/vendor-marks-check.sh --self-test`: ok. `scripts/vendor-marks-check.sh` on the committed tree
+fails only on files this lane did not touch (mesh-bot sources and docs added after the vendor-name pass,
+plus a cap on `config/diff-gate-approvals.toml`): `native_bot_host.rs`, `bot_cmd.rs`,
 `clawft-kernel/src/mesh_bot/mod.rs`, `clawft-types/src/mesh_bot/mod.rs`, ADR-099, the two mesh-bot lane
-reports, `docs/grok-build-fork/phase-a-design.md` (path) and the cap on `config/diff-gate-approvals.toml`
-(5 hits, cap 3). They fail on `lane/086-final` without this lane's changes.
+reports, `docs/grok-build-fork/phase-a-design.md` (path) and `config/diff-gate-approvals.toml` (5 hits,
+cap 3). Every file this lane touched is clean. Not fixed here: the mesh-bot docs belong to the mesh-bot
+lane and the approvals file is owner-only.
+
+The gate still fails on a seeded violation: with an untracked `crates/weftos/src/init/seeded_violation.rs`
+holding `"grok"` the run printed `FAIL  crates/weftos/src/init/seeded_violation.rs: 1 hit(s), not in the
+allowlist; first at ...:1 (grok)` and exited 1 (file then removed). The gate script was not edited.
 
 ## Diff gate
 
-No new dependency, unsafe, build.rs, net/process/FFI or CI change was added. See the final message for
-whether `weftos-store` (sensitive crate) needs a row.
+`scripts/diff-gate.sh --base lane/086-final`: 4 findings, all `sensitive-crate` on
+`crates/weftos-store/src/share.rs` (the `EDITOR_AGENT_DIRS` lines). No new dependency, unsafe, build.rs,
+net/process/FFI or CI change. One blob-scoped row is drafted, not applied, in
+`/Volumes/ai-models/weftos-worktrees/lane-logs/086/rows-grokdir-2026-12-20.toml`; re-pin after any
+further edit of that file.
+
+## rust-review summary
+
+Library (`weftos` init) plus tests; edition 2024; clippy and tests were run (above).
+- Must fix: none. Should fix: none.
+- Consider: `project_dir::locate` (`crates/weftos/src/init/project_dir.rs`) has no caller outside tests
+  (open decision 4); `plan.rs` stale loop now also counts released legacy files, small but mixes counting
+  with action choice (rule: single responsibility, left, three lines).
+- Good: alias is read-only (`serde(alias)`); a test pins the `.grok` tree byte-for-byte across an apply;
+  notices are returned as data (`ProjectDir::notice`) rather than printed from library code; no
+  `unwrap` outside tests.
 
 ## Open decisions for the owner
 
