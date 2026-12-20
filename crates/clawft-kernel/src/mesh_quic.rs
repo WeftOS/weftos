@@ -44,7 +44,7 @@ static INSTALL_CRYPTO: Once = Once::new();
 fn ensure_crypto_provider() {
     INSTALL_CRYPTO.call_once(|| {
         // Best-effort: another crate may have installed already.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = crate::tls_provider::install_process_default();
     });
 }
 
@@ -55,7 +55,7 @@ struct SkipServerVerification(Arc<rustls::crypto::CryptoProvider>);
 
 impl SkipServerVerification {
     fn new() -> Arc<Self> {
-        Arc::new(Self(Arc::new(rustls::crypto::ring::default_provider())))
+        Arc::new(Self(crate::tls_provider::provider()))
     }
 }
 
@@ -115,7 +115,9 @@ fn make_server_config() -> Result<ServerConfig, MeshError> {
     let cert_der = CertificateDer::from(certified.cert);
     let key_der = PrivatePkcs8KeyDer::from(certified.key_pair.serialize_der());
 
-    let mut tls = rustls::ServerConfig::builder()
+    let mut tls = rustls::ServerConfig::builder_with_provider(crate::tls_provider::provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|e| MeshError::Transport(format!("quic server tls: {e}")))?
         .with_no_client_auth()
         .with_single_cert(vec![cert_der], PrivateKeyDer::Pkcs8(key_der))
         .map_err(|e| MeshError::Transport(format!("quic server tls: {e}")))?;
@@ -129,7 +131,9 @@ fn make_server_config() -> Result<ServerConfig, MeshError> {
 fn make_client_config() -> Result<ClientConfig, MeshError> {
     ensure_crypto_provider();
 
-    let mut tls = rustls::ClientConfig::builder()
+    let mut tls = rustls::ClientConfig::builder_with_provider(crate::tls_provider::provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|e| MeshError::Transport(format!("quic client tls: {e}")))?
         .dangerous()
         .with_custom_certificate_verifier(SkipServerVerification::new())
         .with_no_client_auth();

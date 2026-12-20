@@ -71,7 +71,7 @@ mesh = [
     "dep:hkdf",
 ]
 # WEFT-118 / ADR-026: QUIC (quinn) mesh transport. Heavy dep tree
-# (rustls/ring); opt-out with `--no-default-features --features mesh`
+# (rustls/aws-lc-rs); opt-out with `--no-default-features --features mesh`
 # without `quic`. Default workspace builds enable both via `default`.
 quic = ["mesh", "dep:quinn", "dep:rcgen", "dep:rustls"]
 # WEFT-683 / ADR-031: experimental RVF KernelMessage IPC encoding surface.

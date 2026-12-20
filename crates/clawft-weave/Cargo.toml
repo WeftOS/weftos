@@ -123,6 +123,8 @@ hex = "0.4"
 weftos-leaf-scene = { path = "../weftos-leaf-scene", features = ["std"] }
 weftos-scene-builder = { path = "../weftos-scene-builder" }
 anyhow = { workspace = true }
+# Process-wide rustls provider: aws-lc-rs with X25519MLKEM768 (audit F3).
+rustls = { workspace = true }
 async-trait = { workspace = true }
 comfy-table = { workspace = true }
 chrono = { workspace = true }

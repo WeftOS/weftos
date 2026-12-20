@@ -414,6 +414,9 @@ enum CronAction {
 }
 
 fn main() -> anyhow::Result<()> {
+    // Every outbound TLS connection (reqwest, tungstenite, lettre) offers
+    // the hybrid post-quantum group X25519MLKEM768 (audit F3, card ad937cd5).
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let mut cli = Cli::parse();
     if let Some(dir) = cli.runtime.take() {
         // `--runtime` also governs the code paths that read the environment

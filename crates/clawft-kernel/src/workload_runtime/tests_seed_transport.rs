@@ -44,9 +44,7 @@ fn tls_seed_with(
     let cert = params.self_signed(kp).unwrap().der().clone();
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(kp.serialize_der()));
     let cfg = Arc::new(
-        rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
+        rustls::ServerConfig::builder_with_provider(crate::tls_provider::provider())
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()

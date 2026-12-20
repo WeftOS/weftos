@@ -173,6 +173,9 @@ fn main() -> anyhow::Result<()> {
             return Ok(());
         }
     }
+    // Every outbound TLS connection (reqwest, tungstenite, lettre) offers
+    // the hybrid post-quantum group X25519MLKEM768 (audit F3, card ad937cd5).
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     #[cfg(all(unix, feature = "exochain", feature = "placement"))]
     {
         let args: Vec<String> = std::env::args().skip(1).collect();

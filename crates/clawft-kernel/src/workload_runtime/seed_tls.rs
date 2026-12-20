@@ -96,7 +96,7 @@ impl SeedTls {
             Self::PinnedSpki(p) => Pin::Spki(*p),
             Self::WebPki => return None,
         };
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = crate::tls_provider::provider();
         let verifier = Arc::new(PinnedCert {
             pin,
             provider: provider.clone(),

@@ -91,6 +91,9 @@ pub mod workload_kind;
 // mesh-placement-17: model manifest, adopt-in-place and weights locality (ADR-101 section 3).
 #[cfg(all(feature = "ecc", feature = "exochain", feature = "native"))]
 pub mod model_manifest;
+// Post-quantum rustls provider (aws-lc-rs, X25519MLKEM768 first; audit F3).
+#[cfg(any(feature = "quic", feature = "workload-runtime"))]
+pub mod tls_provider;
 // mesh-placement-09: WorkloadRuntime adapters (native, container, Seed API).
 #[cfg(all(feature = "workload-runtime", unix))]
 pub mod workload_runtime;

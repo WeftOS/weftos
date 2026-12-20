@@ -297,7 +297,11 @@ async fn tls_connect(
     let mut roots = RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
 
-    let config = ClientConfig::builder()
+    // aws-lc-rs offers X25519MLKEM768 first (post-quantum audit F3).
+    let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| PluginError::LoadFailed(format!("irc: TLS config: {e}")))?
         .with_root_certificates(roots)
         .with_no_client_auth();
 
