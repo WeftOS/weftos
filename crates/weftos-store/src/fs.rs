@@ -143,6 +143,17 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), StoreError> 
     replace_file(path, bytes).map_err(err)
 }
 
+/// [`write_atomic`] for a private file: creates parent directories, then [`write_private`] (mode 0600 on
+/// Unix, an existing wider file is tightened by the rename). Used for state that names principals, key
+/// ids or grants.
+pub(crate) fn write_atomic_private(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    let err = |e: std::io::Error| StoreError::State(format!("{}: {e}", path.display()));
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d).map_err(err)?;
+    }
+    write_private(path, bytes).map_err(err)
+}
+
 #[derive(Serialize, Deserialize, Default, Clone)]
 struct KeyRec {
     principal: String,
@@ -704,6 +715,21 @@ mod tests {
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
         write_atomic(&p, b"y").unwrap();
         assert!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777 <= want);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_atomic_private_creates_parents_at_0600_and_tightens_a_wide_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("a").join("b").join("state.json");
+        write_atomic_private(&p, b"one").unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&p), 0o600, "a fresh private file is owner-only, whatever the umask");
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_atomic_private(&p, b"two").unwrap();
+        assert_eq!(mode(&p), 0o600, "an existing wide file is tightened by the next write");
+        assert_eq!(std::fs::read(&p).unwrap(), b"two");
     }
 
     #[cfg(unix)]

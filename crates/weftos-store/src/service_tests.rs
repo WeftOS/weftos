@@ -1611,3 +1611,14 @@ fn old_node_archives_keep_their_kind_and_new_ones_have_it_too() {
     assert_eq!(archive_gc::kind_of(&node().bucket()), Some("node"));
     assert_eq!(archive_gc::kind_of(&project().bucket()), Some("project"));
 }
+
+#[cfg(unix)]
+#[test]
+fn the_persisted_service_state_is_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let sp = d.path().join("state").join("service.json");
+    let r = rig_at(Some(sp.clone()), Arc::new(MemBackend::new()));
+    r.svc.create_store(&node(), "daemon", Parties::default()).unwrap();
+    assert_eq!(std::fs::metadata(&sp).unwrap().permissions().mode() & 0o777, 0o600);
+}

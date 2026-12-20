@@ -335,7 +335,7 @@ impl StoreService {
 
     fn persist(&self, st: &State) -> Result<(), StoreError> {
         match &self.cfg.state_path {
-            Some(p) => crate::fs::write_atomic(p, &serde_json::to_vec_pretty(st).map_err(|e| StoreError::State(e.to_string()))?),
+            Some(p) => crate::fs::write_atomic_private(p, &serde_json::to_vec_pretty(st).map_err(|e| StoreError::State(e.to_string()))?),
             None => Ok(()),
         }
     }

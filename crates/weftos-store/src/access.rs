@@ -282,7 +282,7 @@ impl GrantTable {
 
     /// Write atomically (temp file, then rename).
     pub fn save(&self, path: &Path) -> Result<(), StoreError> {
-        crate::fs::write_atomic(path, &serde_json::to_vec_pretty(self).map_err(|e| StoreError::State(e.to_string()))?)
+        crate::fs::write_atomic_private(path, &serde_json::to_vec_pretty(self).map_err(|e| StoreError::State(e.to_string()))?)
     }
 }
 
@@ -317,6 +317,18 @@ mod tests {
         assert!(Op::Put.allowed_by(Access::Append) && !Op::Delete.allowed_by(Access::Append) && !Op::Copy.allowed_by(Access::Append));
         assert!(Op::Delete.allowed_by(Access::Sweep) && !Op::Put.allowed_by(Access::Sweep) && Op::Get.allowed_by(Access::Sweep));
         assert!(!Op::Put.allowed_by(Access::Read) && Op::Copy.allowed_by(Access::Write));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_saved_grant_table_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("grants.json");
+        let mut t = GrantTable::default();
+        t.grant(cog(), &st(), Access::Write, "op", 1);
+        t.save(&p).unwrap();
+        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
     }
 
     #[test]
