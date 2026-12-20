@@ -2001,7 +2001,7 @@ dependencies = [
  "clawft-service-llm",
  "clawft-types",
  "dashmap",
- "ed25519-dalek",
+ "ed25519-dalek 2.2.0",
  "regex",
  "serde",
  "serde_json",
