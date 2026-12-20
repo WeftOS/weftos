@@ -6167,3 +6167,342 @@ pattern     = "*"
 blob        = "7847e7de5b253050a3a239b80981fb5fb3d3214d"
 reason      = "adr126-node-rename: node bucket n-<id> to node-<id> with adoption of n-<id> buckets, one pinned creator per service (owner confirmed 2026-12-17); reviewed file version"
 approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/lib.rs"
+pattern     = "*"
+blob        = "4c8f9154b501251fe33f8a2bc48296bc3f0eef1d"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_bot/directory.rs"
+pattern     = "*"
+blob        = "5c685fdc625238c70fe222cfcdc059a5445f3fc8"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_bot/gate.rs"
+pattern     = "*"
+blob        = "c71654b9ca48e50c85e61b9d0cf5a24c5c3d5236"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_bot/grants.rs"
+pattern     = "*"
+blob        = "15ff8a8f370fec300eeb284a1ccbe48bf9936277"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_bot/identity.rs"
+pattern     = "*"
+blob        = "71c5bc074845631d78c5914022bafe1e7f149405"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_bot/mod.rs"
+pattern     = "*"
+blob        = "60d858409c758fb59e4bfc777ff3b35937c53777"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_ctl/msg.rs"
+pattern     = "*"
+blob        = "ff0ad7b0c19e5f8f05334a5dd169c973cc09f04e"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_governance/effect.rs"
+pattern     = "*"
+blob        = "8f5363bdff5ad5f7e743a90ec42b5fe970f46dc1"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_governance/mod.rs"
+pattern     = "*"
+blob        = "8a6c8bcfe5b9b4f4e93950e6457db93abb13ca96"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_governance/policy.rs"
+pattern     = "*"
+blob        = "1f9cdedadd9b5f9c0a14c4b26f85296b41a26a5a"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_kind/agent.rs"
+pattern     = "*"
+blob        = "f3bae9f75e39dc99a4bc0f071d487e29e24e8308"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_kind/mod.rs"
+pattern     = "*"
+blob        = "e4e2f44bd8d703d095e399a7c0148c4f73caf540"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_runtime/agent_rt.rs"
+pattern     = "*"
+blob        = "dd929337cbf0020067ed805c815d74f0fc642908"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_runtime/cog_spec.rs"
+pattern     = "*"
+blob        = "ae85b974aa3f9b1a1e3923504dc89b0f1925c7a7"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_runtime/host.rs"
+pattern     = "*"
+blob        = "cfd548e2d5d7fda8d8d266761a51fd09fa66ea5d"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_runtime/mod.rs"
+pattern     = "*"
+blob        = "7053ab75221aaaefcb918186bf24be539644846f"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_runtime/types.rs"
+pattern     = "*"
+blob        = "1e784d1dec4287d323478a45f9c3c6cf6e5d8bfb"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/capability.rs"
+pattern     = "*"
+blob        = "4bda35b693cf7399e326e9fdc79424aa9ed4c23a"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/bot_cmd.rs"
+pattern     = "*"
+blob        = "c53eb3ac2801b99d0d6cb52345e5ae7ef451c447"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/mod.rs"
+pattern     = "*"
+blob        = "cf101edbbcc058616fc924e8b1cacb6f702f5739"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/daemon.rs"
+pattern     = "*"
+blob        = "f42a8a6d75f1836573b955c9a9f3d536f558c197"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/dashboard_rpc.rs"
+pattern     = "*"
+blob        = "42fc8e03c3d9914c3cb895d2f00e573f48b00a9b"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/lib.rs"
+pattern     = "*"
+blob        = "7561aa366fdbc56e11c6360cb243fc91be0388f0"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/main.rs"
+pattern     = "*"
+blob        = "a77fa4e873a05022e3da458f33cc5c3c460d9080"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/native_agent_spawn.rs"
+pattern     = "*"
+blob        = "9a4e8921c708c1e74cf5ba47ce73654b3c66026e"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/native_bot_host.rs"
+pattern     = "*"
+blob        = "06b46dfb6e6380cd2793280c045cc7aa7811a37f"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/native_bot_rpc.rs"
+pattern     = "*"
+blob        = "85e2e1a8c341e8d2ce5d45697695a25738bd34d4"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/rpc_ext.rs"
+pattern     = "*"
+blob        = "123f1fd3aa27c1922dcfd218f7451d7031b50dcf"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/scope_gate.rs"
+pattern     = "*"
+blob        = "85ffe3acaa64ab100cbb464e4dc6e720ab385ff1"
+reason      = "mesh bots Phase A (card 734e1b92): bot identity, grants, bot gate, directory, agent workload kind, native bot host and mesh.bot.start|stop|list|lookup; no new deps, no unsafe, no net or process use; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/ecc_segment.rs"
+pattern     = "*"
+blob        = "8126c92c53beb2b05204b2083bbd9c29f673eed4"
+reason      = "t4.4-ecc-segment: adds the causal-graph snapshot envelope (checksummed, staged write and rename) and save/load_causal_graph_rvf; no unsafe, no new deps, no net or process; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/persistence.rs"
+pattern     = "*"
+blob        = "ed56a294e39d3d327dfe5cfbcebf22b33e4b48a1"
+reason      = "t4.4-ecc-segment: opt-in CausalGraphWrite dual-write and prefer-read with JSON fallback in load_causal_graph; default save path unchanged; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "process"
+path        = "crates/clawft-cow-memory/tests/compose_determinism.rs"
+pattern     = 'Command::new\(std::env::current_exe\(\)\.expect\("exe"\)\)|use std::process::Command;'
+blob        = "539f51b524b1ccc0f1073a54151382ca842c1744"
+reason      = "adr128-t1.4: test-only; re-runs this test binary as a child process (current_exe, fixed argv, environment variables for input, no shell) to prove the composed view name is bit-identical across processes and directories; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "docs/research/ruvector-u5-repro/Cargo.toml"
+pattern     = '(rvf-(runtime|types)|ed25519-dalek|tempfile)[[:space:]]*='
+blob        = "2b69079d9f5a143d152565c2249ea18ccf8036c6"
+reason      = "standalone U5 repro (docs/research), own [workspace] root so it never joins the WeftOS build; rvf-runtime and rvf-types pinned to the versions already in the WeftOS lock, ed25519-dalek and tempfile are test support; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/clawft-channels/src/voice/hosted_realtime.rs"
+pattern     = 'tokio_tungstenite::'
+blob        = "5f3f712b675d1e007267c2613d0f28c915f08a8c"
+reason      = "pure rename of voice/xai_realtime.rs (vendor-name pass, card aa0d4f64); same hosted Realtime WebSocket client, same tungstenite use; the diff gate runs with --no-renames so the moved file reads as new"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/infer_proxy/hosted.rs"
+pattern     = "*"
+blob        = "78680d0f1be27bb06a98e0ec760c1c698ebbe3af"
+reason      = "vendor-name pass (card aa0d4f64): doc-comment example host renamed to a placeholder; no behaviour change beyond the documented aliases"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/infer_proxy/tests_hosted.rs"
+pattern     = "*"
+blob        = "43a985889813dcecf8081801d5d4045065a0f503"
+reason      = "vendor-name pass (card aa0d4f64): test fixture model and host names changed to placeholders; no behaviour change beyond the documented aliases"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_kind/leader.rs"
+pattern     = "*"
+blob        = "ecf8f1cb1952fca7e9eb4c47d626793c287c1932"
+reason      = "vendor-name pass (card aa0d4f64): doc-comment example env var renamed; no behaviour change beyond the documented aliases"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/agent_install.rs"
+pattern     = "*"
+blob        = "0e933f0d8ba4a6b6858096a946f88cf6a67dac98"
+reason      = "vendor-name pass (card aa0d4f64): host name `tapestry` added; `grok` kept as a deprecated alias; no behaviour change beyond the documented aliases"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/infer_cfg.rs"
+pattern     = "*"
+blob        = "7254c3bd0513eeb44d57be5a119a4922296cab14"
+reason      = "vendor-name pass (card aa0d4f64): doc-comment example host and model renamed to placeholders; no behaviour change beyond the documented aliases"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/infer_remote.rs"
+pattern     = "*"
+blob        = "c4c14eeb1f31e82e08171420e798b4281810bb91"
+reason      = "vendor-name pass (card aa0d4f64): doc-comment example host and model renamed to placeholders; no behaviour change beyond the documented aliases"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/project_profile.rs"
+pattern     = "*"
+blob        = "dd9fa406c32bc10d2646789f79c72823aedf87c5"
+reason      = "vendor-name pass (card aa0d4f64): scrubbed credential env list gains WEFTOS_HOSTED_API_KEY; old name kept; config field renamed; no behaviour change beyond the documented aliases"
+approved_by = "owner"
+
+# Ledger hashes (scripts/diff-gate.sh --ledger-hash), blobs pinned on lane files as of tip 05b7a3cb2:
+# 10659f77be23267f5103f52c1a00800634abe9477425a58f09d35536a19664b6	net	crates/clawft-channels/src/voice/hosted_realtime.rs	tokio_tungstenite::
+# 19454ff1004a82d43117a404cbc302cd7cb2e3d1cc02f1c6bc179b5f57631312	sensitive-crate	crates/clawft-kernel/src/infer_proxy/hosted.rs	*
+# b16b5f6c87dd63444b083368d8d8124d362a4873fd1d8284e68b006410a13fc9	sensitive-crate	crates/clawft-kernel/src/infer_proxy/tests_hosted.rs	*
+# b53da256cfc4b12ba1ced16cf5b4b44ae73b0ca63a587acfb341931d23ff489c	sensitive-crate	crates/clawft-kernel/src/workload_kind/leader.rs	*
+# 300ad5015ca0628389df65603ce71316a8d5a085dedefde7b47f799ac3ccbc1e	sensitive-crate	crates/clawft-weave/src/agent_install.rs	*
+# 5dc4bf16d5cee26476b69190a79518f16555bde67ca17214512aeb4c1616edb1	sensitive-crate	crates/clawft-weave/src/infer_cfg.rs	*
+# 1c31e3117e0256f3e2c50ed34593054c6d65aa3691cfebdb90efe014fc2e4b8f	sensitive-crate	crates/clawft-weave/src/infer_remote.rs	*
+# e1e81b717e64db775d64b366de0d2174eb5731db2b0634f336c0ec4562a5f1b5	sensitive-crate	crates/clawft-weave/src/project_profile.rs	*
+# .github/workflows/pr-gates.yml: one added step (vendor-marks check); passes on the existing UNSCOPED ci-workflow row, no new row needed.
