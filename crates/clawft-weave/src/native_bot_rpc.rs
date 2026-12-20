@@ -30,6 +30,7 @@ pub const LIST: &str = "mesh.bot.list";
 /// One bot.
 pub const LOOKUP: &str = "mesh.bot.lookup";
 
+#[cfg(all(feature = "placement", unix))]
 fn parse_uri(params: &Value) -> Result<clawft_types::mesh_bot::BotUri, String> {
     let s = params
         .get("uri")

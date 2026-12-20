@@ -1594,7 +1594,10 @@ cmd_clippy() {
 cmd_clippy_gate() {
     cargo clippy --keep-going --all-targets --workspace -- -D warnings || return $?
     cargo clippy --all-targets -p clawft-voice-onnx --features onnx -- -D warnings || return $?
-    cargo clippy --all-targets -p clawft-channels --features voice-hosted -- -D warnings
+    cargo clippy --all-targets -p clawft-channels --features voice-hosted -- -D warnings || return $?
+    # The wasm project guest pulls kernel files in by #[path] without the kernel's
+    # dev-dependencies; only this feature set lints those tests under the guest's cfg.
+    cargo clippy --all-targets -p clawft-wasm --features project-kernel -- -D warnings
 }
 
 cmd_bench() {
