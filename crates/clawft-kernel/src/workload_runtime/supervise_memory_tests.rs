@@ -50,7 +50,7 @@ fn default_limits_keep_address_space_off() {
     assert_eq!(l.mem_bytes, 256 << 20);
 }
 
-/// Pins the experiment-chosen backstop (reports/rlimit-data-experiment-20261115.md).
+/// Pins the experiment-chosen backstop (docs/research/rlimit-data-experiment.md).
 #[test]
 fn data_backstop_is_twice_ram_plus_fixed_headroom() {
     assert_eq!(DATA_BACKSTOP_HEADROOM_MB, 1280);

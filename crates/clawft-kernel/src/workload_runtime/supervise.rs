@@ -25,7 +25,7 @@ pub const RSS_POLL: Duration = Duration::from_millis(500);
 /// runtimes map read-write address space they do not touch (mimalloc about
 /// 1 GiB, V8 about 0.6 GiB, jemalloc with many threads about 0.5 GiB), a cost
 /// that does not scale with `ram_mb`, so a pure multiplier false-kills small
-/// cogs. Measured in reports/rlimit-data-experiment-20261115.md: the worst
+/// cogs. Measured in docs/research/rlimit-data-experiment.md: the worst
 /// legitimate overhead above 2x `ram_mb` was 933 MiB; 1280 MiB leaves 37%
 /// margin and still bounds a runaway to about one watchdog poll of growth.
 pub const DATA_BACKSTOP_HEADROOM_MB: u64 = 1280;
