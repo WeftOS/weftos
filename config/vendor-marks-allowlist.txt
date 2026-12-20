@@ -263,7 +263,7 @@ docs/research/team-bus-codex-weftos-hosts.md 49   # history; dated research or h
 docs/research/team-bus-codex-weftos-review.md 17   # history; dated research or handoff
 docs/src/content/docs/weftos/vision/releases.mdx 17   # history
 docs/weftos/sprint11-symposium/v0.1.0-release-notes.md 1   # history
-config/diff-gate-approvals.toml 3   # owner-written approval ledger; agents never edit it
+config/diff-gate-approvals.toml 6   # owner-written approval ledger; agents never edit it
 docs/grok-build-fork/adr/gbf-002-mesh-bots-and-cos-top-bot.md 20   # history; design docs of the Tapestry fork that name its upstream; directory rename deferred (see lane report)
 docs/grok-build-fork/adr/gbf-003-computer-workload-and-desktops.md 5   # history; design docs of the Tapestry fork that name its upstream; directory rename deferred (see lane report)
 docs/grok-build-fork/features/mathew-decisions-1-16.md 6   # history; design docs of the Tapestry fork that name its upstream; directory rename deferred (see lane report)
@@ -286,3 +286,13 @@ docs/research/personal-vault-2026-11-15.md 1   # history; dated research or hand
 docs/tapestry-leader/u1-bot-host-plan.md 2   # history; design docs of the Tapestry fork that name its upstream; directory rename deferred (see lane report)
 reports/readiness-hub-land-20261115.md 5   # history; dated report
 docs/plans/lanes-2026-12-19/progress-vendornames.md 23   # history; lane report for this pass, names the removed terms
+
+## mesh bots Phase A (lane 086): comments that cite the Tapestry fork design docs by path; the directory rename is deferred
+crates/clawft-weave/src/native_bot_host.rs 1   # path of the Tapestry fork design note; directory rename deferred
+crates/clawft-weave/src/commands/bot_cmd.rs 1   # path of the Tapestry fork design note; directory rename deferred
+crates/clawft-kernel/src/mesh_bot/mod.rs 2   # paths of the Tapestry fork PDR and design note; directory rename deferred
+crates/clawft-types/src/mesh_bot/mod.rs 2   # paths of the Tapestry fork PDR and design note; directory rename deferred
+docs/grok-build-fork/phase-a-design.md 1   # history; design doc of the Tapestry fork; directory rename deferred
+docs/adr/adr-099-governed-workload-placement.md 1   # history; ADR update note citing the Tapestry fork design note by path
+docs/plans/lanes-2026-12-19/progress-meshbots.md 2   # history; lane report for the mesh bots port
+docs/plans/lanes-2026-12-13/port-mesh-bots-progress.md 2   # history; dated lane report
