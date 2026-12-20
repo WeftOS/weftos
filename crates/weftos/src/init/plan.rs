@@ -11,6 +11,7 @@ use super::lock::{LOCK_PATH, Lock, sha256_hex};
 use super::next_lock::next_lock;
 use super::birth::detect;
 use super::package::{Package, team_members};
+use super::project_dir;
 use super::teamspec::{self, TeamSpec};
 use super::render::{Host, Layout, Merge, Rendered, project_context_template, render_host};
 use super::source::AgentSource;
@@ -440,6 +441,7 @@ pub fn plan(opts: &AgentInitOptions) -> Result<Plan, InitError> {
     }
 
     // Stale: managed for a host in this run but no longer rendered.
+    let mut legacy_released = 0usize;
     for (path, (owner, f)) in &prior_files {
         if !opts.hosts.contains(&f.host) || rendered.contains_key(*path) {
             continue;
@@ -455,11 +457,14 @@ pub fn plan(opts: &AgentInitOptions) -> Result<Plan, InitError> {
         let Some(disk) = on_disk(&opts.root, &probe)? else {
             continue;
         };
-        let action = if sha256_hex(&disk) == f.sha256 {
+        // A legacy project directory is never deleted: release it from the lock instead.
+        let legacy = project_dir::is_legacy_path(path);
+        let action = if !legacy && sha256_hex(&disk) == f.sha256 {
             Action::Delete
         } else {
             Action::Release
         };
+        legacy_released += usize::from(legacy);
         items.push(PlanItem {
             action,
             path: path.to_string(),
@@ -468,6 +473,17 @@ pub fn plan(opts: &AgentInitOptions) -> Result<Plan, InitError> {
             merge: f.merge,
             bytes: Vec::new(),
         });
+    }
+
+    if opts.hosts.contains(&Host::Tapestry) {
+        warnings.extend(project_dir::resolve(&opts.root).notice);
+    }
+    if legacy_released > 0 {
+        warnings.push(format!(
+            "{legacy_released} file(s) under {}/ released from the lock and left in place; weftos now writes {}/",
+            project_dir::LEGACY_PROJECT_DIR,
+            project_dir::PROJECT_DIR
+        ));
     }
 
     let context_entry = prior_lock.context.clone();

@@ -397,10 +397,11 @@ pub fn is_secret_path(path: &str) -> bool {
 }
 
 /// Editor and agent config trees: an editor or agent that opens the destination runs what they
-/// name (tasks and launch configs, hooks, MCP servers, run configurations). The same five
+/// name (tasks and launch configs, hooks, MCP servers, run configurations). The first five
 /// directories are the workspace part of Tapestry's protected floor (`WORKSPACE_PROTECTED_SUBPATHS`,
-/// owner decision 2026-11-25), so a scoped view neither fetches nor publishes them.
-pub const EDITOR_AGENT_DIRS: &[&str] = &[".claude", ".cursor", ".idea", ".tapestry", ".vscode"];
+/// owner decision 2026-11-25), so a scoped view neither fetches nor publishes them. `.grok` is the
+/// pre-rename name of `.tapestry`; hosts built before the rename still read it, so it stays refused.
+pub const EDITOR_AGENT_DIRS: &[&str] = &[".claude", ".cursor", ".grok", ".idea", ".tapestry", ".vscode"];
 
 /// Path segments that must never be written by a fetch: VCS control dirs, editor and agent config
 /// trees ([`EDITOR_AGENT_DIRS`]) and files that make a later git/shell command, editor or agent

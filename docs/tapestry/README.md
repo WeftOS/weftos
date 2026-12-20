@@ -13,6 +13,15 @@ Host integration so Ruflo runs **at least as well as Claude Code**, with stronge
 | [`scripts/tapestry-team-bus.mjs`](../../scripts/tapestry-team-bus.mjs) | Host-agnostic mailbox (ADR-402) |
 | [ADR-402](https://github.com/ruvnet/ruflo/blob/main/v3/docs/adr/ADR-402-host-agnostic-agent-teams.md) | Architecture decision (upstream Ruflo PR [#3512](https://github.com/ruvnet/ruflo/pull/3512) + [#3513](https://github.com/ruvnet/ruflo/pull/3513): Tapestry/Claude bus, then Codex + generic command hosts) |
 
+## Project directory: `.tapestry/` (and the old `.grok/`)
+
+`weftos init --tapestry` writes `.tapestry/` (and `~/.tapestry/` with `--global`). A project set up
+before the host rename may still hold `.grok/`. WeftOS keeps reading it as a fallback: `.tapestry/`
+is preferred, `.grok/` is read only when `.tapestry/` does not exist, and when both exist
+`.tapestry/` wins and one notice line says so. `.grok/` is never deleted or moved. Files an older
+lock lists under `.grok/` are released from the lock and left in place. Host builds pinned to the
+old name read only `.grok/`: keep that directory (or link `.tapestry/` to it) for them.
+
 ## Setup (once per machine)
 
 1. **Harness is a local Ruflo checkout**, not npm. `package.json`

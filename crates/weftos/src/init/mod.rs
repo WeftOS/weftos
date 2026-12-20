@@ -12,6 +12,7 @@ pub mod lock;
 mod next_lock;
 pub mod package;
 pub mod plan;
+pub mod project_dir;
 pub mod render;
 mod render_claude;
 mod render_codex;

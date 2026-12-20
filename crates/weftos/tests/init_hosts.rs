@@ -392,3 +392,102 @@ fn cli_plan_then_apply_then_noop() {
         "--apply without a host flag must fail"
     );
 }
+
+/// Turn a project the current weftos wrote into the layout a pre-rename weftos left: the
+/// `.tapestry` tree becomes `.grok`, and the lock names the old host and paths.
+fn age_to_legacy_layout(project: &Path) {
+    fs::rename(project.join(".tapestry"), project.join(".grok")).unwrap();
+    let lock = project.join(".weftos/agents.lock.json");
+    let aged = fs::read_to_string(&lock)
+        .unwrap()
+        .replace(".tapestry/", ".grok/")
+        .replace("\"tapestry\"", "\"grok\"");
+    fs::write(lock, aged).unwrap();
+}
+
+fn tapestry_only(e: &Env, apply: bool) -> AgentInitOptions {
+    AgentInitOptions {
+        hosts: vec![Host::Tapestry],
+        ..opts(e, apply)
+    }
+}
+
+fn tree_bytes(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for entry in fs::read_dir(&d).unwrap() {
+            let p = entry.unwrap().path();
+            if p.is_dir() {
+                stack.push(p);
+            } else {
+                let rel = p.strip_prefix(dir).unwrap().to_string_lossy().into_owned();
+                out.push((rel, fs::read(&p).unwrap()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn init_writes_tapestry_and_never_the_legacy_directory() {
+    let e = env();
+    let p = run(&tapestry_only(&e, true));
+    assert!(e.project.join(".tapestry/agents/stew.md").is_file());
+    assert!(!e.project.join(".grok").exists());
+    assert!(p.items.iter().all(|i| !i.path.starts_with(".grok")));
+    assert!(p.warnings.iter().all(|w| !w.contains(".grok")), "{:?}", p.warnings);
+    let lock = read(&e.project, ".weftos/agents.lock.json");
+    assert!(lock.contains("\"tapestry\"") && !lock.contains("grok"), "{lock}");
+}
+
+#[test]
+fn a_legacy_project_is_not_touched_and_gets_tapestry_beside_it() {
+    let e = env();
+    run(&tapestry_only(&e, true));
+    age_to_legacy_layout(&e.project);
+    let before = tree_bytes(&e.project.join(".grok"));
+    assert!(!before.is_empty());
+
+    // The old lock (host `grok`, `.grok/...` paths) still parses; the plan only creates.
+    let p = plan(&tapestry_only(&e, true)).unwrap();
+    assert!(
+        p.warnings.iter().any(|w| w.contains("legacy .grok/ found")),
+        "{:?}",
+        p.warnings
+    );
+    assert!(
+        p.warnings.iter().any(|w| w.contains("released from the lock and left in place")),
+        "{:?}",
+        p.warnings
+    );
+    assert_eq!(p.count(Action::Delete), 0, "a legacy file must never be deleted");
+    assert!(p.count(Action::Release) > 0);
+    assert!(p.count(Action::Create) > 0);
+
+    apply(&p).unwrap();
+    assert_eq!(tree_bytes(&e.project.join(".grok")), before, ".grok changed");
+    assert!(e.project.join(".tapestry/agents/stew.md").is_file());
+    let lock = read(&e.project, ".weftos/agents.lock.json");
+    assert!(lock.contains(".tapestry/") && !lock.contains(".grok/"), "{lock}");
+
+    // Both trees now exist: `.tapestry` wins, one notice, nothing more to write.
+    let again = plan(&tapestry_only(&e, true)).unwrap();
+    assert!(again.is_noop(), "{:?}", again.items);
+    let notices: Vec<_> = again.warnings.iter().filter(|w| w.contains("both exist")).collect();
+    assert_eq!(notices.len(), 1, "{:?}", again.warnings);
+    assert!(notices[0].contains("using .tapestry/") && !notices[0].contains('\n'));
+    assert_eq!(tree_bytes(&e.project.join(".grok")), before, ".grok changed");
+}
+
+#[test]
+fn a_locally_edited_legacy_file_is_released_not_deleted() {
+    let e = env();
+    run(&tapestry_only(&e, true));
+    age_to_legacy_layout(&e.project);
+    fs::write(e.project.join(".grok/agents/stew.md"), "my own notes\n").unwrap();
+    let p = run(&tapestry_only(&e, true));
+    assert_eq!(p.count(Action::Delete), 0);
+    assert_eq!(read(&e.project, ".grok/agents/stew.md"), "my own notes\n");
+}

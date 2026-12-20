@@ -21,6 +21,7 @@ import {
 import { join, relative, resolve, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
+import { resolveProjectDir } from "../lib/project-dir.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, "../..");
@@ -168,7 +169,9 @@ function collectDocs() {
     const d = makeDoc(p, "metaharness");
     if (d) docs.push(d);
   }
-  for (const p of walk(join(ROOT, ".tapestry"), (path, n) => n.endsWith(".md"))) {
+  const projectDir = resolveProjectDir(ROOT);
+  if (projectDir.notice) console.error(`weftos-brain: ${projectDir.notice}`);
+  for (const p of walk(projectDir.path, (path, n) => n.endsWith(".md"))) {
     const d = makeDoc(p, "tapestry");
     if (d) docs.push(d);
   }

@@ -12,6 +12,7 @@ use super::{render_claude, render_codex, render_tapestry};
 #[serde(rename_all = "lowercase")]
 pub enum Host {
     Claude,
+    #[serde(alias = "grok")] // deprecated pre-rename name in existing locks and team files
     Tapestry,
     Codex,
 }

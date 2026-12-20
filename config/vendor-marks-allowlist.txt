@@ -18,6 +18,13 @@ crates/clawft-types/src/config/mod.rs 8   # config key providers.<old>, provider
 crates/clawft-types/src/config/voice.rs 10   # voice.mode values, [voice.<old>] table and the API-key env var, in released configs and shells
 crates/clawft-weave/src/agent_install.rs 2   # agent-install hosts list value, sent by older callers
 crates/clawft-weave/src/project_profile.rs 1   # credential env var name that must still be scrubbed from a child environment
+crates/weftos-store/src/share.rs 2   # the pre-rename project directory stays on the refused editor/agent config list, older hosts still read it
+crates/weftos-store/tests/s2_worktree_handoff.rs 3   # test that the pre-rename project directory is still refused
+crates/weftos/src/init/project_dir.rs 15   # READ fallback to the pre-rename project directory (preferred: the new one; never written, never deleted)
+crates/weftos/src/init/render.rs 1   # lock `host` value written by installed weftos versions
+crates/weftos/tests/init_hosts.rs 19   # tests: a project and lock left by a pre-rename weftos still read and are never deleted
+scripts/lib/project-dir.mjs 3   # READ fallback to the pre-rename project directory in tooling scripts
+scripts/project-dir.test.mjs 9   # tests of that fallback
 crates/weftos/src/init/teamspec.rs 3   # team spec hosts key in existing team.yaml files
 crates/weftos/src/main.rs 2   # weftos init --<old> flag in scripts and docs of released versions
 crates/weftos/src/team_cmd.rs 2   # weftos team --<old> flag in scripts and docs of released versions
@@ -32,7 +39,7 @@ scripts/build.sh 1   # serve onboarding still detects the old API-key env var
 .tapestry/skills/agent-teams-tapestry/SKILL.md 5   # ruflo host id `--host <id>` / spawnPlan.host.<id> / branch name / GROK_WORKSPACE_ROOT alias
 CLAUDE.md 1   # ruflo host id `--host <id>` / spawnPlan.host.<id> / branch name / GROK_WORKSPACE_ROOT alias
 docs/guides/tapestry-weftos-mcp.md 4   # ruflo host id `--host <id>` / spawnPlan.host.<id> / branch name / GROK_WORKSPACE_ROOT alias
-docs/tapestry/README.md 10   # ruflo host id `--host <id>` / spawnPlan.host.<id> / branch name / GROK_WORKSPACE_ROOT alias
+docs/tapestry/README.md 16   # ruflo host id `--host <id>` / spawnPlan.host.<id> / branch name / GROK_WORKSPACE_ROOT alias
 package.json 3   # ruflo host id `--host <id>` / spawnPlan.host.<id> / branch name / GROK_WORKSPACE_ROOT alias
 scripts/tapestry-subagent-stop-hook.mjs 4   # ruflo host id `--host <id>` / spawnPlan.host.<id> / branch name / GROK_WORKSPACE_ROOT alias
 scripts/tapestry-team-bus.interop.test.mjs 5   # ruflo host id `--host <id>` / spawnPlan.host.<id> / branch name / GROK_WORKSPACE_ROOT alias
@@ -296,3 +303,4 @@ docs/grok-build-fork/phase-a-design.md 1   # history; design doc of the Tapestry
 docs/adr/adr-099-governed-workload-placement.md 1   # history; ADR update note citing the Tapestry fork design note by path
 docs/plans/lanes-2026-12-19/progress-meshbots.md 2   # history; lane report for the mesh bots port
 docs/plans/lanes-2026-12-13/port-mesh-bots-progress.md 2   # history; dated lane report
+docs/plans/lanes-2026-12-20/progress-grokdir.md 29   # history; lane report for the project-directory fallback, names the removed terms

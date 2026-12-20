@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `hosted_s2s` / `hosted_hybrid` (were `voice.xai`, `xai_s2s`, `xai_hybrid`), `WEFTOS_HOSTED_API_KEY`
   (was `XAI_API_KEY`), Cargo feature `voice-hosted` (was `voice-xai`), `weftos init --tapestry` and
   `weftos team --tapestry` (were `--grok`), host name `tapestry` (was `grok`), and the project
-  config directory `.tapestry/` (was `.grok/`; an existing `.grok/` directory is not migrated). The old config keys, mode values, host names,
+  config directory `.tapestry/` (was `.grok/`; an existing `.grok/` is still read as a fallback, never moved or deleted, and `.tapestry/` wins when both exist). The old config keys, mode values, host names,
   CLI flags and the old API-key variable are still read, so existing configs keep loading; new
   writes use the new names. The hosted provider and the hosted voice path no longer have a built-in
   endpoint or model: set `providers.hosted.apiBase` and `voice.hosted.endpoint` / `realtime_model`.

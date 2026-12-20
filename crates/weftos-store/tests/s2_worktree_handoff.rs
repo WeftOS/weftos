@@ -143,6 +143,8 @@ fn windows_hostile_names_are_refused_on_every_platform() {
         ".Cursor/mcp.json",
         "x/.idea/workspace.xml",
         ".tapestry",
+        ".grok/settings.json", // pre-rename name of .tapestry, still read by older hosts
+        "a/GROK~1/x",
         "CLAUDE~1/settings.json",
         "a/vscode~1",
         "TAPEST~1/x",
@@ -161,6 +163,7 @@ fn windows_hostile_names_are_refused_on_every_platform() {
         ".claudeignore",
         "a/.vscode-test/x",
         "notes/.tapestry.md",
+        "notes/.grok.md",
     ] {
         assert!(!is_dangerous_path(p), "{p}");
     }
