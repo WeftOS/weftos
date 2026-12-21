@@ -8,12 +8,16 @@
 //! key is refused as a downgrade, and verifiers older than this release
 //! reject the cutover record, so run it only once the fleet is current.
 
+use std::path::Path;
+
 use clap::{Args, Parser, Subcommand};
 use clawft_kernel::DEFAULT_GRACE_PERIOD_SECS;
-use clawft_types::runtime_paths::home_dir;
+use clawft_types::runtime_paths::{RuntimePaths, home_dir};
 
-use crate::node_key_cutover::{NodeCutoverPlan, NodeOutcome, NodePaths, cutover_node_key};
-use crate::user_key_cutover::{Confirm, CutoverPlan, cutover_user_key};
+use crate::node_key_cutover::{
+    NodeCutoverPlan, NodeOutcome, NodePaths, cutover_node_key, refuse_if_node_running, running_daemon_warning,
+};
+use crate::user_key_cutover::{Confirm, CutoverPlan, cutover_user_key, journal_warning};
 use crate::user_key_rotate::RotateOutcome;
 
 /// Identity subcommand.
@@ -46,7 +50,8 @@ pub enum IdentityAction {
 pub enum CutoverTarget {
     /// The user key (`~/.weftos/user.key`). Stop the user daemon first.
     User(CutoverFlags),
-    /// The node key (`<runtime>/node.key`); restart the daemon afterwards.
+    /// The node key (`<runtime>/node.key`). Stop the node daemon first (a
+    /// confirmed run refuses while it runs); start it again afterwards.
     Node {
         /// Dry run or confirmation.
         #[command(flatten)]
@@ -75,24 +80,73 @@ impl CutoverFlags {
     }
 }
 
+/// What a cutover verb prints: warnings (to stderr, first), then the text.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Report {
+    /// Checks the operator should read before `--yes`; none stops the run.
+    pub warnings: Vec<String>,
+    /// What was done, or what a confirmed run would do.
+    pub text: String,
+}
+
+impl Report {
+    fn print(&self) {
+        for w in &self.warnings {
+            eprintln!("{w}");
+        }
+        println!("{}", self.text);
+    }
+}
+
 /// Run the identity subcommand.
 pub fn run(args: IdentityArgs) -> anyhow::Result<()> {
-    match args.action {
+    let now = chrono::Utc::now();
+    let report = match args.action {
         IdentityAction::Cutover { target: CutoverTarget::User(flags) } => {
             let home = home_dir().ok_or_else(|| anyhow::anyhow!("cannot determine the home directory"))?;
             let manifests = crate::user_daemon::manifests_dir(&home);
-            let outcome = cutover_user_key(&home, &manifests, flags.confirm(), chrono::Utc::now())?;
-            println!("{}", describe_user_cutover(&outcome));
+            user_report(&home, &manifests, flags.confirm(), now)?
         }
         IdentityAction::Cutover { target: CutoverTarget::Node { flags, grace_period_secs } } => {
-            let paths = crate::protocol::runtime_paths();
-            let node = NodePaths { node_key: paths.node_key(), export: paths.chain_dir().join("local.jsonl") };
-            let now = u64::try_from(chrono::Utc::now().timestamp()).unwrap_or(0);
             let grace = if grace_period_secs == 0 { DEFAULT_GRACE_PERIOD_SECS } else { grace_period_secs };
-            println!("{}", describe_node_cutover(&cutover_node_key(&node, flags.confirm(), grace, now)?));
+            node_report(&crate::protocol::runtime_paths(), flags.confirm(), grace, u64::try_from(now.timestamp()).unwrap_or(0))?
         }
-    }
+    };
+    report.print();
     Ok(())
+}
+
+/// The user cutover: the outcome, and a warning when the identity journal is missing.
+pub(crate) fn user_report(
+    home: &Path,
+    manifests: &Path,
+    confirm: Confirm,
+    now: chrono::DateTime<chrono::Utc>,
+) -> anyhow::Result<Report> {
+    let outcome = cutover_user_key(home, manifests, confirm, now)?;
+    let warnings = match outcome {
+        RotateOutcome::AlreadyCutOver { .. } => Vec::new(),
+        _ => journal_warning(manifests).into_iter().collect(),
+    };
+    Ok(Report { warnings, text: describe_user_cutover(&outcome) })
+}
+
+/// The node cutover. A confirmed run that would change something is refused
+/// while the node daemon runs; a dry run says so in a warning. An identity
+/// that already cut over is reported as such either way (nothing to change).
+pub(crate) fn node_report(paths: &RuntimePaths, confirm: Confirm, grace_period_secs: u64, now_unix: u64) -> anyhow::Result<Report> {
+    let node = NodePaths { node_key: paths.node_key(), export: paths.chain_dir().join("local.jsonl") };
+    // Decided from the files alone; a dry run writes nothing.
+    let planned = cutover_node_key(&node, Confirm::DryRun, grace_period_secs, now_unix)?;
+    if matches!(planned, NodeOutcome::AlreadyCutOver { .. }) {
+        return Ok(Report { warnings: Vec::new(), text: describe_node_cutover(&planned) });
+    }
+    if confirm == Confirm::DryRun {
+        return Ok(Report { warnings: running_daemon_warning(paths).into_iter().collect(), text: describe_node_cutover(&planned) });
+    }
+    refuse_if_node_running(paths)?;
+    let done = cutover_node_key(&node, confirm, grace_period_secs, now_unix)?;
+    Ok(Report { warnings: Vec::new(), text: describe_node_cutover(&done) })
 }
 
 const AFTER: &str = "After the cutover an Ed25519-only rotation of this key is refused as a downgrade, \
@@ -144,23 +198,38 @@ pub(crate) fn describe_user_cutover(outcome: &RotateOutcome) -> String {
 }
 
 fn describe_node_plan(p: &NodeCutoverPlan) -> String {
-    format!(
-        "dry run: nothing was written or changed. A confirmed run (--yes) would:\n\
-         - retire node {} and generate a new Ed25519 key, staged at {} (0600)\n\
-         - append an identity.key_rotation event (rotated_at {}, grace {}s) to {}\n\
-         - sign it with the old Ed25519 key, the new Ed25519 key and the ML-DSA-65 key {} \
-           (read from {}; its public half is bound inside the Ed25519-signed message)\n\
-         - keep the retired node.key at {} (never deleted by code)\n\
-         {AFTER}\nRe-run with --yes to perform it.",
-        p.old_node_id,
-        p.staged_key.display(),
-        p.rotated_at_unix,
-        p.grace_period_secs,
-        p.export.display(),
-        p.mldsa65_fingerprint,
-        p.mldsa65_key_file.display(),
-        p.retire_to.display(),
-    )
+    let steps = if p.resume {
+        format!(
+            "dry run: nothing was written or changed. An earlier run was interrupted: the identity.key_rotation event \
+             (rotated_at {}) is already in {} and the new key is staged at {}. A confirmed run (--yes) would only finish it:\n\
+             - keep the retired node.key ({}) at {} (never deleted by code)\n\
+             - move the staged key into place as node.key\n\
+             - append no second event and generate no new key\n",
+            p.rotated_at_unix,
+            p.export.display(),
+            p.staged_key.display(),
+            p.old_node_id,
+            p.retire_to.display(),
+        )
+    } else {
+        format!(
+            "dry run: nothing was written or changed. A confirmed run (--yes) would:\n\
+             - retire node {} and generate a new Ed25519 key, staged at {} (0600)\n\
+             - append an identity.key_rotation event (rotated_at {}, grace {}s) to {}\n\
+             - sign it with the old Ed25519 key, the new Ed25519 key and the ML-DSA-65 key {} \
+               (read from {}; its public half is bound inside the Ed25519-signed message)\n\
+             - keep the retired node.key at {} (never deleted by code)\n",
+            p.old_node_id,
+            p.staged_key.display(),
+            p.rotated_at_unix,
+            p.grace_period_secs,
+            p.export.display(),
+            p.mldsa65_fingerprint,
+            p.mldsa65_key_file.display(),
+            p.retire_to.display(),
+        )
+    };
+    format!("{steps}{AFTER}\nRe-run with --yes to perform it.")
 }
 
 fn describe_node_cutover(outcome: &NodeOutcome) -> String {
@@ -171,12 +240,16 @@ fn describe_node_cutover(outcome: &NodeOutcome) -> String {
         ),
         NodeOutcome::CutOver { old_node_id, new_node_id, retired, export } => format!(
             "cut the node key over to ML-DSA-65: {old_node_id} -> {new_node_id}. The event is in {}.{} \
-             Restart the daemon (`weaver kernel restart`) so peers pick up the new identity. {AFTER}",
+             Start the node daemon (`weaver kernel start`) so peers pick up the new identity. {AFTER}",
             export.display(),
             retired.as_ref().map_or(String::new(), |p| format!(" The old private key is kept at {}.", p.display())),
         ),
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "identity_cmd_tests.rs"]
+mod verb_tests;
 
 #[cfg(test)]
 mod tests {

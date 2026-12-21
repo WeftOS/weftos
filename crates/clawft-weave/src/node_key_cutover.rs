@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 
 use clawft_kernel::chain_pq::pq_key_path_for;
 use clawft_types::project::canon::hex_encode;
+use clawft_types::runtime_paths::RuntimePaths;
 use clawft_kernel::key_rotation::{PqHandover, build_pq_key_rotation_payload};
 use clawft_kernel::user_key_rotation::mldsa65_fingerprint;
 use clawft_kernel::{
@@ -36,6 +37,7 @@ use rand::RngCore;
 use rand::rngs::OsRng;
 use weftos_pq_sign::mldsa65;
 
+use crate::instance_lock::KernelLock;
 pub use crate::user_key_cutover::Confirm;
 
 /// Events per checkpoint of the export chain; does not affect what verifies.
@@ -50,6 +52,20 @@ pub enum NodeCutoverError {
     /// The node has no ML-DSA-65 key to bind.
     #[error("no ML-DSA-65 key at {0}; start the node daemon once so it creates one, then run this again")]
     NoPqKey(String),
+    /// The node daemon holds the runtime directory.
+    #[error(
+        "the node daemon is running (pid {pid} holds {lock}); stop it first with `weaver kernel stop`, then run this again: \
+         it keeps the old node id in memory, so swapping node.key under it leaves it announcing an identity its key file no longer has"
+    )]
+    DaemonRunning {
+        /// The kernel lock the daemon holds.
+        lock: String,
+        /// Holder pid, or `?` when the lock file does not name one.
+        pid: String,
+    },
+    /// Whether the node daemon runs could not be told.
+    #[error("cannot tell whether the node daemon is running ({0}); stop it and fix that before cutting the key over")]
+    DaemonUnknown(String),
     /// A key file is malformed or unreadable.
     #[error("{0}")]
     Key(String),
@@ -116,6 +132,9 @@ pub struct NodeCutoverPlan {
     pub staged_key: PathBuf,
     /// Where the retired `node.key` would be kept.
     pub retire_to: PathBuf,
+    /// A crashed earlier run already recorded the event: a confirmed run only
+    /// finishes the key swap (no new event, no new key).
+    pub resume: bool,
 }
 
 /// What a node cutover did or would do.
@@ -208,6 +227,38 @@ fn next_path(node_key: &Path) -> PathBuf {
     node_key.with_file_name("node.key.next")
 }
 
+/// Refuse while the node daemon holds the runtime directory.
+///
+/// The daemon keeps its node id in memory, so a key swapped under it leaves
+/// it announcing an identity its key file no longer has. The check is the
+/// daemon's own single-instance lock ([`crate::instance_lock`]), probed
+/// without taking it away from its owner or writing the lock file; a probe
+/// that cannot tell fails closed.
+///
+/// # Errors
+///
+/// [`NodeCutoverError::DaemonRunning`] when a kernel holds the lock,
+/// [`NodeCutoverError::DaemonUnknown`] when the probe failed.
+pub fn refuse_if_node_running(paths: &RuntimePaths) -> Result<(), NodeCutoverError> {
+    match crate::instance_lock::probe(paths) {
+        KernelLock::Free(_) => Ok(()),
+        KernelLock::Held { pid } => Err(NodeCutoverError::DaemonRunning {
+            lock: paths.lock().display().to_string(),
+            pid: pid.map_or_else(|| "?".to_owned(), |p| p.to_string()),
+        }),
+        KernelLock::Unknown(why) => Err(NodeCutoverError::DaemonUnknown(why)),
+    }
+}
+
+/// What a dry run says when a confirmed run would be refused for a running
+/// node daemon (see [`refuse_if_node_running`]); `None` when it would not.
+#[must_use]
+pub fn running_daemon_warning(paths: &RuntimePaths) -> Option<String> {
+    refuse_if_node_running(paths)
+        .err()
+        .map(|why| format!("WARNING: {why}. A confirmed run (--yes) will refuse until that is done."))
+}
+
 /// Cut the node key over to ML-DSA-65.
 ///
 /// # Errors
@@ -272,6 +323,7 @@ pub fn cutover_node_key(
             export: export.clone(),
             staged_key: next,
             retire_to,
+            resume: resume.is_some(),
         })));
     }
     if std::fs::symlink_metadata(&retire_to).is_ok() {

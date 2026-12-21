@@ -201,3 +201,85 @@ fn a_dry_run_and_a_refusal_leave_a_running_daemons_chain_alone() {
     assert!(matches!(err, RotateError::DaemonRunning(_)), "{err}");
     assert_eq!(snapshot(e._tmp.path()), before);
 }
+
+/// Name a pid in the chain lock that no live process holds, so a run that
+/// takes the lock (and rewrites the pid) shows up in a snapshot.
+fn plant_stale_lock_pid(home: &Path) {
+    let lock = clawft_kernel::chain_storage::ChainLock::lock_path(&clawft_types::runtime_paths::user_chain_checkpoint(home));
+    assert!(lock.exists(), "the first run left a lock file behind");
+    std::fs::write(lock, "424242").unwrap();
+}
+
+#[test]
+fn a_second_confirmed_run_changes_nothing_not_even_the_chain_lock() {
+    let e = env([1u8; 32], true, Some(7));
+    cutover_user_key(&e.home, &e.manifests, Confirm::Yes, t()).unwrap();
+    plant_stale_lock_pid(&e.home);
+    let after_first = snapshot(e._tmp.path());
+    let out = cutover_user_key(&e.home, &e.manifests, Confirm::Yes, t() + chrono::Duration::seconds(5)).unwrap();
+    assert!(matches!(out, RotateOutcome::AlreadyCutOver { .. }), "{out:?}");
+    assert_eq!(snapshot(e._tmp.path()), after_first, "the pid in chain.lock is not rewritten");
+}
+
+#[test]
+fn refusals_that_follow_from_the_files_do_not_take_the_chain_lock() {
+    let e = env([1u8; 32], true, Some(7));
+    cutover_user_key(&e.home, &e.manifests, Confirm::Yes, t()).unwrap();
+    plant_stale_lock_pid(&e.home);
+    let snap = snapshot(e._tmp.path());
+
+    // An Ed25519-only rotation after the cutover is a downgrade.
+    let err = rotate_user_key(&e.home, &e.manifests, false, t()).unwrap_err();
+    assert!(matches!(err, RotateError::Log(RotationError::Downgrade { .. })), "{err}");
+    assert_eq!(snapshot(e._tmp.path()), snap, "downgrade refusal");
+
+    // A held ML-DSA-65 key other than the one the history binds.
+    let pq = pq_key_path_for(&user_key_path(&e.home));
+    std::fs::remove_file(&pq).unwrap();
+    weftos_pq_sign::keyfile::save_new(&pq, &ml(8)).unwrap();
+    let snap = snapshot(e._tmp.path());
+    let err = cutover_user_key(&e.home, &e.manifests, Confirm::Yes, t()).unwrap_err();
+    assert!(matches!(err, RotateError::Log(RotationError::PqKeyMismatch { .. })), "{err}");
+    assert_eq!(snapshot(e._tmp.path()), snap, "mismatch refusal");
+}
+
+#[test]
+fn a_running_user_daemon_is_refused_in_words_not_as_a_rust_enum() {
+    let e = env([1u8; 32], true, Some(7));
+    let ckpt = clawft_types::runtime_paths::user_chain_checkpoint(&e.home);
+    let _held = clawft_kernel::chain_storage::ChainLock::acquire(&ckpt).unwrap();
+    let before = snapshot(e._tmp.path());
+    let err = cutover_user_key(&e.home, &e.manifests, Confirm::Yes, t()).unwrap_err().to_string();
+    assert!(!err.contains("InUse(") && !err.contains("\\\""), "debug form leaked: {err}");
+    assert!(err.contains("in use by another kernel") && err.contains(&format!("pid {}", std::process::id())), "{err}");
+    assert!(err.contains("stop the user daemon first"), "{err}");
+    assert!(!err.contains("--new-chain"), "advice meant for starting a kernel: {err}");
+    assert_eq!(snapshot(e._tmp.path()), before);
+}
+
+#[test]
+fn a_lock_lost_to_a_daemon_after_the_probe_is_reported_readably_too() {
+    use clawft_kernel::chain_storage::ChainLockError;
+    let e = env([1u8; 32], true, Some(7));
+    let ckpt = clawft_types::runtime_paths::user_chain_checkpoint(&e.home);
+    let _held = clawft_kernel::chain_storage::ChainLock::acquire(&ckpt).unwrap();
+    let raw = ChainLockError::InUse("chain x is in use by another kernel (pid 1); give this kernel its own: start with --new-chain".into());
+    let text = lock_refusal(&ckpt)(raw).to_string();
+    assert!(!text.contains("InUse") && !text.contains("--new-chain"), "{text}");
+    assert!(text.contains(&format!("pid {}", std::process::id())) && text.contains("stop the user daemon first"), "{text}");
+    let other = lock_refusal(&ckpt)(ChainLockError::Other("cannot lock x: disk".into())).to_string();
+    assert!(other.contains("cannot lock x: disk") && !other.contains("stop the user daemon"), "{other}");
+}
+
+#[test]
+fn a_missing_identity_journal_is_a_warning_not_a_refusal() {
+    let e = env([1u8; 32], true, Some(7));
+    let journal = e.manifests.join(clawft_kernel::project_identity::JOURNAL_FILE);
+    let warning = journal_warning(&e.manifests).expect("no journal yet");
+    assert!(warning.starts_with("WARNING") && warning.contains(&journal.display().to_string()), "{warning}");
+    // The verb itself still runs: it is a runbook check, not a precondition.
+    assert!(matches!(cutover_user_key(&e.home, &e.manifests, Confirm::DryRun, t()).unwrap(), RotateOutcome::WouldCutOver(_)));
+    std::fs::create_dir_all(&e.manifests).unwrap();
+    std::fs::write(&journal, b"").unwrap();
+    assert_eq!(journal_warning(&e.manifests), None, "present: nothing to say");
+}

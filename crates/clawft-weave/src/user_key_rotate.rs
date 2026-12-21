@@ -36,7 +36,8 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use clawft_kernel::chain_resign::{ResignKeys, ResignPlan, commit_resign, plan_resign};
-use clawft_kernel::project_identity::{RotationError, RotationLog, RotationRecord};
+use clawft_kernel::chain_storage::ChainLock;
+use clawft_kernel::project_identity::{RotationLog, RotationRecord};
 use clawft_kernel::user_key_rotation::mldsa65_fingerprint;
 use clawft_types::config::chain_paths::user_key_path;
 use clawft_types::project::canon::{hex_decode, hex_encode};
@@ -47,6 +48,7 @@ use weftos_pq_sign::mldsa65;
 
 use crate::user_key::{UserKeyError, chain_key_path, read_seed, resolve_user_key};
 pub use crate::user_key_cutover::CutoverPlan;
+use crate::user_key_cutover::{already_cut_over, lock_refusal, settled_before_lock};
 
 /// Suffix of the staged new key.
 pub const NEXT_SUFFIX: &str = "next";
@@ -251,17 +253,22 @@ pub(crate) fn rotate_user_key_with(
         }
     };
     let ckpt = clawft_types::runtime_paths::user_chain_checkpoint(home);
+    // A running daemon is refused first, without touching its lock file.
+    ChainLock::probe(&ckpt).map_err(RotateError::DaemonRunning)?;
+    // Whatever the files already settle (a second run, a downgrade, another
+    // ML-DSA-65 key) is answered before the lock is taken: taking it rewrites
+    // the holder pid in `chain/chain.lock`, and a run that changes nothing
+    // must change nothing.
+    if let Some(done) = settled_before_lock(home, manifests_dir, handover, held.as_ref())? {
+        return Ok(done);
+    }
     // Hold the chain lock through the whole swap (not just probe it): a
     // daemon cannot start between the check and the key replacement. With no
     // chain directory no daemon has ever run here, so there is nothing to hold.
     let _lock = if dry_run || !ckpt.parent().is_some_and(Path::exists) {
-        clawft_kernel::chain_storage::ChainLock::probe(&ckpt).map_err(RotateError::DaemonRunning)?;
         None
     } else {
-        Some(
-            clawft_kernel::chain_storage::ChainLock::try_acquire(&ckpt)
-                .map_err(|e| RotateError::DaemonRunning(format!("{e:?}")))?,
-        )
+        Some(ChainLock::try_acquire(&ckpt).map_err(lock_refusal(&ckpt))?)
     };
     let user = user_key_path(home);
     let next = user.with_file_name(format!("user.key.{NEXT_SUFFIX}"));
@@ -313,19 +320,8 @@ pub(crate) fn rotate_user_key_with(
     if pending.is_none() {
         // The log must already end at the key in use (or be empty).
         let history = log.history(&old_pk)?;
-        match (handover, held.as_ref(), history.cutover_at()) {
-            (Handover::Classical, _, Some(_)) => {
-                return Err(RotationError::Downgrade { seq: records.last().map_or(1, |r| r.seq + 1) }.into());
-            }
-            (Handover::PqCutover, Some(held), Some(cutover_at)) => {
-                history.check_held_mldsa65(held.verifying_key())?;
-                return Ok(RotateOutcome::AlreadyCutOver {
-                    key_id: old_id,
-                    cutover_at,
-                    mldsa65_fingerprint: mldsa65_fingerprint(held.verifying_key()),
-                });
-            }
-            _ => {}
+        if let Some(done) = already_cut_over(&log, &history, &old_pk, handover, held.as_ref())? {
+            return Ok(done);
         }
     }
     let new_seed = match (pending, staged) {

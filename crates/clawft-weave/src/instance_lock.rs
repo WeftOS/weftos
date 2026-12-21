@@ -227,6 +227,57 @@ fn held(paths: &RuntimePaths, lock: &Path) -> LockError {
     }
 }
 
+/// Whether a kernel holds `<root>/kernel.lock`, as an offline verb needs to
+/// know it: probed without taking the lock away from its owner and without
+/// creating or writing the lock file (on Unix).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KernelLock {
+    /// Nobody holds it; the text says why (no file, or a leftover one).
+    Free(String),
+    /// A kernel holds it; `pid` is what the lock file names, if readable.
+    Held {
+        /// Holder pid.
+        pid: Option<u32>,
+    },
+    /// The probe itself failed, so it is not known whether a kernel runs.
+    Unknown(String),
+}
+
+/// Probe `<root>/kernel.lock`; see [`KernelLock`] and [`holder`].
+#[cfg(unix)]
+pub fn probe(paths: &RuntimePaths) -> KernelLock {
+    use nix::errno::Errno;
+    use nix::fcntl::{Flock, FlockArg};
+    let path = paths.lock();
+    let mut file = match File::open(&path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return KernelLock::Free(format!("no lock file at {}", path.display()));
+        }
+        Err(e) => return KernelLock::Unknown(format!("cannot read {}: {e}", path.display())),
+    };
+    let mut text = String::new();
+    if let Err(e) = file.read_to_string(&mut text) {
+        return KernelLock::Unknown(format!("cannot read {}: {e}", path.display()));
+    }
+    match Flock::lock(file, FlockArg::LockSharedNonblock) {
+        Ok(_free) => KernelLock::Free(format!("{} is not held by any process", path.display())),
+        Err((_, Errno::EWOULDBLOCK)) => KernelLock::Held { pid: text.trim().parse::<u32>().ok() },
+        Err((_, errno)) => KernelLock::Unknown(format!("cannot probe {}: {errno}", path.display())),
+    }
+}
+
+/// Probe `<root>/kernel.lock`; see [`KernelLock`]. Without `flock` the probe
+/// takes the lock and drops it again, which also creates the runtime dir.
+#[cfg(not(unix))]
+pub fn probe(paths: &RuntimePaths) -> KernelLock {
+    match InstanceLock::acquire(paths) {
+        Ok(_free) => KernelLock::Free(format!("{} is not held by any process", paths.lock().display())),
+        Err(LockError::Held { pid, .. }) => KernelLock::Held { pid: pid.parse::<u32>().ok() },
+        Err(e) => KernelLock::Unknown(e.to_string()),
+    }
+}
+
 /// The pid of the process holding `<root>/kernel.lock`, read without a pid
 /// file (`weaver kernel stop` when `kernel.pid` is gone but a daemon is not).
 ///
@@ -238,25 +289,12 @@ fn held(paths: &RuntimePaths, lock: &Path) -> LockError {
 /// `Err` says why there is no holder.
 #[cfg(unix)]
 pub fn holder(paths: &RuntimePaths) -> Result<u32, String> {
-    use nix::errno::Errno;
-    use nix::fcntl::{Flock, FlockArg};
-    let path = paths.lock();
-    let mut file = match File::open(&path) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(format!("no lock file at {}", path.display()));
+    match probe(paths) {
+        KernelLock::Held { pid: Some(pid) } => Ok(pid),
+        KernelLock::Held { pid: None } => {
+            Err(format!("{} is held but names no pid", paths.lock().display()))
         }
-        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
-    };
-    let mut text = String::new();
-    file.read_to_string(&mut text)
-        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    match Flock::lock(file, FlockArg::LockSharedNonblock) {
-        Ok(_free) => Err(format!("{} is not held by any process", path.display())),
-        Err((_, Errno::EWOULDBLOCK)) => text.trim().parse::<u32>().map_err(|_| {
-            format!("{} is held but names no pid ({:?})", path.display(), text.trim())
-        }),
-        Err((_, errno)) => Err(format!("cannot probe {}: {errno}", path.display())),
+        KernelLock::Free(why) | KernelLock::Unknown(why) => Err(why),
     }
 }
 
