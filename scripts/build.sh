@@ -2340,7 +2340,8 @@ cmd_windows_check() {
 # Windows clippy (-D warnings, all targets, whole workspace) for code that is gated on
 # cfg(unix) / cfg(windows): dead code, unused imports and missing items there only show up
 # when linting for Windows. On a native Windows host (Git Bash / MSYS) it lints the release
-# target x86_64-pc-windows-msvc. Elsewhere it cross-lints x86_64-pc-windows-gnu; the
+# target x86_64-pc-windows-msvc. Elsewhere it lints that same msvc target through cargo-xwin when
+# `cargo xwin` and the rustup target are installed, and otherwise cross-lints x86_64-pc-windows-gnu; the
 # cfg(windows) lints do not depend on the ABI, but C build scripts do need a Windows-targeting
 # C compiler: mingw-w64 gcc, or clang plus a mingw-w64 include dir in MINGW_W64_SYSROOT
 # (the directory that holds assert.h, e.g. an extracted mingw-w64-x86-64-dev's usr/x86_64-w64-mingw32).
@@ -2365,6 +2366,14 @@ cmd_windows_clippy_impl() {
                 --all-targets -- -D warnings
             ;;
         *)
+            # Preferred off Windows: the real MSVC ABI through cargo-xwin (cached MSVC CRT and SDK
+            # sysroot, clang-cl for the C build scripts). WINDOWS_CLIPPY_ABI=gnu forces the mingw path.
+            if [ "${WINDOWS_CLIPPY_ABI:-}" != gnu ] && cargo xwin --version >/dev/null 2>&1 \
+                && rustup target list --installed 2>/dev/null | grep -qx x86_64-pc-windows-msvc; then
+                cargo xwin clippy --keep-going --target x86_64-pc-windows-msvc "${scope[@]}" ${feat[@]+"${feat[@]}"} \
+                    --all-targets -- -D warnings
+                return
+            fi
             rustup target list --installed 2>/dev/null | grep -qx x86_64-pc-windows-gnu || return 2
             if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
                 CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc AR_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ar \
@@ -2387,7 +2396,7 @@ cmd_clippy_windows() {
     if [ "$DRY_RUN" = true ]; then
         local ex="" pkg
         for pkg in "${WINDOWS_CLIPPY_EXCLUDE[@]}"; do ex="$ex --exclude $pkg"; done
-        printf "  ${YELLOW}DRY${NC}   cargo clippy --keep-going --target x86_64-pc-windows-{msvc|gnu} --workspace%s --all-targets -- -D warnings\n" "$ex"
+        printf "  ${YELLOW}DRY${NC}   cargo [xwin] clippy --keep-going --target x86_64-pc-windows-{msvc|gnu} --workspace%s --all-targets -- -D warnings\n" "$ex"
         return 0
     fi
     timer_start
@@ -2395,7 +2404,7 @@ cmd_clippy_windows() {
     cmd_windows_clippy_impl || rc=$?
     case $rc in
         0) pass "Windows clippy" ;;
-        2) skip "needs rustup target add x86_64-pc-windows-gnu plus mingw-w64 gcc (or clang with MINGW_W64_SYSROOT), or run on a Windows host" ;;
+        2) skip "needs cargo-xwin plus rustup target add x86_64-pc-windows-msvc, or rustup target add x86_64-pc-windows-gnu plus mingw-w64 gcc (or clang with MINGW_W64_SYSROOT), or run on a Windows host" ;;
         *) fail "Windows clippy" ;;
     esac
     timer_end
@@ -3452,7 +3461,9 @@ ${BOLD}Commands:${NC}
                   arm64 Rust container (COG_LAUNCHER_BUILDER, default rust:1-bookworm).
   clippy-windows  Clippy -D warnings (all targets) for the whole workspace on a Windows target, to catch
                   dead code and unused imports behind cfg(unix). Native msvc on a Windows host; elsewhere
-                  x86_64-pc-windows-gnu with mingw-w64 gcc (or clang + MINGW_W64_SYSROOT). Excludes the
+                  x86_64-pc-windows-msvc through cargo-xwin when installed (WINDOWS_CLIPPY_ABI=gnu
+                  forces the mingw path), else x86_64-pc-windows-gnu with mingw-w64 gcc (or clang +
+                  MINGW_W64_SYSROOT). Excludes the
                   unix-only crates weftos-dash-reporter and weftos-venq-xensiv. `clippy-windows <pkg>...`
                   scopes it. Skipped (not failed) when no Windows C toolchain is present.
   windows-check   Compile the cargo-dist apps for x86_64-pc-windows-gnu (mingw-w64) to catch
