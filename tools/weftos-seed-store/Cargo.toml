@@ -16,7 +16,7 @@ include = ["src/**", "Cargo.toml", "README.md", "LICENSE-MIT", "LICENSE-APACHE"]
 [workspace]
 
 [dependencies]
-weftos-pq-sign = { version = "0.8.5", path = "../../crates/weftos-pq-sign", default-features = false }
+weftos-pq-sign = { version = "0.8.6-rc.1", path = "../../crates/weftos-pq-sign", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha3 = "0.10"

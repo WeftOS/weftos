@@ -1182,7 +1182,7 @@ dependencies = [
 
 [[package]]
 name = "weftos-pq-sign"
-version = "0.8.5"
+version = "0.8.6-rc.1"
 dependencies = [
  "ed25519-dalek",
  "ml-dsa",
