@@ -1,5 +1,8 @@
 # Lane 086-pqverb progress: PQ cutover operator verb (2026-12-21)
 
+> Update 2026-12-21: the follow-up lane `086-cutfix` ([progress-cutfix.md](progress-cutfix.md)) changed two statements below: the node
+> verb now refuses a running node daemon, and a second user `--yes` run now changes nothing at all (including `chain/chain.lock`).
+
 Branch `lane/086-pqverb`, cut from `origin/target-0.8.6` (5f412b596). Local commits only; nothing pushed.
 Card 2b9a029e (follow-up to 04379bb9, audit F6). Base commit 51522db28 added the cutover rule; this lane adds
 the verb that performs it. No real identity was cut over: every test runs against temp dirs under the lane's
