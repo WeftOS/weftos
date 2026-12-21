@@ -6586,3 +6586,67 @@ pattern     = "*"
 blob        = "3771eaf52aab99e40baa80120a25f07cf18a9390"
 reason      = "EDITOR_AGENT_DIRS also refuses the pre-rename .grok tree (older hosts still read it); only widens the refused set, doc comment updated (card aa0d4f64, 2026-12-20 owner decision)"
 approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/lib.rs"
+pattern     = "*"
+blob        = "9d88d76bf134cf05884fc0077d01f61fcbbb1e30"
+reason      = "card ad937cd5 (audit F3, commit b5b3e3892): rustls provider switched from ring to aws-lc-rs with X25519MLKEM768 preferred; tls_provider module; mesh_quic and seed_tls name the provider; no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_quic.rs"
+pattern     = "*"
+blob        = "4d83b9ca5218a5fc2902afc49e9e4de77a48bd78"
+reason      = "card ad937cd5 (audit F3, commit b5b3e3892): rustls provider switched from ring to aws-lc-rs with X25519MLKEM768 preferred; tls_provider module; mesh_quic and seed_tls name the provider; no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/tls_provider.rs"
+pattern     = "*"
+blob        = "8bde7f36384222e5a8d12543771de20c3666fcf2"
+reason      = "card ad937cd5 (audit F3, commit b5b3e3892): rustls provider switched from ring to aws-lc-rs with X25519MLKEM768 preferred; tls_provider module; mesh_quic and seed_tls name the provider; no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_runtime/seed_tls.rs"
+pattern     = "*"
+blob        = "485baa43d643845b07378684871f8be5418f5b27"
+reason      = "card ad937cd5 (audit F3, commit b5b3e3892): rustls provider switched from ring to aws-lc-rs with X25519MLKEM768 preferred; tls_provider module; mesh_quic and seed_tls name the provider; no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_runtime/tests_seed_transport.rs"
+pattern     = "*"
+blob        = "98b088312cef0d2d09a264bb387e9672ed7ebbec"
+reason      = "card ad937cd5 (audit F3, commit b5b3e3892): rustls provider switched from ring to aws-lc-rs with X25519MLKEM768 preferred; tls_provider module; mesh_quic and seed_tls name the provider; no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/main.rs"
+pattern     = "*"
+blob        = "d37cfc60d7dbfc9d2aca8ea58a45530084444afc"
+reason      = "card ad937cd5 (commit b5b3e3892): weaver installs the aws-lc-rs rustls provider as the process default first in main so reqwest, tungstenite and lettre offer X25519MLKEM768; three added lines; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/clawft-kernel/src/tls_provider_tests.rs"
+pattern     = 'std::net::TcpStream'
+blob        = "cbee86bab694d682da6646d246282ae18c0b7258"
+reason      = "card ad937cd5: ignored (network) live probe that connects to pq.cloudflareresearch.com:443 and asserts X25519MLKEM768 is negotiated; never runs in the default suite"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/clawft-kernel/src/tls_provider_tests.rs"
+pattern     = 'TcpStream::connect((host, 443))'
+blob        = "cbee86bab694d682da6646d246282ae18c0b7258"
+reason      = "card ad937cd5: same ignored live probe, the connect line"
+approved_by = "owner"
