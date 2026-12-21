@@ -37,8 +37,8 @@ runtime dir (`TMPDIR` and `WEFTOS_RUNTIME_DIR` set there), never `~/.weftos`.
 - `scripts/build.sh test clawft-kernel --lib --filter key_rotation`: 27 passed (26 before; +1 new
   `the_history_refuses_an_ml_dsa_key_other_than_the_one_held`, which failed to compile before the method existed).
 - `scripts/build.sh test clawft-kernel --lib --filter cutover`: 19 passed.
-- `scripts/build.sh test clawft-weave --lib --filter cutover`: 19 passed (7 user, 7 node, 1 CLI flags, plus the 4
-  existing cutover-named chain/pq tests). Final run on the committed tree.
+- `scripts/build.sh test clawft-weave --lib --filter cutover`: 19 passed (8 user, 7 node, 1 CLI flags, plus 3
+  existing tests that match the name: 2 `user_key_rotate::chain_tests`, 1 `update_signature`). Final run on the committed tree.
 - `scripts/build.sh test clawft-weave --lib --filter rotat`: 38 passed; `--filter user_key`: 32 passed
   (existing rotation tests, including the crash-window and chain re-sign ones, still pass); `--filter migrate`: 13 passed
   (run before the last small refactor, not repeated after it).
