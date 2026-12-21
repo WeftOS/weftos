@@ -19,6 +19,13 @@ fn hex_vec(s: &str) -> Option<Vec<u8>> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()
 }
 
+/// Short public fingerprint of an ML-DSA-65 verifying key (first 8 bytes of
+/// its SHA-256, hex): enough to tell two keys apart in a message.
+pub fn mldsa65_fingerprint(vk: &mldsa65::VerifyingKey) -> String {
+    use sha2::{Digest, Sha256};
+    hex_encode(&Sha256::digest(vk.as_bytes())[..8])
+}
+
 impl RotationRecord {
     /// Sign a version-2 handover with both Ed25519 keys and ML-DSA-65.
     ///
@@ -137,6 +144,23 @@ impl UserKeyHistory {
     /// The ML-DSA-65 key bound to the current user key, after the cutover.
     pub fn current_mldsa65(&self) -> Option<&mldsa65::VerifyingKey> {
         self.current_mldsa65.as_ref()
+    }
+
+    /// Check the ML-DSA-65 key this daemon holds against the one the
+    /// history binds to the current user key. A history before the cutover
+    /// binds none, so there is nothing to compare.
+    ///
+    /// # Errors
+    ///
+    /// [`RotationError::PqKeyMismatch`] when the history binds another key.
+    pub fn check_held_mldsa65(&self, held: &mldsa65::VerifyingKey) -> Result<(), RotationError> {
+        match &self.current_mldsa65 {
+            Some(bound) if bound != held => Err(RotationError::PqKeyMismatch {
+                key_id: key_id(&self.current),
+                held: mldsa65_fingerprint(held),
+            }),
+            _ => Ok(()),
+        }
     }
 
     /// The rotation point of the identity's PQ cutover record, if any.

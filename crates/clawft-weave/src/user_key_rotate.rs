@@ -36,7 +36,8 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use clawft_kernel::chain_resign::{ResignKeys, ResignPlan, commit_resign, plan_resign};
-use clawft_kernel::project_identity::{RotationLog, RotationRecord};
+use clawft_kernel::project_identity::{RotationError, RotationLog, RotationRecord};
+use clawft_kernel::user_key_rotation::mldsa65_fingerprint;
 use clawft_types::config::chain_paths::user_key_path;
 use clawft_types::project::canon::{hex_decode, hex_encode};
 use ed25519_dalek::{SigningKey, VerifyingKey};
@@ -45,6 +46,7 @@ use rand::rngs::OsRng;
 use weftos_pq_sign::mldsa65;
 
 use crate::user_key::{UserKeyError, chain_key_path, read_seed, resolve_user_key};
+pub use crate::user_key_cutover::CutoverPlan;
 
 /// Suffix of the staged new key.
 pub const NEXT_SUFFIX: &str = "next";
@@ -56,6 +58,17 @@ pub enum RotateOutcome {
     WouldRotate {
         /// `key_id` of the key in use.
         old_key_id: String,
+    },
+    /// Dry run of the PQ cutover: what a confirmed run would sign and change.
+    WouldCutOver(Box<CutoverPlan>),
+    /// The identity already carries an ML-DSA-65 cutover record; nothing was done.
+    AlreadyCutOver {
+        /// `key_id` of the user key in use.
+        key_id: String,
+        /// The cutover record's rotation point.
+        cutover_at: DateTime<Utc>,
+        /// Fingerprint of the ML-DSA-65 key the history binds (and the daemon holds).
+        mldsa65_fingerprint: String,
     },
     /// Rotated (or a half-finished rotation was completed).
     Rotated {
@@ -82,6 +95,12 @@ pub enum RotateError {
     /// Key file problem.
     #[error(transparent)]
     Key(#[from] UserKeyError),
+    /// A cutover needs the ML-DSA-65 key the daemon signs the user chain with.
+    #[error("no ML-DSA-65 key for the user chain at {0} (or beside chain.key); start the user daemon once so it creates one, then run this again")]
+    NoPqKey(String),
+    /// ML-DSA-65 signing failed (operating system RNG).
+    #[error("ML-DSA-65 signing failed: {0}")]
+    PqSign(String),
     /// The user daemon holds the chain.
     #[error("{0}; stop the user daemon first (it keeps the old key in memory)")]
     DaemonRunning(String),
@@ -185,14 +204,52 @@ fn commit_chain(step: Option<ChainStep>, seq: u64) -> Result<Option<PathBuf>, Ro
     Ok(Some(backup).filter(|p| p.exists()))
 }
 
+/// How the handover record is signed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Handover {
+    /// Ed25519 by both keys (refused once the identity has cut over).
+    Classical,
+    /// The identity's one-time ML-DSA-65 cutover record (`user_key_cutover`).
+    PqCutover,
+}
+
 /// Rotate the user key under `home`, recording the handover in
 /// `manifests_dir` and re-signing the user chain under the new key.
+///
+/// The record is Ed25519-only; after the identity's ML-DSA-65 cutover this is
+/// refused as a downgrade.
 pub fn rotate_user_key(
     home: &Path,
     manifests_dir: &Path,
     dry_run: bool,
     now: DateTime<Utc>,
 ) -> Result<RotateOutcome, RotateError> {
+    rotate_user_key_with(home, manifests_dir, Handover::Classical, dry_run, now)
+}
+
+/// The retired-key path of a record.
+fn retired_path(user: &Path, seq: u64) -> PathBuf {
+    user.with_file_name(format!("user.key.retired-{seq}"))
+}
+
+/// [`rotate_user_key`] with the signing of the record chosen by `handover`.
+pub(crate) fn rotate_user_key_with(
+    home: &Path,
+    manifests_dir: &Path,
+    handover: Handover,
+    dry_run: bool,
+    now: DateTime<Utc>,
+) -> Result<RotateOutcome, RotateError> {
+    // The ML-DSA-65 key a cutover binds: refuse before touching anything (the
+    // chain lock included) when there is none; it is never generated here.
+    let (held, carry_to) = match handover {
+        Handover::Classical => (None, None),
+        Handover::PqCutover => {
+            let (key, carry) = user_pq_key(home)?;
+            let missing = || clawft_kernel::chain_pq::pq_key_path_for(&user_key_path(home)).display().to_string();
+            (Some(key.ok_or_else(|| RotateError::NoPqKey(missing()))?), carry)
+        }
+    };
     let ckpt = clawft_types::runtime_paths::user_chain_checkpoint(home);
     // Hold the chain lock through the whole swap (not just probe it): a
     // daemon cannot start between the check and the key replacement. With no
@@ -218,6 +275,7 @@ pub fn rotate_user_key(
     {
         let seed = read_seed(&next)?;
         if last.new_pubkey == hex_encode(&pk(&seed)) {
+            require_matching_kind(handover, &last)?;
             let old = hex_decode::<32>(&last.old_pubkey)
                 .and_then(|b| VerifyingKey::from_bytes(&b).ok())
                 .ok_or_else(|| RotateError::Chain(format!("rotation record {} names a malformed old key", last.seq)))?;
@@ -226,12 +284,13 @@ pub fn rotate_user_key(
                 return Ok(RotateOutcome::WouldRotate { old_key_id: last.old_key_id });
             }
             let chain_backup = commit_chain(chain, last.seq)?;
+            carry_held_key(carry_to.as_deref(), held.as_ref())?;
             std::fs::rename(&next, &user).map_err(io(&next))?;
             return Ok(RotateOutcome::Rotated {
                 seq: last.seq,
                 old_key_id: last.old_key_id,
                 new_key_id: last.new_key_id,
-                retired: Some(user.with_file_name(format!("user.key.retired-{}", last.seq))).filter(|p| p.exists()),
+                retired: Some(retired_path(&user, last.seq)).filter(|p| p.exists()),
                 chain_key_is_old: chain_key_matches(home, &last.old_pubkey),
                 chain_backup,
             });
@@ -248,6 +307,27 @@ pub fn rotate_user_key(
     let pending = records
         .last()
         .filter(|r| r.old_pubkey == hex_encode(&old_pk) && staged.is_some_and(|s| r.new_pubkey == hex_encode(&pk(&s))));
+    if let Some(r) = pending {
+        require_matching_kind(handover, r)?;
+    }
+    if pending.is_none() {
+        // The log must already end at the key in use (or be empty).
+        let history = log.history(&old_pk)?;
+        match (handover, held.as_ref(), history.cutover_at()) {
+            (Handover::Classical, _, Some(_)) => {
+                return Err(RotationError::Downgrade { seq: records.last().map_or(1, |r| r.seq + 1) }.into());
+            }
+            (Handover::PqCutover, Some(held), Some(cutover_at)) => {
+                history.check_held_mldsa65(held.verifying_key())?;
+                return Ok(RotateOutcome::AlreadyCutOver {
+                    key_id: old_id,
+                    cutover_at,
+                    mldsa65_fingerprint: mldsa65_fingerprint(held.verifying_key()),
+                });
+            }
+            _ => {}
+        }
+    }
     let new_seed = match (pending, staged) {
         (Some(_), Some(s)) => s,
         _ => {
@@ -260,17 +340,29 @@ pub fn rotate_user_key(
     // The chain must verify under the key in use before anything is written.
     let chain = plan_chain(home, &old.verifying_key(), &new)?;
     if dry_run {
-        return Ok(RotateOutcome::WouldRotate { old_key_id: old_id });
+        let Some(held) = held else {
+            return Ok(RotateOutcome::WouldRotate { old_key_id: old_id });
+        };
+        let seq = pending.map_or(records.last().map_or(1, |r| r.seq + 1), |r| r.seq);
+        return Ok(RotateOutcome::WouldCutOver(Box::new(CutoverPlan {
+            old_key_id: old_id,
+            seq,
+            rotated_at: now,
+            mldsa65_fingerprint: mldsa65_fingerprint(held.verifying_key()),
+            mldsa65_key_file: clawft_kernel::chain_pq::pq_key_path_for(&user),
+            log_file: log.path().to_path_buf(),
+            staged_key: next,
+            retire_to: std::fs::symlink_metadata(&user).is_ok().then(|| retired_path(&user, seq)),
+            chain_resign: chain.as_ref().map(|c| (c.rvf.clone(), chain_backup_path(&c.rvf, seq))),
+        })));
     }
-    let record = match pending {
-        Some(r) => r.clone(),
-        None => {
-            // The log must already end at the key in use (or be empty).
-            log.history(&old_pk)?;
-            RotationRecord::sign(&old, &new, records.last(), now)
-        }
+    let record = match (pending, held.as_ref()) {
+        (Some(r), _) => r.clone(),
+        (None, None) => RotationRecord::sign(&old, &new, records.last(), now),
+        (None, Some(new_ml)) => RotationRecord::sign_pq(&old, &new, None, new_ml, records.last(), now)
+            .map_err(|e| RotateError::PqSign(e.to_string()))?,
     };
-    let retire_to = user.with_file_name(format!("user.key.retired-{}", record.seq));
+    let retire_to = retired_path(&user, record.seq);
     let has_user_key = std::fs::symlink_metadata(&user).is_ok();
     // Never clobber an earlier retired key; checked before anything is written.
     if has_user_key && std::fs::symlink_metadata(&retire_to).is_ok() {
@@ -285,6 +377,7 @@ pub fn rotate_user_key(
     }
     fail_point(Step::Logged)?;
     let chain_backup = commit_chain(chain, record.seq)?;
+    carry_held_key(carry_to.as_deref(), held.as_ref())?;
     fail_point(Step::Resigned)?;
     let retired = if has_user_key {
         std::fs::rename(&user, &retire_to).map_err(io(&user))?;
@@ -303,6 +396,31 @@ pub fn rotate_user_key(
         chain_key_is_old: chain_key_matches(home, &record.old_pubkey),
         chain_backup,
     })
+}
+
+/// Put the held ML-DSA-65 key where the daemon looks once `user.key` exists,
+/// when it lives only beside `chain.key` and the chain re-sign did not already
+/// copy it (there may be no chain file to re-sign).
+fn carry_held_key(to: Option<&Path>, key: Option<&mldsa65::SigningKey>) -> Result<(), RotateError> {
+    let (Some(to), Some(key)) = (to, key) else { return Ok(()) };
+    if std::fs::symlink_metadata(to).is_ok() {
+        return Ok(());
+    }
+    weftos_pq_sign::keyfile::save_new(to, key)
+        .map_err(|e| RotateError::Chain(format!("copy the ML-DSA-65 key to {}: {e}", to.display())))
+}
+
+/// A half-finished rotation is finished as the kind it started as; a cutover
+/// never completes a classical record, and the reverse.
+fn require_matching_kind(handover: Handover, record: &RotationRecord) -> Result<(), RotateError> {
+    if (handover == Handover::PqCutover) == record.is_pq() {
+        return Ok(());
+    }
+    Err(RotateError::Chain(format!(
+        "rotation record {} is a half-finished {} handover; finish it with the matching verb first",
+        record.seq,
+        if record.is_pq() { "ML-DSA-65" } else { "Ed25519-only" }
+    )))
 }
 
 /// Points where the crash tests stop a rotation.

@@ -156,6 +156,9 @@ enum Commands {
     /// Migrate WeftOS state (user chain).
     Migrate(commands::migrate_cmd::MigrateArgs),
 
+    /// Operate on the node and user identity keys (ML-DSA-65 cutover).
+    Identity(commands::identity_cmd::IdentityArgs),
+
     /// Show version and build info.
     Version,
 }
@@ -265,6 +268,7 @@ async fn async_main() -> anyhow::Result<()> {
         Commands::Init(args) => commands::init_cmd::run(args).await?,
         Commands::Doctor(args) => commands::doctor_cmd::run(args).await?,
         Commands::Migrate(args) => commands::migrate_cmd::run(args)?,
+        Commands::Identity(args) => commands::identity_cmd::run(args)?,
         Commands::Version => {
             println!(
                 "weaver {} (WeftOS) · git {} · built {}",

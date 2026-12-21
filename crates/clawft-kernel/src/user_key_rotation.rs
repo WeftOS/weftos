@@ -53,6 +53,7 @@ use weftos_pq_sign::{RejectReason, mldsa65};
 
 #[path = "user_key_rotation_pq.rs"]
 mod pq;
+pub use pq::mldsa65_fingerprint;
 
 /// Domain tag of both signatures of a rotation record.
 pub const ROTATION_DOMAIN: &str = "weftos-user-key-rotation-v1\n";
@@ -109,6 +110,15 @@ pub enum RotationError {
     Downgrade {
         /// Record sequence.
         seq: u64,
+    },
+    /// The history binds a different ML-DSA-65 key to the current user key
+    /// than the one this daemon holds.
+    #[error("the rotation history binds a different ML-DSA-65 key to user key {key_id} than the one held ({held}); refusing to trust it")]
+    PqKeyMismatch {
+        /// `key_id` of the current user key.
+        key_id: String,
+        /// Short fingerprint of the ML-DSA-65 key held (never the key itself).
+        held: String,
     },
     /// The log file cannot be read or parsed.
     #[error("rotation log {path}: {why}; refusing to verify until it is repaired")]

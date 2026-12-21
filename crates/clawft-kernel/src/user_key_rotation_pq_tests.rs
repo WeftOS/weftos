@@ -127,3 +127,19 @@ fn version_1_records_keep_their_wire_form() {
     smuggled.sig_pq_new = Some("00".into());
     assert!(matches!(smuggled.verify(), Err(RotationError::Malformed { .. })));
 }
+
+#[test]
+fn the_history_refuses_an_ml_dsa_key_other_than_the_one_held() {
+    let (r1, r2) = cut_then_dual();
+    let h = UserKeyHistory::from_records(&pk(&key(3)), &[r1.clone(), r2]).unwrap();
+    h.check_held_mldsa65(ml(13).verifying_key()).expect("the key the history binds to the current user key");
+    let err = h.check_held_mldsa65(ml(12).verifying_key()).unwrap_err();
+    assert!(matches!(err, RotationError::PqKeyMismatch { .. }), "{err}");
+    let shown = err.to_string();
+    assert!(shown.contains("ML-DSA-65"), "{shown}");
+
+    // Before the cutover the history binds no ML-DSA-65 key: nothing to compare.
+    UserKeyHistory::single(&pk(&key(1))).check_held_mldsa65(ml(99).verifying_key()).unwrap();
+    let v1 = RotationRecord::sign(&key(1), &key(2), None, t(10));
+    UserKeyHistory::from_records(&pk(&key(2)), &[v1]).unwrap().check_held_mldsa65(ml(99).verifying_key()).unwrap();
+}

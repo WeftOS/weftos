@@ -58,6 +58,11 @@ pub mod child_peer;
 /// `weaver migrate user-key --rotate`: rotation with a dual-signed handover (ADR-103 A13).
 #[cfg(any(unix, windows))]
 pub mod user_key_rotate;
+/// `weaver identity cutover user`: the one-time ML-DSA-65 cutover of the user key (ADR-103 A13).
+#[cfg(any(unix, windows))]
+pub mod user_key_cutover;
+/// `weaver identity cutover node`: the one-time ML-DSA-65 cutover of the node key (WEFT-107).
+pub mod node_key_cutover;
 /// Mesh mode as reported in the handshake (ADR-103 P3-U).
 pub mod mesh_state;
 /// `weaver doctor` mesh-service checks (P3-H).

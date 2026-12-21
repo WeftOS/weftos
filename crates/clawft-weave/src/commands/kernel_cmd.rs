@@ -598,6 +598,8 @@ fn run_rotate_key(grace_period_secs: u64, dry_run: bool) -> anyhow::Result<()> {
     let paths = protocol::runtime_paths();
     fs::create_dir_all(paths.root())?;
     let key_path: PathBuf = paths.node_key();
+    // After the node's ML-DSA-65 cutover an Ed25519-only rotation is a downgrade.
+    crate::node_key_cutover::refuse_if_cut_over(&paths.chain_dir().join("local.jsonl"))?;
 
     // Load or generate current identity (same layout as node_identity).
     let old_key = if key_path.exists() {

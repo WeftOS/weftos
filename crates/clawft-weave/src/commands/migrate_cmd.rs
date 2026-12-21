@@ -86,6 +86,9 @@ fn describe_user_key(outcome: &crate::user_key::MigrateOutcome) -> String {
 fn describe_rotation(outcome: &crate::user_key_rotate::RotateOutcome) -> String {
     use crate::user_key_rotate::RotateOutcome;
     match outcome {
+        RotateOutcome::WouldCutOver(_) | RotateOutcome::AlreadyCutOver { .. } => {
+            super::identity_cmd::describe_user_cutover(outcome)
+        }
         RotateOutcome::WouldRotate { old_key_id } => format!(
             "dry run: would retire user key {old_key_id}, create a new one, record a dual-signed handover and re-sign the user chain checkpoint if there is one (it verifies under the key in use); nothing written"
         ),
