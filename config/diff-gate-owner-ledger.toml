@@ -3386,3 +3386,33 @@ decision = "mathew-2026-12-21-086d"
 date     = "2026-12-21"
 sha256   = "22d9287eccaeea3a0e1e0a2188b9bdef325a2e6cc10d2f0e50cb66ffac461383"
 note     = "sensitive-crate crates/clawft-weave/src/user_key_rotate.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086e"
+date     = "2026-12-21"
+sha256   = "110115672ef9a56157baef9b9c822d2848cd789735eaebaaf35ff3930af4fea0"
+note     = "sensitive-crate crates/clawft-weave/src/commands/identity_cmd.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086e"
+date     = "2026-12-21"
+sha256   = "50099706e3ad0794920c618e0e9b7b61f70ba800e8ae957eb6572bb1ab92f962"
+note     = "sensitive-crate crates/clawft-weave/src/instance_lock.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086e"
+date     = "2026-12-21"
+sha256   = "5806b390dfdb26870b2113b335f85a7976e60b38c280629e1b9316c90d456e5e"
+note     = "sensitive-crate crates/clawft-weave/src/node_key_cutover.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086e"
+date     = "2026-12-21"
+sha256   = "6711b32de7fec928793e2126da63f76b65ffa1c8c27214ccbafd9068d741c945"
+note     = "sensitive-crate crates/clawft-weave/src/user_key_cutover.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086e"
+date     = "2026-12-21"
+sha256   = "3628ec7238378bd6b85607af3a86208e8e2e40eed46d0897076e46c788157d4a"
+note     = "sensitive-crate crates/clawft-weave/src/user_key_rotate.rs"
