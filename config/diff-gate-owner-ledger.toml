@@ -3182,3 +3182,63 @@ decision = "mathew-2026-12-20-086"
 date     = "2026-12-20"
 sha256   = "e1e81b717e64db775d64b366de0d2174eb5731db2b0634f336c0ec4562a5f1b5"
 note     = "sensitive-crate crates/clawft-weave/src/project_profile.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086b"
+date     = "2026-12-21"
+sha256   = "522896d48d8a53c7ff4dbdcc516e372e5c2407fc054a94210e71b802bcb17d59"
+note     = "sensitive-crate crates/clawft-kernel/src/key_rotation.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086b"
+date     = "2026-12-21"
+sha256   = "071fa06064943a4a57175cad3942753f5537f4ea5cceeab7c4b7ddfa21729176"
+note     = "sensitive-crate crates/clawft-kernel/src/key_rotation_pq.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086b"
+date     = "2026-12-21"
+sha256   = "337dfe25062adc3ce24ce67e450124f135b6bb56d5ced989a6a010ca2b5d1de3"
+note     = "sensitive-crate crates/clawft-kernel/src/user_key_rotation.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086b"
+date     = "2026-12-21"
+sha256   = "1ac0b1389b8c6f163413cec76f77b64b488803c36dc9f2443ca15189b39d92fb"
+note     = "sensitive-crate crates/clawft-kernel/src/user_key_rotation_pq.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086b"
+date     = "2026-12-21"
+sha256   = "27c4df9b68510afa4c8b2f4053a993a705bf81666985b2e444eb3ce2ecf0673b"
+note     = "sensitive-crate crates/clawft-kernel/src/workload_runtime/supervise.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086b"
+date     = "2026-12-21"
+sha256   = "74059c771a9f22e0d944e4b53470587b20f5706030b1358398664311a34e290c"
+note     = "sensitive-crate crates/clawft-weave/src/native_bot_rpc.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086b"
+date     = "2026-12-21"
+sha256   = "865dd21212440eb9686143f3d7755f8bccc4d64173399fd984d6fae0457f6821"
+note     = "sensitive-crate crates/weftos-store/src/access.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086b"
+date     = "2026-12-21"
+sha256   = "87f1462427effb99a7cbbd40eda7a573e534f32320a582846226c2c679249c91"
+note     = "sensitive-crate crates/weftos-store/src/fs.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086b"
+date     = "2026-12-21"
+sha256   = "1cb3a3da39b6237fbe05e6da95da640804b13461f0dedf7bbd720f678bd446a7"
+note     = "sensitive-crate crates/weftos-store/src/service.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086b"
+date     = "2026-12-21"
+sha256   = "72f908e40722e0f761b911addda6bd1a8b293420cc93c223c1641f381946bea9"
+note     = "sensitive-crate crates/weftos-store/src/share.rs"
