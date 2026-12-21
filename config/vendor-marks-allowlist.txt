@@ -304,3 +304,4 @@ docs/adr/adr-099-governed-workload-placement.md 1   # history; ADR update note c
 docs/plans/lanes-2026-12-19/progress-meshbots.md 2   # history; lane report for the mesh bots port
 docs/plans/lanes-2026-12-13/port-mesh-bots-progress.md 2   # history; dated lane report
 docs/plans/lanes-2026-12-20/progress-grokdir.md 34   # history; lane report for the project-directory fallback, names the removed terms
+docs/plans/lanes-2026-12-21/progress-botfix.md 2   # history; lane report for the mesh-bot hardening, cites the grok-build-fork design-note path
