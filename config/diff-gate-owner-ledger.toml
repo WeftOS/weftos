@@ -3242,3 +3242,51 @@ decision = "mathew-2026-12-21-086b"
 date     = "2026-12-21"
 sha256   = "72f908e40722e0f761b911addda6bd1a8b293420cc93c223c1641f381946bea9"
 note     = "sensitive-crate crates/weftos-store/src/share.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086c"
+date     = "2026-12-21"
+sha256   = "a7c083eb3f6bf1acef72d28af128f011ac5ef5b9e864222714be483bd4492e31"
+note     = "sensitive-crate crates/clawft-kernel/src/lib.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086c"
+date     = "2026-12-21"
+sha256   = "16e7a40ee8b38180e82896057839524e5deef3d5db5725827019a7daa4460926"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_quic.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086c"
+date     = "2026-12-21"
+sha256   = "d04569c5fa9923734a94a30d4a5e5386321da1b81b01e90a389fe54fa16f6e70"
+note     = "sensitive-crate crates/clawft-kernel/src/tls_provider.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086c"
+date     = "2026-12-21"
+sha256   = "102312c6bc8e199823892fe429a915e005042f1a41f99f406377c1c9ebe7c4fd"
+note     = "sensitive-crate crates/clawft-kernel/src/workload_runtime/seed_tls.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086c"
+date     = "2026-12-21"
+sha256   = "8cffd74016ba06a912e50094c1d10f52eeec76ace8bf84d2e21b9e936f73a90a"
+note     = "sensitive-crate crates/clawft-kernel/src/workload_runtime/tests_seed_transport.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086c"
+date     = "2026-12-21"
+sha256   = "f1775616cca0165674135fa565797a0b6d0f38fc55a298b08b0b69a9cc9d627d"
+note     = "sensitive-crate crates/clawft-weave/src/main.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086c"
+date     = "2026-12-21"
+sha256   = "4ab7bb7bfbe21adeb56f326c9e777ef13e3c7907b9b1b7c5dd789a0980071b52"
+note     = "net crates/clawft-kernel/src/tls_provider_tests.rs"
+
+[[entry]]
+decision = "mathew-2026-12-21-086c"
+date     = "2026-12-21"
+sha256   = "5b67bcb656d0dd0af534730ecaa25ef8e7882217a7a8a969ad747a958d9db395"
+note     = "net crates/clawft-kernel/src/tls_provider_tests.rs"
