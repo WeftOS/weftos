@@ -6650,3 +6650,131 @@ pattern     = 'TcpStream::connect((host, 443))'
 blob        = "cbee86bab694d682da6646d246282ae18c0b7258"
 reason      = "card ad937cd5: same ignored live probe, the connect line"
 approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_bot/approvers.rs"
+pattern     = "*"
+blob        = "42550132af0ad43d91b160594ea8902d38a54e59"
+reason      = "mesh bots hardening (owner decision 2026-12-21): new module, owner-only approvers location (0700 dir, 0600 file, symlink and others-writable refused), read fallback with a warning for the old runtime-dir file, install helper; std fs only, no net, process or unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_bot/mod.rs"
+pattern     = "*"
+blob        = "4d9a1b2da96872d97e475a12bc530e0e4a3477b4"
+reason      = "mesh bots hardening (owner decision 2026-12-21): approvers loading moved into the approvers module and re-exported; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/user_key_rotation.rs"
+pattern     = "*"
+blob        = "1b6e9cc5372d29bcaff92c4fe6d9e97a827dcd39"
+reason      = "card 2b9a029e: weaver identity cutover user|node performs the one-time ML-DSA-65 cutover (dry run unless --yes; refuses without the held ML-DSA-65 key; idempotent); history checks the held key; rotate-key and migrate user-key --rotate refuse after a cutover; no new deps, no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/user_key_rotation_pq.rs"
+pattern     = "*"
+blob        = "77b5abf1f4deba98c22029964342f31e9bd2847b"
+reason      = "card 2b9a029e: weaver identity cutover user|node performs the one-time ML-DSA-65 cutover (dry run unless --yes; refuses without the held ML-DSA-65 key; idempotent); history checks the held key; rotate-key and migrate user-key --rotate refuse after a cutover; no new deps, no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/bot_cmd.rs"
+pattern     = "*"
+blob        = "a8f2fef5c1ff0cfde0baa2c60314a9c1ddb451a9"
+reason      = "mesh bots hardening (owner decision 2026-12-21): `weaver bot owner-key --install` writes the owner key into the owner-only approvers dir; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/identity_cmd.rs"
+pattern     = "*"
+blob        = "637645588744ff1d67cbd4f5aaef50cf3d9c4bc0"
+reason      = "card 2b9a029e: weaver identity cutover user|node performs the one-time ML-DSA-65 cutover (dry run unless --yes; refuses without the held ML-DSA-65 key; idempotent); history checks the held key; rotate-key and migrate user-key --rotate refuse after a cutover; no new deps, no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/kernel_cmd.rs"
+pattern     = "*"
+blob        = "a7473534ccaa0c487a0d611b1e447ed0ff2bcf68"
+reason      = "card 2b9a029e: weaver identity cutover user|node performs the one-time ML-DSA-65 cutover (dry run unless --yes; refuses without the held ML-DSA-65 key; idempotent); history checks the held key; rotate-key and migrate user-key --rotate refuse after a cutover; no new deps, no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/migrate_cmd.rs"
+pattern     = "*"
+blob        = "2c1abf6b36b2ac3ae9cb6e3d903c0cfc9b580b38"
+reason      = "card 2b9a029e: weaver identity cutover user|node performs the one-time ML-DSA-65 cutover (dry run unless --yes; refuses without the held ML-DSA-65 key; idempotent); history checks the held key; rotate-key and migrate user-key --rotate refuse after a cutover; no new deps, no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/mod.rs"
+pattern     = "*"
+blob        = "b3c79cfd069bf73d86a6f5c761034c1c073290d3"
+reason      = "card 2b9a029e: weaver identity cutover user|node performs the one-time ML-DSA-65 cutover (dry run unless --yes; refuses without the held ML-DSA-65 key; idempotent); history checks the held key; rotate-key and migrate user-key --rotate refuse after a cutover; no new deps, no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/daemon.rs"
+pattern     = "*"
+blob        = "27bc6866f2b60836c40763837c25d8dad71fc909"
+reason      = "mesh bots hardening (owner decision 2026-12-21): daemon reads approvers from the owner-only location, warns on the old location, logs an error when approvers are set and the chain is off (the broker then refuses signed allows); reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/lib.rs"
+pattern     = "*"
+blob        = "9f6645b25f11992e44ae75b03d36e067aa9079c5"
+reason      = "card 2b9a029e: weaver identity cutover user|node performs the one-time ML-DSA-65 cutover (dry run unless --yes; refuses without the held ML-DSA-65 key; idempotent); history checks the held key; rotate-key and migrate user-key --rotate refuse after a cutover; no new deps, no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/main.rs"
+pattern     = "*"
+blob        = "7142687ac011e8c1045c2eba8ffa25ccaeeff65e"
+reason      = "card 2b9a029e: weaver identity cutover user|node performs the one-time ML-DSA-65 cutover (dry run unless --yes; refuses without the held ML-DSA-65 key; idempotent); history checks the held key; rotate-key and migrate user-key --rotate refuse after a cutover; no new deps, no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/native_bot_host.rs"
+pattern     = "*"
+blob        = "fee7350469adf7db258a524710361ad19f31fe3a"
+reason      = "mesh bots hardening (owner decision 2026-12-21): bot host reads approvers from the owner-only location and warns on the old one; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/node_key_cutover.rs"
+pattern     = "*"
+blob        = "7ea08842247ccf2765f38920567b79991077ef88"
+reason      = "card 2b9a029e: weaver identity cutover user|node performs the one-time ML-DSA-65 cutover (dry run unless --yes; refuses without the held ML-DSA-65 key; idempotent); history checks the held key; rotate-key and migrate user-key --rotate refuse after a cutover; no new deps, no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/user_key_cutover.rs"
+pattern     = "*"
+blob        = "1b1cce1dda276a39ca0382c6bef8b6d42811a3a8"
+reason      = "card 2b9a029e: weaver identity cutover user|node performs the one-time ML-DSA-65 cutover (dry run unless --yes; refuses without the held ML-DSA-65 key; idempotent); history checks the held key; rotate-key and migrate user-key --rotate refuse after a cutover; no new deps, no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/user_key_rotate.rs"
+pattern     = "*"
+blob        = "fbc0c78f625e7a9421333ea328c24320d3a4f93e"
+reason      = "card 2b9a029e: weaver identity cutover user|node performs the one-time ML-DSA-65 cutover (dry run unless --yes; refuses without the held ML-DSA-65 key; idempotent); history checks the held key; rotate-key and migrate user-key --rotate refuse after a cutover; no new deps, no unsafe; reviewed file version"
+approved_by = "owner"
