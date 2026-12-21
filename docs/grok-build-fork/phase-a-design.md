@@ -84,8 +84,9 @@ Decision 1 and PDR O6, as written. Silence means no.
   canonical JSON (the same construction as project certificates).
 - `subject` is the `defer_id`; `object_digest` is SHA-256 of the conversation, tool and
   argument preview the gate deferred, so an approval for one object is void for another (MB-12).
-- `ApproverSet` holds the owner's public keys (`<runtime>/approvers.json`, owner-edited, never
-  written by a bot). The broker's `ApproverPolicy::RequireSigned` refuses an `allow` that is
+- `ApproverSet` holds the owner's public keys. The file is `approvers.json` in an owner-only
+  directory outside the runtime dir (`$WEFTOS_APPROVERS_DIR`, else `<home>/.weftos/approvers`,
+  directory 0700, file 0600; see §10), owner-edited, never written by a bot. The broker's `ApproverPolicy::RequireSigned` refuses an `allow` that is
   unsigned, signed by a key outside the set, signed over another subject or object, expired, or
   replayed (nonce seen). The waiter stays pending, so a refused approval never resolves it
   either way. `deny` and `cancel` need no signature: refusing is always safe.
@@ -94,7 +95,9 @@ Decision 1 and PDR O6, as written. Silence means no.
   approval expires and refuses new approvals when it is full of live nonces (fail closed).
 - Every signed `allow`, accepted or refused, is appended to the chain as
   `agent.defer.approval` (conversation, defer id, approver key id, nonce, object digest, error).
-- The default policy stays `Open` (today's behaviour) unless `approvers.json` exists, so
+  Under `RequireSigned` the broker refuses every `allow` while it has no record sink (a daemon
+  whose chain is off), with a clear error, before the signature or nonce is looked at (§10).
+- The default policy stays `Open` (today's behaviour) unless an approvers file exists, so
   shipping this changes nothing on a node until the owner installs a key.
 
 ## 6. Directory
@@ -152,3 +155,31 @@ closed; chain record for every signed allow; no bot host without a chain.
 Known limits, unchanged by the port: the kernel agent loop answers a `Defer` by refusing the
 action, so a GO-class tool call by a native bot is refused, not executed after approval. The
 chat-agent effect gate passes no object or path, so a scoped grant denies in that path.
+
+## 10. Owner decisions of 2026-12-21 (0.8.6 hardening, lane 086-botfix)
+
+Four of the five open decisions from the port were settled; this is what each changed.
+
+1. **Same `mesh.bot.` route prefix**: kept. The Tapestry `mesh.bot.call` (Write) and the four
+   native routes stay under it; no code change.
+2. **`approvers.json` leaves the runtime dir.** A bot or sandboxed agent with file tools can
+   reach `<runtime>`, so a key planted there would have been trusted. The file is now
+   `approvers.json` in `$WEFTOS_APPROVERS_DIR`, else `<home>/.weftos/approvers/` (the same
+   `<home>/.weftos` that holds `user.key`), directory 0700, file 0600. `weaver bot owner-key
+   <key> --install` creates both with those modes and merges into an existing file.
+   - A file at the new location that is a symlink, writable by group or others, or in a
+     directory writable by others, is `Unusable`: no approval verifies (fail closed). A corrupt
+     new file is not rescued by an old one.
+   - The old `<runtime>/approvers.json` is still read when the new one is absent, so an installed
+     node keeps working through the move, but never silently: the loader returns
+     `ApproversFile::Legacy` and the daemon and the bot host log a one-time warning naming both
+     paths and the fix. The old file is not deleted. When both exist the new one wins and a
+     warning says the old one is ignored.
+   - Tests that boot a daemon should set `WEFTOS_APPROVERS_DIR` to a temp dir, so they never read
+     the real home.
+3. **Approvers set, chain off**: signed allows are refused. The broker keeps its record sink
+   (`set_approval_recorder`, the chain) as a condition: under `RequireSigned` with no sink every
+   `allow` returns an error saying so and the waiter stays pending; `deny` and `cancel` still
+   work. The daemon logs an error instead of the old warning. With no approvers (`Open`) nothing
+   changed. The bot host already refuses to start without a chain.
+4. **`agent` kind native-only, grants and `bot-proto` standing approvals two stores**: unchanged.

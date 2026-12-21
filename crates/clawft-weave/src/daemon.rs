@@ -2641,18 +2641,26 @@ pub async fn run(
                 clawft_types::agent_chat::DEFER_DEFAULT_TIMEOUT_MS,
             ),
         ));
-        // Mesh bots Phase A (MB-13): once the owner installs approver keys in
-        // `<runtime>/approvers.json`, an `allow` needs an owner signature. An
-        // unusable file fails closed (no allow verifies). Every signed-allow
-        // outcome is appended to the chain (`agent.defer.approval`).
+        // Mesh bots Phase A (MB-13): once the owner installs approver keys (in
+        // the owner-only approvers directory, not the runtime dir; see
+        // `clawft_kernel::mesh_bot::approvers`), an `allow` needs an owner
+        // signature. An unusable file fails closed (no allow verifies). Every
+        // signed-allow outcome is appended to the chain (`agent.defer.approval`).
+        // Without a chain there is nowhere to record it, so the broker refuses
+        // signed allows outright rather than accepting unrecorded ones.
         match clawft_kernel::mesh_bot::load_approvers(&runtime_dir) {
             clawft_kernel::mesh_bot::ApproversFile::Absent => {}
             clawft_kernel::mesh_bot::ApproversFile::Set(set) => {
                 info!(approvers = set.approvers.len(), "defer approvals require an owner signature");
                 defer_broker.set_approver_policy(clawft_service_agent::ApproverPolicy::RequireSigned(set));
             }
+            clawft_kernel::mesh_bot::ApproversFile::Legacy { set, path } => {
+                clawft_kernel::mesh_bot::warn_legacy_location_once(&path);
+                info!(approvers = set.approvers.len(), "defer approvals require an owner signature");
+                defer_broker.set_approver_policy(clawft_service_agent::ApproverPolicy::RequireSigned(set));
+            }
             clawft_kernel::mesh_bot::ApproversFile::Unusable(e) => {
-                warn!(error = %e, "approvers.json unusable: no defer allow will verify (fail closed)");
+                warn!(error = %e, "approver keys unusable: no defer allow will verify (fail closed)");
                 defer_broker.set_approver_policy(clawft_service_agent::ApproverPolicy::RequireSigned(
                     std::sync::Arc::new(clawft_types::mesh_bot::ApproverSet::default()),
                 ));
@@ -2663,7 +2671,10 @@ pub async fn run(
                 Some(cm) => defer_broker.set_approval_recorder(std::sync::Arc::new(move |v| {
                     cm.append("agent", "agent.defer.approval", Some(v));
                 })),
-                None => warn!("approvers.json is set but the chain is off: signed defer approvals are not recorded"),
+                None => error!(
+                    "approver keys are installed but the chain is off: signed defer approvals are \
+                     REFUSED (there is no chain to record them); turn the chain on or remove the approver keys"
+                ),
             }
         }
         agent_loop.set_defer_interactor(defer_broker.clone());

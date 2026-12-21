@@ -29,6 +29,11 @@
 //! `deny` and `cancel` need no signature: refusing is always safe.
 //! [`ApproverPolicy::Open`] is the pre-Phase-A behaviour and stays the
 //! default until the owner installs an approver set.
+//!
+//! A signed `allow` must also be recorded: under `RequireSigned` with no
+//! approval recorder ([`InteractiveDeferBroker::set_approval_recorder`], wired
+//! to the chain by the daemon) every `allow` is refused with a clear error,
+//! so an approval is never accepted without a record of it.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -236,7 +241,9 @@ impl InteractiveDeferBroker {
         approval: Option<&SignedApproval>,
     ) -> AgentChatDeferDecideResult {
         if decision == DeferUserDecision::Allow
-            && let Err(e) = self.check_approval(conv_id, defer_id, approval)
+            && let Err(e) = self
+                .check_recordable()
+                .and_then(|()| self.check_approval(conv_id, defer_id, approval))
         {
             warn!(conv_id, defer_id, error = %e, "defer allow refused: approver not verified");
             return AgentChatDeferDecideResult {
@@ -298,6 +305,25 @@ impl InteractiveDeferBroker {
                 error: Some("no pending defer with that id".into()),
             },
         }
+    }
+
+    /// Under [`ApproverPolicy::RequireSigned`] an `allow` must be recorded
+    /// (module docs): with no approval recorder (a daemon whose chain is off)
+    /// every `allow` is refused before its signature or nonce is looked at.
+    fn check_recordable(&self) -> Result<(), String> {
+        let has_recorder = self
+            .recorder
+            .read()
+            .expect("approval recorder lock poisoned")
+            .is_some();
+        if self.requires_signed_approval() && !has_recorder {
+            return Err(
+                "signed approvals are refused: approver keys are installed but this node has no \
+                 chain to record them on (turn the chain on, or remove the approver keys)"
+                    .into(),
+            );
+        }
+        Ok(())
     }
 
     /// Under [`ApproverPolicy::RequireSigned`], verify `approval` for this

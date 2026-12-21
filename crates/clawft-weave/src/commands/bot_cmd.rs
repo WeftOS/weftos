@@ -4,8 +4,10 @@
 //! - `stop <uri> [--node N]` (Admin)
 //! - `list [--node N | --mesh] [--json]`
 //! - `lookup <uri> [--json]`
-//! - `owner-key <path>`: create (0600) or load an owner approver key and print
-//!   its public half as an `approvers.json` entry. The seed is never printed.
+//! - `owner-key <path> [--install]`: create (0600) or load an owner approver key
+//!   and print its public half as an `approvers.json` entry, or with
+//!   `--install` add it to the owner-only approvers directory (0700, file
+//!   0600, outside the runtime dir). The seed is never printed.
 //! - `defer-decide --conv C --defer D --decision allow|deny|cancel
 //!   [--tool T --args A --approver-key PATH]`: answer a governance Defer,
 //!   signing an `allow` with the owner key when one is given.
@@ -67,13 +69,17 @@ pub enum BotAction {
         /// Bot URI.
         uri: String,
     },
-    /// Create or load an owner approver key (0600) and print its approvers.json entry.
+    /// Create or load an owner approver key (0600); print its approvers.json entry or install it.
     OwnerKey {
         /// Key file path (created if absent).
         path: PathBuf,
         /// Label for the entry.
         #[arg(long, default_value = "owner")]
         label: String,
+        /// Add the entry to the owner-only approvers directory
+        /// (`$WEFTOS_APPROVERS_DIR`, else `~/.weftos/approvers`) instead of printing it.
+        #[arg(long)]
+        install: bool,
     },
     /// Answer a governance Defer; an `allow` is signed with `--approver-key`.
     DeferDecide {
@@ -127,6 +133,13 @@ fn load_owner_key(path: &Path) -> anyhow::Result<ed25519_dalek::SigningKey> {
 pub fn approver_entry(pk: &[u8; 32], label: &str) -> Value {
     let set = clawft_types::mesh_bot::ApproverSet::from_keys(&[(*pk, label)]);
     serde_json::to_value(set).unwrap_or_default()
+}
+
+/// Add the owner key `pk` to the approvers file in `dir` (created 0700, file
+/// 0600), keeping any keys already there.
+pub fn install_owner_entry(dir: &Path, pk: &[u8; 32], label: &str) -> anyhow::Result<PathBuf> {
+    let set = clawft_types::mesh_bot::ApproverSet::from_keys(&[(*pk, label)]);
+    Ok(clawft_kernel::mesh_bot::install_approvers(dir, &set)?)
 }
 
 fn nonce() -> String {
@@ -237,13 +250,21 @@ pub async fn run(args: BotArgs) -> anyhow::Result<()> {
             let v = call("mesh.bot.lookup", json!({ "uri": uri })).await?;
             println!("{}", serde_json::to_string_pretty(&v)?);
         }
-        BotAction::OwnerKey { path, label } => {
+        BotAction::OwnerKey { path, label, install } => {
             let key = load_owner_key(&path)?;
             let pk = key.verifying_key().to_bytes();
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&approver_entry(&pk, &label))?
-            );
+            if install {
+                let dir = clawft_kernel::mesh_bot::process_approvers_dir().ok_or_else(|| {
+                    anyhow::anyhow!("no home directory; set WEFTOS_APPROVERS_DIR")
+                })?;
+                let file = install_owner_entry(&dir, &pk, &label)?;
+                println!("installed approver key into {}", file.display());
+            } else {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&approver_entry(&pk, &label))?
+                );
+            }
         }
         BotAction::DeferDecide {
             conv,
@@ -310,6 +331,23 @@ mod tests {
             load_owner_key(&p).unwrap().verifying_key(),
             k.verifying_key()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn owner_key_install_lands_in_a_private_dir_and_keeps_earlier_keys() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("approvers");
+        let first = load_owner_key(&d.path().join("a.key")).unwrap().verifying_key().to_bytes();
+        let second = load_owner_key(&d.path().join("b.key")).unwrap().verifying_key().to_bytes();
+        let file = install_owner_entry(&dir, &first, "mac").unwrap();
+        install_owner_entry(&dir, &second, "phone").unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&file), mode(&dir)), (0o600, 0o700));
+        let set: clawft_types::mesh_bot::ApproverSet =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert!(set.contains(&first) && set.contains(&second), "{set:?}");
     }
 
     #[test]

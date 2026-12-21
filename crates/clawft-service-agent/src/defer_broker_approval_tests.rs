@@ -44,8 +44,17 @@ fn sign(k: &SigningKey, defer_id: &str, object: &str, nonce: &str) -> SignedAppr
     )
 }
 
-/// A broker that requires owner signatures.
+/// A broker that requires owner signatures and has a chain record wired, as a
+/// daemon with a chain does.
 fn broker() -> (Arc<InteractiveDeferBroker>, Arc<Rec>) {
+    let (broker, rec) = broker_without_chain();
+    broker.set_approval_recorder(Arc::new(|_| {}));
+    (broker, rec)
+}
+
+/// A broker that requires owner signatures but has nowhere to record them
+/// (a daemon whose chain is off).
+fn broker_without_chain() -> (Arc<InteractiveDeferBroker>, Arc<Rec>) {
     let rec = Arc::new(Rec::default());
     let broker = Arc::new(InteractiveDeferBroker::new(
         rec.clone(),
@@ -368,4 +377,49 @@ async fn a_full_nonce_store_refuses_and_expired_nonces_are_pruned() {
     assert!(r.accepted, "{r:?}");
     assert_eq!(h.await.unwrap(), DeferOutcome::Allow);
     assert_eq!(broker.used_nonces.len(), 1);
+}
+
+/// Approvers set but the chain off: a signed `allow` is refused with a clear
+/// error, the waiter stays pending and the approval's nonce is not burned, so
+/// the same approval works once a record sink is wired.
+#[tokio::test]
+async fn a_signed_allow_is_refused_when_there_is_no_chain_to_record_it() {
+    let (broker, rec) = broker_without_chain();
+    let (h, id) = wait_on(&broker, &rec, "c1").await;
+    let approval = sign(&owner(), &id, &object(), N1);
+    let r = broker.decide_signed("c1", &id, DeferUserDecision::Allow, Some(&approval));
+    assert!(!r.accepted, "{r:?}");
+    let err = r.error.as_deref().unwrap();
+    assert!(err.contains("chain") && err.contains("refus"), "{err}");
+    assert!(!h.is_finished());
+    assert_eq!(broker.pending_defer_id("c1").as_deref(), Some(id.as_str()));
+    assert!(broker.used_nonces.is_empty(), "a refused allow must not burn the nonce");
+
+    broker.set_approval_recorder(Arc::new(|_| {}));
+    let ok = broker.decide_signed("c1", &id, DeferUserDecision::Allow, Some(&approval));
+    assert!(ok.accepted, "{ok:?}");
+    assert_eq!(h.await.unwrap(), DeferOutcome::Allow);
+}
+
+/// Refusing is always safe: deny and cancel need neither a signature nor a chain.
+#[tokio::test]
+async fn deny_still_works_with_no_chain() {
+    let (broker, rec) = broker_without_chain();
+    let (h, id) = wait_on(&broker, &rec, "c1").await;
+    let r = broker.decide("c1", &id, DeferUserDecision::Deny);
+    assert!(r.accepted, "{r:?}");
+    assert!(matches!(h.await.unwrap(), DeferOutcome::Deny { .. }));
+}
+
+/// No approvers configured (Open policy): behaviour is unchanged whether or
+/// not a chain is attached.
+#[tokio::test]
+async fn open_policy_allows_without_a_chain_as_before() {
+    let rec = Arc::new(Rec::default());
+    let broker = Arc::new(InteractiveDeferBroker::new(rec.clone(), Duration::from_secs(30)));
+    assert!(!broker.requires_signed_approval());
+    let (h, id) = wait_on(&broker, &rec, "c1").await;
+    let r = broker.decide("c1", &id, DeferUserDecision::Allow);
+    assert!(r.accepted, "{r:?}");
+    assert_eq!(h.await.unwrap(), DeferOutcome::Allow);
 }

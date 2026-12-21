@@ -145,9 +145,13 @@ pub async fn init(
     let journal = journal_for(chain.as_ref())?;
     let approvers = match load_approvers(runtime_dir) {
         ApproversFile::Set(s) => s,
+        ApproversFile::Legacy { set, path } => {
+            clawft_kernel::mesh_bot::warn_legacy_location_once(&path);
+            set
+        }
         ApproversFile::Absent => Arc::new(ApproverSet::default()),
         ApproversFile::Unusable(e) => {
-            tracing::warn!(error = %e, "approvers.json unusable: no owner grants or GOs verify (fail closed)");
+            tracing::warn!(error = %e, "approver keys unusable: no owner grants or GOs verify (fail closed)");
             Arc::new(ApproverSet::default())
         }
     };

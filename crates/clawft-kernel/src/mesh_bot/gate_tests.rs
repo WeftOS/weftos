@@ -1,13 +1,13 @@
-//! Gate, directory and approvers-file tests (split from `tests.rs` to keep
+//! Gate and directory tests (split from `tests.rs` to keep
 //! each file under 500 lines). Shared fixtures live in `tests.rs`.
 
 use std::sync::Arc;
 
 use chrono::{Duration, Utc};
-use clawft_types::mesh_bot::{ApproverSet, BotEngine, BotRecord, BotState, GrantRequest};
+use clawft_types::mesh_bot::{BotEngine, BotRecord, BotState, GrantRequest};
 use serde_json::{Value, json};
 
-use super::tests::{Rec, owner, owner_key, registry, uri};
+use super::tests::{Rec, owner, registry, uri};
 use super::*;
 use crate::gate::{GateBackend, GateDecision};
 
@@ -209,35 +209,6 @@ fn mesh_merge_reports_a_uri_claimed_by_two_nodes() {
     ]);
     assert_eq!(view.conflicts, vec!["weftos://mesh.bot.dev".to_string()]);
     assert_eq!(view.bots[0].node_id, "b");
-}
-
-// ── approvers file ───────────────────────────────────────────────────
-
-#[test]
-fn approvers_file_absent_valid_and_unusable() {
-    let d = tempfile::tempdir().unwrap();
-    assert_eq!(load_approvers(d.path()), ApproversFile::Absent);
-    let set = ApproverSet::from_keys(&[(owner_key().verifying_key().to_bytes(), "owner")]);
-    std::fs::write(
-        d.path().join(APPROVERS_FILE),
-        serde_json::to_vec(&set).unwrap(),
-    )
-    .unwrap();
-    assert!(matches!(load_approvers(d.path()), ApproversFile::Set(_)));
-    std::fs::write(
-        d.path().join(APPROVERS_FILE),
-        b"{\"approvers\":{\"bad\":{\"pubkey\":\"00\"}}}",
-    )
-    .unwrap();
-    assert!(matches!(
-        load_approvers(d.path()),
-        ApproversFile::Unusable(_)
-    ));
-    std::fs::write(d.path().join(APPROVERS_FILE), b"{}").unwrap();
-    assert!(matches!(
-        load_approvers(d.path()),
-        ApproversFile::Unusable(_)
-    ));
 }
 
 /// Different request: two long objects that share their first 256 bytes

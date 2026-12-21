@@ -8,15 +8,14 @@
 //! - [`directory`]: this node's bots and the merged mesh view (MB-1).
 //!
 //! Every on-disk file lives under `<runtime>/bots/` with mode 0600. The
-//! owner's approver keys are read from `<runtime>/approvers.json`, which only
-//! the owner edits.
+//! owner's approver keys are NOT in the runtime dir (bots can reach that): they
+//! are read from an owner-only directory, see [`approvers`].
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use clawft_types::mesh_bot::ApproverSet;
 use serde_json::Value;
 
+pub mod approvers;
 pub mod directory;
 pub mod gate;
 pub mod grants;
@@ -25,8 +24,15 @@ pub mod identity;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod approvers_tests;
+#[cfg(test)]
 mod gate_tests;
 
+pub use approvers::{
+    APPROVERS_DIR, APPROVERS_DIR_ENV, APPROVERS_FILE, ApproversFile, approvers_dir,
+    install_approvers, legacy_location_notice, load_approvers, load_approvers_at,
+    process_approvers_dir, warn_legacy_location_once,
+};
 pub use directory::{BotDirectory, MeshDirectory, NodeListing, merge_mesh};
 pub use gate::BotGrantGate;
 pub use grants::{GrantError, GrantRegistry};
@@ -36,8 +42,6 @@ pub use identity::{BotIdentity, BotKeyStore, IdentityError};
 pub const CHAIN_SOURCE: &str = "mesh_bot";
 /// Directory under the runtime dir.
 pub const BOTS_DIR: &str = "bots";
-/// The owner's approver keys, under the runtime dir.
-pub const APPROVERS_FILE: &str = "approvers.json";
 
 /// `<runtime>/bots`.
 pub fn bots_dir(runtime_dir: &Path) -> PathBuf {
@@ -64,46 +68,4 @@ impl BotJournal for crate::chain::ChainManager {
     fn record(&self, kind: &str, payload: Value) {
         self.append(CHAIN_SOURCE, kind, Some(payload));
     }
-}
-
-/// What `approvers.json` says.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ApproversFile {
-    /// No file: approvals stay open (pre-Phase-A behaviour).
-    Absent,
-    /// A valid set.
-    Set(Arc<ApproverSet>),
-    /// The file exists but cannot be used. Callers fail closed: an empty
-    /// set, so no signed approval verifies.
-    Unusable(String),
-}
-
-/// Read `<runtime>/approvers.json`.
-pub fn load_approvers(runtime_dir: &Path) -> ApproversFile {
-    let path = runtime_dir.join(APPROVERS_FILE);
-    match std::fs::read(&path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => ApproversFile::Absent,
-        Err(e) => ApproversFile::Unusable(format!("{}: {e}", path.display())),
-        Ok(b) => match serde_json::from_slice::<ApproverSet>(&b) {
-            Err(e) => ApproversFile::Unusable(format!("{}: {e}", path.display())),
-            Ok(set) => match validate_approvers(&set) {
-                Ok(()) => ApproversFile::Set(Arc::new(set)),
-                Err(e) => ApproversFile::Unusable(format!("{}: {e}", path.display())),
-            },
-        },
-    }
-}
-
-fn validate_approvers(set: &ApproverSet) -> Result<(), String> {
-    if set.is_empty() {
-        return Err("no approver keys".into());
-    }
-    for (id, e) in &set.approvers {
-        let pk: [u8; 32] = clawft_types::project::canon::hex_decode(&e.pubkey)
-            .ok_or_else(|| format!("approver {id}: pubkey is not 64 lowercase hex"))?;
-        if clawft_types::project::cert::key_id(&pk) != *id {
-            return Err(format!("approver {id}: key id does not match its pubkey"));
-        }
-    }
-    Ok(())
 }
