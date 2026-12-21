@@ -6506,3 +6506,83 @@ approved_by = "owner"
 # 1c31e3117e0256f3e2c50ed34593054c6d65aa3691cfebdb90efe014fc2e4b8f	sensitive-crate	crates/clawft-weave/src/infer_remote.rs	*
 # e1e81b717e64db775d64b366de0d2174eb5731db2b0634f336c0ec4562a5f1b5	sensitive-crate	crates/clawft-weave/src/project_profile.rs	*
 # .github/workflows/pr-gates.yml: one added step (vendor-marks check); passes on the existing UNSCOPED ci-workflow row, no new row needed.
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/key_rotation.rs"
+pattern     = "*"
+blob        = "5471b0257480a8a292f88a072cb027666e52a58d"
+reason      = "card 04379bb9 (audit F6, commit 5c191659e): PQ cutover rule for node and user key rotation; v2 rotation records and PqHandover carry ML-DSA-65 inside the Ed25519-signed bytes; Ed25519-only rotation after the cutover is Downgrade; retired-key material after the cutover only dual-signed; no new deps, no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/key_rotation_pq.rs"
+pattern     = "*"
+blob        = "52d6f3704c55f22dee1df6721f7e40366b5d1f36"
+reason      = "card 04379bb9 (audit F6, commit 5c191659e): PQ cutover rule for node and user key rotation; v2 rotation records and PqHandover carry ML-DSA-65 inside the Ed25519-signed bytes; Ed25519-only rotation after the cutover is Downgrade; retired-key material after the cutover only dual-signed; no new deps, no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/user_key_rotation.rs"
+pattern     = "*"
+blob        = "152b21231c50cd34e9fe11f1acb2b4ebc80f9666"
+reason      = "card 04379bb9 (audit F6, commit 5c191659e): PQ cutover rule for node and user key rotation; v2 rotation records and PqHandover carry ML-DSA-65 inside the Ed25519-signed bytes; Ed25519-only rotation after the cutover is Downgrade; retired-key material after the cutover only dual-signed; no new deps, no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/user_key_rotation_pq.rs"
+pattern     = "*"
+blob        = "ae50183cf8bf3b94888ad357fd3f74511cb61245"
+reason      = "card 04379bb9 (audit F6, commit 5c191659e): PQ cutover rule for node and user key rotation; v2 rotation records and PqHandover carry ML-DSA-65 inside the Ed25519-signed bytes; Ed25519-only rotation after the cutover is Downgrade; retired-key material after the cutover only dual-signed; no new deps, no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_runtime/supervise.rs"
+pattern     = "*"
+blob        = "3f0fcf9c896d9f0d8dcaff22308454213a39401b"
+reason      = "card 756370dd: comment-only change, the rlimit experiment reference now names docs/research/rlimit-data-experiment.md; no code, no new deps, no unsafe"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/native_bot_rpc.rs"
+pattern     = "*"
+blob        = "ef49b7bd23142bacb2f12f0bc749172d488c1487"
+reason      = "lane 086-win (board 462aabdf): one cfg attribute on parse_uri so it is only compiled where its sole caller exists (feature placement, unix); fixes dead-code under Windows clippy -D warnings; no new deps, no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/access.rs"
+pattern     = "*"
+blob        = "f0acada04ba52111cdbc5c4fd96305c1200efbf3"
+reason      = "grant table saved owner-only (write_atomic_private); test added (card fd0bd06d follow-up, owner OK 2026-12-20)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/fs.rs"
+pattern     = "*"
+blob        = "12ec982bfc3cf963f14a19b756e2c89e9ef40db3"
+reason      = "new write_atomic_private helper over the reviewed write_private (0600 temp file, create_new, rename); test added (card fd0bd06d follow-up, owner OK 2026-12-20)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/service.rs"
+pattern     = "*"
+blob        = "48357eb7fc9f7e7c141b78a743d6a82ecc67bfcf"
+reason      = "service state persisted through write_atomic_private (0600); one-line call swap; test added (card fd0bd06d follow-up, owner OK 2026-12-20)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/share.rs"
+pattern     = "*"
+blob        = "3771eaf52aab99e40baa80120a25f07cf18a9390"
+reason      = "EDITOR_AGENT_DIRS also refuses the pre-rename .grok tree (older hosts still read it); only widens the refused set, doc comment updated (card aa0d4f64, 2026-12-20 owner decision)"
+approved_by = "owner"
