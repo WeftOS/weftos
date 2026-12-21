@@ -6778,3 +6778,43 @@ pattern     = "*"
 blob        = "fbc0c78f625e7a9421333ea328c24320d3a4f93e"
 reason      = "card 2b9a029e: weaver identity cutover user|node performs the one-time ML-DSA-65 cutover (dry run unless --yes; refuses without the held ML-DSA-65 key; idempotent); history checks the held key; rotate-key and migrate user-key --rotate refuse after a cutover; no new deps, no unsafe; reviewed file version"
 approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/identity_cmd.rs"
+pattern     = "*"
+blob        = "86e73e4176b848587cd6d32400d407375e19e49d"
+reason      = "lane 086-cutfix (follow-up to card 2b9a029e): identity cutover node refuses a running node daemon (kernel.lock probe, fail closed), user verb answers an already-cut-over identity before taking the chain lock, readable daemon refusal, resume dry-run text, journal pre-flight warning; no new deps, no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/instance_lock.rs"
+pattern     = "*"
+blob        = "6678a15a05cfdf035a94fce8c338f1f7e71aa097"
+reason      = "lane 086-cutfix (follow-up to card 2b9a029e): identity cutover node refuses a running node daemon (kernel.lock probe, fail closed), user verb answers an already-cut-over identity before taking the chain lock, readable daemon refusal, resume dry-run text, journal pre-flight warning; no new deps, no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/node_key_cutover.rs"
+pattern     = "*"
+blob        = "13a3df80918f47bbea94ee1df08e979ecaeafefc"
+reason      = "lane 086-cutfix (follow-up to card 2b9a029e): identity cutover node refuses a running node daemon (kernel.lock probe, fail closed), user verb answers an already-cut-over identity before taking the chain lock, readable daemon refusal, resume dry-run text, journal pre-flight warning; no new deps, no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/user_key_cutover.rs"
+pattern     = "*"
+blob        = "163f787a88bd8397dde272b2de9f83a42400f619"
+reason      = "lane 086-cutfix (follow-up to card 2b9a029e): identity cutover node refuses a running node daemon (kernel.lock probe, fail closed), user verb answers an already-cut-over identity before taking the chain lock, readable daemon refusal, resume dry-run text, journal pre-flight warning; no new deps, no unsafe; reviewed file version"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/user_key_rotate.rs"
+pattern     = "*"
+blob        = "4c44d5cb81fee17554740e1cf715a8a5eba91152"
+reason      = "lane 086-cutfix (follow-up to card 2b9a029e): identity cutover node refuses a running node daemon (kernel.lock probe, fail closed), user verb answers an already-cut-over identity before taking the chain lock, readable daemon refusal, resume dry-run text, journal pre-flight warning; no new deps, no unsafe; reviewed file version"
+approved_by = "owner"
