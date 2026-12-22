@@ -1,0 +1,8 @@
+name = "WeftGov"
+version = "0.1.0"
+defaultTargets = ["WeftGov"]
+
+# Stdlib only: no Mathlib, no dependencies (docs/research/lean-governance-proofs-2026-12-08.md Q11).
+
+[[lean_lib]]
+name = "WeftGov"
