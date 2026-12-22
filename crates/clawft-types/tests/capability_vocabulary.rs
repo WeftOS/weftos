@@ -19,8 +19,12 @@ fn repo_path(rel: &str) -> PathBuf {
         .join(rel)
 }
 
+/// Reads a repo file with LF line endings. The vocabulary pin is a digest of the LF text; a Windows
+/// checkout may have turned the file into CRLF.
 fn read(rel: &str) -> String {
-    std::fs::read_to_string(repo_path(rel)).unwrap_or_else(|e| panic!("read {rel}: {e}"))
+    std::fs::read_to_string(repo_path(rel))
+        .unwrap_or_else(|e| panic!("read {rel}: {e}"))
+        .replace("\r\n", "\n")
 }
 
 fn pin() -> VocabularyPin {
@@ -134,7 +138,7 @@ fn vocabulary_doc_is_current() {
     if std::env::var_os("WEFTOS_REGEN_DOCS").is_some() {
         std::fs::write(&doc, &generated).expect("write generated doc");
     }
-    let committed = std::fs::read_to_string(&doc).unwrap_or_default();
+    let committed = std::fs::read_to_string(&doc).unwrap_or_default().replace("\r\n", "\n");
     assert!(
         committed == generated,
         "docs/reference/capability-vocabulary.md is stale; regenerate with \
