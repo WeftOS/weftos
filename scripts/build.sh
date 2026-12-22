@@ -1845,6 +1845,12 @@ NPM_AUDIT_ALLOW=(
     # the pinned ruflo tarball, so the lock cannot be regenerated until the pin moves.
     "root GHSA-mrhx-c7xc-m3w5 2026-12-31"
     "root GHSA-27r3-jxmh-p828 2026-12-31"
+    # 2026-12-22, dev tooling only (agentic-flow -> axios, pipenet -> axios and koa; both are
+    # "dev": true in the lock). The fixes are in range (axios >1.20.0, koa >3.3.0), but npm 12
+    # refuses to re-resolve the pinned @claude-flow/cli tarball, so `npm audit fix` cannot
+    # regenerate the root lock until the pin moves.
+    "root GHSA-6746-99mh-37fc 2027-01-31"
+    "root GHSA-hmmp-q352-cg4j 2027-01-31"
 )
 
 # Print the >=level advisories in an `npm audit --json` document that are not

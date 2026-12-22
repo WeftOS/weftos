@@ -273,6 +273,20 @@ scripts/build.sh ui
   Removing it would also clear the `braces` residual above, but it is left in place pending
   an owner decision.
 
+## 2026-12-22: axios and koa via pinned ruflo tooling (allowlisted residual)
+
+First PR Gates run on the weftos-ci runners for 0.8.6-rc.1 found two new high advisories in the root
+lockfile: axios 1.7.6 to 1.20.0, prototype-polluted unsubscribe in fetch signal cleanup
+(GHSA-6746-99mh-37fc), and koa <= 3.3.0, Host header validation bypass (GHSA-hmmp-q352-cg4j).
+Both are `dev` in the lock and reach it through `agentic-flow` (axios) and `pipenet` (axios, koa), that
+is, the pinned ruflo developer tooling, which is not shipped in any WeftOS artifact. The fixed
+versions are inside the existing ranges, but `npm audit fix --package-lock-only` fails: npm refuses
+to re-resolve the pinned `@claude-flow/cli` tarball. Allowlisted in `NPM_AUDIT_ALLOW`
+(scripts/build.sh) until 2027-01-31.
+
+**Revisit when:** the ruflo pin moves (the lock can then be regenerated), or by the expiry date.
+`docs/src` and `clawft-ui` have no findings after the parse5 fix of the same day.
+
 ## 2026-10-23: toml <= 5.0.0 via pinned ruflo tooling (allowlisted residual)
 
 New high advisories in `toml` (quadratic and CPU DoS in `toml.parse()`):
