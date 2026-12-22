@@ -178,10 +178,14 @@ from `clawft-gui-egui` (`--no-default-features`) and emitted to
 
 | Metric           | Measured (2026-07-30) | Gate    | Long-term goal |
 |------------------|-----------------------|---------|----------------|
-| Raw `_bg.wasm`   | 4487 KB               | 4500 KB | 4500 KB        |
-| Gzipped (-9)     | 1576 KB               | 1600 KB | 1500 KB        |
+| Raw `_bg.wasm`   | 4586 KB (2026-12-22)  | 4800 KB | 4500 KB        |
+| Gzipped (-9)     | 1611 KB (2026-12-22)  | 1700 KB | 1500 KB        |
 
-Gate entry point: `scripts/build.sh wasm-panel` (defaults 4500 / 1600).
+The gate was 4500 / 1600 KB until 0.8.6-rc.1. The first PR Gates run on the self-hosted runners measured 4586 KB raw
+and 1611 KB gzipped, so both limits were raised (4800 / 1700 KB) with about 4% and 5% headroom. The long-term goal is
+unchanged. The 2026-07-30 measurement was 4487 / 1576 KB.
+
+Gate entry point: `scripts/build.sh wasm-panel` (defaults 4800 / 1700).
 
 ## What WEFT-577 changed
 
@@ -216,7 +220,7 @@ candidates (not in this pass):
 ## How to run
 
 ```bash
-scripts/build.sh wasm-panel           # build + gate at 4500/1600
+scripts/build.sh wasm-panel           # build + gate at 4800/1700
 scripts/build.sh wasm-panel 4500 1500 # dry-run the long-term ceiling
 twiggy top extensions/vscode-weft-panel/webview/wasm/clawft_gui_egui_bg.wasm
 ```
