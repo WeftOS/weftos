@@ -418,6 +418,9 @@ pub fn resolve_with(i: &ResolveInputs) -> Result<Resolution, ResolveError> {
     })
 }
 
-#[cfg(test)]
+// The fixtures write Unix absolute runtime dirs (`/rt/manifest`, which is not absolute on
+// Windows) and put `Path::display()` into TOML basic strings (backslashes), so on Windows
+// the manifests never load. Unix only until the fixtures are ported.
+#[cfg(all(test, unix))]
 #[path = "resolve_tests.rs"]
 mod tests;
