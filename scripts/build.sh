@@ -741,6 +741,22 @@ cmd_ui_e2e() {
     timer_end
 }
 
+cmd_browser_docker_smoke() {
+    header "Browser harness docker smoke"
+    local script="$ROOT/scripts/ci/browser-harness-docker-smoke.sh"
+    if [ ! -x "$script" ]; then
+        fail "scripts/ci/browser-harness-docker-smoke.sh not found or not executable"
+        return 1
+    fi
+    timer_start
+    if [ "$DRY_RUN" = true ]; then
+        printf "  ${YELLOW}DRY${NC}   scripts/ci/browser-harness-docker-smoke.sh\n"
+    else
+        "$script"
+    fi
+    timer_end
+}
+
 cmd_releases_mdx() {
     header "Regenerating docs releases.mdx from CHANGELOG.md"
     if [ ! -x "$ROOT/scripts/build-releases-mdx.sh" ]; then
@@ -3307,6 +3323,9 @@ ${BOLD}Commands:${NC}
                   Override tag with CLAWFT_UI_DOCKER_TAG=...
   ui-e2e          Run the clawft-ui Playwright E2E suite (WEFT-314).
                   Installs npm deps + chromium on first run.
+  browser-docker-smoke
+                  Serve the browser harness pkg from nginx in a container and probe the assets
+                  (needs a prior `browser` or `test-browser` run for pkg/).
   releases-mdx    Regenerate docs/src/content/docs/weftos/vision/releases.mdx
                   from CHANGELOG.md (also runs as --check before commits)
   wasm-project [guest|runner|all]
@@ -3813,6 +3832,7 @@ main() {
         docker-smoke) cmd_docker_smoke ;;
         ui-e2e)       cmd_ui_e2e ;;
         releases-mdx) cmd_releases_mdx ;;
+        browser-docker-smoke) cmd_browser_docker_smoke ;;
         all)          cmd_all ;;
         test)         cmd_test ;;
         test-browser) cmd_test_browser ;;
