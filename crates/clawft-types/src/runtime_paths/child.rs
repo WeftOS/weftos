@@ -194,6 +194,7 @@ mod tests {
         RuntimePaths::child_with(Path::new("/h"), ID, "/work/p").unwrap()
     }
 
+    #[cfg(unix)] // Unix path literals in the fixture; not portable to Windows yet
     #[test]
     fn layout_table() {
         let p = child();
@@ -277,6 +278,7 @@ mod tests {
         assert!(p.project_key().unwrap().is_absolute());
     }
 
+    #[cfg(unix)] // Unix path literals in the fixture; not portable to Windows yet
     #[test]
     fn revoked_marker_is_one_path_for_parent_and_child() {
         let run_root = Path::new("/iso/run");
@@ -295,6 +297,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)] // Unix path literals in the fixture; not portable to Windows yet
     #[test]
     fn child_at_honours_explicit_run_dir() {
         let p = RuntimePaths::child_at("/iso/run", ID, "/p").unwrap();

@@ -607,6 +607,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)] // Unix path literals in the fixture; not portable to Windows yet
     #[test]
     fn captured_runtime_dir_is_absolute_and_blank_is_unset() {
         assert_eq!(capture_runtime_dir(None), None);
@@ -630,6 +631,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)] // Unix path literals in the fixture; not portable to Windows yet
     #[test]
     fn user_root_env_override_and_blank_env() {
         let home = Path::new("/h");
