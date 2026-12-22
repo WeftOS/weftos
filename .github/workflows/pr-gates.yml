@@ -235,7 +235,8 @@ jobs:
           #   clawft-platform — FS/path/env abstractions
           #   clawft-types    — shared types, pure/portable
           #   clawft-cow-memory — macOS __errno_location shim (rvf)
-          cargo test \
+          # --no-fail-fast: one run lists every failing crate instead of stopping at the first.
+          cargo test --no-fail-fast \
             -p clawft-rpc \
             -p clawft-platform \
             -p clawft-types \
