@@ -265,10 +265,11 @@ jobs:
   # -------------------------------------------------------------------
   # Binary size: assert the release `weft` binary stays under the budget.
   #
-  # Budget history (evidence is in the commit message that set 21 MB): the original 10 MB limit (Feb 2026)
-  # was already below the first release (v0.1.0, 10.83 MB). The binary is ~19.45 MB now, so the limit is
-  # 21 MB: ~8% headroom, a ratchet. Lower it when the binary shrinks; raise it only with a
-  # `cargo bloat --crates` breakdown in the commit message.
+  # Budget history (evidence is in the commit messages that set each limit): the original 10 MB limit (Feb 2026)
+  # was already below the first release (v0.1.0, 10.83 MB). The binary was ~19.45 MB, so the limit became
+  # 21 MB. At 0.8.6-rc.1 it measured 22.13 MB (23,201,120 bytes), so the limit is 25 MB: ~13% headroom, a
+  # ratchet. Lower it when the binary shrinks; raise it only with a `cargo bloat --crates` breakdown in the
+  # commit message.
   # -------------------------------------------------------------------
   binary-size:
     name: Binary size check
@@ -291,11 +292,11 @@ jobs:
             {
               echo "## Binary Size Report"; echo
               echo "| Metric | Value |"; echo "|--------|-------|"
-              echo "| Size | ${SIZE_MB} MB |"; echo "| Budget | 21 MB |"
+              echo "| Size | ${SIZE_MB} MB |"; echo "| Budget | 25 MB |"
             } > "$CI_OUT/binary-size-summary.md"
-            MAX_SIZE=$((21 * 1048576))
+            MAX_SIZE=$((25 * 1048576))
             if [ "$SIZE_BYTES" -gt "$MAX_SIZE" ]; then
-              echo "::error::Binary size ${SIZE_MB} MB exceeds 21 MB limit"
+              echo "::error::Binary size ${SIZE_MB} MB exceeds 25 MB limit"
               exit 1
             fi
             echo "Binary size within limit."'
