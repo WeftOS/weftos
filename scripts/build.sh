@@ -752,7 +752,7 @@ cmd_browser_docker_smoke() {
     if [ "$DRY_RUN" = true ]; then
         printf "  ${YELLOW}DRY${NC}   scripts/ci/browser-harness-docker-smoke.sh\n"
     else
-        "$script"
+        "$script" --build
     fi
     timer_end
 }
@@ -3328,7 +3328,7 @@ ${BOLD}Commands:${NC}
                   Installs npm deps + chromium on first run.
   browser-docker-smoke
                   Serve the browser harness pkg from nginx in a container and probe the assets
-                  (needs a prior `browser` or `test-browser` run for pkg/).
+                  (builds pkg/ first with `scripts/build.sh browser`).
   releases-mdx    Regenerate docs/src/content/docs/weftos/vision/releases.mdx
                   from CHANGELOG.md (also runs as --check before commits)
   wasm-project [guest|runner|all]
