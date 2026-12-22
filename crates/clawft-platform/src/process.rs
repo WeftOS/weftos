@@ -110,6 +110,8 @@ mod tests {
         assert!(output.stderr.is_empty());
     }
 
+    // Runs `pwd` in `/tmp`: neither exists on Windows.
+    #[cfg(unix)]
     #[tokio::test]
     async fn test_run_with_working_dir() {
         let spawner = NativeProcessSpawner;
