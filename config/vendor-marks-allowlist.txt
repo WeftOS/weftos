@@ -268,7 +268,7 @@ docs/research/tapestry-weftos-mcp-bridge-2026-07-30.md 8   # history; dated rese
 docs/research/team-bus-codex-weftos-design.md 50   # history; dated research or handoff
 docs/research/team-bus-codex-weftos-hosts.md 49   # history; dated research or handoff
 docs/research/team-bus-codex-weftos-review.md 17   # history; dated research or handoff
-docs/src/content/docs/weftos/vision/releases.mdx 17   # history
+docs/src/content/docs/weftos/vision/releases.mdx 27   # history (the vendor-name changelog entry moves out of Unreleased with the rc.1 section)
 docs/weftos/sprint11-symposium/v0.1.0-release-notes.md 1   # history
 config/diff-gate-approvals.toml 6   # owner-written approval ledger; agents never edit it
 docs/grok-build-fork/adr/gbf-002-mesh-bots-and-cos-top-bot.md 20   # history; design docs of the Tapestry fork that name its upstream; directory rename deferred (see lane report)

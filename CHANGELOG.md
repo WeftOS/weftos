@@ -7,7 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.6-rc.1] - 2026-12-21
+
+Release candidate for 0.8.6. The range is `v0.8.5` to the rc.1 tip. It is a fast follow so the
+post-quantum key work and the mesh bots can be tested on a fleet. `weaver update` offers only
+non-prerelease releases, so a node gets this candidate by installing the tag directly.
+
+### Added
+- **Post-quantum key rotation cutover: `weaver identity cutover user|node [--dry-run] [--yes]`.**
+  Rotation records now carry the ML-DSA-65 key (v2 records). Verifiers at this version accept them;
+  v0.8.5 verifiers reject them, so move every node to this version before cutting any identity over.
+  The verb is a dry run unless `--yes` is given, refuses without a held ML-DSA-65 key, is idempotent,
+  and on a node refuses while the node daemon runs (`weaver kernel stop` first; node also takes
+  `--grace-period-secs`). Run it one identity at a time. Nothing is cut over by installing the rc.
+- **Mesh bots, Phase A.** Bot identity, a grant registry and bot gate, a directory, a native bot host
+  with `mesh.bot.start|stop|list|lookup` RPC and `weaver bot`, an `agent` workload kind (native only),
+  and owner-signed approvals on governance Defer. The owner approver list moves out of the runtime
+  directory to `$WEFTOS_APPROVERS_DIR`, else `~/.weftos/approvers/` (directory 0700, file 0600); an
+  old runtime-directory file is still read, with a warning, and never deleted. `weaver bot owner-key
+  <key> --install` installs a key. With the chain off, signed allows are refused.
+- **cow-memory `ComposedMemory` (ADR-128 T1.1 to T1.4).** Sealed layers under a writable tip, an
+  `embedder_id` and dimension stamp that is enforced on open, durable per-vector text and tags through
+  RVF per-record metadata, and an opt-in ECC `CausalGraphSnap` dual-write with prefer-read in the
+  kernel persistence layer.
+- `scripts/build.sh clippy-windows` lints the real `x86_64-pc-windows-msvc` target through cargo-xwin
+  when it and the msvc rustup target are installed (`WINDOWS_CLIPPY_ABI=gnu` keeps the mingw path).
+
 ### Changed
+- **Outbound TLS offers the `X25519MLKEM768` hybrid key exchange** through the aws-lc-rs provider.
+  The `reqwest` client keeps the ring provider and does not offer it.
+- `jsonwebtoken` moves to 12 and `rsa` to 0.10; `weftos-leaf-types` is 0.1.2 and `eml-core` 0.1.1.
 - **Vendor-name pass: the hosted API and the agent host are named by role, not by vendor.**
   New names: provider id and config key `hosted` (was `xai`), `voice.hosted` and voice modes
   `hosted_s2s` / `hosted_hybrid` (were `voice.xai`, `xai_s2s`, `xai_hybrid`), `WEFTOS_HOSTED_API_KEY`
@@ -19,6 +48,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   endpoint or model: set `providers.hosted.apiBase` and `voice.hosted.endpoint` / `realtime_model`.
   `scripts/vendor-marks-check.sh` (gate check 19, `scripts/build.sh vendor-marks-check`) keeps the
   removed names out of code, config, scripts and live docs.
+
+### Security
+- The `jsonwebtoken` and `rsa` moves clear RUSTSEC-2023-0071 and RUSTSEC-2026-0387; the root and docs
+  npm lockfiles clear the open Dependabot alerts.
+- weftos-store writes its service state and grant table owner-only (mode 0600).
+
+### Fixed
+- LeWM `rvf_segment` uses checked 32-bit length arithmetic, with boundary tests.
+- Two `ComposedMemory` promote bugs found by the reference-model test.
 
 ## [0.8.5] - 2026-12-19
 
@@ -2639,7 +2677,8 @@ data structure as an interactive, drillable topology graph.
 - Release profile with LTO, strip, single codegen unit, and abort-on-panic
 - 1,029 tests across the workspace
 
-[Unreleased]: https://github.com/WeftOS/weftos/compare/v0.8.5...HEAD
+[Unreleased]: https://github.com/WeftOS/weftos/compare/v0.8.6-rc.1...HEAD
+[0.8.6-rc.1]: https://github.com/WeftOS/weftos/compare/v0.8.5...v0.8.6-rc.1
 [0.8.5]: https://github.com/WeftOS/weftos/compare/v0.8.4...v0.8.5
 [0.8.5-rc.1]: https://github.com/WeftOS/weftos/compare/v0.8.4...v0.8.5-rc.1
 [0.8.4]: https://github.com/WeftOS/weftos/compare/v0.8.3...v0.8.4
