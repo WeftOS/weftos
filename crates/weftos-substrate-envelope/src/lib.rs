@@ -125,6 +125,9 @@ pub enum VerifyError {
     /// to its author id, or whose author is registered as a daemon (which
     /// never signs the classical edge form).
     RelayedKeyMismatch,
+    /// A relayed edge envelope's author is not enrolled. A key that derives
+    /// to its author id is not enough on its own.
+    EdgeNotEnrolled,
 }
 
 impl VerifyError {
@@ -145,6 +148,7 @@ impl VerifyError {
             Self::PqDowngrade => "pq_downgrade",
             Self::BadPostQuantumSignature => "bad_pq_signature",
             Self::RelayedKeyMismatch => "relayed_key_mismatch",
+            Self::EdgeNotEnrolled => "edge_not_enrolled",
         }
     }
 }
@@ -166,6 +170,7 @@ impl fmt::Display for VerifyError {
             Self::RelayedKeyMismatch => {
                 "relayed edge key does not derive to its author, or the author is a daemon"
             }
+            Self::EdgeNotEnrolled => "relayed edge author is not enrolled",
         };
         f.write_str(msg)
     }

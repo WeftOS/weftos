@@ -22,6 +22,11 @@
 //! [`DenialBudgets`](crate::substrate_signed::DenialBudgets), so every gate
 //! denial is chained as `substrate.write.denied` within its budget.
 //!
+//! A relayed **edge** write is also refused unless its author is enrolled
+//! (ADR-063 amendment 7). Nothing enrols an edge id yet, so relayed edge
+//! writes are off (`relay_inner_failed`, `edge_not_enrolled`); relayed and
+//! direct daemon writes are unaffected.
+//!
 //! Before any decoding or signature work, each admitted peer is held to a
 //! frame budget, an in-flight queue and a refusal budget ([`SyncLimits`]):
 //! over-limit frames are refused (`rate_limited`, `in_flight_limit`), and a

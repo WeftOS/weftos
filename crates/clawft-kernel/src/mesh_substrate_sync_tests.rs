@@ -144,6 +144,13 @@ impl Rig {
         }
     }
 
+    /// Test-only enrolment of leaf `l`. A new rig has nothing enrolled, as
+    /// in production.
+    fn enrol_leaf(&self) {
+        let registry = self.rt.node_registry().expect("registry set");
+        registry.enrol_edge_for_test(&self.l.id);
+    }
+
     pub(super) fn receive(&self, from: &Daemon, payload: &Value) -> SyncOutcome {
         self.sync
             .receive(&from.ctx(), payload, unix_now_ms())
@@ -309,6 +316,7 @@ fn downgraded_classical_remote_envelopes_are_refused() {
 #[test]
 fn relayed_edge_write_applies_under_the_leafs_authorship() {
     let rig = Rig::new();
+    rig.enrol_leaf();
     let path = rig.l.path();
     let seal = rig
         .a
@@ -325,6 +333,7 @@ fn relayed_edge_write_applies_under_the_leafs_authorship() {
 #[test]
 fn relay_reseal_with_tampered_inner_is_refused() {
     let rig = Rig::new();
+    rig.enrol_leaf();
     let path = rig.l.path();
     let seal = rig
         .a
@@ -359,6 +368,7 @@ fn relay_reseal_with_tampered_inner_is_refused() {
 #[test]
 fn replay_of_a_relayed_envelope_is_refused_or_a_noop() {
     let rig = Rig::new();
+    rig.enrol_leaf();
     let path = rig.l.path();
     let t0 = unix_now_ms();
     let at = |seq| Stamp { seq, ts_ms: t0 };
@@ -419,6 +429,7 @@ fn replay_of_a_relayed_envelope_is_refused_or_a_noop() {
 #[test]
 fn relay_claiming_another_nodes_authorship_is_refused() {
     let rig = Rig::new();
+    rig.enrol_leaf();
     let path = rig.l.path();
     // The seal names c as the relay, signed with a's keys.
     let claims_c = RelayEnvelope::seal(
@@ -562,3 +573,9 @@ async fn an_envelope_sent_over_the_mesh_lands_on_the_peer() {
     );
     assert_eq!(rig.read(rig.a.id(), &path), Some(json!(true)));
 }
+
+#[path = "mesh_substrate_sync_exploit_tests.rs"]
+mod exploit;
+
+#[path = "mesh_substrate_sync_enrolment_tests.rs"]
+mod enrolment;
