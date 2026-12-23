@@ -1,12 +1,13 @@
 #!/bin/sh
-# Fails if any theorem uses an axiom outside the permitted set, or any `sorry` exists in the sources.
+# Fails on any of: a `sorry` / `native_decide` in the sources (this covers `example`s, which leave no
+# declaration behind), a build warning, or a failure of `tools/AxiomAudit.lean`, which decides inside
+# Lean: no project `axiom`, no axiom outside the permitted set, every source imported, theorems found.
 set -eu
 cd "$(dirname "$0")/.."
 if grep -rn --include='*.lean' -E '\bsorry\b|native_decide|Lean\.ofReduceBool' WeftGov WeftGov.lean; then
   echo "FAIL: sorry / native_decide found in sources" >&2; exit 1
 fi
-out=$(lake env lean tools/AxiomAudit.lean)
-echo "$out"
-bad=$(echo "$out" | grep -o '\[.*\]' | tr -d '[]' | tr ',' '\n' | sed 's/^ *//' | grep -v -E '^(propext|Quot\.sound|Classical\.choice)$' | grep -v '^$' || true)
-if [ -n "$bad" ]; then echo "FAIL: forbidden axioms: $bad" >&2; exit 1; fi
-echo "OK: all theorems use only propext / Quot.sound / Classical.choice"
+# Build first: the audit reads compiled files, and stale ones would hide a change.
+lake build --wfail
+lake env lean tools/AxiomAudit.lean
+echo "OK: all declarations use only propext / Quot.sound / Classical.choice"
