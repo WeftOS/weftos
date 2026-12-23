@@ -1,6 +1,6 @@
 # ADR-092: Cluster-wide GovernanceRule distribution
 
-- **Status**: Accepted (foundation)
+- **Status**: Accepted (foundation); merge and escalation amended 2026-12-23 (F2)
 - **Closes / tracks**: WEFT-146
 - **Date**: 2026-07-31
 - **Related**: ADR-089 (ExoChain DAG merge / split-brain), governance engine
@@ -22,16 +22,24 @@ Introduce `crates/clawft-kernel/src/rule_distribution.rs`:
 
 | Type | Role |
 |------|------|
-| `VersionedRule` | rule + version + origin_node + updated_at |
+| `VersionedRule` | rule + version + origin_node + updated_at + optional signed `LooseningClaim` |
 | `RuleGossipEnvelope` | wire payload for full/partial push |
-| `RuleDistribution` | local store: upsert, merge (LWW), escalate |
+| `RuleDistribution` | local store: upsert, merge (set union), escalate |
+| `LooseningAuthority` | Ed25519 keys whose signature may loosen; empty by default |
 | `EscalationOutcome` | `LocalStand` \| `Forward { peer, rule_id, peer_version }` |
 
-**Merge**: last-writer-wins on `(version, updated_at_unix, origin_node)`.
+**Merge**: a node keeps every record it has seen, by content hash, and merge
+is set union. All records of a rule apply together until superseded. A record
+supersedes others only through a `LooseningClaim` that names their hashes and
+is signed by a key in the receiver's `LooseningAuthority`; otherwise it is
+refused. So unsigned gossip can only tighten, and `version` orders nothing.
+Proofs: `formal/WeftGov/Merge.lean`. (Until 2026-12-23 merge was
+last-writer-wins on `(version, updated_at_unix, origin_node)`, which let any
+peer disable a rule: finding F2.)
 
-**Escalation**: on local `Deny`, if any remote hint has a strictly higher
-version for a relevant rule, return `Forward` and append an
-`EscalationRecord`.
+**Escalation**: a local `Deny` always stands and is recorded as an
+`EscalationRecord`. `Forward` is not produced: it trusted a peer's unsigned
+version claim. Whether to keep cross-node forwarding is open (finding F3).
 
 Mesh transport wiring (actually sending `RuleGossipEnvelope` over
 `mesh_ipc`) is left to a follow-up; the types are serde-ready.

@@ -14,7 +14,7 @@ single-node case (G0) and left rule distribution and merge order (G3, card `bb4d
 - **One real bug found and fixed:** `RuleDistribution::merge` did not converge on an exact version
   tie (F4 below).
 - **Two owner decisions** (F1 exemption beats overlay deny, since closed: the deny wins; F2
-  last-writer-wins can loosen) and
+  last-writer-wins can loosen, since closed: gossip is tighten-only) and
   **one inert feature** (F3 cross-node escalation never forwards).
 - No way was found for a Warning or Advisory rule, a rule position, or a gossip delivery order to turn a
   Deny or Escalate into a Permit. The ways a permit can beat a deny are the ones listed in
@@ -86,19 +86,17 @@ Consequences:
 
 ### Rule distribution (`rule_distribution.rs`)
 
-- `merge` (`:165`) is last-writer-wins per rule id: higher `version`, then higher `updated_at_unix`,
-  then greater `origin_node` (`remote_wins`, `:192`). Ids are exact strings; the overlay's
-  case-insensitive collision check (`norm_id`) does not apply here.
-- Two rules with the same id from different origins are not merged field by field; one body replaces
-  the other entirely. Strictness plays no part.
-- `active_rules()` (`:140`) iterates a `HashMap`, so each node feeds its engine the rules in a different
-  order. Decisions are the same (see above); the reason text can differ between nodes.
-- `set_version` (`:146`) is a sum of versions. Two different sets can have the same sum, so it is only
-  a cheap "might differ" hint, never an equality check. G3's compile-and-compare is what would replace
-  it.
-- Nothing in this module signs or authenticates an envelope. In this tree `RuleDistribution` is
-  exported (`lib.rs:642`) and used by `workload_governance` tests and docs only; the daemon builds its
-  gate from the overlay runtime's effective rules (`overlay_runtime.rs:571-590`), not from gossip.
+(Rewritten 2026-12-23 for the F2 fix.)
+
+- `merge` is a union of records per rule id, named by content hash. Every record applies until a
+  signed claim supersedes it; no version, time or origin decides anything. Ids are exact strings; the
+  overlay's case-insensitive collision check (`norm_id`) does not apply here.
+- Two bodies with the same id are both loaded, so neither has to be judged the stricter one.
+- `active_rules()` lists identical bodies once, in the same order on every node with the same records.
+- `set_version` is a fingerprint of the record set. The copy in an envelope is the sender's claim.
+- Envelopes are not authenticated; only loosening claims are signed. In this tree `RuleDistribution`
+  is used by `workload_governance` tests and docs only; the daemon builds its gate from the overlay
+  runtime's effective rules (`overlay_runtime.rs`), not from gossip.
   So the hazards below are not reachable from a running daemon today.
 
 ### What else decides the verdict on a node
@@ -132,13 +130,13 @@ the reply and which is `true` exactly when F1 applied. No fork change was needed
    hard-deny rule selects stays refused. Every other block is still exemptable and witnessed as
    `governance.grant`. Tests in `governance_g3_order_tests.rs`; differential test against the Lean
    `gateFixed` in `tests/governance_gate_drt.rs`.
-2. **F2, last-writer-wins can loosen.** A higher-version rule with `active = false`, a lower severity,
-   or no `force_on_match` replaces a blocking rule on every node it reaches (`merge`,
-   `remote_wins`). There is no authority check on the envelope, and the version counter saturates at
-   `u64::MAX` (`:53`), after which that rule can no longer be edited by a higher version. Not reachable
-   from the daemon today (see above). **Owner decision** before gossip is wired in: sign envelopes by
-   origin, and decide whether a remote edit may loosen at all (tighten-only like the overlay, or loosen
-   only from an authorised origin). Pinned by `known_hazard_a_newer_edit_can_loosen_a_rule_everywhere`.
+2. **F2, last-writer-wins could loosen. Fixed** (owner decision 2026-12-22: gossip is tighten-only).
+   Merge used to replace a rule with any higher version, unsigned. It is now a union of records that
+   all apply; only a claim signed by an authorised key supersedes one, and the authorised set is empty
+   by default. Proved in `formal/WeftGov/Merge.lean`, checked by `tests/rule_merge_drt.rs` and
+   `tests/rule_gossip_tighten_only.rs`. The remaining cost: an unsigned peer can still tighten, up to
+   denying everything, and only an authorised key can undo that. Settle key custody and sender
+   authentication before gossip is wired in.
 3. **Zero effect.** A blocking rule without `force_on_match` does not fire for a caller that sends no
    effect (`:1355`). Not a bug; a rule-authoring rule. Use `force_on_match` for tool-call rules.
 4. **Selector evasion.** `tool_selector` trusts the request's `tool` or `gate_action` context key
@@ -154,21 +152,16 @@ the reply and which is `true` exactly when F1 applied. No fork change was needed
 
 | # | Finding | Closure |
 |---|---|---|
-| F4 | `merge` did not converge on an exact version tie (same version, time and origin, different body): each node kept whichever body it saw first, so the cluster stayed split for good. | **Fixed** in `rule_distribution.rs` (`body_wins`): the stricter body wins (active, higher severity, `force_on_match`), then the serialized text, so the result is the same in every order. Test `exact_version_tie_converges_and_the_stricter_body_wins` fails without the fix. |
+| F4 | `merge` did not converge on an exact version tie (same version, time and origin, different body): each node kept whichever body it saw first, so the cluster stayed split for good. | **Fixed** in `rule_distribution.rs`; the F2 merge has no ties at all. |
 | F1 | Exemption beats overlay deny. | **Fixed** by owner decision: the hard deny wins. |
-| F2 | LWW can loosen; envelopes unauthenticated. | **Owner decision**, pinned by test. |
-| F3 | `escalate` can never forward after a real merge: `merge` accepts any higher version, so no remote hint stays above the local version, and `Forward` only occurs in the unit test that writes `remote_hints` directly. Local deny always stands, which is the safe side. | **Owner decision** (ADR-092 amendment, per `docs/plans/governance-isop-spike.md` G3). Pinned by `known_gap_escalation_cannot_forward_after_a_real_merge`. |
+| F2 | LWW could loosen; envelopes unauthenticated. | **Fixed** by owner decision: tighten-only merge, signed loosening. |
+| F3 | `escalate` could never forward after a real merge. With F2 the version hints are gone and a local deny always stands. | **Owner decision** whether to keep cross-node forwarding (ADR-092). Pinned by `a_local_deny_never_forwards_on_a_peers_word`. |
 
 ## Tests added
 
-In `rule_distribution.rs` (`mod tests`):
-
-- `exact_version_tie_converges_and_the_stricter_body_wins` (the fix)
-- `merge_converges_in_every_delivery_order` (6 orders of 3 envelopes, plus re-delivery is a no-op)
-- `converged_nodes_decide_alike_whatever_order_their_rules_load_in` (both orders of the load, both
-  human-approval settings, six requests)
-- `known_hazard_a_newer_edit_can_loosen_a_rule_everywhere` (F2)
-- `known_gap_escalation_cannot_forward_after_a_real_merge` (F3)
+For rule distribution, replaced with the F2 fix: `src/rule_distribution_tests.rs` (signed loosening,
+forgery, replay, convergence), `tests/rule_gossip_tighten_only.rs` (every field, unsigned) and
+`tests/rule_merge_drt.rs` (against the Lean model).
 
 In `governance_g3_order_tests.rs`:
 

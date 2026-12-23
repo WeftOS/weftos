@@ -697,7 +697,8 @@ pub use governance::{
     RuleSeverity, selector_matches, with_effect_context,
 };
 pub use rule_distribution::{
-    EscalationOutcome, EscalationRecord, RuleDistribution, RuleGossipEnvelope, VersionedRule,
+    EscalationOutcome, EscalationRecord, LooseningAuthority, LooseningClaim, RecordId,
+    RuleDistribution, RuleGossipEnvelope, VersionedRule,
 };
 pub use health::{HealthStatus, HealthSystem, OverallHealth};
 #[cfg(feature = "os-patterns")]

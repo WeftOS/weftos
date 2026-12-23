@@ -3,24 +3,11 @@
 
 use std::collections::HashMap;
 
-use clawft_kernel::{GovernanceDecision, GovernanceEngine, GovernanceRule};
-
-use super::drt_cases::{Case, THRESHOLD, case_at};
+use super::drt_cases::{Case, case_at};
 
 const G0_GROUPS: usize = 40;
 const MIN_RANDOM_CASES: u64 = 1_000_000;
 pub const G0_EVALUATIONS: usize = 554_400;
-
-/// Verdict digit used by the vector file.
-pub fn code(d: &GovernanceDecision) -> u8 {
-    match d {
-        GovernanceDecision::Permit => 0,
-        GovernanceDecision::PermitWithWarning(_) => 1,
-        GovernanceDecision::EscalateToHuman(_) => 2,
-        GovernanceDecision::Deny(_) => 3,
-        other => panic!("decision kind the model does not know: {other:?}"),
-    }
-}
 
 #[derive(Debug, Default)]
 pub struct Vectors {
@@ -108,19 +95,6 @@ pub fn vectors() -> Vectors {
     );
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
     parse(&text).unwrap_or_else(|e| panic!("{path}: {e}"))
-}
-
-/// A fresh engine per evaluation, so the rate limit never bleeds between cases.
-pub fn engine_verdict<'a>(
-    human: bool,
-    rules: impl IntoIterator<Item = &'a GovernanceRule>,
-    request: &clawft_kernel::GovernanceRequest,
-) -> u8 {
-    let mut engine = GovernanceEngine::new(THRESHOLD, human);
-    for r in rules {
-        engine.add_rule(r.clone());
-    }
-    code(&engine.evaluate(request).decision)
 }
 
 /// Blocks whose digest differs from the model's. `column` 0 is the engine,

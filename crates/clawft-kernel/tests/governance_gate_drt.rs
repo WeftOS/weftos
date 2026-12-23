@@ -9,13 +9,16 @@ use clawft_kernel::{GovernanceRequest, GovernanceRule};
 
 #[path = "support/drt_cases.rs"]
 mod drt_cases;
+#[path = "support/drt_rules.rs"]
+mod drt_rules;
 #[path = "support/drt_vectors.rs"]
 mod drt_vectors;
 #[path = "support/g0_domain.rs"]
 mod g0_domain;
 
-use drt_cases::{ACTION, Case, THRESHOLD, case_at};
-use drt_vectors::{G0_EVALUATIONS, Vectors, bad_blocks, code, engine_verdict, vectors};
+use drt_cases::{Case, case_at};
+use drt_rules::{ACTION, THRESHOLD, code, engine_verdict};
+use drt_vectors::{G0_EVALUATIONS, Vectors, bad_blocks, vectors};
 use g0_domain::{permutations, requests, rule_sets};
 
 fn context_of(request: &GovernanceRequest) -> serde_json::Value {
