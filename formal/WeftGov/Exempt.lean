@@ -44,6 +44,14 @@ theorem gateFixed_hard_stands (exempt humanReq thr : Bool) (rs : List Rule)
     gateFixed exempt humanReq thr rs = .deny := by
   simp [gateFixed, hard_is_deny humanReq thr hb hh, hh]
 
+/-- The same in terms of the rules: a firing hard-deny rule of ANY kind (general, browser, binding)
+anywhere in the list makes the gate deny, exempted action or not. -/
+theorem firing_hard_deny_stands (exempt humanReq thr : Bool) (rs : List Rule) (r : Rule)
+    (hr : r ∈ rs) (hf : r.firesHardDeny thr = true) : gateFixed exempt humanReq thr rs = .deny := by
+  have hh := fold_hard_of_mem thr hr ((contrib_hard thr r).trans hf)
+  exact gateFixed_hard_stands exempt humanReq thr rs
+    (Flags.blocking_of_hard (fold_wf thr rs) hh) hh
+
 /-- Without a hard-deny flag the fixed gate behaves exactly like the old one: only F1 changes. -/
 theorem gateFixed_eq_current_of_not_hard (exempt humanReq thr : Bool) (rs : List Rule)
     (hh : (fold thr rs).hard = false) :
@@ -54,6 +62,12 @@ theorem gateFixed_eq_current_of_not_hard (exempt humanReq thr : Bool) (rs : List
 theorem gateFixed_perm (exempt humanReq thr : Bool) {l₁ l₂ : List Rule} (h : l₁.Perm l₂) :
     gateFixed exempt humanReq thr l₁ = gateFixed exempt humanReq thr l₂ := by
   simp only [gateFixed, fold_perm thr h]
+
+/-- The gate too is a function of the SET of rules. -/
+theorem gateFixed_ext (exempt humanReq thr : Bool) {l₁ l₂ : List Rule}
+    (h : ∀ r, r ∈ l₁ ↔ r ∈ l₂) :
+    gateFixed exempt humanReq thr l₁ = gateFixed exempt humanReq thr l₂ := by
+  simp only [gateFixed, fold_ext thr h]
 
 /-- How hard the caller is refused: 0 for both permits, then escalate, then deny. -/
 def Verdict.refusal : Verdict → Nat

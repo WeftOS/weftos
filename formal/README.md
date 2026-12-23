@@ -6,14 +6,14 @@ any binary, not a cog. Plan: `docs/research/lean-governance-proofs-2026-12-08.md
 
 | File | Contents |
 |---|---|
-| `WeftGov/Verdict.lean` | model of `evaluate_for_caller`; `evaluate_perm` (order independence, all orders), `add_rule_mono`, `verdict_mono`, `hard_is_deny`, `overlay_deny_denies`, reachability invariant |
+| `WeftGov/Verdict.lean` | model of `evaluate_flagged`; `evaluate_perm` (order independence, all orders), `evaluate_ext` (only the set of rules matters), `add_rule_mono`, `verdict_mono`, `hard_is_deny`, `firing_hard_deny_denies` (any rule kind), reachability invariant |
 | `WeftGov/Buggy.lean` | mutation guard: the pre-G0 bug breaks order independence on a concrete pair |
-| `WeftGov/Merge.lean` | F2: `RuleDistribution::merge` as set union: `Store.join_comm`, `_assoc`, `_idem`, `receiveAll_ext` (order and repeats do not matter), `unauthorised_never_loosens` (engine) and `_gate`; mutant `naive_filter_diverges` |
+| `WeftGov/Merge.lean` | F2: `RuleDistribution::merge` as set union: `Store.join_comm`, `_assoc`, `_idem`, `receiveAll_ext` (order and repeats do not matter), `unauthorised_never_loosens` (engine) and `_gate`, `mixed_unauthorised_never_loosens` (mixed into signed traffic), `evaluate_rules?_eq` (dropped records); mutant `naive_filter_diverges` |
 | `WeftGov/MergeLww.lean` | the merge before F2 was fixed, kept as the hazard: it converges and `merge_can_loosen` |
-| `WeftGov/Exempt.lean` | F1: `gateCurrent` (old hazard) vs `gateFixed` (owner decision, now in `gate.rs`) |
+| `WeftGov/Exempt.lean` | F1: `gateCurrent` (old hazard) vs `gateFixed` (owner decision, now in `gate.rs`); `firing_hard_deny_stands` |
 | `WeftGov/DrtCase.lean` | input generation the two vector tools share; no claims |
 | `tools/DrtGen.lean`, `tools/MergeDrtGen.lean` | write the differential-test vectors the Rust harnesses read |
-| `tools/axiom-audit.sh` | fails on `sorry`, `native_decide`, or any axiom outside `propext` / `Quot.sound` / `Classical.choice` |
+| `tools/axiom-audit.sh`, `tools/AxiomAudit.lean` | fails on `sorry`, `native_decide`, a build warning, a project `axiom`, any axiom outside `propext` / `Quot.sound` / `Classical.choice`, an unimported source, or zero theorems |
 
 ## Build
 

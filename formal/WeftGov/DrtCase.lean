@@ -4,7 +4,7 @@ import WeftGov.Verdict
 # WeftGov.DrtCase — input generation shared by the differential-test vector tools
 
 Used by `tools/DrtGen.lean` and `tools/MergeDrtGen.lean`; nothing here is a claim about the engine.
-Mirrored in Rust by `crates/clawft-kernel/tests/support/drt_cases.rs`.
+Mirrored in Rust by `crates/clawft-kernel/tests/support/drt_rules.rs`.
 -/
 
 namespace WeftGov.Drt

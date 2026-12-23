@@ -190,6 +190,89 @@ theorem unauthorised_never_loosens_gate (exempt humanReq thr : Bool) (body : Nat
     (gateFixed_add_rule_mono exempt humanReq thr)
     (live_rules_sublist body ids s ms h) []
 
+/-! ## Unsigned records mixed into signed traffic -/
+
+/-- A delivery `mixed` that carries all of `signed` plus any unauthorised messages, interleaved and
+repeated in any way, ends as `signed` alone followed by the unauthorised ones. -/
+theorem receiveAll_mixed (s : Store) {signed mixed : List Msg} (hsub : ∀ m ∈ signed, m ∈ mixed)
+    (hrest : ∀ m ∈ mixed, m ∈ signed ∨ m.authorised = false) :
+    receiveAll s mixed =
+      receiveAll (receiveAll s signed) (mixed.filter fun m => !m.authorised) := by
+  have h : receiveAll s mixed =
+      receiveAll s (signed ++ mixed.filter fun m => !m.authorised) := by
+    refine receiveAll_ext s fun m => ⟨fun hm => ?_, fun hm => ?_⟩
+    · rcases hrest m hm with hs | hu
+      · exact List.mem_append_left _ hs
+      · exact List.mem_append_right _ (List.mem_filter.mpr ⟨hm, by simp [hu]⟩)
+    · rcases List.mem_append.mp hm with hs | hu
+      · exact hsub m hs
+      · exact (List.mem_filter.mp hu).1
+  rw [h]
+  simp [receiveAll, List.foldl_append]
+
+/-- Mixing unauthorised records into signed traffic never loosens the result, compared with the
+signed traffic alone. -/
+theorem mixed_unauthorised_never_loosens (humanReq thr : Bool) (body : Nat → Rule) (ids : List Nat)
+    (s : Store) {signed mixed : List Msg} (hsub : ∀ m ∈ signed, m ∈ mixed)
+    (hrest : ∀ m ∈ mixed, m ∈ signed ∨ m.authorised = false) :
+    (evaluate humanReq thr ((receiveAll s signed).rules body ids)).rank ≤
+      (evaluate humanReq thr ((receiveAll s mixed).rules body ids)).rank := by
+  rw [receiveAll_mixed s hsub hrest]
+  exact unauthorised_never_loosens humanReq thr body ids _ _
+    fun m hm => by simpa using (List.mem_filter.mp hm).2
+
+/-- The same through the gate, with or without an operator exemption for the action. -/
+theorem mixed_unauthorised_never_loosens_gate (exempt humanReq thr : Bool) (body : Nat → Rule)
+    (ids : List Nat) (s : Store) {signed mixed : List Msg} (hsub : ∀ m ∈ signed, m ∈ mixed)
+    (hrest : ∀ m ∈ mixed, m ∈ signed ∨ m.authorised = false) :
+    (gateFixed exempt humanReq thr ((receiveAll s signed).rules body ids)).refusal ≤
+      (gateFixed exempt humanReq thr ((receiveAll s mixed).rules body ids)).refusal := by
+  rw [receiveAll_mixed s hsub hrest]
+  exact unauthorised_never_loosens_gate exempt humanReq thr body ids _ _
+    fun m hm => by simpa using (List.mem_filter.mp hm).2
+
+/-- The hypotheses are satisfiable with a real signed loosening and an unsigned record mixed in. -/
+example :
+    let strict : Msg := ⟨1, none, false⟩
+    let loosen : Msg := ⟨2, some [1], true⟩
+    let extra : Msg := ⟨3, none, false⟩
+    (∀ m ∈ [strict, loosen], m ∈ [extra, loosen, strict]) ∧
+    (∀ m ∈ [extra, loosen, strict], m ∈ [strict, loosen] ∨ m.authorised = false) := by
+  simp [Msg.authorised]
+
+/-! ## Records the engine never sees -/
+
+/-- A rule that contributes nothing to any verdict. -/
+def Rule.inert : Rule := ⟨.general, .advisory, .none, false, false⟩
+
+/-- The rules in force when `body?` drops some records (inactive, or a selector miss). This is the
+mapping `tools/MergeDrtGen.lean` runs; the theorems above use the total `Store.rules`. -/
+def Store.rules? (body? : Nat → Option Rule) (ids : List Nat) (s : Store) : List Rule :=
+  (ids.filter s.live).filterMap body?
+
+theorem fold_filterMap (thr : Bool) (body? : Nat → Option Rule) (l : List Nat) :
+    fold thr (l.filterMap body?) = fold thr (l.map fun i => (body? i).getD Rule.inert) := by
+  have inert_bot : contrib thr Rule.inert = Flags.bot := rfl
+  induction l with
+  | nil => rfl
+  | cons x xs ih =>
+    cases h : body? x <;> simp [h, fold_cons, inert_bot, Flags.bot_join, ih]
+
+/-- Dropping a record is the same as keeping it as `Rule.inert`, so every theorem stated over
+`Store.rules` applies to the filtered mapping the differential test runs. -/
+theorem evaluate_rules?_eq (humanReq thr : Bool) (body? : Nat → Option Rule) (ids : List Nat)
+    (s : Store) :
+    evaluate humanReq thr (s.rules? body? ids) =
+      evaluate humanReq thr (s.rules (fun i => (body? i).getD Rule.inert) ids) := by
+  simp only [evaluate, Store.rules?, Store.rules, fold_filterMap]
+
+theorem gateFixed_rules?_eq (exempt humanReq thr : Bool) (body? : Nat → Option Rule)
+    (ids : List Nat) (s : Store) :
+    gateFixed exempt humanReq thr (s.rules? body? ids) =
+      gateFixed exempt humanReq thr (s.rules (fun i => (body? i).getD Rule.inert) ids) := by
+  unfold gateFixed Store.rules? Store.rules
+  rw [fold_filterMap]
+
 /-! ## What an authorised signature can do -/
 
 /-- A signed loosening removes exactly the records it names. Replaying an old one after a later

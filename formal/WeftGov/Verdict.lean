@@ -1,8 +1,9 @@
 /-!
 # WeftGov.Verdict
 
-Hand-written model of the verdict logic of `GovernanceEngine::evaluate_for_caller`
-(`crates/clawft-kernel/src/governance.rs`, loop at ~1399-1486, decision table at ~1488-1501).
+Hand-written model of the verdict logic of `GovernanceEngine::evaluate_flagged`
+(`crates/clawft-kernel/src/governance.rs`; `evaluate` and `evaluate_for_caller` delegate to it):
+its `for rule in self.active_rules()` loop and the `let decision = if has_blocking` table after it.
 
 This is a MODEL, not extracted code. It is tied to the Rust by differential testing (Phase 1 DRT).
 
@@ -128,7 +129,8 @@ def Verdict.rank : Verdict → Nat
   | .escalate => 2
   | .deny => 3
 
-/-- The decision table (`governance.rs` ~1488-1501). `humanReq` is `self.human_approval_required`. -/
+/-- The decision table (`let decision = if has_blocking` in `GovernanceEngine::evaluate_flagged`).
+`humanReq` is `self.human_approval_required`. -/
 def verdict (humanReq thr : Bool) (f : Flags) : Verdict :=
   if f.blocking then
     (if !f.hard && (humanReq || (f.needs && !f.other)) then .escalate else .deny)
@@ -155,6 +157,44 @@ theorem fold_perm (thr : Bool) {l₁ l₂ : List Rule} (h : l₁.Perm l₂) :
 theorem evaluate_perm (humanReq thr : Bool) {l₁ l₂ : List Rule} (h : l₁.Perm l₂) :
     evaluate humanReq thr l₁ = evaluate humanReq thr l₂ := by
   simp only [evaluate, fold_perm thr h]
+
+theorem Flags.join_self (a : Flags) : Flags.join a a = a := by
+  cases a; simp [Flags.join]
+
+theorem Flags.bot_join (a : Flags) : Flags.join Flags.bot a = a := by
+  rw [Flags.join_comm, Flags.join_bot]
+
+/-- A rule already in the list adds nothing a second time. -/
+theorem fold_absorb (thr : Bool) {r : Rule} {rs : List Rule} (h : r ∈ rs) :
+    Flags.join (contrib thr r) (fold thr rs) = fold thr rs := by
+  induction rs with
+  | nil => simp at h
+  | cons x xs ih =>
+    rw [fold_cons]
+    rcases List.mem_cons.mp h with rfl | hm
+    · rw [← Flags.join_assoc, Flags.join_self]
+    · rw [Flags.join_left_comm, ih hm]
+
+theorem fold_join_of_subset (thr : Bool) {l₁ l₂ : List Rule} (h : ∀ r ∈ l₁, r ∈ l₂) :
+    Flags.join (fold thr l₁) (fold thr l₂) = fold thr l₂ := by
+  induction l₁ with
+  | nil => exact Flags.bot_join _
+  | cons x xs ih =>
+    rw [fold_cons, Flags.join_assoc, ih fun r hr => h r (List.mem_cons_of_mem _ hr),
+      fold_absorb thr (h x List.mem_cons_self)]
+
+/-- Only which rules are present matters: not their order, not how often each appears. -/
+theorem fold_ext (thr : Bool) {l₁ l₂ : List Rule} (h : ∀ r, r ∈ l₁ ↔ r ∈ l₂) :
+    fold thr l₁ = fold thr l₂ := by
+  have h₁₂ := fold_join_of_subset thr fun r => (h r).mp
+  have h₂₁ := fold_join_of_subset thr fun r => (h r).mpr
+  rw [Flags.join_comm, h₁₂] at h₂₁
+  exact h₂₁.symm
+
+/-- The verdict is a function of the SET of rules. -/
+theorem evaluate_ext (humanReq thr : Bool) {l₁ l₂ : List Rule} (h : ∀ r, r ∈ l₁ ↔ r ∈ l₂) :
+    evaluate humanReq thr l₁ = evaluate humanReq thr l₂ := by
+  simp only [evaluate, fold_ext thr h]
 
 /-- Every state the loop can reach satisfies the invariant. -/
 theorem contrib_wf (thr : Bool) (r : Rule) : (contrib thr r).wf = true := by
@@ -209,22 +249,47 @@ theorem hard_is_deny (humanReq thr : Bool) {f : Flags}
     (hb : f.blocking = true) (hh : f.hard = true) : verdict humanReq thr f = .deny := by
   simp [verdict, hb, hh]
 
-/-- Any rule list containing a firing overlay-deny rule denies, in any position. -/
+/-- `r` is a hard deny that fires on this request: blocking, `OVERLAY_DENY_TAG`, and firing by the
+rule of its own kind (general: over threshold or `force_on_match`; browser, binding: predicate). -/
+def Rule.firesHardDeny (thr : Bool) (r : Rule) : Bool :=
+  r.sev == .blocking && r.tag == .deny &&
+    match r.kind with
+    | .general => thr || r.force
+    | .browser | .binding => r.pred
+
+/-- Such rules, of all three kinds, are exactly the ones that set the `hard` flag. -/
+theorem contrib_hard (thr : Bool) (r : Rule) : (contrib thr r).hard = r.firesHardDeny thr := by
+  rcases r with ⟨k, s, t, p, f⟩
+  cases k <;> cases s <;> cases t <;> cases p <;> cases f <;> cases thr <;> rfl
+
+theorem fold_hard_of_mem (thr : Bool) {r : Rule} {rs : List Rule} (hr : r ∈ rs)
+    (h : (contrib thr r).hard = true) : (fold thr rs).hard = true := by
+  rw [← fold_absorb thr hr]
+  simp [Flags.join, h]
+
+theorem Flags.blocking_of_hard {f : Flags} (hw : f.wf = true) (hh : f.hard = true) :
+    f.blocking = true := by
+  rcases f with ⟨b, h, n, o, w⟩
+  cases b <;> simp_all [Flags.wf]
+
+/-- Any rule list containing a firing hard-deny rule, of any kind and in any position, denies. -/
+theorem firing_hard_deny_denies (humanReq thr : Bool) (rs : List Rule) (r : Rule)
+    (hr : r ∈ rs) (hf : r.firesHardDeny thr = true) : evaluate humanReq thr rs = .deny := by
+  have hh := fold_hard_of_mem thr hr ((contrib_hard thr r).trans hf)
+  exact hard_is_deny humanReq thr (Flags.blocking_of_hard (fold_wf thr rs) hh) hh
+
+/-- The hypothesis of `firing_hard_deny_denies` is satisfiable for every rule kind. -/
+example :
+    (⟨.general, .blocking, .deny, false, true⟩ : Rule).firesHardDeny false = true ∧
+    (⟨.browser, .blocking, .deny, true, false⟩ : Rule).firesHardDeny false = true ∧
+    (⟨.binding, .blocking, .deny, true, false⟩ : Rule).firesHardDeny false = true := by
+  decide
+
+/-- The GENERAL-rule case of `firing_hard_deny_denies`: a firing general overlay-deny rule denies,
+in any position. Browser and binding rules are covered by the theorem above, not by this one. -/
 theorem overlay_deny_denies (humanReq thr : Bool) (rs : List Rule) (r : Rule)
     (hr : r ∈ rs) (hk : r.kind = .general) (hs : r.sev = .blocking) (ht : r.tag = .deny)
-    (ha : (thr || r.force) = true) : evaluate humanReq thr rs = .deny := by
-  have key : ∀ l : List Rule, r ∈ l →
-      (fold thr l).blocking = true ∧ (fold thr l).hard = true := by
-    intro l hl
-    induction l with
-    | nil => simp at hl
-    | cons x xs ih =>
-      rw [fold_cons]
-      rcases List.mem_cons.mp hl with rfl | hmem
-      · simp [Flags.join, contrib, hk, hs, ht, ha]
-      · obtain ⟨h1, h2⟩ := ih hmem
-        simp [Flags.join, h1, h2]
-  obtain ⟨h1, h2⟩ := key rs hr
-  exact hard_is_deny humanReq thr h1 h2
+    (ha : (thr || r.force) = true) : evaluate humanReq thr rs = .deny :=
+  firing_hard_deny_denies humanReq thr rs r hr (by simp [Rule.firesHardDeny, hk, hs, ht, ha])
 
 end WeftGov

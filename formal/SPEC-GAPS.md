@@ -4,9 +4,9 @@
 Source plan: `docs/research/lean-governance-proofs-2026-12-08.md` (§7). Card: board `616b9f15`.
 
 ## Model-to-code gap
-- The Lean model is **hand-written**, not extracted from the Rust. It is tied to
-  `GovernanceEngine::evaluate_for_caller` (`crates/clawft-kernel/src/governance.rs`, loop ~1399-1486,
-  decision table ~1488-1501) by differential random testing
+- The Lean model is **hand-written**, not extracted from the Rust. It is tied to the rule loop and
+  decision table of `GovernanceEngine::evaluate_flagged` (`crates/clawft-kernel/src/governance.rs`;
+  `evaluate` and `evaluate_for_caller` delegate to it) by differential random testing
   (`crates/clawft-kernel/tests/governance_drt.rs` and `governance_gate_drt.rs`, verdict kind only),
   and to `RuleDistribution::merge` by `rule_merge_drt.rs` (one rule id, up to six records and nine
   deliveries per case).
@@ -14,7 +14,7 @@ Source plan: `docs/research/lean-governance-proofs-2026-12-08.md` (§7). Card: b
   binding-thread mismatch, three effect levels), at most 8 rules, no learned scorer, no rate limit.
   It does not test `apply_browser_policy_rule` / `apply_binding_thread_rule` / selector matching
   beyond the variants needed to make each boolean true or false.
-- A Rust change to either function can silently diverge from the model. Rebuild the proofs and rerun
+- A Rust change to the engine or the merge can silently diverge from the model. Rebuild the proofs and rerun
   DRT on every commit that touches `governance.rs`, `rule_distribution.rs`, `gate.rs`,
   `governance_overlay.rs`.
 
@@ -26,7 +26,7 @@ Source plan: `docs/research/lean-governance-proofs-2026-12-08.md` (§7). Card: b
 | risk threshold | `magnitude > self.risk_threshold`, `f64`, optional learned `GovernanceScorerModel` | one boolean `thr`; floats and the scorer are outside the proofs |
 | `Critical` severity | treated like `Blocking` by every arm | merged into `Sev.blocking` |
 | decision text | `blocking_reason` is **order dependent by design** ("first blocking rule supplies the text", binding-thread canonical reason) | the theorems cover the decision KIND only, never the reason string |
-| `Vec` of active rules | `self.active_rules()` | a list; duplicates and ids are not modelled |
+| `Vec` of active rules | `self.active_rules()` | a list without ids; order and duplicates are proved irrelevant (`evaluate_ext`) |
 
 ## Not modelled at all
 - Rate limiting / per-principal and per-peer quota (WEFT-148; a quota miss is a `Deny`).
@@ -44,6 +44,10 @@ Source plan: `docs/research/lean-governance-proofs-2026-12-08.md` (§7). Card: b
   is in the set are outside the proofs. Convergence holds between nodes with the **same** authorised
   set; a node with fewer keys stays stricter.
 - One rule id. The Rust keeps ids apart, so a claim cannot reach another rule id (unit-tested).
+- `Store.rules` maps every live id to a rule. The differential test drops inactive and unselected
+  records instead (`Store.rules?`); `evaluate_rules?_eq` proves the two give the same verdict.
+- `mixed_unauthorised_never_loosens` compares a delivery against the signed traffic alone. It does not
+  say the signed traffic itself tightens: an authorised signature can loosen.
 - `unauthorised_never_loosens` is about the merge. It says nothing about a deny that a hostile peer
   adds (any unsigned peer can tighten), about records that never arrive, or about memory: records are
   never dropped.
@@ -59,8 +63,31 @@ Source plan: `docs/research/lean-governance-proofs-2026-12-08.md` (§7). Card: b
   request (whatever its effect threshold or predicate would have said). That is stricter than
   `gateFixed` and covered only by the unit test `a_rate_limited_grant_cannot_slip_past_a_hard_deny`.
 
+## Behaviour outside the model (review, 2026-12-23)
+- **An unreadable effect reads as zero** (board card `664c81f2`). `GovernanceGate::extract_effect`
+  (`gate.rs`) deserialises `context["effect"]` with `.ok().unwrap_or_default()`, so one wrong-typed
+  dimension turns the whole vector into zeros. A NaN dimension behaves likewise without a learned
+  scorer: `magnitude > risk_threshold` is false (JSON cannot carry NaN; it would come from code that
+  builds the `EffectVector`). The model takes `thr` as given, so no theorem notices. General rules
+  without `force_on_match` then do not fire, and a binding-thread rule, which reads the effect, can
+  miss too. `http_api::extract_effect_vector` likewise reads an unreadable key as `0.0`.
+- **An overlay can add hard denies to parent rules.** When an overlay raises
+  `limits.human_approval_required` and the parent had not, `governance_overlay::merge` replaces the
+  `sop_category` of every parent Blocking / Critical rule that is not an approval rule, of every kind,
+  with `OVERLAY_DENY_TAG`. F1 therefore also cancels operator exemptions for those rules: the child
+  gate refuses an exempted action that such a rule fires on, where the parent's gate would grant it.
+  Tightening only. The overlay merge is not modelled, so no theorem says which rules carry the tag.
+- **The hard-deny tag is unauthenticated.** `OVERLAY_DENY_TAG` is a plain string in
+  `GovernanceRule::sop_category`. `RuleDistribution::merge` accepts an unsigned record with any tag
+  (signatures only gate superseding). An unsigned gossip record carrying it on a blocking rule makes a
+  gate that loads it refuse a matching action despite an exemption. Tightening only, but any peer whose
+  records are merged can cancel an operator grant. No in-tree code outside the module and its tests
+  builds or receives a `RuleGossipEnvelope` today, so this applies once a transport is wired up.
+
 ## Trust base
 Lean kernel (mitigated by a multi-kernel check, Phase 1 criterion 2), the theorem STATEMENTS and
 definitions (need a second reviewer against `docs/governance/r9-g3-rule-order-review.md`), the
 model-to-code link above, and the axioms `propext`, `Quot.sound`, `Classical.choice` only
-(`tools/axiom-audit.sh` enforces this and bans `sorry` / `native_decide`).
+(`tools/axiom-audit.sh` enforces this over every declaration of the library, rejects project `axiom`s
+and bans `sorry` / `native_decide`). The audit reads the compiled files Lake produced; it does not
+replay them through a second kernel.

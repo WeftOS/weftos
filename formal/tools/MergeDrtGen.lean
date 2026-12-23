@@ -81,9 +81,10 @@ def Case.store (c : Case) : Store :=
 def Case.mask (c : Case) (p : Nat → Bool) : Nat :=
   (List.range c.records.length).foldl (fun acc i => if p i then acc + 2 ^ i else acc) 0
 
+/-- `Store.rules?` is the definition `WeftGov.evaluate_rules?_eq` ties to the theorems. -/
 def Case.verdict (c : Case) : Verdict :=
-  let live := (List.range c.records.length).filter c.store.live
-  evaluate (c.human == 1) (c.effect == 2) (live.filterMap fun i => (c.records[i]?).bind Record.rule?)
+  evaluate (c.human == 1) (c.effect == 2)
+    (c.store.rules? (fun i => (c.records[i]?).bind Record.rule?) (List.range c.records.length))
 
 def Record.enc (r : Record) : String := s!"{r.rule.enc}.{r.ver}.{r.sig}.{r.mask}"
 
