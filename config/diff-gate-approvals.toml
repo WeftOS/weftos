@@ -6834,3 +6834,35 @@ pattern     = "*"
 blob        = "6ee047a4bbf7bc0ba9764f4af3310a1afd6cbea2"
 reason      = "card 9306d28b: F1, evaluate_flagged reports hard deny"
 approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/lib.rs"
+pattern     = "*"
+blob        = "3b39ec9e5d7303577170c918c084588bd90b2e22"
+reason      = "card 9306d28b: F2, rule gossip tighten-only, signed loosening"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/rule_distribution.rs"
+pattern     = "*"
+blob        = "0807598bf1f27812a3ede77cfad6060c33b89eda"
+reason      = "card 9306d28b: F2, rule gossip tighten-only, signed loosening"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/rule_distribution/authority.rs"
+pattern     = "*"
+blob        = "3868dd2afcf5ce69d4afb275364b4bdb581eaed0"
+reason      = "card 9306d28b: F2, rule gossip tighten-only, signed loosening"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/rule_distribution/record.rs"
+pattern     = "*"
+blob        = "0a676609e51428b7a0c322382970c6e06a20144d"
+reason      = "card 9306d28b: F2, rule gossip tighten-only, signed loosening"
+approved_by = "owner"
