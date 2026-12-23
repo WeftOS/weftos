@@ -595,6 +595,7 @@ pub struct SubagentsConfig {
     /// exemption for exactly `tool.agent_spawn` to the chat gate: the spawn is
     /// permitted, but the decision is still evaluated and witnessed (as a
     /// `governance.grant`) so the audit trail shows the grant was exercised.
+    /// A project overlay's hard `deny` for that action still refuses it.
     /// Default `false` — spawning stays gated until an operator opts in.
     #[serde(default, alias = "governanceGrant")]
     pub governance_grant: bool,

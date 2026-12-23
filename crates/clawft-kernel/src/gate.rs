@@ -411,7 +411,8 @@ pub struct GovernanceGate {
     /// actions (e.g. `tool.agent_spawn`) without lowering the global
     /// threshold. This opt-in set remains the operator override for
     /// pre-granting exactly-named actions: an exempted action that would
-    /// otherwise be denied/deferred is permitted instead, and the
+    /// otherwise be denied/deferred is permitted instead (never one an
+    /// overlay hard deny blocks), and the
     /// override is still witnessed (as `governance.grant`) so the audit
     /// trail is never silent.
     exempt_actions: std::collections::HashSet<String>,
@@ -475,12 +476,31 @@ impl GovernanceGate {
     /// `format!("tool.{name}")`, so e.g. `"tool.agent_spawn"`). An exempted
     /// action that the engine would deny or escalate is permitted instead, but
     /// the decision is still evaluated and witnessed as a `governance.grant`.
+    /// A project overlay's hard deny
+    /// ([`crate::governance::OVERLAY_DENY_TAG`]) outranks the exemption.
     /// Every other action is unaffected; a gate that never calls this is
     /// identical to before. Opt-in only — driven by the
     /// `[kernel.agent.subagents].governance_grant` config flag.
     pub fn exempt_action(mut self, action: impl Into<String>) -> Self {
         self.exempt_actions.insert(action.into());
         self
+    }
+
+    /// Whether the operator exemption turns `decision` on `action` into a
+    /// permit: exempted, blocking, and not an overlay hard deny.
+    fn grant_applies(
+        &self,
+        action: &str,
+        decision: &crate::governance::GovernanceDecision,
+        hard_deny: bool,
+    ) -> bool {
+        use crate::governance::GovernanceDecision;
+        !hard_deny
+            && self.exempt_actions.contains(action)
+            && matches!(
+                decision,
+                GovernanceDecision::Deny(_) | GovernanceDecision::EscalateToHuman(_)
+            )
     }
 
     /// Add a governance rule.
@@ -577,12 +597,8 @@ impl GovernanceGate {
     ) -> Option<GateVerdict> {
         use crate::governance::GovernanceDecision;
         let request = Self::build_request(agent_id, action, context);
-        let result = self.engine.evaluate_for_caller(&request, caller);
-        let grant_applied = self.exempt_actions.contains(action)
-            && matches!(
-                result.decision,
-                GovernanceDecision::Deny(_) | GovernanceDecision::EscalateToHuman(_)
-            );
+        let (result, hard_deny) = self.engine.evaluate_flagged(&request, caller);
+        let grant_applied = self.grant_applies(action, &result.decision, hard_deny);
         let decision = if grant_applied {
             GovernanceDecision::Permit
         } else {
@@ -656,7 +672,7 @@ impl GateBackend for GovernanceGate {
 
     fn check(&self, agent_id: &str, action: &str, context: &serde_json::Value) -> GateDecision {
         let request = Self::build_request(agent_id, action, context);
-        let result = self.engine.evaluate(&request);
+        let (result, hard_deny) = self.engine.evaluate_flagged(&request, None);
 
         use crate::governance::GovernanceDecision;
 
@@ -664,11 +680,7 @@ impl GateBackend for GovernanceGate {
         // for an explicitly-exempted action. The engine still ran and its
         // verdict is preserved for the audit witness below — the grant flips
         // the *gate outcome*, not the *governance evaluation*.
-        let grant_applied = self.exempt_actions.contains(action)
-            && matches!(
-                result.decision,
-                GovernanceDecision::Deny(_) | GovernanceDecision::EscalateToHuman(_)
-            );
+        let grant_applied = self.grant_applies(action, &result.decision, hard_deny);
 
         let decision = if grant_applied {
             GateDecision::Permit { token: None }

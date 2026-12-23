@@ -6,13 +6,15 @@ import WeftGov
 Run from `formal/`:
 `lake env lean --run tools/DrtGen.lean ../crates/clawft-kernel/tests/data/governance_drt_v1.txt`
 
-Every verdict in the file comes from `WeftGov.evaluate`. The Rust side
-(`crates/clawft-kernel/tests/governance_drt.rs`) rebuilds the same inputs and compares.
+Every engine verdict in the file comes from `WeftGov.evaluate` and every gate verdict from
+`WeftGov.gateFixed`. The Rust side (`crates/clawft-kernel/tests/governance_drt.rs` and
+`governance_gate_drt.rs`) rebuilds the same inputs and compares.
 The PRNG, the draw order and the case encoding must stay identical on both sides; the
 `GOLD` lines pin that.
 
-Lines: `SEED hex`, `CASES n`, `BLOCK_SIZE n`, `G0 set human request verdict`,
-`GOLD index encoding verdict`, `BLOCK index fnv1a64`.
+Lines: `SEED hex`, `CASES n`, `BLOCK_SIZE n`, `G0 set human request engine granted`,
+`GOLD index encoding engine gate`, `BLOCK index engineFnv1a64 gateFnv1a64`. `granted` is the gate
+with the request action exempted; `gate` uses the case's own exempt bit.
 Verdict digits: 0 permit, 1 permitWarn, 2 escalate, 3 deny.
 -/
 
@@ -109,6 +111,8 @@ def Case.thr (c : Case) : Bool := c.effect == 2
 
 def Case.verdict (c : Case) : Verdict := evaluate (c.human == 1) c.thr c.model
 
+def Case.gate (c : Case) : Verdict := gateFixed (c.exempt == 1) (c.human == 1) c.thr c.model
+
 def Drawn.enc (d : Drawn) : String :=
   s!"{d.kind}{d.sev}{d.tag}{d.pred}{d.force}.{d.sel}.{d.active}"
 
@@ -197,20 +201,30 @@ def main (args : List String) : IO Unit := do
     for human in [false, true] do
       for (reqName, q) in Req.all do
         let v := evaluate human q.thr (set.filterMap (G0.abstract q))
+        let w := gateFixed true human q.thr (set.filterMap (G0.abstract q))
         for p in orders do
-          if evaluate human q.thr (p.filterMap (G0.abstract q)) != v then
+          let rs := p.filterMap (G0.abstract q)
+          if evaluate human q.thr rs != v || gateFixed true human q.thr rs != w then
             throw (IO.userError s!"model is order dependent: {setName} {reqName}")
           g0Evals := g0Evals + 1
-        out.putStrLn s!"G0 {setName} {if human then 1 else 0} {reqName} {code v}"
+        out.putStrLn s!"G0 {setName} {if human then 1 else 0} {reqName} {code v} {code w}"
   for i in [0:goldCount] do
     let c := caseAt i
-    out.putStrLn s!"GOLD {i} {c.enc} {code c.verdict}"
+    out.putStrLn s!"GOLD {i} {c.enc} {code c.verdict} {code c.gate}"
   let mut hist : Array Nat := #[0, 0, 0, 0]
+  let mut granted := 0
+  let mut stood := 0
   for b in [0:blocks] do
     let mut h := fnvInit
+    let mut hg := fnvInit
     for i in [0:blockSize] do
-      let v := code (caseAt (b * blockSize + i)).verdict
+      let c := caseAt (b * blockSize + i)
+      let v := code c.verdict
+      let w := code c.gate
       h := fnv h v
+      hg := fnv hg w
       hist := hist.modify v (· + 1)
-    out.putStrLn s!"BLOCK {b} {hex h}"
-  IO.println s!"g0 evaluations={g0Evals} random cases={blocks * blockSize} histogram={hist}"
+      if v != w then granted := granted + 1
+      if c.exempt == 1 && v == 3 && w == 3 then stood := stood + 1
+    out.putStrLn s!"BLOCK {b} {hex h} {hex hg}"
+  IO.println s!"g0 evaluations={g0Evals} random cases={blocks * blockSize} histogram={hist} grantsApplied={granted} exemptHardDenials={stood}"

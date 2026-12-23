@@ -9,129 +9,18 @@
 //! - 1,048,576 pseudo-random cases, compared as one FNV-1a digest per block.
 //! - The mutant tests reintroduce the pre-G0 bug and require a mismatch.
 
-use std::collections::HashMap;
-
-use clawft_kernel::{GovernanceDecision, GovernanceEngine, GovernanceRule, RuleSeverity};
+use clawft_kernel::{GovernanceRule, RuleSeverity};
 
 #[path = "support/drt_cases.rs"]
 mod drt_cases;
+#[path = "support/drt_vectors.rs"]
+mod drt_vectors;
 #[path = "support/g0_domain.rs"]
 mod g0_domain;
 
 use drt_cases::{Case, THRESHOLD, case_at};
+use drt_vectors::{G0_EVALUATIONS, Vectors, bad_blocks, engine_verdict, parse, vectors};
 use g0_domain::{permutations, requests, rule_sets};
-
-const G0_GROUPS: usize = 40;
-const G0_EVALUATIONS: usize = 554_400;
-const MIN_RANDOM_CASES: u64 = 1_000_000;
-
-/// Verdict digit used by the vector file.
-fn code(d: &GovernanceDecision) -> u8 {
-    match d {
-        GovernanceDecision::Permit => 0,
-        GovernanceDecision::PermitWithWarning(_) => 1,
-        GovernanceDecision::EscalateToHuman(_) => 2,
-        GovernanceDecision::Deny(_) => 3,
-        other => panic!("decision kind the model does not know: {other:?}"),
-    }
-}
-
-#[derive(Debug, Default)]
-struct Vectors {
-    seed: u64,
-    cases: u64,
-    block_size: u64,
-    /// (rule set, human approval, request) -> verdict.
-    g0: HashMap<(String, bool, String), u8>,
-    /// Case index, encoding, verdict.
-    gold: Vec<(u64, String, u8)>,
-    blocks: Vec<u64>,
-}
-
-/// Strict: an unknown or short line refuses, so a damaged file cannot pass as
-/// a smaller one.
-fn parse(text: &str) -> Result<Vectors, String> {
-    let mut v = Vectors::default();
-    for (n, line) in text.lines().enumerate() {
-        if line.starts_with('#') {
-            continue;
-        }
-        let bad = || format!("bad vector line {}: {line:?}", n + 1);
-        let words: Vec<&str> = line.split(' ').collect();
-        let int = |s: &str| s.parse::<u64>().map_err(|_| bad());
-        let hex = |s: &str| u64::from_str_radix(s, 16).map_err(|_| bad());
-        let verdict = |s: &str| match s {
-            "0" => Ok(0),
-            "1" => Ok(1),
-            "2" => Ok(2),
-            "3" => Ok(3),
-            _ => Err(bad()),
-        };
-        match words.as_slice() {
-            ["SEED", s] => v.seed = hex(s)?,
-            ["CASES", s] => v.cases = int(s)?,
-            ["BLOCK_SIZE", s] => v.block_size = int(s)?,
-            ["G0", set, human, req, d] => {
-                let human = match *human {
-                    "0" => false,
-                    "1" => true,
-                    _ => return Err(bad()),
-                };
-                let key = ((*set).to_owned(), human, (*req).to_owned());
-                if v.g0.insert(key, verdict(d)?).is_some() {
-                    return Err(bad());
-                }
-            }
-            ["GOLD", i, enc, d] => v.gold.push((int(i)?, (*enc).to_owned(), verdict(d)?)),
-            ["BLOCK", i, h] => {
-                if int(i)? != v.blocks.len() as u64 {
-                    return Err(bad());
-                }
-                v.blocks.push(hex(h)?);
-            }
-            _ => return Err(bad()),
-        }
-    }
-    if v.block_size == 0 || v.cases != v.block_size * v.blocks.len() as u64 {
-        return Err(format!(
-            "incomplete vectors: {} cases, {} blocks of {}",
-            v.cases,
-            v.blocks.len(),
-            v.block_size
-        ));
-    }
-    if v.g0.len() != G0_GROUPS || v.gold.is_empty() || v.cases < MIN_RANDOM_CASES {
-        return Err(format!(
-            "vectors too small: {} G0 groups, {} gold, {} cases",
-            v.g0.len(),
-            v.gold.len(),
-            v.cases
-        ));
-    }
-    Ok(v)
-}
-
-fn vectors() -> Vectors {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/data/governance_drt_v1.txt"
-    );
-    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
-    parse(&text).unwrap_or_else(|e| panic!("{path}: {e}"))
-}
-
-/// A fresh engine per evaluation, so the rate limit never bleeds between cases.
-fn engine_verdict<'a>(
-    human: bool,
-    rules: impl IntoIterator<Item = &'a GovernanceRule>,
-    request: &clawft_kernel::GovernanceRequest,
-) -> u8 {
-    let mut engine = GovernanceEngine::new(THRESHOLD, human);
-    for r in rules {
-        engine.add_rule(r.clone());
-    }
-    code(&engine.evaluate(request).decision)
-}
 
 fn real(c: &Case) -> u8 {
     engine_verdict(c.human == 1, &c.rules(), &c.request())
@@ -165,7 +54,8 @@ fn pre_g0_random(c: &Case) -> u8 {
         &c.request(),
         |i, r| {
             let d = &c.rules[i];
-            d.seen_by_engine()
+            d.active != 0
+                && d.sel >= 3 // selected
                 && d.kind == 0
                 && d.pred == 1
                 && matches!(r.severity, RuleSeverity::Warning | RuleSeverity::Advisory)
@@ -187,7 +77,7 @@ fn run_g0(v: &Vectors, mutant: bool) -> G0Report {
         for human in [false, true] {
             for (name, req) in requests() {
                 let key = (set.to_owned(), human, name.to_owned());
-                let want = *v
+                let [want, _] = *v
                     .g0
                     .get(&key)
                     .unwrap_or_else(|| panic!("no vector for {key:?}"));
@@ -214,19 +104,6 @@ fn run_g0(v: &Vectors, mutant: bool) -> G0Report {
     report
 }
 
-/// Blocks whose digest differs from the model's.
-fn bad_blocks(v: &Vectors, blocks: usize, eval: impl Fn(&Case) -> u8) -> Vec<usize> {
-    (0..blocks)
-        .filter(|&b| {
-            let start = b as u64 * v.block_size;
-            let digest = (start..start + v.block_size).fold(0xCBF2_9CE4_8422_2325_u64, |h, i| {
-                (h ^ u64::from(eval(&case_at(v.seed, i)))).wrapping_mul(0x100_0000_01B3)
-            });
-            digest != v.blocks[b]
-        })
-        .collect()
-}
-
 #[test]
 fn gold_slice_proves_both_generators_agree() {
     let v = vectors();
@@ -235,7 +112,7 @@ fn gold_slice_proves_both_generators_agree() {
         assert_eq!(&c.encode(), enc, "PRNG or encoding drift at case {i}");
         assert_eq!(
             real(&c),
-            *want,
+            want[0],
             "case {i} ({enc}): model and engine disagree"
         );
     }
@@ -255,7 +132,7 @@ fn engine_matches_model_on_the_g0_domain() {
 #[test]
 fn engine_matches_model_on_random_cases() {
     let v = vectors();
-    let bad = bad_blocks(&v, v.blocks.len(), real);
+    let bad = bad_blocks(&v, 0, v.blocks.len(), real);
     println!("DRT random cases={} bad_blocks={}", v.cases, bad.len());
     assert!(
         bad.is_empty(),
@@ -277,7 +154,7 @@ fn harness_catches_the_reintroduced_g0_bug_on_the_g0_domain() {
 #[test]
 fn harness_catches_the_reintroduced_g0_bug_on_random_cases() {
     let v = vectors();
-    let bad = bad_blocks(&v, 4, pre_g0_random);
+    let bad = bad_blocks(&v, 0, 4, pre_g0_random);
     assert_eq!(
         bad,
         vec![0, 1, 2, 3],
@@ -290,10 +167,10 @@ fn damaged_vector_files_are_refused() {
     let err = |text: &str| parse(text).expect_err("must refuse");
     assert!(err("").starts_with("incomplete vectors"));
     assert!(err("NONSENSE 1").starts_with("bad vector line 1"));
-    assert!(err("G0 s 0 r 9").starts_with("bad vector line 1"));
+    assert!(err("G0 s 0 r 9 9").starts_with("bad vector line 1"));
     assert!(
-        err("BLOCK 1 ff").starts_with("bad vector line 1"),
+        err("BLOCK 1 ff ff").starts_with("bad vector line 1"),
         "gap in block numbers"
     );
-    assert!(err("BLOCK_SIZE 4096\nCASES 4096\nBLOCK 0 ff").starts_with("vectors too small"));
+    assert!(err("BLOCK_SIZE 4096\nCASES 4096\nBLOCK 0 ff ff").starts_with("vectors too small"));
 }

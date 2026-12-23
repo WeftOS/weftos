@@ -7,7 +7,7 @@ Source plan: `docs/research/lean-governance-proofs-2026-12-08.md` (§7). Card: b
 - The Lean model is **hand-written**, not extracted from the Rust. It is tied to
   `GovernanceEngine::evaluate_for_caller` (`crates/clawft-kernel/src/governance.rs`, loop ~1399-1486,
   decision table ~1488-1501) by differential random testing
-  (`crates/clawft-kernel/tests/governance_drt.rs`, verdict kind only). `RuleDistribution::merge`
+  (`crates/clawft-kernel/tests/governance_drt.rs` and `governance_gate_drt.rs`, verdict kind only). `RuleDistribution::merge`
   (`rule_distribution.rs` ~165-230) has **no DRT yet**: that model is only checked by reading.
 - DRT is testing, not proof. Its random cases use one request shape (a browser agent spawn with a
   binding-thread mismatch, three effect levels), at most 8 rules, no learned scorer, no rate limit.
@@ -45,10 +45,12 @@ Source plan: `docs/research/lean-governance-proofs-2026-12-08.md` (§7). Card: b
   yet (envelopes are unsigned; gossip is not wired into the daemon).
 
 ## Exemption model (`WeftGov/Exempt.lean`)
-- **F1 is a documented hazard.** `gateCurrent` is today's behaviour: an exemption turns an overlay hard
-  deny into `Permit` (`exemption_overrides_hard_deny`). `gateFixed` is the behaviour the owner decided
-  on 2026-12-22 (a hard deny outranks an exemption). The Rust change is a SEPARATE card and a
-  behaviour change; until it lands the Rust does not satisfy `gateFixed`.
+- **F1 is fixed** (card `9306d28b`): `gate.rs` implements `gateFixed`, checked by differential test
+  `governance_gate_drt.rs` at both places a grant applies. `gateCurrent` is the old behaviour.
+- **Not in the model: rate limiting.** A quota refusal happens before any rule runs. `gate.rs` lets
+  an exemption override it, as before, EXCEPT when any active blocking hard-deny rule selects the
+  request (whatever its effect threshold or predicate would have said). That is stricter than
+  `gateFixed` and covered only by the unit test `a_rate_limited_grant_cannot_slip_past_a_hard_deny`.
 
 ## Trust base
 Lean kernel (mitigated by a multi-kernel check, Phase 1 criterion 2), the theorem STATEMENTS and

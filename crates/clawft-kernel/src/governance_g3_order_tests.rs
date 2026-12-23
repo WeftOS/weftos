@@ -5,16 +5,16 @@
 //! rule in the engine, and shows which inputs besides the rules change a
 //! verdict. Review: `docs/governance/r9-g3-rule-order-review.md`.
 
-use std::mem::discriminant;
-
 use clawft_types::config::overlay::Limits;
 
-use crate::gate::{GateBackend, GovernanceGate};
+use crate::gate::{GateBackend, GateDecision, GovernanceGate};
 use crate::governance::{
-    GovernanceDecision, GovernanceEngine, GovernanceRequest, GovernanceRule, RuleSeverity,
+    GovernanceDecision, GovernanceEngine, GovernanceRequest, GovernanceRule, QuotaCaller,
+    RuleSeverity,
 };
 use crate::governance_overlay::merge;
 use crate::governance_overlay_tests::{engine_of, ov, parent_with, rule};
+use crate::rate_limit::RateLimitConfig;
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 enum Kind {
@@ -201,36 +201,100 @@ fn rule_sets_are_not_the_whole_verdict_limits_are_hashed_too() {
     assert_eq!(decide(&engine_of(r, 0.8, true), "x.y", None, 0.0), Kind::Escalate);
 }
 
-#[test]
-fn known_hazard_an_operator_exemption_overrides_an_overlay_hard_deny() {
-    // Characterization (finding F1, owner decision): `exempt_action` turns any
-    // Deny or Escalate into Permit for an exactly-named action, including the
-    // overlay's hard deny that the engine never escalates. Today that is the
-    // documented operator grant; this test fails if the precedence changes so
-    // the change is a conscious one.
-    let parent = parent_with(vec![], Limits::default(), 1);
-    let o = ov(r#"
+/// A gate holding the overlay merge of `overlay` onto `parent`, with
+/// `tool.agent_spawn` exempted by the operator.
+fn granted_gate(parent: Vec<GovernanceRule>, overlay: &str, rate: RateLimitConfig) -> GovernanceGate {
+    let parent = parent_with(parent, Limits::default(), 1);
+    let eff = merge(&parent, &ov(overlay)).unwrap();
+    eff.rules.iter().cloned().fold(
+        GovernanceGate::new(0.8, false)
+            .with_eval_rate_limit(rate)
+            .exempt_action("tool.agent_spawn"),
+        GovernanceGate::add_rule,
+    )
+}
+
+const DENY_SPAWN: &str = r#"
 schema = 1
 [[deny]]
 id = "no-spawn"
 actions = ["tool.agent_spawn"]
-"#);
-    let eff = merge(&parent, &o).unwrap();
-    let mut open = GovernanceGate::new(0.8, false)
-        .with_eval_rate_limit(crate::rate_limit::RateLimitConfig::unlimited());
-    let mut granted = GovernanceGate::new(0.8, false)
-        .with_eval_rate_limit(crate::rate_limit::RateLimitConfig::unlimited())
-        .exempt_action("tool.agent_spawn");
-    for r in eff.rules.iter().cloned() {
-        open = open.add_rule(r.clone());
-        granted = granted.add_rule(r);
-    }
+"#;
+
+#[test]
+fn an_operator_exemption_never_overrides_an_overlay_hard_deny() {
+    // F1, owner decision 2026-12-22 (`formal/WeftGov/Exempt.lean`, `gateFixed`):
+    // the overlay's hard deny outranks `exempt_action`, at both places the gate
+    // applies a grant. A soft block alongside it does not change that.
+    let soft = rule("B", RuleSeverity::Blocking, Some("tool.*"), true, true);
+    let cm = std::sync::Arc::new(crate::chain::ChainManager::new(0, 1000));
+    let gate = granted_gate(vec![soft], DENY_SPAWN, RateLimitConfig::unlimited())
+        .with_chain(cm.clone());
     let ctx = serde_json::json!({});
-    assert_ne!(
-        discriminant(&open.check_detailed("a", "tool.agent_spawn", &ctx).unwrap().decision),
-        discriminant(&GovernanceDecision::Permit),
-        "without the grant the overlay deny holds"
-    );
-    let v = granted.check_detailed("a", "tool.agent_spawn", &ctx).unwrap();
-    assert!(v.grant_applied && matches!(v.decision, GovernanceDecision::Permit));
+    let v = gate.check_detailed("a", "tool.agent_spawn", &ctx).unwrap();
+    assert_eq!(kind(&v.decision), Kind::Deny);
+    assert!(!v.grant_applied, "a hard deny is not a grant");
+    let caller = QuotaCaller { connection: "c1", peer: None };
+    let v = gate.check_detailed_for_caller(&caller, "a", "tool.agent_spawn", &ctx).unwrap();
+    assert_eq!(kind(&v.decision), Kind::Deny);
+    assert!(!v.grant_applied);
+    let d = gate.check("a", "tool.agent_spawn", &ctx);
+    assert!(matches!(d, GateDecision::Deny { .. }), "got {d:?}");
+    let kinds: Vec<String> = cm.tail(0).iter().map(|e| e.kind.clone()).collect();
+    assert!(kinds.iter().any(|k| k == "governance.deny"), "{kinds:?}");
+    assert!(!kinds.iter().any(|k| k == "governance.grant"), "{kinds:?}");
+}
+
+#[test]
+fn an_operator_exemption_still_overrides_every_other_block() {
+    // Only the hard flag changes precedence: a plain block and an approval
+    // escalation stay exemptable, and so does a hard deny on another action.
+    let ctx = serde_json::json!({});
+    let soft = rule("B", RuleSeverity::Blocking, Some("tool.*"), true, true);
+    let approve = r#"
+schema = 1
+[[require_approval]]
+id = "ask-spawn"
+actions = ["tool.agent_spawn"]
+"#;
+    let deny_other = r#"
+schema = 1
+[[deny]]
+id = "no-exec"
+actions = ["tool.exec"]
+"#;
+    for (parent, overlay) in [
+        (vec![soft.clone()], "schema = 1\n"),
+        (vec![], approve),
+        (vec![soft], deny_other),
+    ] {
+        let gate = granted_gate(parent, overlay, RateLimitConfig::unlimited());
+        let v = gate.check_detailed("a", "tool.agent_spawn", &ctx).unwrap();
+        assert!(v.grant_applied, "overlay {overlay:?}");
+        assert_eq!(kind(&v.decision), Kind::Permit);
+        let d = gate.check("a", "tool.agent_spawn", &ctx);
+        assert!(matches!(d, GateDecision::Permit { .. }), "got {d:?}");
+    }
+}
+
+#[test]
+fn a_rate_limited_grant_cannot_slip_past_a_hard_deny() {
+    // A quota refusal happens before any rule runs. Exempting it would let a
+    // caller flood past the hard deny, so it stands when one selects the request.
+    let one = RateLimitConfig { max_per_window: 1, window: std::time::Duration::from_secs(3600) };
+    let ctx = serde_json::json!({});
+    let denied = granted_gate(vec![], DENY_SPAWN, one);
+    for round in ["within quota", "rate limited"] {
+        let v = denied.check_detailed("a", "tool.agent_spawn", &ctx).unwrap();
+        assert_eq!(kind(&v.decision), Kind::Deny, "{round}");
+        assert!(!v.grant_applied, "{round}");
+    }
+    let d = denied.check("a", "tool.agent_spawn", &ctx);
+    assert!(matches!(d, GateDecision::Deny { .. }), "got {d:?}");
+    // With no hard deny, the grant still covers a quota refusal, as before.
+    let open = granted_gate(vec![], "schema = 1\n", one);
+    for round in ["within quota", "rate limited"] {
+        let v = open.check_detailed("a", "tool.agent_spawn", &ctx).unwrap();
+        assert_eq!(kind(&v.decision), Kind::Permit, "{round}");
+    }
 }

@@ -1335,6 +1335,20 @@ impl GovernanceEngine {
         request: &GovernanceRequest,
         caller: Option<&QuotaCaller<'_>>,
     ) -> GovernanceResult {
+        self.evaluate_flagged(request, caller).0
+    }
+
+    /// [`Self::evaluate_for_caller`], also saying whether an overlay hard deny
+    /// ([`OVERLAY_DENY_TAG`]) stands behind the verdict. The gate must not let
+    /// an operator exemption override one (F1, `formal/WeftGov/Exempt.lean`).
+    ///
+    /// A rate-limited request is refused before its rules run, so there the
+    /// flag is set whenever a hard-deny rule selects the request at all.
+    pub(crate) fn evaluate_flagged(
+        &self,
+        request: &GovernanceRequest,
+        caller: Option<&QuotaCaller<'_>>,
+    ) -> (GovernanceResult, bool) {
         let attributed = request.resolved_principal();
         // WEFT-148: per-principal evaluation rate limit.
         let principal = Self::eval_principal_key(request);
@@ -1365,13 +1379,21 @@ impl GovernanceEngine {
             } else {
                 format!("evaluation quota exceeded for principal '{principal}'")
             };
-            return GovernanceResult {
+            // Iterate in place: this is the path a flood takes.
+            let hard = self.rules.iter().any(|r| {
+                r.active
+                    && matches!(r.severity, RuleSeverity::Blocking | RuleSeverity::Critical)
+                    && r.sop_category.as_deref() == Some(OVERLAY_DENY_TAG)
+                    && r.selectors_match(request)
+            });
+            let refused = GovernanceResult {
                 decision: GovernanceDecision::Deny(format!("rate limited: {why}")),
                 evaluated_rules: Vec::new(),
                 effect: request.effect.clone(),
                 threshold_exceeded: false,
                 principal: Some(attributed),
             };
+            return (refused, hard);
         }
 
         #[cfg(feature = "ecc")]
@@ -1500,13 +1522,14 @@ impl GovernanceEngine {
             GovernanceDecision::Permit
         };
 
-        GovernanceResult {
+        let result = GovernanceResult {
             decision,
             evaluated_rules,
             effect: request.effect.clone(),
             threshold_exceeded,
             principal: Some(attributed),
-        }
+        };
+        (result, hard_deny)
     }
 
     /// Active browser_policy rules only.

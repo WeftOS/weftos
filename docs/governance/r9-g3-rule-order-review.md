@@ -13,7 +13,8 @@ single-node case (G0) and left rule distribution and merge order (G3, card `bb4d
   human-approval flag, and operator exemptions. Two nodes with equal rule sets can still differ.
 - **One real bug found and fixed:** `RuleDistribution::merge` did not converge on an exact version
   tie (F4 below).
-- **Two owner decisions** (F1 exemption beats overlay deny; F2 last-writer-wins can loosen) and
+- **Two owner decisions** (F1 exemption beats overlay deny, since closed: the deny wins; F2
+  last-writer-wins can loosen) and
   **one inert feature** (F3 cross-node escalation never forwards).
 - No way was found for a Warning or Advisory rule, a rule position, or a gossip delivery order to turn a
   Deny or Escalate into a Permit. The ways a permit can beat a deny are the ones listed in
@@ -106,7 +107,7 @@ Consequences:
 |---|---|---|
 | risk threshold | `GovernanceEngine::new`, `Effective::risk_threshold` | same rules, effect 0.5: Deny on one node, Permit on another |
 | `human_approval_required` | same | same blocking match: Deny on one node, Escalate on another |
-| `exempt_actions` | `gate.rs:446`, applied at `:583` and `:610` | Deny or Escalate becomes Permit for that exact action |
+| `exempt_actions` | `gate.rs`, `grant_applies` | Deny or Escalate becomes Permit for that exact action, except an overlay hard deny |
 | Production environment factor | `evaluate_in_environment:1449` | threshold halved; only adds Denies |
 | per-principal rate limit | `evaluate:1262` | Deny when exhausted; per node |
 
@@ -124,15 +125,13 @@ the reply and which is `true` exactly when F1 applied. No fork change was needed
 
 ## Every way a permit can beat a deny or escalate
 
-1. **F1, operator exemption** (`gate.rs:583`, `:610`). `exempt_action(name)` flips Deny and Escalate to
-   Permit for that exact action, including an overlay's hard deny. It is the documented operator grant
-   (`gate.rs:385-395`) and is witnessed as `governance.grant`, but it means the project overlay
-   (ADR-103 D8, "an overlay deny also stops tool dispatch") does not stop an action the operator
-   exempted. The swap keeps exemptions on purpose (`overlay_runtime.rs:170`, test
-   `a_swap_keeps_the_per_action_exemptions_of_the_running_gate`). **Owner decision:** should an
-   `OVERLAY_DENY_TAG` deny outrank an operator exemption? Pinned by
-   `known_hazard_an_operator_exemption_overrides_an_overlay_hard_deny`, which fails if the precedence
-   changes.
+1. **F1, operator exemption. Closed 2026-12-22** (card `9306d28b`). `exempt_action(name)` used to
+   flip every Deny and Escalate to Permit for that exact action, including an overlay's hard deny.
+   Owner decision: an `OVERLAY_DENY_TAG` deny outranks the exemption. `gate.rs` now applies a grant
+   only when no hard deny stands, at both places (`grant_applies`), and a rate-limited request that a
+   hard-deny rule selects stays refused. Every other block is still exemptable and witnessed as
+   `governance.grant`. Tests in `governance_g3_order_tests.rs`; differential test against the Lean
+   `gateFixed` in `tests/governance_gate_drt.rs`.
 2. **F2, last-writer-wins can loosen.** A higher-version rule with `active = false`, a lower severity,
    or no `force_on_match` replaces a blocking rule on every node it reaches (`merge`,
    `remote_wins`). There is no authority check on the envelope, and the version counter saturates at
@@ -156,7 +155,7 @@ the reply and which is `true` exactly when F1 applied. No fork change was needed
 | # | Finding | Closure |
 |---|---|---|
 | F4 | `merge` did not converge on an exact version tie (same version, time and origin, different body): each node kept whichever body it saw first, so the cluster stayed split for good. | **Fixed** in `rule_distribution.rs` (`body_wins`): the stricter body wins (active, higher severity, `force_on_match`), then the serialized text, so the result is the same in every order. Test `exact_version_tie_converges_and_the_stricter_body_wins` fails without the fix. |
-| F1 | Exemption beats overlay deny. | **Owner decision**, pinned by test. |
+| F1 | Exemption beats overlay deny. | **Fixed** by owner decision: the hard deny wins. |
 | F2 | LWW can loosen; envelopes unauthenticated. | **Owner decision**, pinned by test. |
 | F3 | `escalate` can never forward after a real merge: `merge` accepts any higher version, so no remote hint stays above the local version, and `Forward` only occurs in the unit test that writes `remote_hints` directly. Local deny always stands, which is the safe side. | **Owner decision** (ADR-092 amendment, per `docs/plans/governance-isop-spike.md` G3). Pinned by `known_gap_escalation_cannot_forward_after_a_real_merge`. |
 
@@ -178,7 +177,9 @@ In `governance_g3_order_tests.rs`:
 - `an_approval_overlapping_a_deny_the_merge_cannot_see_is_still_a_deny`
 - `nodes_with_the_same_parent_and_overlay_agree_whatever_the_rule_listing_order`
 - `rule_sets_are_not_the_whole_verdict_limits_are_hashed_too`
-- `known_hazard_an_operator_exemption_overrides_an_overlay_hard_deny` (F1)
+- `an_operator_exemption_never_overrides_an_overlay_hard_deny` (F1)
+- `an_operator_exemption_still_overrides_every_other_block`
+- `a_rate_limited_grant_cannot_slip_past_a_hard_deny`
 
 ## Not covered
 

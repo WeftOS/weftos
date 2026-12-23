@@ -143,11 +143,6 @@ impl Case {
 }
 
 impl Drawn {
-    /// `sel < 3` is a selector that misses this request; `active == 0` is inactive.
-    pub fn seen_by_engine(&self) -> bool {
-        self.active != 0 && self.sel >= 3
-    }
-
     fn rule(&self, index: usize) -> GovernanceRule {
         let fires = self.pred == 1;
         let rule_type = match self.kind {
@@ -192,6 +187,7 @@ impl Drawn {
             action_selector: pick(0, "nope.*").or(pick(3, ACTION)).or(pick(4, "tool.*")),
             tool_selector: pick(1, "nope").or(pick(5, "agent_spawn")),
             force_on_match: self.force == 1,
+            // `sel` 0, 1, 2 miss this request on one selector each.
             principal_selector: pick(2, "nobody").or(pick(6, AGENT)),
         }
     }
