@@ -3334,7 +3334,7 @@ ${BOLD}Commands:${NC}
                   Installs npm deps + chromium on first run.
   browser-docker-smoke
                   Serve the browser harness pkg from nginx in a container and probe the assets
-                  (builds pkg/ first with `scripts/build.sh browser`).
+                  (builds pkg/ first with \`scripts/build.sh browser\`).
   releases-mdx    Regenerate docs/src/content/docs/weftos/vision/releases.mdx
                   from CHANGELOG.md (also runs as --check before commits)
   wasm-project [guest|runner|all]
@@ -3492,7 +3492,7 @@ ${BOLD}Commands:${NC}
                   x86_64-pc-windows-msvc through cargo-xwin when installed (WINDOWS_CLIPPY_ABI=gnu
                   forces the mingw path), else x86_64-pc-windows-gnu with mingw-w64 gcc (or clang +
                   MINGW_W64_SYSROOT). Excludes the
-                  unix-only crates weftos-dash-reporter and weftos-venq-xensiv. `clippy-windows <pkg>...`
+                  unix-only crates weftos-dash-reporter and weftos-venq-xensiv. \`clippy-windows <pkg>...\`
                   scopes it. Skipped (not failed) when no Windows C toolchain is present.
   windows-check   Compile the cargo-dist apps for x86_64-pc-windows-gnu (mingw-w64) to catch
                   unix-only code before a release tag. Also gate check 23.

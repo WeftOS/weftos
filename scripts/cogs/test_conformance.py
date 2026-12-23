@@ -291,6 +291,23 @@ class BuildScriptHelp(unittest.TestCase):
         self.assertIn("cogs-launcher", p.stdout)
 
 
+    def test_help_executes_nothing(self):
+        """The usage heredoc is unquoted, so a bare backtick or `$(` in it runs
+        as a command: `--help` once started a browser build."""
+        import re
+        import subprocess
+        script = os.path.join(HERE, "..", "build.sh")
+        with open(script, encoding="utf-8") as f:
+            body = f.read().split("usage() {\n    cat <<EOF\n", 1)[1].split("\nEOF\n", 1)[0]
+        # Checked before running, so a regression fails without executing it.
+        self.assertEqual(re.findall(r"^.*(?<!\\)(?:`|\$\().*$", body, re.M), [])
+        p = subprocess.run(["bash", script, "--help"], capture_output=True, text=True,
+                           timeout=60)
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertIn("`scripts/build.sh browser`", p.stdout)
+        self.assertIn("`clippy-windows <pkg>...`", p.stdout)
+
+
 class Runtimes(unittest.TestCase):
     ELF_A64 = b"\x7fELF\x02\x01\x01" + b"\x00" * 11 + (183).to_bytes(2, "little") + b"\x00" * 40
 
