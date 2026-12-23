@@ -55,4 +55,38 @@ theorem gateFixed_perm (exempt humanReq thr : Bool) {l₁ l₂ : List Rule} (h :
     gateFixed exempt humanReq thr l₁ = gateFixed exempt humanReq thr l₂ := by
   simp only [gateFixed, fold_perm thr h]
 
+/-- How hard the caller is refused: 0 for both permits, then escalate, then deny. -/
+def Verdict.refusal : Verdict → Nat
+  | .permit | .permitWarn => 0
+  | .escalate => 1
+  | .deny => 2
+
+/-- `gateFixed` on flags, for kernel reflection. -/
+def gateTable (exempt humanReq thr : Bool) (f : Flags) : Verdict :=
+  let v := verdict humanReq thr f
+  if exempt && !f.hard && (v == .deny || v == .escalate) then .permit else v
+
+theorem gateTable_mono_bool :
+    ∀ (ex hr thr b1 b2 b3 b4 b5 c1 c2 c3 c4 c5 : Bool),
+      Flags.wf ⟨b1, b2, b3, b4, b5⟩ = true → Flags.wf ⟨c1, c2, c3, c4, c5⟩ = true →
+      Flags.le ⟨b1, b2, b3, b4, b5⟩ ⟨c1, c2, c3, c4, c5⟩ = true →
+      (gateTable ex hr thr ⟨b1, b2, b3, b4, b5⟩).refusal ≤
+        (gateTable ex hr thr ⟨c1, c2, c3, c4, c5⟩).refusal := by
+  decide +kernel
+
+/-- Adding a rule never softens a refusal at the gate, exempted action or not. -/
+theorem gateFixed_add_rule_mono (exempt humanReq thr : Bool) (r : Rule) (rs : List Rule) :
+    (gateFixed exempt humanReq thr rs).refusal ≤ (gateFixed exempt humanReq thr (r :: rs)).refusal :=
+  gateTable_mono_bool exempt humanReq thr _ _ _ _ _ _ _ _ _ _ (fold_wf thr rs)
+    (join_wf (contrib_wf thr r) (fold_wf thr rs)) (le_join_right _ _)
+
+/-- It is false for the full rank: on an exempted action a grant also erases the warning label, so
+a rule that turns `permitWarn` into a deny ends as a plain `permit`. Both are permits. -/
+theorem gate_grant_erases_warning :
+    let warn : Rule := ⟨.general, .warning, .none, false, false⟩
+    let block : Rule := ⟨.general, .blocking, .none, false, false⟩
+    gateFixed true false true [warn] = .permitWarn ∧
+    gateFixed true false true [block, warn] = .permit := by
+  decide
+
 end WeftGov

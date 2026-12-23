@@ -8,9 +8,11 @@ any binary, not a cog. Plan: `docs/research/lean-governance-proofs-2026-12-08.md
 |---|---|
 | `WeftGov/Verdict.lean` | model of `evaluate_for_caller`; `evaluate_perm` (order independence, all orders), `add_rule_mono`, `verdict_mono`, `hard_is_deny`, `overlay_deny_denies`, reachability invariant |
 | `WeftGov/Buggy.lean` | mutation guard: the pre-G0 bug breaks order independence on a concrete pair |
-| `WeftGov/Merge.lean` | `RuleDistribution::merge` as a join: `mergeRec_comm`, `_assoc`, `_idem`, `_ge`; F2 hazard `merge_can_loosen` |
+| `WeftGov/Merge.lean` | F2: `RuleDistribution::merge` as set union: `Store.join_comm`, `_assoc`, `_idem`, `receiveAll_ext` (order and repeats do not matter), `unauthorised_never_loosens` (engine) and `_gate`; mutant `naive_filter_diverges` |
+| `WeftGov/MergeLww.lean` | the merge before F2 was fixed, kept as the hazard: it converges and `merge_can_loosen` |
 | `WeftGov/Exempt.lean` | F1: `gateCurrent` (old hazard) vs `gateFixed` (owner decision, now in `gate.rs`) |
-| `tools/DrtGen.lean` | writes the differential-test vectors the Rust harness reads |
+| `WeftGov/DrtCase.lean` | input generation the two vector tools share; no claims |
+| `tools/DrtGen.lean`, `tools/MergeDrtGen.lean` | write the differential-test vectors the Rust harnesses read |
 | `tools/axiom-audit.sh` | fails on `sorry`, `native_decide`, or any axiom outside `propext` / `Quot.sound` / `Classical.choice` |
 
 ## Build
@@ -32,16 +34,21 @@ digest per 4096 cases). It also reintroduces the pre-G0 bug and requires a misma
 `scripts/build.sh test clawft-kernel --test governance_drt --test governance_gate_drt`. The second
 target compares the gate, with and without an operator exemption, against `gateFixed`.
 
+`crates/clawft-kernel/tests/rule_merge_drt.rs` does the same for `RuleDistribution::merge`: 4,096
+cases of unsigned, signed and forged records with real Ed25519 signatures, comparing the held set,
+the set in force and the engine verdict. The last-writer-wins merge is its mutant.
+
 Regenerate the vectors after a model change (about 40 s):
 
 ```sh
 cd formal
 lake build
 lake env lean --run tools/DrtGen.lean ../crates/clawft-kernel/tests/data/governance_drt_v1.txt
+lake env lean --run tools/MergeDrtGen.lean ../crates/clawft-kernel/tests/data/rule_merge_drt_v1.txt
 ```
 
 A changed vector file means the model's behaviour changed; review it as such. The PRNG and case
-encoding exist twice (`tools/DrtGen.lean`, `tests/support/drt_cases.rs`); the `GOLD` lines check they
+encoding exist twice (`WeftGov/DrtCase.lean`, `tests/support/drt_rules.rs`); the `GOLD` lines check they
 agree. The G0 rule sets exist twice too (`tools/DrtGen.lean`, `tests/support/g0_domain.rs`).
 
 ## Rules (from the plan, Q8/Q9)

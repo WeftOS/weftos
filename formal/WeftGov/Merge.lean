@@ -1,200 +1,236 @@
+import WeftGov.Verdict
+import WeftGov.Exempt
+
 /-!
-# WeftGov.Merge — A2: `RuleDistribution::merge` laws
+# WeftGov.Merge — F2: rule gossip is tighten-only, loosening needs an authorised signature
 
-Models `crates/clawft-kernel/src/rule_distribution.rs` (`merge` ~165, `remote_wins` ~192,
-`body_wins` ~217): per rule id, last-writer-wins by the key
-`(version, updated_at, origin_node, body)` compared lexicographically, where the body key is
-`(active, severity, force_on_match, serialized JSON text)`.
+Models `RuleDistribution::merge` (`crates/clawft-kernel/src/rule_distribution.rs`) for one rule id.
 
-Abstractions (see `formal/SPEC-GAPS.md`): strings (`origin_node`, the serialized text) are `Nat`
-ranks; the serialization is ASSUMED injective on rule bodies (two different bodies never share a
-text). In Rust `serde_json::to_string(r).unwrap_or_default()` would map a failed serialization to
-`""`; that is outside this model. Remote hints / escalation are out of scope.
+There is no version order. A store holds a SET of records and a SET of superseded record ids, and
+merging is union of both, so it is a join-semilattice by construction. An unsigned record can only
+join the first set. Only a record whose signature verifies under an authorised key can name ids for
+the second. Every held record that is not superseded is in force, next to the others: incomparable
+bodies need no winner, and `add_rule_mono` says more rules are never less strict.
+
+Abstractions (see `formal/SPEC-GAPS.md`): a record id is a `Nat` standing for the SHA-256 of the
+canonical encoding, ASSUMED to determine the record; signature validity plus membership of the
+signer in the authorised set is the boolean `sigOk`.
 -/
 
 namespace WeftGov
 
-/-- One versioned rule record, with every field the merge key reads. -/
-structure Rec where
-  version   : Nat
-  updatedAt : Nat
-  origin    : Nat
-  active    : Nat   -- 0 / 1
-  sev       : Nat   -- Advisory 0 < Warning 1 < Blocking 2 < Critical 3
-  force     : Nat   -- 0 / 1
-  text      : Nat   -- injective stand-in for the serialized body
-  deriving DecidableEq, Repr
+/-- One gossiped record. `claim` lists the record ids it says it supersedes. -/
+structure Msg where
+  id    : Nat
+  claim : Option (List Nat)
+  sigOk : Bool
+  deriving Repr
 
-def Rec.key (r : Rec) : List Nat :=
-  [r.version, r.updatedAt, r.origin, r.active, r.sev, r.force, r.text]
+/-- The record may loosen: it carries a claim and the claim is signed by an authorised key. -/
+def Msg.authorised (m : Msg) : Bool := m.claim.isSome && m.sigOk
 
-theorem Rec.key_inj {a b : Rec} (h : a.key = b.key) : a = b := by
-  rcases a with ⟨a1, a2, a3, a4, a5, a6, a7⟩
-  rcases b with ⟨b1, b2, b3, b4, b5, b6, b7⟩
-  simp [Rec.key] at h
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := h
-  subst h1 h2 h3 h4 h5 h6 h7; rfl
+@[ext] structure Store where
+  held : Nat → Bool
+  gone : Nat → Bool
 
-/-- Lexicographic comparison of keys. -/
-def lexCmp : List Nat → List Nat → Ordering
-  | [], [] => .eq
-  | [], _ :: _ => .lt
-  | _ :: _, [] => .gt
-  | a :: as, b :: bs =>
-    match compare a b with
-    | .eq => lexCmp as bs
-    | o => o
+namespace Store
 
-theorem cmp_swap (a b : Nat) : compare b a = (compare a b).swap := by
-  rcases Nat.lt_trichotomy a b with h | h | h
-  · have : ¬ b < a := by omega
-    have : b ≠ a := by omega
-    simp [compare, compareOfLessAndEq, *, Ordering.swap]
-  · subst h; simp [compare, compareOfLessAndEq, Ordering.swap]
-  · have : ¬ a < b := by omega
-    have : a ≠ b := by omega
-    simp [compare, compareOfLessAndEq, *, Ordering.swap]
+def empty : Store := ⟨fun _ => false, fun _ => false⟩
 
-theorem cmp_eq_iff (a b : Nat) : compare a b = .eq ↔ a = b := by
-  rcases Nat.lt_trichotomy a b with h | h | h
-  · have : a ≠ b := by omega
-    simp [compare, compareOfLessAndEq, h, this]
-  · subst h; simp [compare, compareOfLessAndEq]
-  · have : ¬ a < b := by omega
-    have : a ≠ b := by omega
-    simp [compare, compareOfLessAndEq, *]
+def join (a b : Store) : Store :=
+  ⟨fun x => a.held x || b.held x, fun x => a.gone x || b.gone x⟩
 
-theorem cmp_lt_iff (a b : Nat) : compare a b = .lt ↔ a < b := by
-  rcases Nat.lt_trichotomy a b with h | h | h
-  · simp [compare, compareOfLessAndEq, h]
-  · subst h; simp [compare, compareOfLessAndEq]
-  · have : ¬ a < b := by omega
-    have : a ≠ b := by omega
-    simp [compare, compareOfLessAndEq, *]
+/-- In force: held and not superseded. -/
+def live (s : Store) (x : Nat) : Bool := s.held x && !s.gone x
 
-theorem cmp_gt_iff (a b : Nat) : compare a b = .gt ↔ b < a := by
-  rcases Nat.lt_trichotomy a b with h | h | h
-  · have : ¬ b < a := by omega
-    simp [compare, compareOfLessAndEq, h, this]
-  · subst h; simp [compare, compareOfLessAndEq]
-  · have : ¬ a < b := by omega
-    have : a ≠ b := by omega
-    simp [compare, compareOfLessAndEq, *]
+theorem join_comm (a b : Store) : join a b = join b a := by
+  ext x <;> simp [join, Bool.or_comm]
 
-theorem lexCmp_swap : ∀ (as bs : List Nat), lexCmp bs as = (lexCmp as bs).swap
-  | [], [] => rfl
-  | [], _ :: _ => rfl
-  | _ :: _, [] => rfl
-  | a :: as, b :: bs => by
-    simp only [lexCmp]
-    rw [cmp_swap a b]
-    cases h : compare a b <;> simp [Ordering.swap, lexCmp_swap as bs]
+theorem join_assoc (a b c : Store) : join (join a b) c = join a (join b c) := by
+  ext x <;> simp [join, Bool.or_assoc]
 
-theorem lexCmp_eq : ∀ (as bs : List Nat), lexCmp as bs = .eq → as = bs
-  | [], [], _ => rfl
-  | [], _ :: _, h => by simp [lexCmp] at h
-  | _ :: _, [], h => by simp [lexCmp] at h
-  | a :: as, b :: bs, h => by
-    simp only [lexCmp] at h
-    cases hc : compare a b <;> simp [hc] at h
-    have := (cmp_eq_iff a b).mp hc
-    subst this
-    rw [lexCmp_eq as bs h]
+theorem join_idem (a : Store) : join a a = a := by
+  ext x <;> simp [join]
 
-theorem lexCmp_refl : ∀ (as : List Nat), lexCmp as as = .eq
-  | [] => rfl
-  | a :: as => by simp [lexCmp, lexCmp_refl as]
+end Store
 
-theorem lexCmp_trans_lt : ∀ (as bs cs : List Nat),
-    lexCmp as bs = .lt → lexCmp bs cs = .lt → lexCmp as cs = .lt
-  | [], [], _, h, _ => by simp [lexCmp] at h
-  | [], _ :: _, [], _, h => by simp [lexCmp] at h
-  | [], _ :: _, _ :: _, _, _ => rfl
-  | _ :: _, [], _, h, _ => by simp [lexCmp] at h
-  | _ :: _, _ :: _, [], _, h => by simp [lexCmp] at h
-  | a :: as, b :: bs, c :: cs, h1, h2 => by
-    have key1 : compare a b ≠ .gt := by intro hg; simp [lexCmp, hg] at h1
-    have key2 : compare b c ≠ .gt := by intro hg; simp [lexCmp, hg] at h2
-    rw [Ne, cmp_gt_iff] at key1 key2
-    have hab : a ≤ b := by omega
-    have hbc : b ≤ c := by omega
-    rcases Nat.lt_or_eq_of_le hab with hab' | hab'
-    · have : compare a c = .lt := (cmp_lt_iff a c).mpr (by omega)
-      simp [lexCmp, this]
-    · subst hab'
-      rcases Nat.lt_or_eq_of_le hbc with hbc' | hbc'
-      · have : compare a c = .lt := (cmp_lt_iff a c).mpr hbc'
-        simp [lexCmp, this]
-      · subst hbc'
-        simp [lexCmp] at h1 h2 ⊢
-        exact lexCmp_trans_lt as bs cs h1 h2
+/-- What one message contributes. A claim that does not verify is refused whole. -/
+def admit (m : Msg) : Store :=
+  match m.claim with
+  | none => ⟨fun x => x == m.id, fun _ => false⟩
+  | some ids => if m.sigOk then ⟨fun x => x == m.id, fun x => ids.contains x⟩ else Store.empty
 
-/-- `a ≺ b`: `b` has a strictly greater merge key. -/
-def Rec.lt (a b : Rec) : Prop := lexCmp a.key b.key = .lt
+def receive (s : Store) (m : Msg) : Store := s.join (admit m)
 
-theorem Rec.lt_irrefl (a : Rec) : ¬ a.lt a := by
-  simp [Rec.lt, lexCmp_refl]
+def receiveAll (s : Store) (ms : List Msg) : Store := ms.foldl receive s
 
-theorem Rec.lt_trans {a b c : Rec} : a.lt b → b.lt c → a.lt c := lexCmp_trans_lt _ _ _
+/-! ## Convergence -/
 
-theorem Rec.lt_total (a b : Rec) : a.lt b ∨ a = b ∨ b.lt a := by
-  unfold Rec.lt
-  rw [lexCmp_swap a.key b.key]
-  cases h : lexCmp a.key b.key
-  · exact Or.inl rfl
-  · exact Or.inr (Or.inl (Rec.key_inj (lexCmp_eq _ _ h)))
-  · exact Or.inr (Or.inr rfl)
+theorem receiveAll_held (ms : List Msg) (s : Store) (x : Nat) :
+    (receiveAll s ms).held x = (s.held x || ms.any fun m => (admit m).held x) := by
+  induction ms generalizing s with
+  | nil => simp [receiveAll]
+  | cons m ms ih =>
+    have h := ih (receive s m)
+    simp only [receiveAll, List.foldl_cons, List.any_cons] at h ⊢
+    rw [h]; simp [receive, Store.join, Bool.or_assoc]
 
-instance (a b : Rec) : Decidable (a.lt b) := by unfold Rec.lt; infer_instance
+theorem receiveAll_gone (ms : List Msg) (s : Store) (x : Nat) :
+    (receiveAll s ms).gone x = (s.gone x || ms.any fun m => (admit m).gone x) := by
+  induction ms generalizing s with
+  | nil => simp [receiveAll]
+  | cons m ms ih =>
+    have h := ih (receive s m)
+    simp only [receiveAll, List.foldl_cons, List.any_cons] at h ⊢
+    rw [h]; simp [receive, Store.join, Bool.or_assoc]
 
-/-- `remote_wins local remote`, as the merge of two records of the same id: the greater key wins. -/
-def mergeRec (lcl rmt : Rec) : Rec := if lcl.lt rmt then rmt else lcl
+theorem any_congr_mem {a b : List Msg} (h : ∀ m, m ∈ a ↔ m ∈ b) (p : Msg → Bool) :
+    a.any p = b.any p := by
+  rw [Bool.eq_iff_iff]
+  simp only [List.any_eq_true]
+  exact ⟨fun ⟨m, hm, hp⟩ => ⟨m, (h m).mp hm, hp⟩, fun ⟨m, hm, hp⟩ => ⟨m, (h m).mpr hm, hp⟩⟩
 
-theorem mergeRec_comm (a b : Rec) : mergeRec a b = mergeRec b a := by
-  unfold mergeRec
-  rcases Rec.lt_total a b with h | h | h
-  · have : ¬ b.lt a := fun h' => Rec.lt_irrefl a (Rec.lt_trans h h')
-    simp [h, this]
-  · subst h; rfl
-  · have : ¬ a.lt b := fun h' => Rec.lt_irrefl a (Rec.lt_trans h' h)
-    simp [h, this]
+/-- The store depends only on WHICH messages arrived: not on order, not on repeats. Signed,
+unsigned, forged and mutually incomparable records alike. -/
+theorem receiveAll_ext (s : Store) {a b : List Msg} (h : ∀ m, m ∈ a ↔ m ∈ b) :
+    receiveAll s a = receiveAll s b := by
+  ext x
+  · rw [receiveAll_held, receiveAll_held, any_congr_mem h]
+  · rw [receiveAll_gone, receiveAll_gone, any_congr_mem h]
 
-theorem mergeRec_idem (a : Rec) : mergeRec a a = a := by
-  simp [mergeRec, Rec.lt_irrefl]
+theorem receiveAll_perm (s : Store) {a b : List Msg} (h : a.Perm b) :
+    receiveAll s a = receiveAll s b :=
+  receiveAll_ext s fun _ => h.mem_iff
 
-theorem mergeRec_assoc (a b c : Rec) :
-    mergeRec (mergeRec a b) c = mergeRec a (mergeRec b c) := by
-  unfold mergeRec
-  by_cases hab : a.lt b <;> by_cases hbc : b.lt c
-  · simp [hab, hbc, Rec.lt_trans hab hbc]
-  · simp [hab, hbc]
-  · simp [hab, hbc]
-  · have hca : ¬ a.lt c := by
-      intro hac
-      rcases Rec.lt_total a b with h | h | h
-      · exact hab h
-      · subst h; exact hbc hac
-      · rcases Rec.lt_total b c with h' | h' | h'
-        · exact hbc h'
-        · subst h'; exact Rec.lt_irrefl _ (Rec.lt_trans h hac)
-        · exact Rec.lt_irrefl _ (Rec.lt_trans (Rec.lt_trans h' h) hac)
-    simp [hab, hbc, hca]
+theorem receive_idem (s : Store) (m : Msg) : receive (receive s m) m = receive s m := by
+  simp [receive, Store.join_assoc, Store.join_idem]
 
-/-- The merge only moves a record UP in the key order (it never replaces a record with a lesser one). -/
-theorem mergeRec_ge (a b : Rec) : a = mergeRec a b ∨ a.lt (mergeRec a b) := by
-  unfold mergeRec
-  by_cases h : a.lt b <;> simp [h]
+/-! ## Tighten-only -/
 
-/-! ### F2 (documented hazard): the merge is NOT tighten-only. -/
+theorem admit_gone_of_unauthorised {m : Msg} (h : m.authorised = false) (x : Nat) :
+    (admit m).gone x = false := by
+  rcases m with ⟨i, _ | ids, ok⟩
+  · rfl
+  · cases ok
+    · rfl
+    · simp [Msg.authorised] at h
 
-def strictRule : Rec := ⟨1, 10, 1, 1, 2, 0, 0⟩  -- version 1, Blocking
-def looseRule  : Rec := ⟨2, 11, 2, 1, 0, 0, 0⟩  -- version 2, Advisory
+/-- Unauthorised messages supersede nothing. -/
+theorem unauthorised_gone (s : Store) (ms : List Msg) (h : ∀ m ∈ ms, m.authorised = false) :
+    (receiveAll s ms).gone = s.gone := by
+  funext x
+  rw [receiveAll_gone]
+  have : (ms.any fun m => (admit m).gone x) = false := by
+    rw [List.any_eq_false]
+    intro m hm
+    simp [admit_gone_of_unauthorised (h m hm) x]
+  simp [this]
 
-/-- A higher-version envelope can replace a Blocking rule with an Advisory one. Tightening is
-not preserved today because envelopes are unsigned (F2); this theorem DOCUMENTS the hazard.
-When gossip loosening is restricted to an authorised signed origin (owner decision Q3) it becomes
-a positive theorem about the guarded merge. -/
-theorem merge_can_loosen : (mergeRec strictRule looseRule).sev < strictRule.sev := by
+/-- Every record in force stays in force, whole, whatever unauthorised messages arrive. -/
+theorem unauthorised_keeps_live (s : Store) (ms : List Msg)
+    (h : ∀ m ∈ ms, m.authorised = false) (x : Nat) (hx : s.live x = true) :
+    (receiveAll s ms).live x = true := by
+  simp only [Store.live, Bool.and_eq_true] at hx ⊢
+  rw [unauthorised_gone s ms h, receiveAll_held]
+  simp [hx.1, hx.2]
+
+/-- The rules in force, for any finite list of candidate ids. `body` maps an id to its rule. -/
+def Store.rules (body : Nat → Rule) (ids : List Nat) (s : Store) : List Rule :=
+  (ids.filter s.live).map body
+
+theorem filter_sublist_of_imp {p q : Nat → Bool} (h : ∀ x, p x = true → q x = true) :
+    ∀ l : List Nat, (l.filter p).Sublist (l.filter q)
+  | [] => List.Sublist.slnil
+  | x :: l => by
+    have ih := filter_sublist_of_imp h l
+    by_cases hp : p x = true
+    · simp only [List.filter_cons, hp, h x hp, ite_true]; exact ih.cons_cons x
+    · by_cases hq : q x = true
+      · simp only [List.filter_cons, hp, hq, ite_true]; exact ih.cons x
+      · simp only [List.filter_cons, hp, hq]; exact ih
+
+/-- Any order-independent score that never drops when a rule is added never drops from a rule list
+to a longer one containing it. -/
+theorem sublist_mono (g : List Rule → Nat) (perm : ∀ {a b : List Rule}, a.Perm b → g a = g b)
+    (add : ∀ r l, g l ≤ g (r :: l)) {a b : List Rule} (h : a.Sublist b) :
+    ∀ ctx, g (ctx ++ a) ≤ g (ctx ++ b) := by
+  induction h with
+  | slnil => intro ctx; exact Nat.le_refl _
+  | cons r _ ih =>
+    intro ctx
+    rw [perm (List.perm_middle (a := r) (l₁ := ctx))]
+    exact Nat.le_trans (ih ctx) (add r _)
+  | cons_cons r _ ih =>
+    intro ctx
+    simpa using ih (ctx ++ [r])
+
+theorem live_rules_sublist (body : Nat → Rule) (ids : List Nat) (s : Store) (ms : List Msg)
+    (h : ∀ m ∈ ms, m.authorised = false) :
+    (s.rules body ids).Sublist ((receiveAll s ms).rules body ids) :=
+  (filter_sublist_of_imp (unauthorised_keeps_live s ms h) ids).map body
+
+/-- **F2.** Without an authorised signature the result is never less strict than what the node
+already held: for every request abstraction, every body, any number of messages in any order. -/
+theorem unauthorised_never_loosens (humanReq thr : Bool) (body : Nat → Rule) (ids : List Nat)
+    (s : Store) (ms : List Msg) (h : ∀ m ∈ ms, m.authorised = false) :
+    (evaluate humanReq thr (s.rules body ids)).rank ≤
+      (evaluate humanReq thr ((receiveAll s ms).rules body ids)).rank :=
+  sublist_mono (fun l => (evaluate humanReq thr l).rank)
+    (fun p => by rw [evaluate_perm humanReq thr p]) (add_rule_mono humanReq thr)
+    (live_rules_sublist body ids s ms h) []
+
+/-- The same through the gate, with or without an operator exemption for the action: a refusal
+never softens (see `gate_grant_erases_warning` for why this is not the full rank). -/
+theorem unauthorised_never_loosens_gate (exempt humanReq thr : Bool) (body : Nat → Rule)
+    (ids : List Nat) (s : Store) (ms : List Msg) (h : ∀ m ∈ ms, m.authorised = false) :
+    (gateFixed exempt humanReq thr (s.rules body ids)).refusal ≤
+      (gateFixed exempt humanReq thr ((receiveAll s ms).rules body ids)).refusal :=
+  sublist_mono (fun l => (gateFixed exempt humanReq thr l).refusal)
+    (fun p => by rw [gateFixed_perm exempt humanReq thr p])
+    (gateFixed_add_rule_mono exempt humanReq thr)
+    (live_rules_sublist body ids s ms h) []
+
+/-! ## What an authorised signature can do -/
+
+/-- A signed loosening removes exactly the records it names. Replaying an old one after a later
+tightening cannot touch the tightening: its id is not in the old claim. -/
+theorem receive_keeps_unnamed (s : Store) (m : Msg) (x : Nat) (hx : s.live x = true)
+    (hn : ∀ ids, m.claim = some ids → ids.contains x = false) :
+    (receive s m).live x = true := by
+  simp only [Store.live, Bool.and_eq_true, Bool.not_eq_true'] at hx
+  rcases m with ⟨i, _ | ids, ok⟩
+  · simp [receive, admit, Store.join, Store.live, hx.1, hx.2]
+  · have := hn ids rfl
+    cases ok <;> simp_all [receive, admit, Store.join, Store.live, Store.empty]
+
+/-- Superseded is final: no later message, signed or not, brings that record back. -/
+theorem gone_is_final (s : Store) (ms : List Msg) (x : Nat) (hx : s.gone x = true) :
+    (receiveAll s ms).live x = false := by
+  simp [Store.live, receiveAll_gone, hx]
+
+/-- The authorised path does work: a strict record 1 is replaced by a signed record 2, in both
+delivery orders; the same message with a bad signature changes nothing. -/
+theorem authorised_can_loosen :
+    let strict : Msg := ⟨1, none, false⟩
+    let signed : Msg := ⟨2, some [1], true⟩
+    let forged : Msg := ⟨2, some [1], false⟩
+    ((receiveAll .empty [strict, signed]).live 1, (receiveAll .empty [strict, signed]).live 2,
+     (receiveAll .empty [signed, strict]).live 1,
+     (receiveAll .empty [strict, forged]).live 1, (receiveAll .empty [strict, forged]).live 2)
+      = (false, true, false, true, false) := by
+  decide
+
+/-! ## Mutant: keep one record and refuse anything less strict -/
+
+/-- The obvious patch to the old merge: take the remote body only if no field is looser. -/
+def naiveMerge (lcl rmt : Rule) : Rule :=
+  if (lcl.sev != .blocking || rmt.sev == .blocking) && (!lcl.force || rmt.force) then rmt else lcl
+
+/-- It does not converge: incomparable bodies stay with whoever saw them first. -/
+theorem naive_filter_diverges :
+    let a : Rule := ⟨.general, .blocking, .none, false, false⟩
+    let b : Rule := ⟨.general, .warning, .none, false, true⟩
+    naiveMerge a b ≠ naiveMerge b a := by
   decide
 
 end WeftGov

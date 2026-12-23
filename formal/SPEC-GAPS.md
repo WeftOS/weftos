@@ -7,8 +7,9 @@ Source plan: `docs/research/lean-governance-proofs-2026-12-08.md` (§7). Card: b
 - The Lean model is **hand-written**, not extracted from the Rust. It is tied to
   `GovernanceEngine::evaluate_for_caller` (`crates/clawft-kernel/src/governance.rs`, loop ~1399-1486,
   decision table ~1488-1501) by differential random testing
-  (`crates/clawft-kernel/tests/governance_drt.rs` and `governance_gate_drt.rs`, verdict kind only). `RuleDistribution::merge`
-  (`rule_distribution.rs` ~165-230) has **no DRT yet**: that model is only checked by reading.
+  (`crates/clawft-kernel/tests/governance_drt.rs` and `governance_gate_drt.rs`, verdict kind only),
+  and to `RuleDistribution::merge` by `rule_merge_drt.rs` (one rule id, up to six records and nine
+  deliveries per case).
 - DRT is testing, not proof. Its random cases use one request shape (a browser agent spawn with a
   binding-thread mismatch, three effect levels), at most 8 rules, no learned scorer, no rate limit.
   It does not test `apply_browser_policy_rule` / `apply_binding_thread_rule` / selector matching
@@ -36,13 +37,19 @@ Source plan: `docs/research/lean-governance-proofs-2026-12-08.md` (§7). Card: b
 - Concurrency, the mesh transport, key material.
 
 ## Merge model (`WeftGov/Merge.lean`)
-- Strings (`origin_node`, serialized body) are `Nat` ranks. The serialization is **assumed injective**;
-  in Rust a failed `serde_json::to_string` becomes `""` (`unwrap_or_default`), which breaks injectivity.
-- `remote_hints` / `escalate` are not modelled.
-- **F2 is a documented hazard, not a proved safety property.** `merge_can_loosen` proves a higher
-  version can replace a Blocking rule with an Advisory one. Owner decision (2026-12-22, doc Q3):
-  gossip is tighten-only, loosening only from an authorised, signed origin. The Rust does not do this
-  yet (envelopes are unsigned; gossip is not wired into the daemon).
+- A record id is a `Nat` **assumed to determine the record**. In Rust it is SHA-256 over a canonical,
+  length-prefixed encoding; collision resistance and the encoding's injectivity are assumed here and
+  only unit-tested there (`every_field_changes_the_record_id`).
+- Signature validity and signer authorisation are one boolean `sigOk`. Ed25519, key custody and who
+  is in the set are outside the proofs. Convergence holds between nodes with the **same** authorised
+  set; a node with fewer keys stays stricter.
+- One rule id. The Rust keeps ids apart, so a claim cannot reach another rule id (unit-tested).
+- `unauthorised_never_loosens` is about the merge. It says nothing about a deny that a hostile peer
+  adds (any unsigned peer can tighten), about records that never arrive, or about memory: records are
+  never dropped.
+- At the gate the theorem covers refusals, not the warning label: a grant on an exempted action turns
+  a deny into a plain permit, so an added blocking rule can remove a warning (`gate_grant_erases_warning`).
+- `escalate` is not modelled. It never forwards; a local deny stands (unit-tested).
 
 ## Exemption model (`WeftGov/Exempt.lean`)
 - **F1 is fixed** (card `9306d28b`): `gate.rs` implements `gateFixed`, checked by differential test
