@@ -89,6 +89,9 @@ struct Shared {
     syncs: AtomicU64,
     #[cfg(test)]
     fail_next_sync: std::sync::atomic::AtomicBool,
+    /// The flusher takes this before each sync; a test holds it to stall one.
+    #[cfg(test)]
+    sync_gate: Arc<Mutex<()>>,
 }
 
 impl Shared {
@@ -261,6 +264,8 @@ impl ChainWal {
             syncs: AtomicU64::new(0),
             #[cfg(test)]
             fail_next_sync: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
+            sync_gate: Arc::default(),
         });
         let worker = Arc::clone(&shared);
         let handle = std::thread::Builder::new()
@@ -459,6 +464,8 @@ fn flusher(shared: Arc<Shared>) {
                 result = Err(std::io::Error::other("injected sync failure"));
             }
             if result.is_ok() {
+                #[cfg(test)]
+                let _open = shared.sync_gate.lock().unwrap_or_else(|p| p.into_inner());
                 result = out.sync_data();
             }
         }
@@ -493,5 +500,9 @@ impl Drop for ChainWal {
 impl ChainWal {
     pub(crate) fn fail_next_sync(&self) {
         self.shared.fail_next_sync.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn sync_gate(&self) -> Arc<Mutex<()>> {
+        Arc::clone(&self.shared.sync_gate)
     }
 }

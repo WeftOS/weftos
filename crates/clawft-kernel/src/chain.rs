@@ -1896,6 +1896,11 @@ impl ChainManager {
     }
 
     #[cfg(test)]
+    pub(crate) fn inner_sync_gate(&self) -> Option<std::sync::Arc<std::sync::Mutex<()>>> {
+        self.inner.lock().unwrap().wal.as_ref().map(|w| w.sync_gate())
+    }
+
+    #[cfg(test)]
     pub(crate) fn inner_fail_next_sync(&self) {
         if let Some(w) = &self.inner.lock().unwrap().wal {
             w.fail_next_sync();

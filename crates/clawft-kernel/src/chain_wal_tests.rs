@@ -218,10 +218,9 @@ fn a_log_that_does_not_reach_back_to_the_checkpoint_is_refused() {
 }
 
 #[test]
-fn many_concurrent_appends_share_syncs_and_every_ack_is_durable() {
+fn every_concurrent_ack_is_durable() {
     let p = paths();
     let cm = Arc::new(fresh(&p));
-    let base_syncs = cm.inner_sync_count();
     let threads: Vec<_> = (0..64)
         .map(|_| {
             let cm = Arc::clone(&cm);
@@ -237,9 +236,27 @@ fn many_concurrent_appends_share_syncs_and_every_ack_is_durable() {
     for t in threads {
         t.join().unwrap();
     }
-    let syncs = cm.inner_sync_count() - base_syncs;
-    assert!((1..640).contains(&syncs), "syncs {syncs} for 640 appends");
     assert!(cm.verify_integrity().valid);
+}
+
+/// Group commit, with the timing taken out: how many appends share a sync
+/// depends on how long a sync takes, so this one stalls the flusher.
+#[test]
+fn appends_queued_behind_a_sync_share_the_next_one() {
+    let p = paths();
+    let cm = fresh(&p);
+    let base_syncs = cm.inner_sync_count();
+    let gate = cm.inner_sync_gate().expect("a log is attached");
+    let stalled = gate.lock().unwrap();
+    let mut last = 0;
+    for _ in 0..640 {
+        last = cm.append("t", "k", None).sequence;
+    }
+    drop(stalled);
+    cm.wait_durable(last, WAIT).unwrap();
+    // At most the batch in flight when the gate closed, then everything else.
+    let syncs = cm.inner_sync_count() - base_syncs;
+    assert!((1..=2).contains(&syncs), "syncs {syncs} for 640 appends");
 }
 
 #[test]
