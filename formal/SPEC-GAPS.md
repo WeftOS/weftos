@@ -6,9 +6,13 @@ Source plan: `docs/research/lean-governance-proofs-2026-12-08.md` (§7). Card: b
 ## Model-to-code gap
 - The Lean model is **hand-written**, not extracted from the Rust. It is tied to
   `GovernanceEngine::evaluate_for_caller` (`crates/clawft-kernel/src/governance.rs`, loop ~1399-1486,
-  decision table ~1488-1501) and to `RuleDistribution::merge` (`rule_distribution.rs` ~165-230) by
-  differential random testing (DRT, Phase 1, **not yet written**). Until DRT exists, the model is only
-  checked by reading.
+  decision table ~1488-1501) by differential random testing
+  (`crates/clawft-kernel/tests/governance_drt.rs`, verdict kind only). `RuleDistribution::merge`
+  (`rule_distribution.rs` ~165-230) has **no DRT yet**: that model is only checked by reading.
+- DRT is testing, not proof. Its random cases use one request shape (a browser agent spawn with a
+  binding-thread mismatch, three effect levels), at most 8 rules, no learned scorer, no rate limit.
+  It does not test `apply_browser_policy_rule` / `apply_binding_thread_rule` / selector matching
+  beyond the variants needed to make each boolean true or false.
 - A Rust change to either function can silently diverge from the model. Rebuild the proofs and rerun
   DRT on every commit that touches `governance.rs`, `rule_distribution.rs`, `gate.rs`,
   `governance_overlay.rs`.
