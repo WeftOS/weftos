@@ -280,6 +280,7 @@ mod tests {
         )
     }
 
+    #[cfg(unix)] // Unix path literals in the fixture; not portable to Windows yet
     #[test]
     fn write_then_consume_round_trips_and_deletes() {
         let t = tempfile::tempdir().unwrap();
@@ -302,6 +303,7 @@ mod tests {
         ));
     }
 
+    #[cfg(unix)] // Unix path literals in the fixture; not portable to Windows yet
     #[test]
     fn container_transport_requires_immutable_id_and_absolute_host_guest_paths() {
         let mut s = sample(1000);
@@ -323,6 +325,7 @@ mod tests {
         assert!(s.validate().is_err());
     }
 
+    #[cfg(unix)] // Unix path literals in the fixture; not portable to Windows yet
     #[test]
     fn expired_file_is_refused_and_removed() {
         let t = tempfile::tempdir().unwrap();

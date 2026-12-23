@@ -19,8 +19,10 @@ fn snapshot(name: &str, actual: &str) {
         std::fs::write(&path, actual).unwrap();
         return;
     }
+    // A Windows checkout may have turned the snapshot into CRLF; the output is LF.
     let want = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("missing snapshot {}: {e}", path.display()));
+        .unwrap_or_else(|e| panic!("missing snapshot {}: {e}", path.display()))
+        .replace("\r\n", "\n");
     assert_eq!(actual, want, "explain snapshot {name} changed");
 }
 

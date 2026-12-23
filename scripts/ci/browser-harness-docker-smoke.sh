@@ -226,7 +226,7 @@ fi
 
 # Post-bindgen package (names from wasm-bindgen --target web)
 probe "/pkg/clawft_wasm.js" || FAILED=$((FAILED + 1))
-probe "/pkg/clawft_wasm_bg.wasm" "wasm\|application/octet-stream" || FAILED=$((FAILED + 1))
+probe "/pkg/clawft_wasm_bg.wasm" "wasm|application/octet-stream" || FAILED=$((FAILED + 1))
 
 # GitHub Actions summary
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then

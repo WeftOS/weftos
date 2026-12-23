@@ -6818,3 +6818,19 @@ pattern     = "*"
 blob        = "4c44d5cb81fee17554740e1cf715a8a5eba91152"
 reason      = "lane 086-cutfix (follow-up to card 2b9a029e): identity cutover node refuses a running node daemon (kernel.lock probe, fail closed), user verb answers an already-cut-over identity before taking the chain lock, readable daemon refusal, resume dry-run text, journal pre-flight warning; no new deps, no unsafe; reviewed file version"
 approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/gate.rs"
+pattern     = "*"
+blob        = "2db07842605bc41926404ad215f8bfd9a7869d9a"
+reason      = "card 9306d28b: F1, overlay hard deny outranks exemption"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/governance.rs"
+pattern     = "*"
+blob        = "6ee047a4bbf7bc0ba9764f4af3310a1afd6cbea2"
+reason      = "card 9306d28b: F1, evaluate_flagged reports hard deny"
+approved_by = "owner"
