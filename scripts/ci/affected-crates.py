@@ -4,7 +4,7 @@
   scripts/ci/affected-crates.py [--base REF] [--always CRATE,CRATE] [--max N]
 
 Output: one package name per line (feed it to `scripts/build.sh test`). A crate is "touched" when a
-changed file is under crates/<dir>/ (only). The ALWAYS list (the
+changed file is under crates/<dir>/ (only). Crates pinned to the `esp` toolchain are skipped. The ALWAYS list (the
 platform-sensitive foundation crates the cross-OS job also runs) is always included. If more than --max
 crates changed (a sweeping refactor), only the ALWAYS set is printed and a note goes to stderr: a human
 decides about a wider run (`workflow_dispatch` or the nightly job runs the whole workspace).
@@ -27,6 +27,15 @@ def package_name(manifest):
         return None
     m = re.search(r"^\[package\]\s*(?:\n(?!\[).*)*?\nname\s*=\s*\"([^\"]+)\"", text, re.M)
     return m.group(1) if m else None
+
+
+def needs_esp_toolchain(crate_dir):
+    """Firmware crates pin the Xtensa `esp` toolchain, which the CI image does not carry."""
+    try:
+        text = open(os.path.join(crate_dir, "rust-toolchain.toml"), encoding="utf-8").read()
+    except OSError:
+        return False
+    return re.search(r"^channel\s*=\s*\"esp\"", text, re.M) is not None
 
 
 def main():
@@ -55,8 +64,11 @@ def main():
         m = re.match(r"^(crates)/([^/]+)/", path)
         if not m:
             continue
-        name = package_name(os.path.join(m.group(1), m.group(2), "Cargo.toml"))
-        if name:
+        crate_dir = os.path.join(m.group(1), m.group(2))
+        name = package_name(os.path.join(crate_dir, "Cargo.toml"))
+        if name and needs_esp_toolchain(crate_dir):
+            print(f"affected-crates: skipping {name}: needs the esp toolchain, not host-testable", file=sys.stderr)
+        elif name:
             changed.add(name)
     if len(changed) > a.max:
         print(f"affected-crates: {len(changed)} crates changed (> {a.max}); running the always set only", file=sys.stderr)

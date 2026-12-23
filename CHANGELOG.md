@@ -7,11 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.8.6-rc.1] - 2026-12-21
+## [0.8.6] - 2026-12-23
 
-Release candidate for 0.8.6. The range is `v0.8.5` to the rc.1 tip. It is a fast follow so the
-post-quantum key work and the mesh bots can be tested on a fleet. `weaver update` offers only
-non-prerelease releases, so a node gets this candidate by installing the tag directly.
+A fast follow to 0.8.5 that ships the post-quantum key cutover verb and the first phase of mesh bots.
+The range is `v0.8.5..v0.8.6`. Installing this release does not cut any identity over. Move every
+node to 0.8.6 before you run `weaver identity cutover`.
 
 ### Added
 - **Post-quantum key rotation cutover: `weaver identity cutover user|node [--dry-run] [--yes]`.**
@@ -51,12 +51,17 @@ non-prerelease releases, so a node gets this candidate by installing the tag dir
 
 ### Security
 - The `jsonwebtoken` and `rsa` moves clear RUSTSEC-2023-0071 and RUSTSEC-2026-0387; the root and docs
-  npm lockfiles clear the open Dependabot alerts.
+  npm lockfiles clear the open Dependabot alerts. Two newer advisories in development-only tooling
+  (axios, koa) are recorded in `docs/security/npm-audit-residual.md` until 2027-01-31.
 - weftos-store writes its service state and grant table owner-only (mode 0600).
 
 ### Fixed
 - LeWM `rvf_segment` uses checked 32-bit length arithmetic, with boundary tests.
 - Two `ComposedMemory` promote bugs found by the reference-model test.
+
+## [0.8.6-rc.1] - 2026-12-21
+
+Release candidate for 0.8.6, installed by tag. Its contents are listed under 0.8.6.
 
 ## [0.8.5] - 2026-12-19
 
@@ -2677,7 +2682,8 @@ data structure as an interactive, drillable topology graph.
 - Release profile with LTO, strip, single codegen unit, and abort-on-panic
 - 1,029 tests across the workspace
 
-[Unreleased]: https://github.com/WeftOS/weftos/compare/v0.8.6-rc.1...HEAD
+[Unreleased]: https://github.com/WeftOS/weftos/compare/v0.8.6...HEAD
+[0.8.6]: https://github.com/WeftOS/weftos/compare/v0.8.5...v0.8.6
 [0.8.6-rc.1]: https://github.com/WeftOS/weftos/compare/v0.8.5...v0.8.6-rc.1
 [0.8.5]: https://github.com/WeftOS/weftos/compare/v0.8.4...v0.8.5
 [0.8.5-rc.1]: https://github.com/WeftOS/weftos/compare/v0.8.4...v0.8.5-rc.1
