@@ -293,7 +293,7 @@ theorem no_link_check_is_unsound : ∃ (C : Crypto Unit) (s s' : State Unit) (e 
   refine ⟨C, ⟨7, [g], one, 1⟩, ⟨7, [e, g], one, 2⟩, e, ?_, ?_, ?_⟩
   · exact ⟨⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩, rfl, by decide⟩
   · have hr : e.reserved = false := by decide +kernel
-    simp [acceptNoLink, accept, hr, C, g, e, Crypto.payloadHash, succSat]
+    simp [acceptNoLink, accept, acceptWith, checks, checkLink, hr, C, g, e, Crypto.payloadHash, succSat]
   · intro h
     have : zeroHash = one := h.linked.2.2.2.1
     exact absurd this (by decide +kernel)

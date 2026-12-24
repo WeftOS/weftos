@@ -85,10 +85,10 @@ def crypto : Crypto Nat := ⟨shake256, fun n => utf8 s!"\{\"n\":{n}}"⟩
 def pads : List String := ["", " ", "\t\n", "\u00a0", "\u3000", "\u0085", "\u2028", "\u200b"]
 
 def sources : List String := ["mesh", "kernel", "governance", "chain"]
-def kinds : List String := ["peer.join", "boot", "gate.deny", "pq.cutover"]
+def kinds : List String := ["peer.join", "boot", "gate.deny", "config.set"]
 
 structure Delivery where
-  /-- 0-7 honest, 8 sequence +1, 9 other chain, 10 wrong prev, 11 forged hash, 12 forged payload
+  /-- 0-6 honest, 7 the ADR-129 cutover marker, 8 sequence +1, 9 other chain, 10 wrong prev, 11 forged hash, 12 forged payload
   hash (rehashed), 13 edited payload, 14 reserved source, 15 reserved kind, 16 fork, 17 replay,
   18 replay with edited unhashed fields, 19 edited source without rehash. -/
   defect  : Nat
@@ -160,6 +160,7 @@ def Delivery.event (d : Delivery) (log : List Ev) : Ev :=
   let old := log.reverse[d.pick % log.length]!
   let padded (s : String) := pads[d.pad]! ++ s ++ pads[d.pad]!
   match d.defect with
+  | 7 => rehash { e with source := "chain", kind := "pq.cutover" }
   | 8 => rehash { e with seq := e.seq + 1 }
   | 9 => rehash { e with chainId := cid + 1 }
   | 10 => rehash { e with prev := flipBit e.prev }
@@ -167,7 +168,7 @@ def Delivery.event (d : Delivery) (log : List Ev) : Ev :=
   | 12 => rehash { e with payloadHash := flipBit e.payloadHash }
   | 13 => { e with payload := some 99 }
   | 14 => rehash { e with source := padded reservedSources[d.pick % 3]! }
-  | 15 => rehash { e with kind := padded reservedKinds[d.pick % 2]! }
+  | 15 => rehash { e with kind := padded reservedKinds[d.pick % 3]! }
   | 16 => rehash { old with kind := "forked", secs := old.secs + 1 }
   | 17 => old
   | 18 => { old with subsec := 5, idem := some zeroHash }
@@ -220,11 +221,11 @@ def batch (ds : List Delivery) : List Ev :=
   log.reverse.tail
 
 /-- A batch starts at the genesis event (an overlap) when the last draw is even. Only the last
-delivery's proof defect counts. Defects 8-13 and 19 are kept with probability about 1/4 so that long
+delivery's proof defect counts. Defects 7-13 and 19 are kept with probability about 1/4 so that long
 batches get through. Codes: `[20 + applied, stopped sequence or 0]`, or `[refusal]`. -/
 def asBatch (ds : List Delivery) : State Nat × List Nat :=
   let soften (d : Delivery) : Delivery :=
-    if (8 ≤ d.defect && d.defect ≤ 13 || d.defect == 19) && d.pick % 4 != 0 then { d with defect := 0 } else d
+    if (7 ≤ d.defect && d.defect ≤ 13 || d.defect == 19) && d.pick % 4 != 0 then { d with defect := 0 } else d
   let last := ds.getLast!
   let es := batch (ds.map soften)
   let es := if last.pick % 2 == 0 then genesis :: es else es

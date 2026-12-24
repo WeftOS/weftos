@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
+use clawft_kernel::chain::is_caller_reserved_kind;
 use clawft_kernel::mesh_chain::ChainSyncResponse;
 use clawft_kernel::{ChainEvent, ChainManager, MeshRuntime};
 use ed25519_dalek::SigningKey;
@@ -97,16 +98,26 @@ fn a_moved_source_kind_boundary_is_refused() {
     assert!(cm.append_signed(moved, &proof, &trusted()).is_err());
 }
 
+// C4, fixed: the marker is a reserved kind.
 #[test]
-#[ignore = "C4: chain/pq.cutover is an authority event but not reserved, so a peer can stop a node saving"]
 fn a_replicated_cutover_marker_does_not_stop_an_ed25519_node_saving() {
     let (cm, g) = sink();
     let cm = Arc::new(cm.with_signing_key(SigningKey::from_bytes(&[3; 32])));
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("chain.rvf");
     cm.save_to_rvf(&path).expect("saves before the event");
-    let _ = sync(cm.clone(), &[next_event(&g, "chain", "pq.cutover", None)]);
+    let applied = sync(cm.clone(), &[next_event(&g, "chain", "pq.cutover", None)]);
+    assert_eq!(applied, Ok(0), "the batch stops at the marker");
+    assert_eq!(cm.len(), 1);
     cm.save_to_rvf(&path).expect("still saves after the event");
+}
+
+/// The caller doors (`chain.append`, the tracing bridge, a wasm guest) are
+/// closed too, under any source and with padding.
+#[test]
+fn a_caller_cannot_append_a_cutover_marker() {
+    assert!(is_caller_reserved_kind("pq.cutover"));
+    assert!(is_caller_reserved_kind(" pq.cutover\n"));
 }
 
 #[test]

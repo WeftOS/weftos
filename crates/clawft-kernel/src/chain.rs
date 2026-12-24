@@ -288,12 +288,22 @@ pub fn is_reserved_source(source: &str) -> bool {
 /// nothing (its mesh is off).
 pub const KERNEL_SOURCES: &[&str] = &["governance", "project", "project.supervisor", "leaf.admin"];
 
-/// Event kinds a project kernel folds as authority regardless of the source
-/// they carry (the overlay rollback floor and `user_pin_used` read
-/// `governance.overlay.applied`). Refused from replication under any source:
-/// a forged replicated one with `parent_version = u64::MAX` would brick boot
-/// and reload.
-pub const RESERVED_KINDS: &[&str] = &["governance.overlay.applied", EVENT_KIND_WORKLOAD_JOURNAL];
+/// Event kinds folded as authority regardless of the source they carry.
+/// Refused from replication and from the caller doors under any source:
+///
+/// - `governance.overlay.applied` (the overlay rollback floor and
+///   `user_pin_used`): a forged replicated one with `parent_version =
+///   u64::MAX` would brick boot and reload.
+/// - `workload.journal`: the replay floor of the instance journal.
+/// - `pq.cutover` (ADR-129): a node whose chain holds it refuses every save
+///   without an ML-DSA-65 key, so only the node's own first dual-signed save
+///   may append it. A peer's own marker is refused too, so replication from a
+///   dual-signing peer stops there.
+pub const RESERVED_KINDS: &[&str] = &[
+    "governance.overlay.applied",
+    EVENT_KIND_WORKLOAD_JOURNAL,
+    crate::chain_pq::PQ_CUTOVER_KIND,
+];
 
 /// Is `kind` an authority-folded kind that replication must never carry?
 pub fn is_reserved_kind(kind: &str) -> bool {

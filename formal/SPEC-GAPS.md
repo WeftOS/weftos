@@ -94,10 +94,18 @@ are at `25aa01144`. When one is fixed: remove the `#[ignore]`, change the model,
 | C1 | The hash covers `timestamp.timestamp()`, whole seconds, although `ChainEvent::hash` and `compute_event_hash` say it covers all fields | `chain.rs:456` | a relay, or anyone who can edit the JSON chain file, changes the sub-second time of a signed event undetected; equal heads do not mean equal timestamps |
 | C2 | `idempotency_key` is outside the hash (documented) but is taken from the peer (not documented) | kept at `chain.rs:2209`, read at `1627` | a planted key makes the receiver's `append_idempotent` return the peer's event and drop its own. No production caller of `append_idempotent` today |
 | C3 | `source` and `kind` may contain NUL, the separator byte | `chain.rs:452`, `454`; no check at any door | one signature covers two different `(source, kind)` splits, so nodes can hold different events under one head hash |
-| C4 | `chain` / `pq.cutover` is folded as authority from any event but is on neither reserved list | `chain.rs:274`, `296`, folded at `193` and `2577` | a replicated marker makes a node without an ML-DSA-65 key refuse every later `save_to_rvf`. An honest dual-signing peer's own marker does the same |
 | C5 | `verify_integrity` checks neither consecutive sequences nor one chain id | `chain.rs:2322` | `from_events` and the file loaders accept a log with a hole or with mixed chains. `Sound` is then false at the start, and no theorem about the log applies |
 | C6 | a `Some(Value::Null)` payload hashes as `null` but reads back as `None` | `chain.rs:410` | an event the node wrote itself no longer verifies: the saved chain does not load and the event never replicates |
 | C7 | the payload hash is over re-serialised JSON, and `serde_json` without `float_roundtrip` parses some floats one step off | `chain.rs:410`; `chain_wal.rs:172`; `mesh_runtime.rs:1716`, `1725` | 96 of 1,000 ordinary scores are refused in replication. The write-ahead log is JSON as well: after a restart that replays such an event, the node refuses its own log and boot fails (`boot.rs:1437`) |
+
+### Fixed
+
+| | Defect | Fix | Behaviour now |
+|---|---|---|---|
+| C4 | a replicated `chain` / `pq.cutover` marker was folded as authority, so a node without an ML-DSA-65 key refused every later save | `pq.cutover` is in `RESERVED_KINDS`: refused from replication and the caller doors under any source. `replication_cannot_stop_saves`; `unreserved_cutover_stops_saves` is the old rule | **replication from a dual-signing peer stops at that peer's own marker.** Nodes dual-sign by default, and the marker is near the start of the chain. Chain sync is not called in production yet; following such a peer needs authority events to be verified or stored without authority |
+
+The node's own first dual-signed save, the write-ahead log and the chain loaders have no name check, so
+chains that hold a marker still load. A follower that accepted a peer's marker before the fix keeps it.
 
 C1 to C3 are theorems too (`uncovered_fields_are_free`, `proof_ignores_uncovered_fields`,
 `nul_moves_the_boundary`): they describe the code as it is. `equal_head_equal_history` therefore speaks of
@@ -112,8 +120,16 @@ C1 to C3 are theorems too (`uncovered_fields_are_free`, `proof_ignores_uncovered
   stable across a round trip. The vectors use small integer payloads only.
 
 ### Not covered
-- **Which names ought to be reserved.** The theorem is about the two lists as written. C4 was found by
-  reading the folds of `cutover_in_events`; the other components that fold chain events were not all audited.
+- **Which names ought to be reserved.** The theorem is about the two lists as written. These folds also
+  change what a node does, are on neither list, and take replicated events:
+  - `last_tree_root_hash` reads `tree_root_hash` from any event (`root_hash` from `tree` checkpoints);
+    boot discards a resource-tree checkpoint that disagrees with it.
+  - `chain_version_floor` reads `placement` / `config.set`: a large pinned version makes the node refuse
+    its capability vocabulary as a rollback.
+  - `identity` / `identity.key_rotation` is folded by the client store and by
+    `refuse_if_cut_over`; both verify signatures, but not that the rotation is this node's own.
+  - `spatial_bvh` events are replayed into the spatial index at boot.
+
   `KERNEL_SOURCES` (`governance` and others) are accepted from peers by design.
 - `attach_wal`, checkpoints and their signatures, witness entries, `append_idempotent`, subscribers.
 - `payloadHash` and `eventHash` refusals of `append_replica_verified`: `verify_batch` always refuses first,

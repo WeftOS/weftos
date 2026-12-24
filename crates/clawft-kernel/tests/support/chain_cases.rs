@@ -16,9 +16,10 @@ const PADS: [&str; 8] = [
     "", " ", "\t\n", "\u{a0}", "\u{3000}", "\u{85}", "\u{2028}", "\u{200b}",
 ];
 const SOURCES: [&str; 4] = ["mesh", "kernel", "governance", "chain"];
-const KINDS: [&str; 4] = ["peer.join", "boot", "gate.deny", "pq.cutover"];
+const KINDS: [&str; 4] = ["peer.join", "boot", "gate.deny", "config.set"];
 pub const RESERVED_SOURCES: [&str; 3] = ["user.projects", "project.anchor", "auth.token"];
-pub const RESERVED_KINDS: [&str; 2] = ["governance.overlay.applied", "workload.journal"];
+pub const RESERVED_KINDS: [&str; 3] =
+    ["governance.overlay.applied", "workload.journal", "pq.cutover"];
 
 /// One drawn delivery; the fields and defect numbers are documented on
 /// `Delivery` in `ChainDrtGen.lean`.
@@ -87,6 +88,10 @@ impl Delivery {
         let mut old = log[pick % log.len()].clone();
         let pad = PADS[self.pad as usize];
         match self.defect {
+            7 => {
+                e.source = "chain".into();
+                e.kind = "pq.cutover".into();
+            }
             8 => e.sequence += 1,
             9 => e.chain_id += 1,
             10 => e.prev_hash[0] ^= 1,
@@ -100,7 +105,7 @@ impl Delivery {
                 return e;
             }
             14 => e.source = format!("{pad}{}{pad}", RESERVED_SOURCES[pick % 3]),
-            15 => e.kind = format!("{pad}{}{pad}", RESERVED_KINDS[pick % 2]),
+            15 => e.kind = format!("{pad}{}{pad}", RESERVED_KINDS[pick % 3]),
             16 => {
                 old.kind = "forked".into();
                 old.timestamp += chrono::TimeDelta::seconds(1);
@@ -146,7 +151,7 @@ pub fn batch_events(case: &[Delivery]) -> Vec<ChainEvent> {
     let mut log = vec![start()];
     for d in case {
         let mut d = *d;
-        let softened = matches!(d.defect, 8..=13 | 19) && d.pick % 4 != 0;
+        let softened = matches!(d.defect, 7..=13 | 19) && d.pick % 4 != 0;
         if softened || matches!(d.defect, 16..=18) {
             d.defect = 0;
         }

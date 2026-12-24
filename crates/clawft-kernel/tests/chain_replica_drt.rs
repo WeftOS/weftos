@@ -151,6 +151,8 @@ enum Check {
     Reserved,
     /// Compare reserved names as they are, without trimming.
     Trim,
+    /// Leave `pq.cutover` off the reserved kinds (C4).
+    Cutover,
     Head,
     Links,
     Recompute,
@@ -173,6 +175,9 @@ impl Mutant {
     }
 
     fn reserved(&self, e: &ChainEvent) -> bool {
+        if !self.on(Check::Cutover) && e.kind.trim() == "pq.cutover" {
+            return false;
+        }
         self.on(Check::Reserved)
             && if self.on(Check::Trim) {
                 is_reserved_source(&e.source) || is_reserved_kind(&e.kind)
@@ -450,7 +455,7 @@ fn the_vectors_catch_every_missing_check() {
     // Fork and Links are also covered by the prev_hash check, so leaving one
     // out changes the reported refusal but lets nothing in.
     let lets_events_in = [
-        Reserved, Trim, Head, Recompute, Signature, ChainId, Gap, PrevHash,
+        Reserved, Trim, Cutover, Head, Recompute, Signature, ChainId, Gap, PrevHash,
     ];
     for check in lets_events_in.into_iter().chain([Fork, Links]) {
         let bad = bad_blocks(&v, |i, c| mutant_outcome(Some(check), i, c)).len();
