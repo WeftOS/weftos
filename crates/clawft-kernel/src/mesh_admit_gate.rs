@@ -331,7 +331,10 @@ impl AdmissionGate for CryptoGate {
         if self.revocations.is_revoked(id) {
             return self.finish(Some(id), base, Refusal {
                 code: "revoked",
-                detail: "node id is on the revocation list".into(),
+                detail: match self.revocations.hosts_error() {
+                    Some(_) => "the revocation list is unreadable, so every host is refused".into(),
+                    None => "node id is on the revocation list".into(),
+                },
             });
         }
         let req = VerdictRequest {

@@ -8,11 +8,11 @@
 //! (ADR-099 section 7); see [`RevocationKind`] and
 //! [`RevocationList::revoke_subject`]. Those persist in a sibling file.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 
 mod subjects;
 #[cfg(test)]
@@ -54,6 +54,9 @@ pub type HostRevokedHook = Box<dyn Fn(&str) + Send + Sync>;
 
 struct RevocationInner {
     hosts: Vec<RevokedHost>,
+    /// Why the ban list on disk could not be read. While set, every host is
+    /// revoked and the file is left as it is.
+    hosts_unreadable: Option<String>,
     path: PathBuf,
     subjects: subjects::SubjectState,
 }
@@ -64,6 +67,7 @@ impl RevocationList {
         Self {
             inner: Mutex::new(RevocationInner {
                 hosts: Vec::new(),
+                hosts_unreadable: None,
                 subjects: subjects::SubjectState::empty(&path),
                 path,
             }),
@@ -73,34 +77,24 @@ impl RevocationList {
         }
     }
 
-    /// Load the ban list from disk. If the file does not exist or is
-    /// malformed, starts with an empty list.
+    /// Load the ban list from disk. A missing file is an empty list.
+    ///
+    /// A file that exists but cannot be read or parsed revokes every host
+    /// until it is repaired or removed: the bans it holds are unknown. See
+    /// [`RevocationList::hosts_error`].
     pub fn load(path: PathBuf) -> Self {
-        let hosts = if path.exists() {
-            match std::fs::read_to_string(&path) {
-                Ok(data) => match serde_json::from_str::<Vec<RevokedHost>>(&data) {
-                    Ok(list) => {
-                        info!(count = list.len(), path = %path.display(), "loaded host revocation list");
-                        list
-                    }
-                    Err(e) => {
-                        warn!(error = %e, path = %path.display(), "malformed revocation file, starting empty");
-                        Vec::new()
-                    }
-                },
-                Err(e) => {
-                    warn!(error = %e, path = %path.display(), "failed to read revocation file, starting empty");
-                    Vec::new()
-                }
+        let (hosts, hosts_unreadable) = match read_hosts(&path) {
+            Ok(list) => (list, None),
+            Err(why) => {
+                error!(error = %why, path = %path.display(), "host ban list is unreadable; refusing every host until it is repaired or removed");
+                (Vec::new(), Some(why))
             }
-        } else {
-            debug!(path = %path.display(), "no revocation file found, starting empty");
-            Vec::new()
         };
 
         Self {
             inner: Mutex::new(RevocationInner {
                 hosts,
+                hosts_unreadable,
                 subjects: subjects::SubjectState::load(&path),
                 path,
             }),
@@ -125,10 +119,11 @@ impl RevocationList {
 
     /// Revoke a host. Adds to the ban list and persists to disk.
     ///
-    /// Returns `true` if newly added, `false` if already revoked.
+    /// Returns `true` if newly added, `false` if already revoked (which every
+    /// host is while the list is unreadable).
     pub fn revoke_host(&self, host_id: &str, reason: &str) -> bool {
         let mut inner = self.inner.lock().unwrap();
-        if inner.hosts.iter().any(|h| h.host_id == host_id) {
+        if inner.hosts_unreadable.is_some() || inner.hosts.iter().any(|h| h.host_id == host_id) {
             return false;
         }
 
@@ -153,7 +148,12 @@ impl RevocationList {
     /// Check whether a host is currently revoked.
     pub fn is_revoked(&self, host_id: &str) -> bool {
         let inner = self.inner.lock().unwrap();
-        inner.hosts.iter().any(|h| h.host_id == host_id)
+        inner.hosts_unreadable.is_some() || inner.hosts.iter().any(|h| h.host_id == host_id)
+    }
+
+    /// Why the ban list on disk could not be read, when it could not.
+    pub fn hosts_error(&self) -> Option<String> {
+        self.inner.lock().unwrap().hosts_unreadable.clone()
     }
 
     /// List all revoked hosts.
@@ -190,7 +190,8 @@ impl RevocationList {
         self.inner.lock().unwrap().path.clone()
     }
 
-    /// Persist the current state to disk.
+    /// Replace the file on disk with the current list. Only reached after a
+    /// change, and an unreadable list never changes.
     fn save_inner(inner: &RevocationInner) {
         if let Some(parent) = inner.path.parent()
             && let Err(e) = std::fs::create_dir_all(parent)
@@ -200,7 +201,7 @@ impl RevocationList {
         }
         match serde_json::to_string_pretty(&inner.hosts) {
             Ok(json) => {
-                if let Err(e) = std::fs::write(&inner.path, json) {
+                if let Err(e) = weftos_fsutil::write_atomic(&inner.path, json.as_bytes()) {
                     warn!(error = %e, path = %inner.path.display(), "failed to write revocation file");
                 }
             }
@@ -211,10 +212,24 @@ impl RevocationList {
     }
 }
 
+/// The bans on disk at `path`; a missing file holds none.
+fn read_hosts(path: &Path) -> Result<Vec<RevokedHost>, String> {
+    let data = match std::fs::read_to_string(path) {
+        Ok(data) => data,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            debug!(path = %path.display(), "no revocation file found, starting empty");
+            return Ok(Vec::new());
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    let list: Vec<RevokedHost> = serde_json::from_str(&data).map_err(|e| e.to_string())?;
+    info!(count = list.len(), path = %path.display(), "loaded host revocation list");
+    Ok(list)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
 
     #[test]
     fn revoke_and_check() {
@@ -275,16 +290,39 @@ mod tests {
         assert!(list.is_empty());
     }
 
+    /// A damaged ban list must not read as "nobody is banned".
     #[test]
-    fn load_malformed_file() {
+    fn a_damaged_ban_list_refuses_every_host_and_is_kept() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("bad.json");
-        {
-            let mut f = std::fs::File::create(&path).unwrap();
-            f.write_all(b"not valid json{{{").unwrap();
+        for damaged in ["not valid json{{{", ""] {
+            std::fs::write(&path, damaged).unwrap();
+            let list = RevocationList::load(path.clone());
+            assert!(list.hosts_error().is_some(), "{damaged:?}");
+            assert!(list.is_revoked("any-host"), "{damaged:?}");
+
+            // Changing the list must not replace the file with one that has
+            // lost the entries it could not read.
+            list.revoke_host("host-1", "banned");
+            list.unrevoke_host("host-1");
+            assert!(list.is_revoked("host-1"));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), damaged);
         }
-        let list = RevocationList::load(path);
-        assert!(list.is_empty());
+    }
+
+    /// The file is replaced whole, so an interrupted write leaves the old one.
+    #[cfg(unix)]
+    #[test]
+    fn the_ban_list_is_replaced_not_rewritten() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("revoked.json");
+        let list = RevocationList::new(path.clone());
+        list.revoke_host("host-1", "first");
+        let before = std::fs::metadata(&path).unwrap().ino();
+        list.revoke_host("host-2", "second");
+        assert_ne!(std::fs::metadata(&path).unwrap().ino(), before);
+        assert_eq!(RevocationList::load(path).len(), 2);
     }
 
     #[test]

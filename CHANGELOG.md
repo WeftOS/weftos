@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **A damaged host ban list no longer lifts every ban.** A `revoked.json` (or `revoked_hosts.json`)
+  that could not be read or parsed loaded as empty, and the list was rewritten in place, so an
+  interrupted write un-revoked every host. It is now replaced atomically, and an unreadable one
+  revokes every host and is left untouched. Repair or remove the file and restart.
 - `weftos-exo-dag`: three commitments accepted claims they should refuse. A sparse Merkle proof could
   claim a value the tree did not hold, an interior hash of the mountain range passed as a leaf, and two
   events with NUL bytes in `source` or `kind` got the same content id. No kernel code uses the crate.
