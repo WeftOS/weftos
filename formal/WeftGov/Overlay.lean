@@ -13,7 +13,8 @@ Abstractions (see `formal/SPEC-GAPS.md`):
 * a threshold is the IEEE-754 bit pattern of a non-negative `f64`, on which the order of the numbers
   is the order of `Nat`. NaN and negative overlay values have a bit pattern above `one`, so the range
   check refuses them as Rust does (`-0.0` is the exception; read it as `0.0`);
-* a request's score is `none` when it exceeds nothing (NaN or negative);
+* a request's score is `none` when it is unreadable or not finite, which the engine counts as over
+  every threshold (card `664c81f2`);
 * whether a browser or binding-thread rule fires is an arbitrary function `Pred` of the rule's kind,
   id and description and the request: everything those two Rust functions read;
 * a refusal is `none`: which error is reported, and in which order, is not modelled.
@@ -55,7 +56,7 @@ def defaultRisk : Nat := 0x3FE6666666666666
 def exceeds (q : Req) (risk : Nat) : Bool :=
   match q.score with
   | some s => decide (risk < s)
-  | none => false
+  | none => true
 
 def idChar (c : Char) : Bool :=
   c.isAlphanum || c == '.' || c == '_' || c == '-' || c == ':'
@@ -275,9 +276,17 @@ def accepts (p : Parent) (o : Overlay) : Bool :=
 def raised (p : Parent) (o : Overlay) : Bool :=
   (mergeLimits p o.limits).human == some true && p.limits.human != some true
 
-/-- What `merge` does to each parent rule when the flag is raised: blocking rules that are not
-approval rules become hard denies. As in the Rust today, the rule KIND is not looked at. -/
-def harden (r : RawRule) : RawRule :=
+/-- What `merge` does to each parent rule when the flag is raised: every blocking rule becomes a
+hard deny, except a GENERAL approval rule. The engine never reads the approval tag on a browser or
+binding-thread rule; there it is an ordinary block. -/
+def hardenFixed (r : RawRule) : RawRule :=
+  if r.sev == .blocking && !(r.tag == .approval && r.kind == .general) then
+    { r with tag := .deny }
+  else r
+
+/-- The hardening step before card `8c9a26e0`, which did not look at the rule KIND. Kept as the
+documented hazard (`overlay_mergeOld_can_loosen`); nothing in the Rust does this now. -/
+def hardenOld (r : RawRule) : RawRule :=
   if r.sev == .blocking && r.tag != .approval then { r with tag := .deny } else r
 
 /-- The merge, with the hardening step as a parameter so that variants can be compared. -/
@@ -287,15 +296,9 @@ def mergeWith (h : RawRule → RawRule) (p : Parent) (o : Overlay) : Option Effe
   else none
 
 /-- `governance_overlay::merge` as it is in the Rust. -/
-def merge : Parent → Overlay → Option Effective := mergeWith harden
+def merge : Parent → Overlay → Option Effective := mergeWith hardenFixed
 
-/-- The proposed fix: only a GENERAL approval rule keeps its tag. The engine never reads the
-approval tag on a browser or binding-thread rule; there it is an ordinary block. -/
-def hardenFixed (r : RawRule) : RawRule :=
-  if r.sev == .blocking && !(r.tag == .approval && r.kind == .general) then
-    { r with tag := .deny }
-  else r
-
-def mergeFixed : Parent → Overlay → Option Effective := mergeWith hardenFixed
+/-- The merge before card `8c9a26e0`. -/
+def mergeOld : Parent → Overlay → Option Effective := mergeWith hardenOld
 
 end WeftGov

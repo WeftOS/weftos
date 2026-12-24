@@ -518,11 +518,15 @@ pub fn merge(parent: &ParentPolicy, overlay: &Overlay) -> Result<Effective, Over
     // prompts. Keep it tighten-only: the parent's blocking rules become hard
     // denies (`OVERLAY_DENY_TAG`, which the engine never escalates), so only
     // actions the parent permits ask for approval. Parent approval rules keep
-    // their tag. The tag replaces the rule's `sop_category` in the child.
+    // their tag; the engine reads that tag on General rules only, so a browser
+    // or binding-thread rule carrying it is an ordinary block and is hardened
+    // too (card 8c9a26e0). The tag replaces the rule's `sop_category` in the
+    // child. Lean: `hardenFixed`, `overlay_merge_tightens`.
     if limits.human_approval_required == Some(true) && parent.limits.human_approval_required != Some(true) {
         for r in rules.iter_mut().filter(|r| {
             matches!(r.severity, RuleSeverity::Blocking | RuleSeverity::Critical)
-                && r.sop_category.as_deref() != Some(OVERLAY_APPROVAL_TAG)
+                && !(r.rule_type == GovernanceRuleType::General
+                    && r.sop_category.as_deref() == Some(OVERLAY_APPROVAL_TAG))
         }) {
             r.sop_category = Some(OVERLAY_DENY_TAG.to_owned());
         }

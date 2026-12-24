@@ -5,17 +5,17 @@
 //! `formal/tools/OverlayDrtGen.lean`. Nothing is spawned here. Each case merges a
 //! random parent policy and overlay with the real code and compares acceptance,
 //! every merged rule, the limits, and the engine verdicts of the parent alone
-//! and of the merge. Two mutants, both merges that loosen, must be caught.
+//! and of the merge. Three mutants, all merges that loosen, must be caught.
 //!
-//! The `#[ignore]`d tests at the end state properties the Rust does NOT have
-//! today (`formal/SPEC-GAPS.md`). Whoever fixes one removes its `ignore`.
+//! An `#[ignore]`d test at the end states a property the Rust does NOT have
+//! today (`formal/SPEC-GAPS.md`). Whoever fixes it removes its `ignore`.
 #![cfg(feature = "exochain")]
 
 use clawft_kernel::governance::{OVERLAY_APPROVAL_TAG, OVERLAY_DENY_TAG};
 use clawft_kernel::governance_overlay::{Effective, Overlay, merge};
 use clawft_kernel::parent_policy::ParentPolicy;
 use clawft_kernel::{
-    GovernanceDecision, GovernanceRequest, GovernanceRule, GovernanceRuleType, RuleSeverity,
+    GovernanceDecision, GovernanceRequest, GovernanceRule, GovernanceRuleType,
 };
 use clawft_types::config::overlay::Limits;
 
@@ -125,32 +125,24 @@ fn merge_without_ceiling(c: &Case) -> Option<Effective> {
     merge(&parent, &c.overlay).ok()
 }
 
-/// `Safe` in `formal/WeftGov/OverlayTighten.lean`, the hypothesis of the theorem.
-fn safe(parent: &ParentPolicy, merged: &Effective) -> bool {
-    let raised = merged.limits.human_approval_required == Some(true)
-        && parent.limits.human_approval_required != Some(true);
-    !raised
-        || parent.rules.iter().all(|r| {
-            r.rule_type == GovernanceRuleType::General
-                || r.sop_category.as_deref() != Some(OVERLAY_APPROVAL_TAG)
-                || matches!(r.severity, RuleSeverity::Advisory | RuleSeverity::Warning)
-        })
-}
-
-/// Verdicts of `merge` that are less strict than the parent alone, split into
-/// (hypothesis holds, hypothesis fails).
-fn looser(v: &Vectors, merge: impl Fn(&Case) -> Option<Effective>) -> (usize, usize) {
-    let mut count = (0, 0);
-    for c in cases(v) {
-        let Some(e) = merge(&c) else { continue };
-        let n = c.verdicts(&e).iter().filter(|(p, m)| m < p).count();
-        if safe(&c.parent, &e) {
-            count.0 += n;
-        } else {
-            count.1 += n;
+/// Mutant: the hardening step skips every approval-tagged parent rule, whatever
+/// its kind, as before card 8c9a26e0.
+fn merge_keeping_the_tag_on_any_kind(c: &Case) -> Option<Effective> {
+    let mut e = real_merge(c)?;
+    for (merged, parent) in e.rules.iter_mut().zip(&c.parent.rules) {
+        if parent.sop_category.as_deref() == Some(OVERLAY_APPROVAL_TAG) {
+            merged.clone_from(parent);
         }
     }
-    count
+    Some(e)
+}
+
+/// How many verdicts of `merge` are less strict than the parent alone.
+fn looser(v: &Vectors, merge: impl Fn(&Case) -> Option<Effective>) -> usize {
+    cases(v)
+        .filter_map(|c| merge(&c).map(|e| c.verdicts(&e)))
+        .map(|verdicts| verdicts.iter().filter(|(p, m)| m < p).count())
+        .sum()
 }
 
 #[test]
@@ -171,15 +163,15 @@ fn overlay_merge_matches_the_model_on_random_cases() {
     assert!(bad.is_empty(), "model and merge disagree in blocks {bad:?}");
 }
 
-/// The theorem, checked directly on the real merge and engine.
+/// `overlay_merge_tightens`, checked directly on the real merge and engine.
 #[test]
-fn overlay_merge_only_tightens_when_the_hypothesis_holds() {
+fn overlay_merge_only_tightens() {
     let v = vectors();
     let accepted = cases(&v).filter(|c| real_merge(c).is_some()).count();
-    let (inside, outside) = looser(&v, real_merge);
-    println!("overlay DRT accepted={accepted} looser inside={inside} outside={outside}");
+    let count = looser(&v, real_merge);
+    println!("overlay DRT accepted={accepted} looser={count}");
     assert!(accepted > 5_000, "generator too weak: {accepted} accepted");
-    assert_eq!(inside, 0, "an accepted overlay loosened the parent");
+    assert_eq!(count, 0, "an accepted overlay loosened the parent");
 }
 
 /// A merge under test: the real one or a mutant.
@@ -188,19 +180,22 @@ type Merge = fn(&Case) -> Option<Effective>;
 #[test]
 fn harness_catches_merges_that_loosen() {
     let v = vectors();
-    let mutants: [(&str, Merge); 2] = [
-        ("without hardening", merge_without_hardening),
-        ("without ceiling", merge_without_ceiling),
+    // The last mutant touches only tagged browser and binding-thread rules, so
+    // it shows in fewer blocks than the other two.
+    let mutants: [(&str, Merge, usize); 3] = [
+        ("without hardening", merge_without_hardening, v.blocks.len() / 2),
+        ("without ceiling", merge_without_ceiling, v.blocks.len() / 2),
+        ("tag kept on any kind", merge_keeping_the_tag_on_any_kind, 0),
     ];
-    for (name, mutant) in mutants {
+    for (name, mutant, floor) in mutants {
         let bad = bad_blocks(&v, mutant).len();
-        let (inside, _) = looser(&v, mutant);
+        let count = looser(&v, mutant);
         println!(
-            "overlay DRT mutant {name}: bad_blocks={bad} of {} looser={inside}",
+            "overlay DRT mutant {name}: bad_blocks={bad} of {} looser={count}",
             v.blocks.len()
         );
-        assert!(bad > v.blocks.len() / 2, "{name}: {bad} blocks differ");
-        assert!(inside > 0, "{name}: no verdict shows the loosening");
+        assert!(bad > floor, "{name}: {bad} blocks differ");
+        assert!(count > 0, "{name}: no verdict shows the loosening");
     }
 }
 
@@ -290,7 +285,6 @@ fn verdicts_after_raising_approval(
 }
 
 #[test]
-#[ignore = "A3-1: merge keeps the approval tag on browser and binding-thread rules, so Deny becomes EscalateToHuman"]
 fn raising_human_approval_keeps_a_tagged_parent_deny() {
     for (rule, action) in [
         (

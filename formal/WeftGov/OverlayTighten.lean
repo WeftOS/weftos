@@ -4,12 +4,10 @@ import WeftGov.Exempt
 /-!
 # WeftGov.OverlayTighten — is the overlay merge tighten-only?
 
-* `overlay_merge_tightens`: yes, for every request, every rule kind and severity and every limit,
-  PROVIDED that, when the overlay raises `human_approval_required`, no blocking browser-policy or
-  binding-thread rule of the parent carries the approval tag.
-* `overlay_merge_can_loosen`: without that condition it is false; a parent `Deny` becomes
-  `EscalateToHuman`.
-* `overlay_mergeFixed_tightens`: with the proposed one-line fix it holds for every parent.
+* `overlay_merge_tightens`: yes, for every parent, overlay and request, every rule kind and
+  severity and every limit. No hypothesis on the parent.
+* `overlay_mergeOld_can_loosen`: the merge before card `8c9a26e0` was not; a parent `Deny` became
+  `EscalateToHuman`. So the statement is not vacuous: it separates the two merges.
 -/
 
 namespace WeftGov
@@ -74,21 +72,8 @@ theorem contrib_le {t u : Bool} (htu : (!t || u) = true) (r : Rule) :
   cases t <;> cases u <;> first | exact absurd htu (by decide) | skip
   all_goals cases k <;> cases s <;> cases g <;> cases p <;> cases f <;> decide
 
-/-- The rules the current hardening step handles correctly: a blocking rule tagged as an approval is
-a general rule. -/
-def RawRule.approvalIsGeneral (r : RawRule) : Bool :=
-  !(r.sev == .blocking && r.tag == .approval && r.kind != .general)
-
-theorem harden_selects (q : Req) (r : RawRule) : (harden r).selects q = r.selects q := by
-  unfold harden; split <;> rfl
-
 theorem hardenFixed_selects (q : Req) (r : RawRule) : (hardenFixed r).selects q = r.selects q := by
   unfold hardenFixed; split <;> rfl
-
-theorem harden_eq_fixed {r : RawRule} (h : r.approvalIsGeneral = true) :
-    harden r = hardenFixed r := by
-  rcases r with ⟨i, d, k, s, a, g, ac, tl, pr, f⟩
-  cases k <;> cases s <;> cases g <;> first | rfl | cases h
 
 /-- `hardenFixed` after abstraction. -/
 def Rule.hardenFixed (r : Rule) : Rule :=
@@ -218,9 +203,9 @@ theorem human_of_raised {h : RawRule → RawRule} {p : Parent} {o : Overlay} {e 
 def Policy.gate (exempt : Bool) (pred : Pred) (P : Policy) (q : Req) : Verdict :=
   gateFixed exempt P.human (exceeds q P.risk) (visible pred q P.rules)
 
-/-- Both statements for the fixed merge: no hypothesis on the parent. -/
-theorem overlay_mergeFixed_tightens_both (exempt : Bool) (pred : Pred) {p : Parent} {o : Overlay}
-    {e : Effective} (hm : mergeFixed p o = some e) (q : Req) :
+/-- Both statements at once. -/
+theorem overlay_merge_tightens_both (exempt : Bool) (pred : Pred) {p : Parent} {o : Overlay}
+    {e : Effective} (hm : merge p o = some e) (q : Req) :
     (p.policy.verdict pred q).rank ≤ (e.policy.verdict pred q).rank ∧
     (p.policy.gate exempt pred q).refusal ≤ (e.policy.gate exempt pred q).refusal := by
   have htu := exceeds_mono q (merge_limits_tighten hm).1
@@ -243,44 +228,18 @@ theorem overlay_mergeFixed_tightens_both (exempt : Bool) (pred : Pred) {p : Pare
     rw [← fold_append] at hf
     exact table_mono_le exempt _ _ _ _ _ _ _ _ _ _ _ _ _ htu (fold_wf _ _) (fold_wf _ _) hf
 
-/-- With the proposed fix the merge is tighten-only, for every parent, overlay and request. -/
-theorem overlay_mergeFixed_tightens (pred : Pred) {p : Parent} {o : Overlay} {e : Effective}
-    (hm : mergeFixed p o = some e) (q : Req) :
-    (p.policy.verdict pred q).rank ≤ (e.policy.verdict pred q).rank :=
-  (overlay_mergeFixed_tightens_both false pred hm q).1
-
-/-- The condition under which today's Rust is tighten-only: if the overlay raises the human-approval
-flag, every blocking parent rule with the approval tag is a general rule. -/
-def Safe (p : Parent) (o : Overlay) : Prop :=
-  raised p o = true → ∀ r ∈ p.rules, r.approvalIsGeneral = true
-
-/-- Under that condition the current merge IS the fixed one. -/
-theorem merge_eq_fixed {p : Parent} {o : Overlay} (hs : Safe p o) : merge p o = mergeFixed p o := by
-  unfold merge mergeFixed mergeWith
-  cases hr : raised p o with
-  | false => rfl
-  | true =>
-    have : p.rules.map harden = p.rules.map hardenFixed :=
-      List.map_congr_left fun r hm => harden_eq_fixed (hs hr r hm)
-    rw [this]
-
-/-- TIGHTEN-ONLY, the merge in the Rust today: for every request the merged policy is at least as
-strict as the parent alone. `Safe` cannot be dropped (`overlay_merge_can_loosen`). -/
+/-- TIGHTEN-ONLY: for every request the merged policy is at least as strict as the parent alone. -/
 theorem overlay_merge_tightens (pred : Pred) {p : Parent} {o : Overlay} {e : Effective}
-    (hs : Safe p o) (hm : merge p o = some e) (q : Req) :
+    (hm : merge p o = some e) (q : Req) :
     (p.policy.verdict pred q).rank ≤ (e.policy.verdict pred q).rank :=
-  overlay_mergeFixed_tightens pred (merge_eq_fixed hs ▸ hm) q
+  (overlay_merge_tightens_both false pred hm q).1
 
 /-- The same at the gate, with the same operator exemptions on both sides: a refusal never softens.
 As in `gateFixed_add_rule_mono`, the warning label is not covered. -/
 theorem overlay_merge_tightens_gate (exempt : Bool) (pred : Pred) {p : Parent} {o : Overlay}
-    {e : Effective} (hs : Safe p o) (hm : merge p o = some e) (q : Req) :
+    {e : Effective} (hm : merge p o = some e) (q : Req) :
     (p.policy.gate exempt pred q).refusal ≤ (e.policy.gate exempt pred q).refusal :=
-  (overlay_mergeFixed_tightens_both exempt pred (merge_eq_fixed hs ▸ hm) q).2
-
-/-- An overlay that leaves the human-approval flag alone is safe whatever the parent's rules are. -/
-theorem safe_of_not_raised {p : Parent} {o : Overlay} (h : raised p o = false) : Safe p o :=
-  fun h' => absurd h' (by simp [h])
+  (overlay_merge_tightens_both exempt pred hm q).2
 
 /-- Appending rules to a running engine, threshold and flag unchanged, never makes it less strict.
 This is what the user daemon's own overlay does (`user_overlay_rules`, which refuses limits). -/
@@ -294,7 +253,7 @@ theorem append_rules_tightens (pred : Pred) (P : Policy) (extra : List RawRule) 
   rw [← fold_append, ← visible_append] at hf
   exact (table_mono_le false _ _ _ _ _ _ _ _ _ _ _ _ _ htu (fold_wf _ _) (fold_wf _ _) hf).1
 
-/-! ## The defect -/
+/-! ## The old defect (card `8c9a26e0`) -/
 
 /-- A parent browser-policy rule, blocking, that carries the approval tag. The engine ignores that
 tag on a browser rule, so the parent alone denies. -/
@@ -308,18 +267,19 @@ def askHuman : Overlay := ⟨true, [], [], { noLimits with human := some true }�
 
 def anyRequest : Req := ⟨[], ['x'], [], none⟩
 
-/-- NOT tighten-only in general: this accepted overlay turns the parent's deny into an escalation.
-Real rule set and real engine: `overlay_merge_drt.rs`. -/
-theorem overlay_merge_can_loosen :
+/-- The merge before the fix was NOT tighten-only: this accepted overlay turns the parent's deny
+into an escalation, and the merge in the Rust now denies. Real rule set and real engine:
+`overlay_merge_drt.rs`. -/
+theorem overlay_mergeOld_can_loosen :
     let p : Parent := ⟨[taggedBrowserRule], noLimits⟩
     p.policy.verdict (fun _ _ _ _ => true) anyRequest = .deny ∧
-    (merge p askHuman).map (·.policy.verdict (fun _ _ _ _ => true) anyRequest) = some .escalate ∧
-    (mergeFixed p askHuman).map (·.policy.verdict (fun _ _ _ _ => true) anyRequest) =
-      some .deny := by
+    (mergeOld p askHuman).map (·.policy.verdict (fun _ _ _ _ => true) anyRequest) =
+      some .escalate ∧
+    (merge p askHuman).map (·.policy.verdict (fun _ _ _ _ => true) anyRequest) = some .deny := by
   decide
 
 /-- Mutation guard: a merge without the hardening step loosens even an ordinary blocking rule, so
-`overlay_mergeFixed_tightens` is not vacuous. -/
+`overlay_merge_tightens` is not vacuous. -/
 theorem merge_without_hardening_loosens :
     let p : Parent := ⟨[selectorRule ['r'] ['x'] [] .none none], noLimits⟩
     p.policy.verdict (fun _ _ _ _ => false) anyRequest = .deny ∧
@@ -428,10 +388,10 @@ theorem overlap_check_misses_denies :
 
 /-- ...and what keeps the parent's deny standing is the verdict table (`overlay_merge_tightens`):
 whatever the parent denies, the merged policy denies, overlapping approvals included. -/
-theorem parent_deny_stands (pred : Pred) {p : Parent} {o : Overlay} {e : Effective} (hs : Safe p o)
+theorem parent_deny_stands (pred : Pred) {p : Parent} {o : Overlay} {e : Effective}
     (hm : merge p o = some e) (q : Req) (hd : p.policy.verdict pred q = .deny) :
     e.policy.verdict pred q = .deny := by
-  have := overlay_merge_tightens pred hs hm q
+  have := overlay_merge_tightens pred hm q
   rw [hd] at this
   revert this
   cases e.policy.verdict pred q <;> decide

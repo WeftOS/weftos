@@ -170,8 +170,8 @@ theorem effectiveHash_perm {D : Type} (H : Hasher D) {p p' : Parent} {o o' : Ove
   cases accepts p' o' with
   | false => rfl
   | true =>
-    have hrules : ((if raised p' o' then p.rules.map harden else p.rules) ++ o.added).Perm
-        ((if raised p' o' then p'.rules.map harden else p'.rules) ++ o'.added) := by
+    have hrules : ((if raised p' o' then p.rules.map hardenFixed else p.rules) ++ o.added).Perm
+        ((if raised p' o' then p'.rules.map hardenFixed else p'.rules) ++ o'.added) := by
       refine List.Perm.append ?_ ho.added
       cases raised p' o' with
       | true => exact hp.map _
