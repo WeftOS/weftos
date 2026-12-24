@@ -494,4 +494,63 @@ mod tests {
             }
         }
     }
+
+    /// The gate is the reference: whatever shape the effect has and wherever
+    /// it is sent, the RPC decides what the gate decides on the effect that
+    /// applies (the top-level one unless absent or null, else the context's).
+    #[test]
+    fn every_effect_shape_is_decided_as_the_gate_decides_it() {
+        let shapes = [
+            None,
+            Some(Value::Null),
+            Some(json!({})),
+            Some(json!({"risk": 0.1})),
+            Some(json!({"risk": 0.95})),
+            Some(json!({"security": 0.4, "privacy": 0.4})),
+            Some(json!({"rsik": 0.95})),
+            Some(json!({"risk": null})),
+            Some(json!({"risk": "high"})),
+            Some(json!("high")),
+            Some(json!([0.95])),
+            Some(json!(0.95)),
+        ];
+        let mut denied = 0;
+        let mut permitted = 0;
+        for top in &shapes {
+            for inner in &shapes {
+                let mut params = json!({"agent_id": "a", "action": "tool.x", "context": {}});
+                if let Some(e) = inner {
+                    params["context"]["effect"] = e.clone();
+                }
+                if let Some(e) = top {
+                    params["effect"] = e.clone();
+                }
+                // A fresh gate each time: one evaluation, no quota carried over.
+                let response = check(Some(&deny_gate()), &params);
+
+                let top = top.as_ref().filter(|e| !e.is_null());
+                let typed = |e: &Value| {
+                    serde_json::from_value::<clawft_kernel::governance::EffectVector>(e.clone())
+                };
+                if top.is_some_and(|e| typed(e).is_err()) {
+                    assert!(!response.ok, "a top-level effect that is not one is refused: {params}");
+                    continue;
+                }
+                let mut context = json!({});
+                if let Some(e) = top.or(inner.as_ref()) {
+                    context["effect"] = e.clone();
+                }
+                let want = deny_gate().check("a", "tool.x", &context);
+                let got = result(&response)["decision"].as_str().unwrap().to_owned();
+                if want.is_deny() {
+                    assert_eq!(got, "deny", "{params}");
+                    denied += 1;
+                } else {
+                    assert_eq!(got, "permit", "{params}");
+                    permitted += 1;
+                }
+            }
+        }
+        assert!(denied > 10 && permitted > 10, "both outcomes are exercised: {denied} {permitted}");
+    }
 }

@@ -136,6 +136,41 @@ cd formal && lake build    # then regenerate the vectors:
 lake env lean --run tools/DelegationDrtGen.lean ../crates/exo-resource-tree/tests/data/delegation_drt_v1.txt
 ```
 
+## Node admission (A7)
+
+`WeftGov/Admission.lean`: `admitted_only_if`, `enforce_serves_only_members`, `enforce_refuses_unverified`,
+`scope_trusted_only_for_members`, `unverified_never_member`, `enforce_leaf_is_limited`. Limits:
+`SPEC-GAPS.md`, section "Admission model".
+
+`crates/clawft-kernel/tests/admission_drt.rs` runs every case of the model (216 verified hellos and 9
+unverified) through the real gate.
+
+```sh
+scripts/build.sh test clawft-kernel --test admission_drt
+cd formal && lake env lean --run tools/AdmissionDrtGen.lean ../crates/clawft-kernel/tests/data/admission_drt_v1.txt
+```
+
+## Bid scoring and settlement (A8)
+
+`WeftGov/Cardano.lean` specifies the scoring rules of the offload plan before any code exists. Two of
+its results are decisions still open: see `SPEC-GAPS.md`, section "Bid scoring and settlement".
+
+## Workload gate and caller doors
+
+`WeftGov/Workload.lean` (the `workload.*` gate): `permit_only_if`, `no_permits_never_permits`,
+`revocation_holds`, `ceiling_beats_permit`, `permit_order_irrelevant`, `teardown_permit_only_if`.
+`WeftGov/Doors.lean` (what callers may append): `door_accepts_only_replicable`, `blind_door_suffices`.
+
+`workload_drt.rs` judges every effect under an allow-all permit and 4,000 random cases as the model
+does; `doors_drt.rs` runs 16,170 name pairs through the door filters. Limits: `SPEC-GAPS.md`.
+
+```sh
+scripts/build.sh test clawft-kernel --test workload_drt
+scripts/build.sh test clawft-kernel --test doors_drt
+cd formal && lake env lean --run tools/WorkloadDrtGen.lean ../crates/clawft-kernel/tests/data/workload_drt_v1.txt
+lake env lean --run tools/DoorsDrtGen.lean ../crates/clawft-kernel/tests/data/doors_drt_v1.txt
+```
+
 ## Rules (from the plan, Q8/Q9)
 Exports only, never untrusted Lean source, on any verifier node. Permitted axioms: `propext`,
 `Quot.sound`, `Classical.choice`. No `sorry`, no `native_decide`; `decide +kernel` is allowed.

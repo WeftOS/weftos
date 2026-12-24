@@ -1,0 +1,225 @@
+V off 1 0 node permit | admit none node 0 0 -
+V off 1 0 node as-node | admit none node 0 0 -
+V off 1 0 node as-leaf | admit none node 0 0 -
+V off 1 0 node as-legacy | admit none node 0 0 -
+V off 1 0 node deny | admit none node 0 0 -
+V off 1 0 node unavailable | admit none node 0 0 -
+V off 1 0 leaf permit | admit none leaf 0 0 -
+V off 1 0 leaf as-node | admit none leaf 0 0 -
+V off 1 0 leaf as-leaf | admit none leaf 0 0 -
+V off 1 0 leaf as-legacy | admit none leaf 0 0 -
+V off 1 0 leaf deny | admit none leaf 0 0 -
+V off 1 0 leaf unavailable | admit none leaf 0 0 -
+V off 1 0 legacy permit | admit none legacy 0 0 -
+V off 1 0 legacy as-node | admit none legacy 0 0 -
+V off 1 0 legacy as-leaf | admit none legacy 0 0 -
+V off 1 0 legacy as-legacy | admit none legacy 0 0 -
+V off 1 0 legacy deny | admit none legacy 0 0 -
+V off 1 0 legacy unavailable | admit none legacy 0 0 -
+V off 1 1 node permit | admit none node 0 0 -
+V off 1 1 node as-node | admit none node 0 0 -
+V off 1 1 node as-leaf | admit none node 0 0 -
+V off 1 1 node as-legacy | admit none node 0 0 -
+V off 1 1 node deny | admit none node 0 0 -
+V off 1 1 node unavailable | admit none node 0 0 -
+V off 1 1 leaf permit | admit none leaf 0 0 -
+V off 1 1 leaf as-node | admit none leaf 0 0 -
+V off 1 1 leaf as-leaf | admit none leaf 0 0 -
+V off 1 1 leaf as-legacy | admit none leaf 0 0 -
+V off 1 1 leaf deny | admit none leaf 0 0 -
+V off 1 1 leaf unavailable | admit none leaf 0 0 -
+V off 1 1 legacy permit | admit none legacy 0 0 -
+V off 1 1 legacy as-node | admit none legacy 0 0 -
+V off 1 1 legacy as-leaf | admit none legacy 0 0 -
+V off 1 1 legacy as-legacy | admit none legacy 0 0 -
+V off 1 1 legacy deny | admit none legacy 0 0 -
+V off 1 1 legacy unavailable | admit none legacy 0 0 -
+V off 0 0 node permit | admit none node 0 0 -
+V off 0 0 node as-node | admit none node 0 0 -
+V off 0 0 node as-leaf | admit none node 0 0 -
+V off 0 0 node as-legacy | admit none node 0 0 -
+V off 0 0 node deny | admit none node 0 0 -
+V off 0 0 node unavailable | admit none node 0 0 -
+V off 0 0 leaf permit | admit none leaf 0 0 -
+V off 0 0 leaf as-node | admit none leaf 0 0 -
+V off 0 0 leaf as-leaf | admit none leaf 0 0 -
+V off 0 0 leaf as-legacy | admit none leaf 0 0 -
+V off 0 0 leaf deny | admit none leaf 0 0 -
+V off 0 0 leaf unavailable | admit none leaf 0 0 -
+V off 0 0 legacy permit | admit none legacy 0 0 -
+V off 0 0 legacy as-node | admit none legacy 0 0 -
+V off 0 0 legacy as-leaf | admit none legacy 0 0 -
+V off 0 0 legacy as-legacy | admit none legacy 0 0 -
+V off 0 0 legacy deny | admit none legacy 0 0 -
+V off 0 0 legacy unavailable | admit none legacy 0 0 -
+V off 0 1 node permit | admit none node 0 0 -
+V off 0 1 node as-node | admit none node 0 0 -
+V off 0 1 node as-leaf | admit none node 0 0 -
+V off 0 1 node as-legacy | admit none node 0 0 -
+V off 0 1 node deny | admit none node 0 0 -
+V off 0 1 node unavailable | admit none node 0 0 -
+V off 0 1 leaf permit | admit none leaf 0 0 -
+V off 0 1 leaf as-node | admit none leaf 0 0 -
+V off 0 1 leaf as-leaf | admit none leaf 0 0 -
+V off 0 1 leaf as-legacy | admit none leaf 0 0 -
+V off 0 1 leaf deny | admit none leaf 0 0 -
+V off 0 1 leaf unavailable | admit none leaf 0 0 -
+V off 0 1 legacy permit | admit none legacy 0 0 -
+V off 0 1 legacy as-node | admit none legacy 0 0 -
+V off 0 1 legacy as-leaf | admit none legacy 0 0 -
+V off 0 1 legacy as-legacy | admit none legacy 0 0 -
+V off 0 1 legacy deny | admit none legacy 0 0 -
+V off 0 1 legacy unavailable | admit none legacy 0 0 -
+V observe 1 0 node permit | admit none node 0 0 -
+V observe 1 0 node as-node | admit none node 0 0 -
+V observe 1 0 node as-leaf | admit none node 0 0 -
+V observe 1 0 node as-legacy | admit none node 0 0 -
+V observe 1 0 node deny | admit none node 0 0 verdict_denied
+V observe 1 0 node unavailable | admit none node 0 0 verdict_unavailable
+V observe 1 0 leaf permit | admit none leaf 0 0 -
+V observe 1 0 leaf as-node | admit none leaf 0 0 -
+V observe 1 0 leaf as-leaf | admit none leaf 0 0 -
+V observe 1 0 leaf as-legacy | admit none leaf 0 0 -
+V observe 1 0 leaf deny | admit none leaf 0 0 verdict_denied
+V observe 1 0 leaf unavailable | admit none leaf 0 0 verdict_unavailable
+V observe 1 0 legacy permit | admit none legacy 0 0 -
+V observe 1 0 legacy as-node | admit none legacy 0 0 -
+V observe 1 0 legacy as-leaf | admit none legacy 0 0 -
+V observe 1 0 legacy as-legacy | admit none legacy 0 0 -
+V observe 1 0 legacy deny | admit none legacy 0 0 verdict_denied
+V observe 1 0 legacy unavailable | admit none legacy 0 0 verdict_unavailable
+V observe 1 1 node permit | admit none node 0 0 revoked
+V observe 1 1 node as-node | admit none node 0 0 revoked
+V observe 1 1 node as-leaf | admit none node 0 0 revoked
+V observe 1 1 node as-legacy | admit none node 0 0 revoked
+V observe 1 1 node deny | admit none node 0 0 revoked
+V observe 1 1 node unavailable | admit none node 0 0 revoked
+V observe 1 1 leaf permit | admit none leaf 0 0 revoked
+V observe 1 1 leaf as-node | admit none leaf 0 0 revoked
+V observe 1 1 leaf as-leaf | admit none leaf 0 0 revoked
+V observe 1 1 leaf as-legacy | admit none leaf 0 0 revoked
+V observe 1 1 leaf deny | admit none leaf 0 0 revoked
+V observe 1 1 leaf unavailable | admit none leaf 0 0 revoked
+V observe 1 1 legacy permit | admit none legacy 0 0 revoked
+V observe 1 1 legacy as-node | admit none legacy 0 0 revoked
+V observe 1 1 legacy as-leaf | admit none legacy 0 0 revoked
+V observe 1 1 legacy as-legacy | admit none legacy 0 0 revoked
+V observe 1 1 legacy deny | admit none legacy 0 0 revoked
+V observe 1 1 legacy unavailable | admit none legacy 0 0 revoked
+V observe 0 0 node permit | admit none node 0 0 wrong_genesis
+V observe 0 0 node as-node | admit none node 0 0 wrong_genesis
+V observe 0 0 node as-leaf | admit none node 0 0 wrong_genesis
+V observe 0 0 node as-legacy | admit none node 0 0 wrong_genesis
+V observe 0 0 node deny | admit none node 0 0 wrong_genesis
+V observe 0 0 node unavailable | admit none node 0 0 wrong_genesis
+V observe 0 0 leaf permit | admit none leaf 0 0 wrong_genesis
+V observe 0 0 leaf as-node | admit none leaf 0 0 wrong_genesis
+V observe 0 0 leaf as-leaf | admit none leaf 0 0 wrong_genesis
+V observe 0 0 leaf as-legacy | admit none leaf 0 0 wrong_genesis
+V observe 0 0 leaf deny | admit none leaf 0 0 wrong_genesis
+V observe 0 0 leaf unavailable | admit none leaf 0 0 wrong_genesis
+V observe 0 0 legacy permit | admit none legacy 0 0 wrong_genesis
+V observe 0 0 legacy as-node | admit none legacy 0 0 wrong_genesis
+V observe 0 0 legacy as-leaf | admit none legacy 0 0 wrong_genesis
+V observe 0 0 legacy as-legacy | admit none legacy 0 0 wrong_genesis
+V observe 0 0 legacy deny | admit none legacy 0 0 wrong_genesis
+V observe 0 0 legacy unavailable | admit none legacy 0 0 wrong_genesis
+V observe 0 1 node permit | admit none node 0 0 wrong_genesis
+V observe 0 1 node as-node | admit none node 0 0 wrong_genesis
+V observe 0 1 node as-leaf | admit none node 0 0 wrong_genesis
+V observe 0 1 node as-legacy | admit none node 0 0 wrong_genesis
+V observe 0 1 node deny | admit none node 0 0 wrong_genesis
+V observe 0 1 node unavailable | admit none node 0 0 wrong_genesis
+V observe 0 1 leaf permit | admit none leaf 0 0 wrong_genesis
+V observe 0 1 leaf as-node | admit none leaf 0 0 wrong_genesis
+V observe 0 1 leaf as-leaf | admit none leaf 0 0 wrong_genesis
+V observe 0 1 leaf as-legacy | admit none leaf 0 0 wrong_genesis
+V observe 0 1 leaf deny | admit none leaf 0 0 wrong_genesis
+V observe 0 1 leaf unavailable | admit none leaf 0 0 wrong_genesis
+V observe 0 1 legacy permit | admit none legacy 0 0 wrong_genesis
+V observe 0 1 legacy as-node | admit none legacy 0 0 wrong_genesis
+V observe 0 1 legacy as-leaf | admit none legacy 0 0 wrong_genesis
+V observe 0 1 legacy as-legacy | admit none legacy 0 0 wrong_genesis
+V observe 0 1 legacy deny | admit none legacy 0 0 wrong_genesis
+V observe 0 1 legacy unavailable | admit none legacy 0 0 wrong_genesis
+V enforce 1 0 node permit | admit none node 1 1 -
+V enforce 1 0 node as-node | admit none node 1 1 -
+V enforce 1 0 node as-leaf | admit leaf leaf 1 0 -
+V enforce 1 0 node as-legacy | admit none legacy 1 0 -
+V enforce 1 0 node deny | refuse verdict_denied
+V enforce 1 0 node unavailable | refuse verdict_unavailable
+V enforce 1 0 leaf permit | admit leaf leaf 1 0 -
+V enforce 1 0 leaf as-node | admit none node 1 1 -
+V enforce 1 0 leaf as-leaf | admit leaf leaf 1 0 -
+V enforce 1 0 leaf as-legacy | admit none legacy 1 0 -
+V enforce 1 0 leaf deny | refuse verdict_denied
+V enforce 1 0 leaf unavailable | refuse verdict_unavailable
+V enforce 1 0 legacy permit | admit none legacy 1 0 -
+V enforce 1 0 legacy as-node | admit none node 1 1 -
+V enforce 1 0 legacy as-leaf | admit leaf leaf 1 0 -
+V enforce 1 0 legacy as-legacy | admit none legacy 1 0 -
+V enforce 1 0 legacy deny | refuse verdict_denied
+V enforce 1 0 legacy unavailable | refuse verdict_unavailable
+V enforce 1 1 node permit | refuse revoked
+V enforce 1 1 node as-node | refuse revoked
+V enforce 1 1 node as-leaf | refuse revoked
+V enforce 1 1 node as-legacy | refuse revoked
+V enforce 1 1 node deny | refuse revoked
+V enforce 1 1 node unavailable | refuse revoked
+V enforce 1 1 leaf permit | refuse revoked
+V enforce 1 1 leaf as-node | refuse revoked
+V enforce 1 1 leaf as-leaf | refuse revoked
+V enforce 1 1 leaf as-legacy | refuse revoked
+V enforce 1 1 leaf deny | refuse revoked
+V enforce 1 1 leaf unavailable | refuse revoked
+V enforce 1 1 legacy permit | refuse revoked
+V enforce 1 1 legacy as-node | refuse revoked
+V enforce 1 1 legacy as-leaf | refuse revoked
+V enforce 1 1 legacy as-legacy | refuse revoked
+V enforce 1 1 legacy deny | refuse revoked
+V enforce 1 1 legacy unavailable | refuse revoked
+V enforce 0 0 node permit | refuse wrong_genesis
+V enforce 0 0 node as-node | refuse wrong_genesis
+V enforce 0 0 node as-leaf | refuse wrong_genesis
+V enforce 0 0 node as-legacy | refuse wrong_genesis
+V enforce 0 0 node deny | refuse wrong_genesis
+V enforce 0 0 node unavailable | refuse wrong_genesis
+V enforce 0 0 leaf permit | refuse wrong_genesis
+V enforce 0 0 leaf as-node | refuse wrong_genesis
+V enforce 0 0 leaf as-leaf | refuse wrong_genesis
+V enforce 0 0 leaf as-legacy | refuse wrong_genesis
+V enforce 0 0 leaf deny | refuse wrong_genesis
+V enforce 0 0 leaf unavailable | refuse wrong_genesis
+V enforce 0 0 legacy permit | refuse wrong_genesis
+V enforce 0 0 legacy as-node | refuse wrong_genesis
+V enforce 0 0 legacy as-leaf | refuse wrong_genesis
+V enforce 0 0 legacy as-legacy | refuse wrong_genesis
+V enforce 0 0 legacy deny | refuse wrong_genesis
+V enforce 0 0 legacy unavailable | refuse wrong_genesis
+V enforce 0 1 node permit | refuse wrong_genesis
+V enforce 0 1 node as-node | refuse wrong_genesis
+V enforce 0 1 node as-leaf | refuse wrong_genesis
+V enforce 0 1 node as-legacy | refuse wrong_genesis
+V enforce 0 1 node deny | refuse wrong_genesis
+V enforce 0 1 node unavailable | refuse wrong_genesis
+V enforce 0 1 leaf permit | refuse wrong_genesis
+V enforce 0 1 leaf as-node | refuse wrong_genesis
+V enforce 0 1 leaf as-leaf | refuse wrong_genesis
+V enforce 0 1 leaf as-legacy | refuse wrong_genesis
+V enforce 0 1 leaf deny | refuse wrong_genesis
+V enforce 0 1 leaf unavailable | refuse wrong_genesis
+V enforce 0 1 legacy permit | refuse wrong_genesis
+V enforce 0 1 legacy as-node | refuse wrong_genesis
+V enforce 0 1 legacy as-leaf | refuse wrong_genesis
+V enforce 0 1 legacy as-legacy | refuse wrong_genesis
+V enforce 0 1 legacy deny | refuse wrong_genesis
+V enforce 0 1 legacy unavailable | refuse wrong_genesis
+U off node | admit none node 0 0 -
+U off leaf | admit none leaf 0 0 -
+U off legacy | admit none legacy 0 0 -
+U observe node | admit none node 0 0 hello_missing
+U observe leaf | admit none leaf 0 0 hello_missing
+U observe legacy | admit none legacy 0 0 hello_missing
+U enforce node | refuse hello_missing
+U enforce leaf | refuse hello_missing
+U enforce legacy | refuse hello_missing

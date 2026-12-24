@@ -15,3 +15,7 @@ import WeftGov.ChainReplica
 import WeftGov.ChainGuards
 import WeftGov.Merkle
 import WeftGov.Delegation
+import WeftGov.Admission
+import WeftGov.Cardano
+import WeftGov.Workload
+import WeftGov.Doors

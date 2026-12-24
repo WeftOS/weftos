@@ -265,6 +265,45 @@ move.
   only.
 - Not modelled: `clawft-delegation`'s `WorkDelegationCert`, a separate format with its own verifier.
 
+## Admission model (`WeftGov/Admission.lean`)
+- It covers `CryptoGate::admit` and `admit_unverified` after the hello is verified. The hello's
+  cryptography, the nested-peer ceiling and key pinning in `mesh_serve` are not modelled.
+- **A permit is cached for 300 s** (a denial for 5 s), so a governance revocation of membership is
+  honoured late. The host revocation list is read before the cache and is not delayed.
+- **The peer declares its own class.** `PermitAs` can change it only under `enforce`.
+- The verdict is not asked again for a connection that is already open.
+
+## Bid scoring and settlement (`WeftGov/Cardano.lean`)
+- **A specification only: no Rust implements it.** "Cardano" is Girolamo Cardano, not the blockchain.
+- The plan states the ruin rule two ways. "Refuse what exceeds the remaining window" admits a stake
+  equal to what is left; "refuse putting the whole window on one call" does not, and then a peer with a
+  window of one can never be served. **Open owner decision.**
+- **Countersigned receipts are not a CRDT.** They do not commute, and two replicas can each accept a
+  spend of the same credit (`two_replicas_overspend`). A ledger needs one order per payer.
+  **Open owner decision.**
+
+## Workload gate model (`WeftGov/Workload.lean`)
+- Not modelled: parsing and validation of the request, distributed rules beyond the two defaults,
+  project scoping of permits, rate limits and the chain record.
+- **Every rule in the default-deny category is dropped from the engine**, so a narrower deny an
+  operator files under that category is lifted by a matching permit.
+- **`workload.load` counts as teardown** because it re-attaches a running instance, so
+  `check_teardown` waives the revocation list for it (`teardown_load_waives_revocation`). The one
+  in-tree `load` caller of that path is `WorkloadHost::adopt`.
+
+## Caller doors (`WeftGov/Doors.lean`)
+- The model and test cover the name filters. That each door calls them is covered by the Rust tests
+  at the doors.
+- **That no other path lets a caller pick an event's `source` or `kind` is a reading of the source**
+  (2026-12-24), not a proof. `ChainManager::append` itself filters nothing.
+
+## Not modelled on purpose
+- `governance.check` hands the effect to the gate. `every_effect_shape_is_decided_as_the_gate_decides_it`
+  in `clawft-weave` compares the two over every pairing of twelve effect shapes; a model would only
+  restate the hand-over.
+- A replaced governance engine keeps the spent quota (`inherit_config`). The two places that replace a
+  live engine, `OverlayGate::swap` and the project guest, both call it; each has a Rust test.
+
 ## Trust base
 Lean kernel (mitigated by a multi-kernel check, Phase 1 criterion 2), the theorem STATEMENTS and
 definitions (need a second reviewer against `docs/governance/r9-g3-rule-order-review.md`), the
