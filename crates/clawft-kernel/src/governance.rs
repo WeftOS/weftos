@@ -16,6 +16,7 @@
 //! `GovernanceDecision::Permit` (open governance).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use tracing::debug;
@@ -1112,10 +1113,12 @@ pub struct GovernanceEngine {
     rules: Vec<GovernanceRule>,
     risk_threshold: f64,
     human_approval_required: bool,
-    /// Per-principal evaluation rate limiter (WEFT-148).
-    eval_limiter: crate::rate_limit::KeyedRateLimiter,
+    /// Per-principal evaluation rate limiter (WEFT-148). Shared with the
+    /// engine that replaces this one, so a rule rebuild keeps what is spent.
+    eval_limiter: Arc<crate::rate_limit::KeyedRateLimiter>,
     /// Aggregate evaluation ceiling per socket peer, across connections.
-    peer_limiter: crate::rate_limit::KeyedRateLimiter,
+    /// Shared like `eval_limiter`.
+    peer_limiter: Arc<crate::rate_limit::KeyedRateLimiter>,
     /// Optional learned scorer (Finding #5). When `None` the engine
     /// scores effect vectors with the hardcoded L2 norm; when set and
     /// trained the scorer's learned composite is used instead.
@@ -1133,12 +1136,12 @@ impl GovernanceEngine {
             rules: Vec::new(),
             risk_threshold,
             human_approval_required,
-            eval_limiter: crate::rate_limit::KeyedRateLimiter::new(
+            eval_limiter: Arc::new(crate::rate_limit::KeyedRateLimiter::new(
                 crate::rate_limit::DEFAULT_GOVERNANCE_EVAL_RATE,
-            ),
-            peer_limiter: crate::rate_limit::KeyedRateLimiter::new(
+            )),
+            peer_limiter: Arc::new(crate::rate_limit::KeyedRateLimiter::new(
                 crate::rate_limit::DEFAULT_GOVERNANCE_PEER_EVAL_RATE,
-            ),
+            )),
             #[cfg(feature = "ecc")]
             scorer: None,
         }
@@ -1153,12 +1156,12 @@ impl GovernanceEngine {
             rules: Vec::new(),
             risk_threshold: 1.0,
             human_approval_required: false,
-            eval_limiter: crate::rate_limit::KeyedRateLimiter::new(
+            eval_limiter: Arc::new(crate::rate_limit::KeyedRateLimiter::new(
                 crate::rate_limit::DEFAULT_GOVERNANCE_EVAL_RATE,
-            ),
-            peer_limiter: crate::rate_limit::KeyedRateLimiter::new(
+            )),
+            peer_limiter: Arc::new(crate::rate_limit::KeyedRateLimiter::new(
                 crate::rate_limit::DEFAULT_GOVERNANCE_PEER_EVAL_RATE,
-            ),
+            )),
             #[cfg(feature = "ecc")]
             scorer: None,
         }
@@ -1256,13 +1259,13 @@ impl GovernanceEngine {
         self.rules.push(rule);
     }
 
-    /// Take over the runtime configuration of the engine this one replaces
-    /// (evaluation rate limit and, under `ecc`, the learned scorer). Rules and
-    /// thresholds are not touched.
+    /// Take over the runtime state of the engine this one replaces: the rate
+    /// limiters (limits and what each caller has already spent) and, under
+    /// `ecc`, the learned scorer. Rules and thresholds are not touched.
     #[cfg(feature = "exochain")]
     pub(crate) fn inherit_config(&mut self, old: &GovernanceEngine) {
-        self.set_eval_rate_limit(old.eval_rate_limit());
-        self.set_peer_eval_rate_limit(old.peer_eval_rate_limit());
+        self.eval_limiter = Arc::clone(&old.eval_limiter);
+        self.peer_limiter = Arc::clone(&old.peer_limiter);
         #[cfg(feature = "ecc")]
         {
             self.scorer = old.scorer.clone();

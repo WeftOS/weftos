@@ -7,10 +7,11 @@ use std::sync::Arc;
 use clawft_types::config::overlay::Limits;
 
 use crate::gate::{GateBackend, GateDecision};
-use crate::governance::RuleSeverity;
+use crate::governance::{GovernanceDecision, QuotaCaller, RuleSeverity};
 use crate::governance_overlay_tests::{base_parent, parent_with, rule, user_key};
-use crate::overlay_runtime_tests::{fixture, start};
+use crate::overlay_runtime_tests::{Fixture, Running, fixture, start, start_with};
 use crate::parent_policy::write_atomic_0600;
+use crate::rate_limit::RateLimitConfig;
 use serde_json::json;
 
 fn check(g: &Arc<dyn GateBackend>, action: &str) -> GateDecision {
@@ -123,4 +124,77 @@ fn a_swapped_gate_keeps_the_configured_rate_limit() {
             "denied at check {i}"
         );
     }
+}
+
+// ── quota: per caller, and carried across a swap (card e64d3f96) ─────────
+
+/// A running project gate with `per_principal` and `per_peer` evaluations per
+/// minute. The long window keeps the counts independent of machine load. The
+/// fixture owns the project files a later update re-checks.
+fn limited(per_principal: u32, per_peer: u32) -> (Fixture, Running) {
+    let f = fixture(&base_parent(), None);
+    let r = start_with(&f, |g| {
+        g.engine()
+            .set_peer_eval_rate_limit(RateLimitConfig::per_minute(per_peer));
+        g.with_eval_rate_limit(RateLimitConfig::per_minute(per_principal))
+    });
+    (f, r)
+}
+
+/// The engine's reason when `connection` is refused, `None` when permitted.
+fn refusal(g: &Arc<dyn GateBackend>, connection: &str) -> Option<String> {
+    let caller = QuotaCaller {
+        connection,
+        peer: Some("501"),
+    };
+    let v = g
+        .check_detailed_for_caller(&caller, "agent-1", "tool.read_file", &json!({}))
+        .expect("an engine-backed gate");
+    match v.decision {
+        GovernanceDecision::Deny(why) => Some(why),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_project_gate_scopes_the_quota_to_the_caller() {
+    let (_f, r) = limited(1, 100);
+    assert_eq!(refusal(&r.gate, "c1"), None);
+    assert_eq!(refusal(&r.gate, "c2"), None, "c2 has its own bucket");
+    let why = refusal(&r.gate, "c1").expect("c1 spent its bucket");
+    assert!(why.contains("principal 'agent-1'"), "{why}");
+}
+
+#[test]
+fn a_project_gate_applies_the_peer_ceiling_across_connections() {
+    let (_f, r) = limited(100, 2);
+    assert_eq!(refusal(&r.gate, "c1"), None);
+    assert_eq!(refusal(&r.gate, "c2"), None);
+    let why = refusal(&r.gate, "c3").expect("the peer is over its ceiling");
+    assert!(why.contains("peer aggregate"), "{why}");
+}
+
+#[test]
+fn a_swapped_gate_keeps_the_spent_rate_limit_budget() {
+    let (_f, r) = limited(2, 100);
+    let update = |v| parent_with(base_parent().rules, base_parent().limits, v);
+    for _ in 0..2 {
+        assert!(matches!(check(&r.gate, "tool.read_file"), GateDecision::Permit { .. }));
+    }
+    assert!(matches!(check(&r.gate, "tool.read_file"), GateDecision::Deny { .. }));
+    r.rt.apply_parent_update(update(2)).unwrap();
+    match check(&r.gate, "tool.read_file") {
+        GateDecision::Deny { reason, .. } => assert!(reason.contains("rate limited"), "{reason}"),
+        d => panic!("a rule rebuild let a rate-limited principal through: {d:?}"),
+    }
+}
+
+#[test]
+fn a_swapped_gate_keeps_the_spent_peer_budget() {
+    let (_f, r) = limited(100, 1);
+    assert_eq!(refusal(&r.gate, "c1"), None);
+    r.rt.apply_parent_update(parent_with(base_parent().rules, base_parent().limits, 2))
+        .unwrap();
+    let why = refusal(&r.gate, "c2").expect("the peer is still over its ceiling");
+    assert!(why.contains("peer aggregate"), "{why}");
 }

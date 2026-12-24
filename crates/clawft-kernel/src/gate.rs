@@ -456,9 +456,9 @@ impl GovernanceGate {
         self
     }
 
-    /// Take over the runtime configuration of the gate this one replaces:
-    /// per-action exemptions, rate limit and scorer. Rules, threshold and
-    /// chain are the new gate's own.
+    /// Take over the runtime state of the gate this one replaces: per-action
+    /// exemptions, rate limits with their spent budgets, and scorer. Rules,
+    /// threshold and chain are the new gate's own.
     pub(crate) fn inherit_config(&mut self, old: &GovernanceGate) {
         self.exempt_actions = old.exempt_actions.clone();
         self.engine.inherit_config(&old.engine);
