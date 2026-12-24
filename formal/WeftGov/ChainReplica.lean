@@ -1,4 +1,4 @@
-import WeftGov.Chain
+import WeftGov.ChainNames
 
 /-!
 # WeftGov.ChainReplica — A4: the signed head in front of replication, and what it means
@@ -77,6 +77,7 @@ def verifyBatch (C : Crypto P) (V : S → List UInt8 → SigCheck) (p : ReplicaP
 def acceptSigned (C : Crypto P) (V : S → List UInt8 → SigCheck) (s : State P) (p : ReplicaProof S)
     (e : Event P) : Except Refusal (State P) :=
   if e.reserved then .error .reserved else
+  if !decide e.NulFree then .error .nulName else
   match verifyBatch C V p [e] with
   | some r => .error r
   | none => accept C s e
@@ -113,6 +114,8 @@ theorem acceptSigned_ok {C : Crypto P} {V : S → List UInt8 → SigCheck} {s s'
     {p : ReplicaProof S} {e : Event P} (h : acceptSigned C V s p e = .ok s') :
     verifyBatch C V p [e] = none ∧ accept C s e = .ok s' := by
   unfold acceptSigned at h
+  split at h
+  · cases h
   split at h
   · cases h
   split at h
@@ -293,7 +296,9 @@ theorem no_link_check_is_unsound : ∃ (C : Crypto Unit) (s s' : State Unit) (e 
   refine ⟨C, ⟨7, [g], one, 1⟩, ⟨7, [e, g], one, 2⟩, e, ?_, ?_, ?_⟩
   · exact ⟨⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩, rfl, by decide⟩
   · have hr : e.reserved = false := by decide +kernel
-    simp [acceptNoLink, accept, acceptWith, checks, checkLink, hr, C, g, e, Crypto.payloadHash, succSat]
+    have hz : e.NulFree := by decide +kernel
+    simp [acceptNoLink, accept, acceptWith, checks, checkLink, hr, hz, C, g, e, Crypto.payloadHash,
+      succSat]
   · intro h
     have : zeroHash = one := h.linked.2.2.2.1
     exact absurd this (by decide +kernel)

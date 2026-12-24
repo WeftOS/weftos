@@ -44,6 +44,7 @@ mod code {
     pub const NOT_LINKED: u8 = 10;
     pub const UNKNOWN_SIGNER: u8 = 11;
     pub const BAD_SIGNATURE: u8 = 12;
+    pub const NUL_NAME: u8 = 13;
     /// A finished batch is this plus the number of events applied.
     pub const BATCH_DONE: u8 = 20;
 }
@@ -79,6 +80,7 @@ fn proof_code(e: &ReplicaProofError) -> u8 {
 fn refusal_code(e: &AppendSignedError) -> u8 {
     match e {
         AppendSignedError::ReservedSource { .. } => code::RESERVED,
+        AppendSignedError::NulInName { .. } => code::NUL_NAME,
         AppendSignedError::AlreadyPresent { .. } => code::PRESENT,
         AppendSignedError::Fork { .. } => code::FORK,
         AppendSignedError::ChainIdMismatch { .. } => code::CHAIN_ID,
@@ -101,6 +103,7 @@ fn mesh_code(message: &str) -> u8 {
         ("does not hash-link", code::NOT_LINKED),
         ("not a trusted node", code::UNKNOWN_SIGNER),
         ("proof signature rejected", code::BAD_SIGNATURE),
+        ("has a NUL in its source or kind", code::NUL_NAME),
     ]
     .iter()
     .find(|(text, _)| message.contains(text))
@@ -153,6 +156,8 @@ enum Check {
     Trim,
     /// Leave `pq.cutover` off the reserved kinds (C4).
     Cutover,
+    /// Let NUL into `source` and `kind` (C3).
+    Nul,
     Head,
     Links,
     Recompute,
@@ -186,6 +191,16 @@ impl Mutant {
             }
     }
 
+    fn refused_name(&self, e: &ChainEvent) -> Option<u8> {
+        if self.reserved(e) {
+            Some(code::RESERVED)
+        } else if self.on(Check::Nul) && (e.source.contains('\0') || e.kind.contains('\0')) {
+            Some(code::NUL_NAME)
+        } else {
+            None
+        }
+    }
+
     fn verify(&self, events: &[ChainEvent], p: &ReplicaProof) -> Result<(), u8> {
         let head = events.last().expect("cases are not empty");
         let at_head = head.sequence == p.head_sequence
@@ -213,8 +228,8 @@ impl Mutant {
     }
 
     fn accept(&mut self, e: ChainEvent) -> u8 {
-        if self.reserved(&e) {
-            return code::RESERVED;
+        if let Some(refusal) = self.refused_name(&e) {
+            return refusal;
         }
         let tip = self.log.last().expect("log holds a genesis event");
         if self.on(Check::Fork)
@@ -246,8 +261,8 @@ impl Door for Mutant {
     }
 
     fn deliver(&mut self, event: ChainEvent, proof: &ReplicaProof) -> u8 {
-        if self.reserved(&event) {
-            return code::RESERVED;
+        if let Some(refusal) = self.refused_name(&event) {
+            return refusal;
         }
         match self.verify(std::slice::from_ref(&event), proof) {
             Err(refusal) => refusal,
@@ -455,7 +470,7 @@ fn the_vectors_catch_every_missing_check() {
     // Fork and Links are also covered by the prev_hash check, so leaving one
     // out changes the reported refusal but lets nothing in.
     let lets_events_in = [
-        Reserved, Trim, Cutover, Head, Recompute, Signature, ChainId, Gap, PrevHash,
+        Reserved, Trim, Cutover, Nul, Head, Recompute, Signature, ChainId, Gap, PrevHash,
     ];
     for check in lets_events_in.into_iter().chain([Fork, Links]) {
         let bad = bad_blocks(&v, |i, c| mutant_outcome(Some(check), i, c)).len();

@@ -81,8 +81,11 @@ instance (C : Crypto P) (e : Event P) : Decidable (e.Recomputes C) :=
 def NoCollision (H : List UInt8 → Hash) (A B : List (List UInt8)) : Prop :=
   ∀ x ∈ A, ∀ y ∈ B, H x = H y → x = y
 
-/-- Neither name contains the separator byte. The Rust does not check this. -/
+/-- Neither name contains the separator byte. Replication refuses an event without this and a local
+append cannot produce one (`Chain.lean`); a chain stored before that check may still hold one. -/
 def Event.NulFree (e : Event P) : Prop := (0 : UInt8) ∉ utf8 e.source ∧ (0 : UInt8) ∉ utf8 e.kind
+
+instance (e : Event P) : Decidable e.NulFree := inferInstanceAs (Decidable (_ ∧ _))
 
 /-- The fields the event hash commits to. -/
 structure Covered where
@@ -188,7 +191,7 @@ theorem covered_preimage {a b : Event P} (h : a.covered = b.covered) : a.preimag
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
   simp [Event.preimage, Event.name, Event.tail, h1, h2, h3, h4, h5, h6, h7, h8]
 
-/-! ## Finding C3: the separator is ambiguous without `NulFree` -/
+/-! ## The separator is ambiguous without `NulFree` (C3) -/
 
 /-- Two events that differ only in where a NUL-containing name is cut hash the same bytes. -/
 theorem nul_moves_the_boundary (e : Event P) :

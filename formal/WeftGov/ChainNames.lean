@@ -10,6 +10,29 @@ namespace WeftGov.Chain
 
 variable {P : Type}
 
+/-! ### Theorem 4: reserved names -/
+
+/-- **A reserved source or kind is refused** before anything else is looked at. -/
+theorem reserved_refused {C : Crypto P} (s : State P) {e : Event P} (h : e.reserved = true) :
+    accept C s e = .error .reserved := by
+  simp [accept, acceptWith, checks, h]
+
+/-- **No reserved event enters by replication**: one in the log was there before. -/
+theorem reserved_never_replicated {C : Crypto P} (s : State P) (es : List (Event P)) :
+    ∀ e ∈ (run C s es).log, e.reserved = true → e ∈ s.log := by
+  induction es generalizing s with
+  | nil => exact fun e he _ => he
+  | cons x es ih =>
+    intro e he hr
+    have he' := ih (after s (accept C s x)) e he hr
+    cases h : accept C s x with
+    | error r => simpa [h, after] using he'
+    | ok s' =>
+      simp only [h, after, (accepted_extends_tip h).1, List.mem_cons] at he'
+      rcases he' with rfl | he'
+      · simp [(accept_ok h).1] at hr
+      · exact he'
+
 /-! ### The ADR-129 cutover marker (C4) -/
 
 /-- `chain_pq::is_cutover_event`, what `cutover_in_events` folds. -/
@@ -42,9 +65,10 @@ theorem replication_cannot_stop_saves {C : Crypto P} (s : State P) (es : List (E
       cases this
 
 /-- The reserved names before C4 was fixed. -/
-def checksWithoutCutover : Checks P :=
-  ⟨fun e => isReserved reservedSources e.source ||
-    isReserved ["governance.overlay.applied", "workload.journal"] e.kind⟩
+def checksWithoutCutover : Checks P where
+  reserved e := isReserved reservedSources e.source ||
+    isReserved ["governance.overlay.applied", "workload.journal"] e.kind
+  nulName := checks.nulName
 
 /-- **The old lists were unsound**: one replicated event stopped an Ed25519-only node saving. -/
 theorem unreserved_cutover_stops_saves : ∃ (C : Crypto Unit) (s s' : State Unit) (e : Event Unit),
@@ -57,6 +81,95 @@ theorem unreserved_cutover_stops_saves : ∃ (C : Crypto Unit) (s s' : State Uni
   refine ⟨C, ⟨7, [g], one, 1⟩, ⟨7, [e, g], one, 2⟩, e, ?_, by decide +kernel, ?_, by decide +kernel⟩
   · exact ⟨⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩, rfl, by decide⟩
   · have hr : (checksWithoutCutover (P := Unit)).reserved e = false := by decide +kernel
-    simp [acceptWith, checkLink, hr, C, g, e, Crypto.payloadHash, succSat]
+    have hn : (checksWithoutCutover (P := Unit)).nulName e = false := by decide +kernel
+    simp [acceptWith, checkLink, hr, hn, C, g, e, Crypto.payloadHash, succSat]
+
+/-! ### NUL in a name (C3) -/
+
+/-- Replication never stores a name with a NUL, so a history that starts without one stays so. -/
+theorem run_nulFree {C : Crypto P} (s : State P) (es : List (Event P))
+    (h : ∀ e ∈ s.log, e.NulFree) : ∀ e ∈ (run C s es).log, e.NulFree := by
+  induction es generalizing s with
+  | nil => exact h
+  | cons x es ih =>
+    refine ih (after s (accept C s x)) ?_
+    cases hx : accept C s x with
+    | error r => simpa [after] using h
+    | ok s' =>
+      simp only [after, (accepted_extends_tip hx).1, List.mem_cons]
+      rintro e (rfl | he)
+      · exact accept_nulFree hx
+      · exact h e he
+
+theorem utf8EncodeChar_ne_zero {c : Char} (h : c ≠ '\x00') : (0 : UInt8) ∉ String.utf8EncodeChar c := by
+  have hv : c.val.toNat ≠ 0 := fun hz => h (Char.ext (UInt32.toNat_inj.mp hz))
+  intro hm
+  unfold String.utf8EncodeChar at hm
+  dsimp only at hm
+  repeat' split at hm
+  all_goals
+    simp only [List.mem_cons, List.not_mem_nil, or_false, ← UInt8.toNat_inj, UInt8.toNat_zero,
+      UInt8.toNat_ofNat'] at hm
+    omega
+
+theorem scrub_nulFree (s : String) : (0 : UInt8) ∉ utf8 (scrub s) := by
+  simp only [utf8, scrub, String.toByteArray_ofList, List.utf8Encode, List.data_toByteArray,
+    List.toList_toArray, List.mem_flatMap, List.mem_map, not_exists, not_and]
+  rintro c ⟨d, -, rfl⟩
+  apply utf8EncodeChar_ne_zero
+  split
+  · decide
+  · assumption
+
+/-- What a local append stores has no NUL, whatever it was given. -/
+theorem localAppend_nulFree (C : Crypto P) (s : State P) (e : Event P) :
+    ∀ x ∈ (localAppend C s e).log, x ∈ s.log ∨ x.NulFree := by
+  intro x hx
+  simp only [localAppend, State.push, List.mem_cons] at hx
+  rcases hx with rfl | hx
+  · exact .inr ⟨scrub_nulFree _, scrub_nulFree _⟩
+  · exact .inl hx
+
+/-- The rule before C3 was fixed. -/
+def checksWithoutNul : Checks P where
+  reserved := Event.reserved
+  nulName _ := false
+
+/-- **Without the check one hash, so one signature, covers two events**: a node that was sent `a` and
+a node that was sent `b` report the same head and hold different sources and kinds. -/
+theorem nul_splits_one_head (C : Crypto Unit) :
+    ∃ (s sa sb : State Unit) (a b : Event Unit),
+      Sound C s ∧ acceptWith checksWithoutNul C s a = .ok sa ∧
+        acceptWith checksWithoutNul C s b = .ok sb ∧ sa.lastHash = sb.lastHash ∧ a.source ≠ b.source := by
+  let a0 : Event Unit := ⟨0, 7, 0, 0, zeroHash, zeroHash, zeroHash, "a", "b\x00c", none, none, none⟩
+  let a : Event Unit := { a0 with hash := C.H a0.preimage }
+  let b : Event Unit := { a with source := "a\x00b", kind := "c" }
+  have hab : a.preimage = b.preimage := (nul_moves_the_boundary a).1
+  have ha : a.hash = C.H a.preimage := rfl
+  have hb : b.hash = C.H b.preimage := by rw [← hab]; rfl
+  have unreserved (src knd : String) (h : isReserved reservedSources src = false)
+      (h' : isReserved reservedKinds knd = false) (e : Event Unit) (hs : e.source = src)
+      (hk : e.kind = knd) : (checksWithoutNul (P := Unit)).reserved e = false := by
+    simp [checksWithoutNul, Event.reserved, hs, hk, h, h']
+  have hra := unreserved "a" "b\x00c" (by decide +kernel) (by decide +kernel) a rfl rfl
+  have hrb := unreserved "a\x00b" "c" (by decide +kernel) (by decide +kernel) b rfl rfl
+  have link (e : Event Unit) (hs : e.seq = 0) (hc : e.chainId = 7) (hp : e.prev = zeroHash)
+      (hpl : e.payload = none) (hph : e.payloadHash = zeroHash) (hh : e.hash = C.H e.preimage) :
+      checkLink C ⟨7, [], zeroHash, 0⟩ e = none := by
+    simp [checkLink, hs, hc, hp, hpl, hph, ← hh, Crypto.payloadHash]
+  refine ⟨⟨7, [], zeroHash, 0⟩, ⟨7, [a], a.hash, 1⟩, ⟨7, [b], b.hash, 1⟩, a, b,
+    ⟨trivial, rfl, rfl⟩, ?_, ?_, ?_, ?_⟩
+  · unfold acceptWith
+    rw [ite_eq_right (by simp [hra]), ite_eq_right (by simp [checksWithoutNul]),
+      link a rfl rfl rfl rfl rfl ha]
+    rfl
+  · unfold acceptWith
+    rw [ite_eq_right (by simp [hrb]), ite_eq_right (by simp [checksWithoutNul]),
+      link b rfl rfl rfl rfl rfl hb]
+    rfl
+  · show a.hash = b.hash
+    rfl
+  · show "a" ≠ "a\x00b"
+    decide +kernel
 
 end WeftGov.Chain

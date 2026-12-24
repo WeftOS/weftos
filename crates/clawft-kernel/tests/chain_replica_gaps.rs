@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use clawft_kernel::chain::is_caller_reserved_kind;
+use clawft_kernel::chain::{is_caller_reserved_kind, is_caller_reserved_source};
 use clawft_kernel::mesh_chain::ChainSyncResponse;
 use clawft_kernel::{ChainEvent, ChainManager, MeshRuntime};
 use ed25519_dalek::SigningKey;
@@ -86,8 +86,8 @@ fn a_planted_idempotency_key_does_not_swallow_a_local_append() {
     assert_eq!(local.kind, "audit", "the local event was never appended");
 }
 
+// C3, fixed: replication and every append door keep NUL out of the names.
 #[test]
-#[ignore = "C3: a NUL inside source or kind moves the field boundary without changing the hash"]
 fn a_moved_source_kind_boundary_is_refused() {
     let (cm, g) = sink();
     let signed = next_event(&g, "a", "b\0c", None);
@@ -110,6 +110,26 @@ fn a_replicated_cutover_marker_does_not_stop_an_ed25519_node_saving() {
     assert_eq!(applied, Ok(0), "the batch stops at the marker");
     assert_eq!(cm.len(), 1);
     cm.save_to_rvf(&path).expect("still saves after the event");
+}
+
+#[test]
+fn a_local_append_never_stores_a_nul_in_a_name() {
+    let cm = ChainManager::new(7, 0);
+    let e = cm.append("a\0b", "c\0", None);
+    assert_eq!((e.source.as_str(), e.kind.as_str()), ("a\u{FFFD}b", "c\u{FFFD}"));
+    assert!(cm.verify_integrity().valid);
+    assert!(is_caller_reserved_source("a\0b"));
+    assert!(is_caller_reserved_kind("c\0"));
+}
+
+/// A chain that already holds such a name still loads and verifies.
+#[test]
+fn a_stored_chain_with_a_nul_name_still_loads() {
+    let g = genesis(7, start());
+    let old = next_event(&g, "a\0b", "c", None);
+    let cm = ChainManager::from_events(vec![g, old], 0).expect("loads");
+    assert_eq!(cm.len(), 2);
+    assert!(cm.verify_integrity().valid);
 }
 
 /// The caller doors (`chain.append`, the tracing bridge, a wasm guest) are

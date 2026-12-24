@@ -39,7 +39,7 @@ pub struct Delivery {
 impl Delivery {
     fn draw(g: &mut SplitMix) -> Self {
         Self {
-            defect: g.draw(20),
+            defect: g.draw(22),
             proof: g.draw(16),
             source: g.draw(4),
             kind: g.draw(4),
@@ -121,6 +121,8 @@ impl Delivery {
                 e.source = "forged".into();
                 return e;
             }
+            20 => e.source.push_str("\0x"),
+            21 => e.kind.push_str("\0x"),
             _ => return e,
         }
         rehash(e)
@@ -151,7 +153,7 @@ pub fn batch_events(case: &[Delivery]) -> Vec<ChainEvent> {
     let mut log = vec![start()];
     for d in case {
         let mut d = *d;
-        let softened = matches!(d.defect, 7..=13 | 19) && d.pick % 4 != 0;
+        let softened = matches!(d.defect, 7..=13 | 19..) && d.pick % 4 != 0;
         if softened || matches!(d.defect, 16..=18) {
             d.defect = 0;
         }

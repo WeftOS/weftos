@@ -58,15 +58,16 @@ What a node accepts from a peer. Gaps and open defects: `SPEC-GAPS.md`, section 
 | File | Contents |
 |---|---|
 | `WeftGov/ChainEvent.lean` | an event, the exact bytes `compute_event_hash` covers, and when they determine the fields: `preimage_covered`, `only_the_boundary_is_ambiguous`, `nul_moves_the_boundary` (C3) |
-| `WeftGov/Chain.lean` | `append_replica_verified`: `accepted_extends_tip`, `run_sound`, `run_appends`, `sound_localAppend`, `occupied_sequence_unchanged`, `fork_refused`, `different_content_is_a_fork`, `reserved_refused`, `reserved_never_replicated`, `equal_head_equal_preimages`, `equal_head_equal_history`, `uncovered_fields_are_free` (C1, C2) |
+| `WeftGov/Chain.lean` | `append_replica_verified`: `accepted_extends_tip`, `run_sound`, `run_appends`, `sound_localAppend`, `occupied_sequence_unchanged`, `fork_refused`, `different_content_is_a_fork`, `equal_head_equal_preimages`, `equal_head_equal_history`, `uncovered_fields_are_free` (C1, C2) |
 | `WeftGov/ChainReplica.lean` | `ReplicaProof::verify_batch`, `append_signed` and the mesh batch loop: `proof_establishes`, `proof_fixes_batch`, `accepted_history_is_the_signers`, `applyBatch_is_run`, `unverified_batch_changes_nothing`, `proof_ignores_uncovered_fields`; mutants `no_link_check_is_unsound`, `no_trim_misses_a_padded_source` |
-| `WeftGov/ChainNames.lean` | the name checks: `replication_cannot_stop_saves`; mutant `unreserved_cutover_stops_saves` (C4) |
+| `WeftGov/ChainNames.lean` | the name checks: `reserved_refused`, `reserved_never_replicated`, `replication_cannot_stop_saves`, `run_nulFree`, `localAppend_nulFree`; mutants `unreserved_cutover_stops_saves` (C4), `nul_splits_one_head` (C3) |
 | `tools/ChainDrtGen.lean` | writes the vectors, with its own SHAKE-256 |
 
 **What a `ReplicaProof` establishes**, if signatures cannot be forged: the trusted signer signed this
 `(chain id, sequence, hash)`, and the batch recomputes and links up to it. If that signer only signs
 heads of its own linked log, then after an accepted event the receiver's whole history is the signer's,
-in every field the hash covers (given `NoCollision`, and no NUL in `source` or `kind`).
+in every field the hash covers (given `NoCollision`, and no NUL in `source` or `kind`, which replication
+refuses).
 **What it does not**: who authored an event, that the events are true or allowed, that the head is
 recent, that the batch fits this receiver's chain (`accept` checks that), that the signer showed the
 same history to everyone, or any field outside the hash (sub-second time, idempotency key).
@@ -76,7 +77,7 @@ the two logs being compared. It is never an axiom, and never global injectivity,
 
 `crates/clawft-kernel/tests/chain_replica_drt.rs` compares 2,048 cases with the real `ChainManager`
 (half one event at a time through `append_signed`, half as JSON batches through `MeshRuntime`), on every
-refusal, the log length and the head hash. Eleven mutants each leave out one check; all are caught.
+refusal, the log length and the head hash. Twelve mutants each leave out one check; all are caught.
 `chain_replica_gaps.rs` holds the open defects as ignored, failing tests.
 
 ```sh

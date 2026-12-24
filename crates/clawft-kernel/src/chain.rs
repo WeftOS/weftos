@@ -324,16 +324,45 @@ pub fn signs_project_domain(data: &[u8]) -> bool {
     data.starts_with(PROJECT_DOMAIN_PREFIX)
 }
 
+/// NUL separates `source` and `kind` in the event hash, so a name holding one
+/// would let two different pairs share a hash and a signature.
+fn has_nul(name: &str) -> bool {
+    name.contains('\0')
+}
+
+/// For local appends, which cannot fail: a NUL becomes U+FFFD.
+fn without_nul(name: String) -> String {
+    if !has_nul(&name) {
+        return name;
+    }
+    warn!(name = %name.escape_default(), "NUL in a chain event name; replaced with U+FFFD");
+    name.replace('\0', "\u{FFFD}")
+}
+
+/// What replication refuses by name, before any sequence or fork bookkeeping,
+/// so a forged authority event is refused as such whatever the local chain
+/// looks like.
+fn refuse_replicated_names(event: &ChainEvent) -> Result<(), AppendSignedError> {
+    if is_reserved_source(&event.source) || is_reserved_kind(&event.kind) {
+        return Err(AppendSignedError::ReservedSource { event_source: event.source.clone() });
+    }
+    if has_nul(&event.source) || has_nul(&event.kind) {
+        return Err(AppendSignedError::NulInName { sequence: event.sequence });
+    }
+    Ok(())
+}
+
 /// May a caller (an RPC or a tracing emitter) NOT append an event of `kind`?
 /// Kinds the kernel folds as authority (or, for `workload.journal`, as the
 /// replay floor of the instance journal) are appended by its own code only.
+/// A NUL is refused too.
 pub fn is_caller_reserved_kind(kind: &str) -> bool {
-    is_reserved_kind(kind)
+    has_nul(kind) || is_reserved_kind(kind)
 }
 
 /// May a caller (an RPC or a tracing emitter) NOT append under `source`?
 pub fn is_caller_reserved_source(source: &str) -> bool {
-    is_reserved_source(source) || KERNEL_SOURCES.contains(&source.trim())
+    has_nul(source) || is_reserved_source(source) || KERNEL_SOURCES.contains(&source.trim())
 }
 
 /// Errors from [`ChainManager::append_signed`] (WEFT-105 / K6.4 replay).
@@ -355,6 +384,9 @@ pub enum AppendSignedError {
     /// The event's source is reserved for locally appended events.
     #[error("source {event_source:?} is reserved and cannot be replicated")]
     ReservedSource { event_source: String },
+    /// `source` or `kind` holds the NUL byte that separates them in the hash.
+    #[error("event seq {sequence} has a NUL in its source or kind")]
+    NulInName { sequence: u64 },
     /// Chain ID mismatch between local and remote event.
     #[error("chain_id mismatch: local={local}, remote={remote}")]
     ChainIdMismatch { local: u32, remote: u32 },
@@ -1215,6 +1247,7 @@ impl LocalChain {
         payload: Option<serde_json::Value>,
         idempotency_key: Option<[u8; 32]>,
     ) -> &ChainEvent {
+        let (source, kind) = (without_nul(source), without_nul(kind));
         let timestamp = Utc::now();
         let payload_hash = compute_payload_hash(&payload);
         let rule_hash = self.stamp_rule_hash();
@@ -2106,9 +2139,7 @@ impl ChainManager {
         proof: &crate::chain_replica::ReplicaProof,
         keys: &dyn crate::chain_replica::ReplicaKeyResolver,
     ) -> Result<ChainEvent, AppendSignedError> {
-        if is_reserved_source(&event.source) || is_reserved_kind(&event.kind) {
-            return Err(AppendSignedError::ReservedSource { event_source: event.source.clone() });
-        }
+        refuse_replicated_names(&event)?;
         proof
             .verify_batch(std::slice::from_ref(&event), keys)
             .map_err(|reason| AppendSignedError::Unverified { sequence: event.sequence, reason })?;
@@ -2120,11 +2151,7 @@ impl ChainManager {
     /// [`ReplicaProof::verify_batch`](crate::chain_replica::ReplicaProof::verify_batch)).
     /// Never call this on an unverified event.
     pub(crate) fn append_replica_verified(&self, event: ChainEvent) -> Result<ChainEvent, AppendSignedError> {
-        // First, before any sequence/fork bookkeeping, so a forged authority
-        // event is refused as such whatever the local chain looks like.
-        if is_reserved_source(&event.source) || is_reserved_kind(&event.kind) {
-            return Err(AppendSignedError::ReservedSource { event_source: event.source.clone() });
-        }
+        refuse_replicated_names(&event)?;
         let mut chain = self.inner.lock().unwrap();
 
         // Idempotent: already have this exact event.

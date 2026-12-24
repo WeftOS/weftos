@@ -90,7 +90,8 @@ def kinds : List String := ["peer.join", "boot", "gate.deny", "config.set"]
 structure Delivery where
   /-- 0-6 honest, 7 the ADR-129 cutover marker, 8 sequence +1, 9 other chain, 10 wrong prev, 11 forged hash, 12 forged payload
   hash (rehashed), 13 edited payload, 14 reserved source, 15 reserved kind, 16 fork, 17 replay,
-  18 replay with edited unhashed fields, 19 edited source without rehash. -/
+  18 replay with edited unhashed fields, 19 edited source without rehash, 20 NUL in the source,
+  21 NUL in the kind. -/
   defect  : Nat
   /-- 0-11 good, 12 unknown signer, 13 signature over another head, 14 another sequence,
   15 another chain. -/
@@ -105,7 +106,7 @@ structure Delivery where
   deriving Inhabited
 
 def drawDelivery : Gen Delivery := do
-  let defect ← draw 20
+  let defect ← draw 22
   let proof ← draw 16
   let source ← draw 4
   let kind ← draw 4
@@ -173,6 +174,8 @@ def Delivery.event (d : Delivery) (log : List Ev) : Ev :=
   | 17 => old
   | 18 => { old with subsec := 5, idem := some zeroHash }
   | 19 => { e with source := "forged" }
+  | 20 => rehash { e with source := e.source ++ "\x00x" }
+  | 21 => rehash { e with kind := e.kind ++ "\x00x" }
   | _ => e
 
 /-- A signature is who signed and what. -/
@@ -202,6 +205,7 @@ def refusalCode : Refusal → Nat
   | .notLinked => 10
   | .unknownSigner => 11
   | .badSignature => 12
+  | .nulName => 13
 
 def start : State Nat := ⟨cid, [genesis], genesis.hash, 1⟩
 
@@ -221,11 +225,11 @@ def batch (ds : List Delivery) : List Ev :=
   log.reverse.tail
 
 /-- A batch starts at the genesis event (an overlap) when the last draw is even. Only the last
-delivery's proof defect counts. Defects 7-13 and 19 are kept with probability about 1/4 so that long
+delivery's proof defect counts. Defects 7-13 and 19-21 are kept with probability about 1/4 so that long
 batches get through. Codes: `[20 + applied, stopped sequence or 0]`, or `[refusal]`. -/
 def asBatch (ds : List Delivery) : State Nat × List Nat :=
   let soften (d : Delivery) : Delivery :=
-    if (7 ≤ d.defect && d.defect ≤ 13 || d.defect == 19) && d.pick % 4 != 0 then { d with defect := 0 } else d
+    if (7 ≤ d.defect && d.defect ≤ 13 || 19 ≤ d.defect) && d.pick % 4 != 0 then { d with defect := 0 } else d
   let last := ds.getLast!
   let es := batch (ds.map soften)
   let es := if last.pick % 2 == 0 then genesis :: es else es

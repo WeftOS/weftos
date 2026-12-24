@@ -333,7 +333,7 @@ impl Kernel {
                 if source.is_empty()
                     || kind.is_empty()
                     || crate::chain::is_caller_reserved_source(source)
-                    || crate::chain::is_reserved_kind(kind)
+                    || crate::chain::is_caller_reserved_kind(kind)
                 {
                     return Err("reserved chain event".into());
                 }
