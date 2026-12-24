@@ -428,13 +428,37 @@ fn expand(
     out: &mut Vec<GovernanceRule>,
 ) {
     for (n, glob) in actions.iter().enumerate() {
-        let id = if actions.len() == 1 {
-            base.to_owned()
-        } else {
-            format!("{base}[{n}]")
-        };
+        let id = glob_id(base, actions.len(), n);
         out.push(selector_rule(id, glob, reason, RuleSeverity::Blocking, tag, principal));
     }
+}
+
+/// The id of the rule for the `n`-th of the `count` globs of entry `base`.
+fn glob_id(base: &str, count: usize, n: usize) -> String {
+    if count == 1 {
+        base.to_owned()
+    } else {
+        format!("{base}[{n}]")
+    }
+}
+
+/// Base id for the `i`-th approval entry, which has none. A parent that was
+/// itself merged from an overlay may already hold `overlay.approval[i]`, so
+/// the first of that, `…#2`, `…#3` whose rule ids are all free is taken. A
+/// given id cannot contain `[`, so only generated ids can clash here.
+fn unnamed_approval_id(
+    i: usize,
+    count: usize,
+    taken: &std::collections::BTreeSet<String>,
+) -> String {
+    let first = format!("overlay.approval[{i}]");
+    let mut base = first.clone();
+    let mut next = 2_usize;
+    while (0..count).any(|n| taken.contains(&norm_id(&glob_id(&base, count, n)))) {
+        base = format!("{first}#{next}");
+        next += 1;
+    }
+    base
 }
 
 /// What the merge needs to know about the parent's rules.
@@ -557,7 +581,7 @@ pub fn merge(parent: &ParentPolicy, overlay: &Overlay) -> Result<Effective, Over
         let base = a
             .id
             .clone()
-            .unwrap_or_else(|| format!("overlay.approval[{i}]"));
+            .unwrap_or_else(|| unnamed_approval_id(i, a.actions.len(), &parent_ids));
         expand(
             &base,
             &a.actions,

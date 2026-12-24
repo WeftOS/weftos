@@ -153,7 +153,7 @@ theorem capLe_of_fits {p o : Option Nat} (h : fits p o = true) : capLe (o <|> p)
 theorem mergeWith_eq {h : RawRule → RawRule} {p : Parent} {o : Overlay} {e : Effective}
     (hm : mergeWith h p o = some e) :
     accepts p o = true ∧
-    e.rules = (if raised p o then p.rules.map h else p.rules) ++ o.added ∧
+    e.rules = (if raised p o then p.rules.map h else p.rules) ++ o.added p.ids ∧
     e.limits = mergeLimits p o.limits := by
   unfold mergeWith at hm
   split at hm
@@ -217,13 +217,13 @@ theorem overlay_merge_tightens_both (exempt : Bool) (pred : Pred) {p : Parent} {
   cases hr : raised p o with
   | true =>
     rw [(hon hr).1, (hon hr).2, her, hpr, hrules, hr, ite_eq_left rfl, visible_append]
-    have hf := hardenedBy_join_right (fold (exceeds q e.policy.risk) (visible pred q o.added))
+    have hf := hardenedBy_join_right (fold (exceeds q e.policy.risk) (visible pred q (o.added p.ids)))
       (fold_hardenFixed pred q htu p.rules)
     rw [← fold_append] at hf
     exact table_mono_raised exempt _ _ _ _ _ _ _ _ _ _ _ _ htu (fold_wf _ _) hf
   | false =>
     rw [hoff hr, her, hpr, hrules, hr, ite_eq_right Bool.false_ne_true, visible_append]
-    have hf := le_join_left (fold (exceeds q e.policy.risk) (visible pred q o.added))
+    have hf := le_join_left (fold (exceeds q e.policy.risk) (visible pred q (o.added p.ids)))
       (fold_le htu (visible pred q p.rules))
     rw [← fold_append] at hf
     exact table_mono_le exempt _ _ _ _ _ _ _ _ _ _ _ _ _ htu (fold_wf _ _) (fold_wf _ _) hf
@@ -339,7 +339,8 @@ theorem overlay_approval_never_permits {h : RawRule → RawRule} (pred : Pred) {
     Verdict.escalate.rank ≤ (e.policy.verdict pred q).rank := by
   obtain ⟨_, hr, _⟩ := mergeWith_eq hm
   obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem ha
-  obtain ⟨id, hid⟩ := expand_mem (base := o.approval[i].id.getD (approvalId i))
+  obtain ⟨id, hid⟩ := expand_mem
+    (base := o.approval[i].id.getD (freeApprovalId p.ids i o.approval[i].actions.length))
     (reason := o.approval[i].reason) (tag := .approval) (principal := o.approval[i].principal) hg
   have hmem : selectorRule id g o.approval[i].reason .approval o.approval[i].principal ∈
       e.policy.rules := by
@@ -363,7 +364,7 @@ theorem accepted_approval_is_disjoint {h : RawRule → RawRule} {p : Parent} {o 
     ¬ ∃ x, selMatches g x = true ∧ selMatches d x = true := by
   obtain ⟨ha, _, _⟩ := mergeWith_eq hm
   simp only [accepts, Overlay.fitsRules, Overlay.shapeOk, Bool.and_eq_true, List.all_eq_true] at ha
-  obtain ⟨⟨⟨⟨_, happ⟩, _⟩, _, hov⟩, _⟩ := ha
+  obtain ⟨⟨⟨_, happ⟩, _, hov⟩, _⟩ := ha
   have hgne : g ≠ [] := by
     obtain ⟨a, hain, hga⟩ := List.mem_flatMap.mp hg
     have hok := (happ a hain).1

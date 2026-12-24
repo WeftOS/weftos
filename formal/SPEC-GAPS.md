@@ -65,11 +65,17 @@ Source plan: `docs/research/lean-governance-proofs-2026-12-08.md` (§7). Card: b
   with no hypothesis. The old step is kept as `hardenOld` / `mergeOld`;
   `overlay_mergeOld_can_loosen` shows that it loosened, and `overlay_merge_drt.rs` catches it as a
   mutant. Rust: `raising_human_approval_keeps_a_tagged_parent_deny`.
+- **Unnamed approvals in two overlays collided** (fixed). A parent merged from an overlay already
+  holds `overlay.approval[i]`, so a second overlay with an unnamed approval was refused as an id
+  collision and the project kernel could not boot. The merge now takes `overlay.approval[i]#2`,
+  `#3` and so on (`unnamed_approval_id`, `freeApprovalId`). No id of a merge that was accepted
+  before changes. That the Rust loop and the model's bounded search agree is checked by
+  `overlay_merge_drt.rs`, not proved.
 
 ### Open defect found by the model (Rust not changed)
 - **A3-2: `effective_hash` depends on some listing orders.** Generated rule ids carry a position:
   `id[n]` for the n-th glob of an entry, `overlay.approval[i]` for the i-th approval entry without an
-  id. Reordering those moves `effective_hash` (the chain's `rule_hash`) although `overlay_hash`
+  id (with a `#n` suffix when the parent holds it). Reordering those moves `effective_hash` (the chain's `rule_hash`) although `overlay_hash`
   stays the same. Not a loosening. Rust:
   `effective_hash_ignores_the_order_of_globs_and_unnamed_approvals` (ignored, fails).
 

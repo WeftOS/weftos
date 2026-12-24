@@ -91,12 +91,18 @@ def effectiveHash {D : Type} (H : Hasher D) (p : Parent) (o : Overlay) : Option 
 /-- Every approval entry names its own rule id. -/
 def Overlay.approvalsNamed (o : Overlay) : Bool := o.approval.all (·.id.isSome)
 
-theorem approval_rules_named (l : List ApprovalEntry) (h : ∀ a ∈ l, a.id.isSome = true) (k : Nat) :
-    (l.zipIdx k).flatMap (fun (a, i) => a.rules i) = l.flatMap (·.rules 0) := by
+theorem freeApprovalId_perm {t t' : List Str} (h : t.Perm t') (i n : Nat) :
+    freeApprovalId t i n = freeApprovalId t' i n := by
+  unfold freeApprovalId
+  simp only [h.length_eq, h.contains_eq]
+
+theorem approval_rules_named (l : List ApprovalEntry) (h : ∀ a ∈ l, a.id.isSome = true)
+    (t t' : List Str) (k : Nat) :
+    (l.zipIdx k).flatMap (fun (a, i) => a.rules t i) = l.flatMap (·.rules t' 0) := by
   induction l generalizing k with
   | nil => rfl
   | cons a l ih =>
-    have ha : a.rules k = a.rules 0 := by
+    have ha : a.rules t k = a.rules t' 0 := by
       have := h a List.mem_cons_self
       cases hid : a.id with
       | none => simp [hid] at this
@@ -116,13 +122,17 @@ theorem SameEntries.approvalPerm {o o' : Overlay} (h : SameEntries o o') :
     o.approval.Perm o'.approval :=
   h.approval.elim (fun e => e ▸ .refl _) (·.2)
 
-theorem SameEntries.added {o o' : Overlay} (h : SameEntries o o') : o.added.Perm o'.added := by
+theorem SameEntries.added {o o' : Overlay} (h : SameEntries o o') {t t' : List Str}
+    (ht : t.Perm t') : (o.added t).Perm (o'.added t') := by
   refine (h.deny.flatMap_right _).append ?_
   rcases h.approval with e | ⟨hn, hp⟩
-  · rw [e]
+  · have hf : ∀ a i, ApprovalEntry.rules t a i = ApprovalEntry.rules t' a i := fun a i => by
+      simp only [ApprovalEntry.rules, freeApprovalId_perm ht]
+    simp only [e, hf]
+    exact .refl _
   · have hall : ∀ a ∈ o.approval, a.id.isSome = true := by simpa [Overlay.approvalsNamed] using hn
-    rw [approval_rules_named _ hall,
-      approval_rules_named _ fun a ha => hall a (hp.mem_iff.mpr ha)]
+    rw [approval_rules_named _ hall t [],
+      approval_rules_named _ (fun a ha => hall a (hp.mem_iff.mpr ha)) t' []]
     exact hp.flatMap_right _
 
 theorem all_perm {α : Type} {f g : α → Bool} {l₁ l₂ : List α} (h : l₁.Perm l₂)
@@ -142,16 +152,16 @@ theorem accepts_perm {p p' : Parent} {o o' : Overlay} (hp : p.rules.Perm p'.rule
   have hshape : o.shapeOk = o'.shapeOk := by
     unfold Overlay.shapeOk
     rw [ho.form, all_perm hids fun _ => rfl, nodup_perm (hids.map _),
-      all_perm ho.deny fun _ => rfl, all_perm ho.approvalPerm fun _ => rfl,
-      nodup_perm (ho.added.map _)]
+      all_perm ho.deny fun _ => rfl, all_perm ho.approvalPerm fun _ => rfl]
   have hcontains (i : Str) : (!p.ids.contains i) = !p'.ids.contains i := by
     rw [hpids.contains_eq]
   have hglobs : o.approvalGlobs.Perm o'.approvalGlobs := ho.approvalPerm.flatMap_right _
   have hdenies : p.denyGlobs.Perm p'.denyGlobs := hp.filterMap _
+  have hadd : (o.added p.ids).Perm (o'.added p'.ids) := ho.added hpids
   have hrules : o.fitsRules p = o'.fitsRules p' := by
     unfold Overlay.fitsRules
-    rw [all_perm hids fun i => hcontains (normId i),
-      all_perm ho.added fun r => hcontains (normId r.id),
+    rw [all_perm hids fun i => hcontains (normId i), nodup_perm (hadd.map _),
+      all_perm hadd fun r => hcontains (normId r.id),
       all_perm hglobs fun g => all_perm (f := fun d => !globsOverlap g d) hdenies fun _ => rfl]
   have hlim : limitsOk p o.limits = limitsOk p' o'.limits := by
     simp only [limitsOk, Parent.risk, hl, ho.limits]
@@ -170,9 +180,10 @@ theorem effectiveHash_perm {D : Type} (H : Hasher D) {p p' : Parent} {o o' : Ove
   cases accepts p' o' with
   | false => rfl
   | true =>
-    have hrules : ((if raised p' o' then p.rules.map hardenFixed else p.rules) ++ o.added).Perm
-        ((if raised p' o' then p'.rules.map hardenFixed else p'.rules) ++ o'.added) := by
-      refine List.Perm.append ?_ ho.added
+    have hrules :
+        ((if raised p' o' then p.rules.map hardenFixed else p.rules) ++ o.added p.ids).Perm
+          ((if raised p' o' then p'.rules.map hardenFixed else p'.rules) ++ o'.added p'.ids) := by
+      refine List.Perm.append ?_ (ho.added (hp.map _))
       cases raised p' o' with
       | true => exact hp.map _
       | false => exact hp
@@ -187,7 +198,7 @@ def twoGlobs (a b : Char) : Overlay := ⟨true, [⟨['d'], [[a], [b]], [], none�
 /-- Swapping two globs INSIDE one entry changes the merged rules, because `d[0]` and `d[1]` swap
 their globs. `overlay_hash` sorts the globs and does not move; `effective_hash` does. -/
 theorem glob_order_changes_the_rules :
-    ¬ (twoGlobs 'x' 'y').added.Perm (twoGlobs 'y' 'x').added := by
+    ¬ ((twoGlobs 'x' 'y').added []).Perm ((twoGlobs 'y' 'x').added []) := by
   decide
 
 def twoApprovals (a b : Char) : Overlay :=
@@ -195,7 +206,7 @@ def twoApprovals (a b : Char) : Overlay :=
 
 /-- The same for two approval entries without ids: they are numbered by position. -/
 theorem anonymous_approval_order_changes_the_rules :
-    ¬ (twoApprovals 'x' 'y').added.Perm (twoApprovals 'y' 'x').added := by
+    ¬ ((twoApprovals 'x' 'y').added []).Perm ((twoApprovals 'y' 'x').added []) := by
   decide
 
 end WeftGov

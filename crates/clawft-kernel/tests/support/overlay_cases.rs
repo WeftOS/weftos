@@ -21,7 +21,7 @@ use super::drt_rules::{SplitMix, code};
 const SPAWN: &str = "tool.agent_spawn";
 const BINDING: &str = "soul.binding_thread_intact";
 
-const PARENT_IDS: [&str; 8] = [
+const PARENT_IDS: [&str; 9] = [
     "p1",
     "P2 ",
     SPAWN,
@@ -30,6 +30,7 @@ const PARENT_IDS: [&str; 8] = [
     "overlay.approval[0]",
     "d2[0]",
     "x-9",
+    "overlay.approval[0]#2",
 ];
 const PARENT_ACTIONS: [&str; 7] = [
     "",

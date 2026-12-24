@@ -60,7 +60,8 @@ def binding : String := "soul.binding_thread_intact"
 def sevs : Array Sev := #[.advisory, .warning, .blocking, .blocking, .blocking, .blocking]
 def tags : Array Tag := #[.none, .none, .deny, .approval, .none]
 def parentIds : Array Str :=
-  #["p1", "P2 ", spawn, binding, "d1", "overlay.approval[0]", "d2[0]", "x-9"].map str
+  #["p1", "P2 ", spawn, binding, "d1", "overlay.approval[0]", "d2[0]", "x-9",
+    "overlay.approval[0]#2"].map str
 def parentActions : Array (Option Str) :=
   opts 3 ["", "tool.*", spawn, "workload.place*", "net.fetch", "a*b", "*"]
 def tools : Array (Option Str) := opts 4 ["agent_spawn", "sh*"]

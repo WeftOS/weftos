@@ -174,6 +174,22 @@ fn overlay_merge_only_tightens() {
     assert_eq!(count, 0, "an accepted overlay loosened the parent");
 }
 
+/// The random cases include parents that already hold the generated id of an
+/// unnamed approval, so the model and the merge are compared on renumbering.
+#[test]
+fn random_cases_renumber_unnamed_approvals() {
+    let v = vectors();
+    let renumbered = cases(&v)
+        .filter(|c| {
+            real_merge(c).is_some_and(|e| {
+                e.rules[c.parent.rules.len()..].iter().any(|r| r.id.contains('#'))
+            })
+        })
+        .count();
+    println!("overlay DRT renumbered={renumbered}");
+    assert!(renumbered > 100, "generator too weak: {renumbered} renumbered");
+}
+
 /// A merge under test: the real one or a mutant.
 type Merge = fn(&Case) -> Option<Effective>;
 
