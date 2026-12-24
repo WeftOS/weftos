@@ -33,7 +33,6 @@ Source plan: `docs/research/lean-governance-proofs-2026-12-08.md` (§7). Card: b
 - `evaluate_in_environment` (can only tighten to `Deny`; monotone, add later).
 - `GovernanceGate` chain logging, `TileZeroGate`, permit tokens.
 - Overlay merge (`governance_overlay.rs` `merge`, tighten-only) — plan target A3.
-- Chain linking, fork refusal, reserved sources — plan target A4.
 - Concurrency, the mesh transport, key material.
 
 ## Merge model (`WeftGov/Merge.lean`)
@@ -83,6 +82,48 @@ Source plan: `docs/research/lean-governance-proofs-2026-12-08.md` (§7). Card: b
   gate that loads it refuse a matching action despite an exemption. Tightening only, but any peer whose
   records are merged can cancel an operator grant. No in-tree code outside the module and its tests
   builds or receives a `RuleGossipEnvelope` today, so this applies once a transport is wired up.
+
+## Chain model (`WeftGov/ChainEvent.lean`, `Chain.lean`, `ChainReplica.lean`)
+
+### Open defects found by the model (2026-12-23)
+Each has a failing `#[ignore]` test in `crates/clawft-kernel/tests/chain_replica_gaps.rs`. Source lines
+are at `25aa01144`. When one is fixed: remove the `#[ignore]`, change the model, regenerate the vectors.
+
+| | Defect | Where | Effect |
+|---|---|---|---|
+| C1 | The hash covers `timestamp.timestamp()`, whole seconds, although `ChainEvent::hash` and `compute_event_hash` say it covers all fields | `chain.rs:456` | a relay, or anyone who can edit the JSON chain file, changes the sub-second time of a signed event undetected; equal heads do not mean equal timestamps |
+| C2 | `idempotency_key` is outside the hash (documented) but is taken from the peer (not documented) | kept at `chain.rs:2209`, read at `1627` | a planted key makes the receiver's `append_idempotent` return the peer's event and drop its own. No production caller of `append_idempotent` today |
+| C3 | `source` and `kind` may contain NUL, the separator byte | `chain.rs:452`, `454`; no check at any door | one signature covers two different `(source, kind)` splits, so nodes can hold different events under one head hash |
+| C4 | `chain` / `pq.cutover` is folded as authority from any event but is on neither reserved list | `chain.rs:274`, `296`, folded at `193` and `2577` | a replicated marker makes a node without an ML-DSA-65 key refuse every later `save_to_rvf`. An honest dual-signing peer's own marker does the same |
+| C5 | `verify_integrity` checks neither consecutive sequences nor one chain id | `chain.rs:2322` | `from_events` and the file loaders accept a log with a hole or with mixed chains. `Sound` is then false at the start, and no theorem about the log applies |
+| C6 | a `Some(Value::Null)` payload hashes as `null` but reads back as `None` | `chain.rs:410` | an event the node wrote itself no longer verifies: the saved chain does not load and the event never replicates |
+| C7 | the payload hash is over re-serialised JSON, and `serde_json` without `float_roundtrip` parses some floats one step off | `chain.rs:410`; `chain_wal.rs:172`; `mesh_runtime.rs:1716`, `1725` | 96 of 1,000 ordinary scores are refused in replication. The write-ahead log is JSON as well: after a restart that replays such an event, the node refuses its own log and boot fails (`boot.rs:1437`) |
+
+C1 to C3 are theorems too (`uncovered_fields_are_free`, `proof_ignores_uncovered_fields`,
+`nul_moves_the_boundary`): they describe the code as it is. `equal_head_equal_history` therefore speaks of
+`covered` fields and takes `NulFree` as a hypothesis the kernel does not enforce. Without `NulFree`,
+`only_the_boundary_is_ambiguous` shows the split between source and kind is the only thing that can move.
+
+### Assumed
+- `NoCollision` for SHAKE-256, and `Unforgeable` for Ed25519 / ML-DSA-65. Both are hypotheses of the
+  theorems that need them. Key resolution, pinning and the downgrade rule are one abstract check.
+- The chain starts `Sound`. `ChainManager::new` gives that; `from_events` and the loaders do not (C5).
+- Payload equality needs that the canonical JSON determines the value and is stable; C6 and C7 show it is not
+  stable across a round trip. The vectors use small integer payloads only.
+
+### Not covered
+- **Which names ought to be reserved.** The theorem is about the two lists as written. C4 was found by
+  reading the folds of `cutover_in_events`; the other components that fold chain events were not all audited.
+  `KERNEL_SOURCES` (`governance` and others) are accepted from peers by design.
+- `attach_wal`, checkpoints and their signatures, witness entries, `append_idempotent`, subscribers.
+- `payloadHash` and `eventHash` refusals of `append_replica_verified`: `verify_batch` always refuses first,
+  so no public door reaches them and the differential test never sees them.
+- A batch can apply part of itself before it stops: at a reserved event by design.
+- Sequence `u64::MAX`: replication saturates there (modelled); a local append adds 1 unchecked (excluded by
+  `sound_localAppend`).
+- Availability. Nothing says an honest event is accepted, only what an accepted one satisfies. A node whose
+  chain has forked stays behind for ever.
+- Concurrency: each append is one step, because the Rust holds the chain lock across it.
 
 ## Trust base
 Lean kernel (mitigated by a multi-kernel check, Phase 1 criterion 2), the theorem STATEMENTS and
