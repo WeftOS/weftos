@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.7-rc.1] - 2026-12-24
+
+A boot fix and a set of governance and chain fixes found while proving the gate in Lean.
+The range is `v0.8.6..v0.8.7-rc.1`.
+
+### Fixed
+- **A node can read its own chain log again.** 0.8.6 could parse some `f64` values one step off on
+  replay, so the payload hash did not match and boot refused the log. Floats now round-trip exactly.
+  A log that 0.8.6 refused reads correctly with this build; nothing on disk needs repair.
+- A stored `null` chain payload stays readable.
+- An operator exemption no longer outranks an overlay hard deny, and no longer overrides the rate
+  limit.
+- An effect that cannot be read, or is not a finite number, now counts as over every threshold
+  instead of as zero.
+- A project kernel keeps each caller's identity and spent quota, across a parent update too.
+- Rule gossip can only tighten. Loosening a rule needs a signature from a configured authority.
+- Raising `human_approval_required` in an overlay no longer refuses permitted workloads, and no
+  longer downgrades a tagged parent deny to an approval.
+- Unnamed approval rules in two overlays no longer collide and stop a project kernel booting.
+- A peer can no longer replicate events a node folds from its own chain, including client-store
+  grants and the `pq.cutover` marker. Its idempotency key is dropped on replication.
+- `scripts/build.sh --help` no longer runs commands.
+
+### Changed
+- **Behaviour changes to check before upgrading:**
+  - Project kernels now enforce the per-connection quota and the peer ceiling.
+  - A request whose effect is unreadable is denied. This includes an HTTP context such as
+    `"risk": "low"`, where a number is expected.
+  - A granted exemption no longer lets a rate-limited action through.
+  - `chain.append`, the tracing bridge and the project guest refuse the event kinds that
+    replication refuses.
+  - `effective_hash` differs where a parent overlay has tagged browser or binding rules.
+
+### Added
+- Lean 4 models and proofs of the governance verdict, rule merge, overlay merge and replicated-event
+  acceptance (`formal/`), each checked against the Rust engine by differential tests.
+
 ## [0.8.6] - 2026-12-23
 
 A fast follow to 0.8.5 that ships the post-quantum key cutover verb and the first phase of mesh bots.

@@ -8,10 +8,10 @@
   "cogs_release": "v0.1.4",
   "cogs_source_offline": false,
   "crates": 90,
-  "generated_from": "ea79c230b",
-  "latest_release": "v0.8.6",
+  "generated_from": "b8a663654",
+  "latest_release": "v0.8.7-rc.1",
   "published": 46,
-  "version": "0.8.6",
-  "weaver_commands": 36,
+  "version": "0.8.7-rc.1",
+  "weaver_commands": 38,
   "weft_commands": 30
 }
