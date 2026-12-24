@@ -639,7 +639,16 @@ mod tests {
 
     /// Helper: build a fully wired DemocritusLoop with default HNSW backend.
     fn make_loop() -> LoopParts {
-        make_loop_with_config(DemocritusConfig::default())
+        make_loop_with_config(unhurried())
+    }
+
+    /// Config for tests of what a tick does, not of its time budget. With the
+    /// 15 ms default a loaded machine leaves the embed batch to a later tick.
+    fn unhurried() -> DemocritusConfig {
+        DemocritusConfig {
+            tick_budget_us: 60_000_000,
+            ..DemocritusConfig::default()
+        }
     }
 
     fn make_loop_with_config(config: DemocritusConfig) -> LoopParts {
@@ -1231,7 +1240,7 @@ mod tests {
             Arc::clone(&iq),
             Arc::clone(&crs),
             emb,
-            DemocritusConfig::default(),
+            unhurried(),
         );
 
         emit_test_impulse(&iq, ImpulseType::BeliefUpdate, 100);
@@ -1257,7 +1266,7 @@ mod tests {
     async fn max_impulses_per_tick_truncation() {
         let config = DemocritusConfig {
             max_impulses_per_tick: 2,
-            ..DemocritusConfig::default()
+            ..unhurried()
         };
         let (_cg, _vector, iq, _crs, demo) = make_loop_with_config(config);
 
@@ -1280,7 +1289,7 @@ mod tests {
     async fn burst_over_the_per_tick_cap_is_carried_to_later_ticks() {
         let config = DemocritusConfig {
             max_impulses_per_tick: 2,
-            ..DemocritusConfig::default()
+            ..unhurried()
         };
         let (cg, _vector, iq, _crs, demo) = make_loop_with_config(config);
         for i in 0..5 {
@@ -1362,7 +1371,7 @@ mod tests {
     async fn impulse_queue_large_burst() {
         let config = DemocritusConfig {
             max_impulses_per_tick: 10,
-            ..DemocritusConfig::default()
+            ..unhurried()
         };
         let (_, _, iq, _, demo) = make_loop_with_config(config);
 
@@ -1440,7 +1449,7 @@ mod tests {
             Arc::clone(&iq),
             Arc::clone(&crs),
             emb,
-            DemocritusConfig::default(),
+            unhurried(),
         );
 
         // Emit multiple impulses.
@@ -1496,7 +1505,7 @@ mod tests {
             Arc::clone(&iq),
             Arc::clone(&crs),
             emb,
-            DemocritusConfig::default(),
+            unhurried(),
         );
 
         emit_test_impulse(&iq, ImpulseType::BeliefUpdate, 100);
@@ -1546,7 +1555,7 @@ mod tests {
     async fn sequential_ticks_can_find_prior_neighbors() {
         let config = DemocritusConfig {
             correlation_threshold: 0.0, // accept all as correlated
-            ..DemocritusConfig::default()
+            ..unhurried()
         };
         let (cg, vector, iq, _, demo) = make_loop_with_config(config);
 
@@ -1572,7 +1581,7 @@ mod tests {
     async fn zero_max_impulses_per_tick() {
         let config = DemocritusConfig {
             max_impulses_per_tick: 0,
-            ..DemocritusConfig::default()
+            ..unhurried()
         };
         let (_, _, iq, _, demo) = make_loop_with_config(config);
 
@@ -1736,7 +1745,7 @@ mod tests {
     async fn chain_seq_joinable_on_causal_edges() {
         let config = DemocritusConfig {
             correlation_threshold: 0.0, // force edges on any neighbor hit
-            ..DemocritusConfig::default()
+            ..unhurried()
         };
         let (cg, vector, iq, _, demo) = make_loop_with_config(config);
 
@@ -1801,7 +1810,7 @@ mod tests {
             emb,
             DemocritusConfig {
                 correlation_threshold: 0.0,
-                ..DemocritusConfig::default()
+                ..unhurried()
             },
         );
 
