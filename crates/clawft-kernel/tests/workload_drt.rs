@@ -95,7 +95,7 @@ fn permit(index: usize, line: &str) -> WorkloadPermitRule {
         principals,
         trust,
         tier,
-        net,
+        network,
         secrets,
         emulated,
         accels,
@@ -121,7 +121,7 @@ fn permit(index: usize, line: &str) -> WorkloadPermitRule {
         "principals": items(principals).iter().map(|p| format!("p{p}")).collect::<Vec<_>>(),
         "min_package_trust": trust,
         "min_node_tier": tier,
-        "max_network": net,
+        "max_network": network,
         "allow_secrets": bit(secrets),
         "allow_emulated": bit(emulated),
         "accelerators": items(accels).iter().map(|a| ACCELS[number(a)]).collect::<Vec<_>>(),
@@ -134,14 +134,14 @@ fn permit(index: usize, line: &str) -> WorkloadPermitRule {
 /// reference `which` when `present`.
 fn context(line: &str, present: bool, which: usize) -> Value {
     let f: Vec<&str> = line.split_whitespace().collect();
-    let [kind, trust, tier, net, secrets, emulated, accel, cost] = f[..] else {
+    let [kind, trust, tier, network, secrets, emulated, accel, cost] = f[..] else {
         panic!("effect fields: {line}");
     };
     let mut w = json!({
         "kind": KINDS[number(kind)],
         "package_trust": trust,
         "node_tier": tier,
-        "network": net,
+        "network": network,
         "secrets": bit(secrets),
         "emulated": bit(emulated),
         "resource_cost": number(cost) as f64 / 10.0,
