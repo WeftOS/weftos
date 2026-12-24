@@ -327,9 +327,11 @@ fn retained_signed_footer_cannot_authenticate_rewritten_events() {
     attack.extend_from_slice(&good[checkpoint_at(&good)..]);
     fs::write(&c, &attack).unwrap();
     assert!(ChainManager::verify_rvf_signature(&c, &k.ed.verifying_key()).unwrap());
-    let loaded = ChainManager::load_from_rvf(&c, 100).unwrap();
-    assert!(loaded.verify_integrity().valid);
-    assert!(verify_restored(&attack, p, &k.ed, k.pq.verifying_key(), &loaded).is_err());
+    // The loader ties the checkpoint to its events; the guest's own check
+    // refuses the file as well.
+    let refused = ChainManager::load_from_rvf(&c, 100).map(|_| ()).unwrap_err();
+    assert!(refused.to_string().contains("checkpoint does not match"), "{refused}");
+    assert!(verify_restored(&attack, p, &k.ed, k.pq.verifying_key(), &forged).is_err());
 }
 
 #[test]

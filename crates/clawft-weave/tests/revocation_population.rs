@@ -18,10 +18,16 @@
 //!   says `revoked_by` / `unrevoked_by`.
 
 /// Production files that may build an exempt gate, and why.
-const EXEMPT_ALLOWED: &[(&str, &str)] = &[(
-    "clawft-weave/src/project_supervisor/mod.rs",
-    "a project workload is authorised by a project certificate, revoked through project_identity",
-)];
+const EXEMPT_ALLOWED: &[(&str, &str)] = &[
+    (
+        "clawft-weave/src/project_supervisor/mod.rs",
+        "a project workload is authorised by a project certificate, revoked through project_identity",
+    ),
+    (
+        "clawft-weave/src/native_bot_host.rs",
+        "bot start orders have no package; a bot is revoked by stopping it and revoking its grants",
+    ),
+];
 
 use std::path::{Path, PathBuf};
 
