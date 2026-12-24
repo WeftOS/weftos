@@ -261,7 +261,6 @@ fn a_null_payload_replicates() {
 }
 
 #[test]
-#[ignore = "C7: serde_json parses some floats one step off, so honest replication is refused"]
 fn float_payloads_replicate() {
     let (cm, mut tip) = sink();
     let cm = Arc::new(cm);
@@ -286,7 +285,6 @@ fn float_payloads_replicate() {
 }
 
 #[test]
-#[ignore = "C7: the write-ahead log is JSON too, so one unlucky float makes a node refuse its own log"]
 fn a_float_payload_survives_a_restart_from_the_log() {
     let dir = tempfile::tempdir().expect("temp dir");
     let (wal, rvf) = (dir.path().join("chain.wal"), dir.path().join("chain.rvf"));

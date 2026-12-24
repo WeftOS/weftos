@@ -150,7 +150,6 @@ are at `25aa01144`. When one is fixed: remove the `#[ignore]`, change the model,
 |---|---|---|---|
 | C1 | The hash covers `timestamp.timestamp()`, whole seconds, although `ChainEvent::hash` and `compute_event_hash` say it covers all fields | `chain.rs:456` | a relay, or anyone who can edit the JSON chain file, changes the sub-second time of a signed event undetected; equal heads do not mean equal timestamps |
 | C5 | `verify_integrity` checks neither consecutive sequences nor one chain id | `chain.rs:2322` | `from_events` and the file loaders accept a log with a hole or with mixed chains. `Sound` is then false at the start, and no theorem about the log applies |
-| C7 | the payload hash is over re-serialised JSON, and `serde_json` without `float_roundtrip` parses some floats one step off | `chain.rs:410`; `chain_wal.rs:172`; `mesh_runtime.rs:1716`, `1725` | 96 of 1,000 ordinary scores are refused in replication. The write-ahead log is JSON as well: after a restart that replays such an event, the node refuses its own log and boot fails (`boot.rs:1437`) |
 
 ### Fixed
 
@@ -160,6 +159,7 @@ are at `25aa01144`. When one is fixed: remove the `#[ignore]`, change the model,
 | C3 | `source` and `kind` could contain NUL, the byte that separates them in the hash, so one signature covered two splits | replication refuses such a name (`NulInName`), local appends replace NUL with U+FFFD, the caller doors refuse it. `run_nulFree`, `localAppend_nulFree`; `nul_splits_one_head` is the old rule | the hash format is unchanged and the loaders check no names, so stored chains load as before. A stored event that already has a NUL no longer replicates, and the peer's batch fails there |
 | C4 | a replicated `chain` / `pq.cutover` marker was folded as authority, so a node without an ML-DSA-65 key refused every later save | `pq.cutover` is in `RESERVED_KINDS`: refused from replication and the caller doors under any source. `replication_cannot_stop_saves`; `unreserved_cutover_stops_saves` is the old rule | **replication from a dual-signing peer stops at that peer's own marker.** Nodes dual-sign by default, and the marker is near the start of the chain. Chain sync is not called in production yet; following such a peer needs authority events to be verified or stored without authority |
 | C6 | a `Some(Value::Null)` payload was hashed as `null` but read back as `None` | a `null` in a stored or replicated event is now read as written (`present_payload`), and a local append stores it as none. `null_read_as_none_breaks_recompute`, `old_null_read_refuses_an_honest_event`, `localAppend_old_read` | a chain saved with such an event loads again, payload included. New local events have no `null` payload, so an older node can read them |
+| C7 | the payload hash is over re-serialised JSON, and `serde_json` without `float_roundtrip` parsed some floats one step off: honest events were refused in replication, and a node could refuse its own write-ahead log at boot (affects v0.8.6) | `serde_json` is built with `float_roundtrip`. `float_payloads_replicate`, `a_float_payload_survives_a_restart_from_the_log`, `chain_float_roundtrip.rs`. Not in the Lean model | floats parse to the value written, so a log refused before reads correctly |
 | folds | replicated events were believed by folds that no list covered: `store.client` (a peer got client-store Admin), `placement` `config.set` (vocabulary rollback floor), any `tree_root_hash` and `tree` checkpoints (the resource-tree check at boot), `spatial_bvh` (the spatial index), `identity.key_rotation` (refuses a later Ed25519 rotation), `project.genesis` (suppresses the node's own) | replication refuses them (`is_local_only`); the local writers and caller doors are unchanged. `local_only_never_replicated`; `listed_names_admit_a_store_grant` is the old rule | **replication stops at the first such event.** Kernel chains carry `tree_root_hash` in their boot events, so following a real peer stops near its start |
 
 The node's own first dual-signed save, the write-ahead log and the chain loaders have no name check, so
@@ -175,8 +175,9 @@ move.
 - `NoCollision` for SHAKE-256, and `Unforgeable` for Ed25519 / ML-DSA-65. Both are hypotheses of the
   theorems that need them. Key resolution, pinning and the downgrade rule are one abstract check.
 - The chain starts `Sound`. `ChainManager::new` gives that; `from_events` and the loaders do not (C5).
-- Payload equality needs that the canonical JSON determines the value and is stable; C7 shows it is not
-  stable across a round trip. The vectors use small integer payloads and `null` only.
+- Payload equality needs that the canonical JSON determines the value and is stable. C7 was a failure of
+  that for floats across a round trip; it is tested in Rust, not proved. The vectors use small integer
+  payloads and `null` only.
 
 ### Not covered
 - **Open owner decision: an allow-list of replicable sources.** Replication takes every name except the
