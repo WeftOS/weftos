@@ -58,10 +58,11 @@ Source plan: `docs/research/lean-governance-proofs-2026-12-08.md` (§7). Card: b
 ## Exemption model (`WeftGov/Exempt.lean`)
 - **F1 is fixed** (card `9306d28b`): `gate.rs` implements `gateFixed`, checked by differential test
   `governance_gate_drt.rs` at both places a grant applies. `gateCurrent` is the old behaviour.
-- **Not in the model: rate limiting.** A quota refusal happens before any rule runs. `gate.rs` lets
-  an exemption override it, as before, EXCEPT when any active blocking hard-deny rule selects the
-  request (whatever its effect threshold or predicate would have said). That is stricter than
-  `gateFixed` and covered only by the unit test `a_rate_limited_grant_cannot_slip_past_a_hard_deny`.
+- **Not in the model: rate limiting.** A quota refusal (per principal or per peer) happens before
+  any rule runs, and `gate.rs` never lets an exemption override it (card `bb0ecb37`). The model has
+  no quota, so `gateFixed` neither states nor contradicts this; it is covered by the unit tests
+  `an_operator_exemption_never_overrides_the_rate_limit` and
+  `a_rate_limited_grant_cannot_slip_past_a_hard_deny`.
 
 ## Behaviour outside the model (review, 2026-12-23)
 - **An unreadable effect counts as over the threshold** (board card `664c81f2`, fixed). The model

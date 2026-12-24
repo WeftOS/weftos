@@ -291,10 +291,56 @@ fn a_rate_limited_grant_cannot_slip_past_a_hard_deny() {
     }
     let d = denied.check("a", "tool.agent_spawn", &ctx);
     assert!(matches!(d, GateDecision::Deny { .. }), "got {d:?}");
-    // With no hard deny, the grant still covers a quota refusal, as before.
-    let open = granted_gate(vec![], "schema = 1\n", one);
-    for round in ["within quota", "rate limited"] {
-        let v = open.check_detailed("a", "tool.agent_spawn", &ctx).unwrap();
-        assert_eq!(kind(&v.decision), Kind::Permit, "{round}");
+}
+
+#[test]
+fn an_operator_exemption_never_overrides_the_rate_limit() {
+    // Card bb0ecb37: an exemption lifts what a rule says about the action, not
+    // the quota. Granted while the budget lasts, refused once it is spent.
+    let soft = rule("B", RuleSeverity::Blocking, Some("tool.*"), true, true);
+    let cm = std::sync::Arc::new(crate::chain::ChainManager::new(0, 1000));
+    let gate = granted_gate(
+        vec![soft.clone()],
+        "schema = 1\n",
+        RateLimitConfig::per_minute(1),
+    )
+    .with_chain(cm.clone());
+    let grants = || {
+        cm.tail(0)
+            .iter()
+            .filter(|e| e.kind == "governance.grant")
+            .count()
+    };
+    let ctx = serde_json::json!({});
+
+    let v = gate.check_detailed("a", "tool.agent_spawn", &ctx).unwrap();
+    assert_eq!(kind(&v.decision), Kind::Permit);
+    assert!(v.grant_applied);
+    let granted = grants();
+
+    let v = gate.check_detailed("a", "tool.agent_spawn", &ctx).unwrap();
+    assert!(!v.grant_applied, "a quota refusal is not granted");
+    let GovernanceDecision::Deny(why) = v.decision else {
+        panic!("rate limited exempted action gave {:?}", v.decision);
+    };
+    assert!(why.starts_with("rate limited"), "{why}");
+    let d = gate.check("a", "tool.agent_spawn", &ctx);
+    assert!(matches!(d, GateDecision::Deny { .. }), "got {d:?}");
+    assert_eq!(grants(), granted, "no grant is witnessed for a refusal");
+
+    // The per-peer ceiling across connections is a rate limit too.
+    let gate = granted_gate(vec![soft], "schema = 1\n", RateLimitConfig::unlimited());
+    gate.engine()
+        .set_peer_eval_rate_limit(RateLimitConfig::per_minute(1));
+    for (connection, want) in [("c1", Kind::Permit), ("c2", Kind::Deny)] {
+        let caller = QuotaCaller {
+            connection,
+            peer: Some("501"),
+        };
+        let v = gate
+            .check_detailed_for_caller(&caller, "a", "tool.agent_spawn", &ctx)
+            .unwrap();
+        assert_eq!(kind(&v.decision), want, "{connection}");
+        assert_eq!(v.grant_applied, want == Kind::Permit, "{connection}");
     }
 }

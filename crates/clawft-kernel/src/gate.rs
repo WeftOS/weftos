@@ -477,7 +477,8 @@ impl GovernanceGate {
     /// action that the engine would deny or escalate is permitted instead, but
     /// the decision is still evaluated and witnessed as a `governance.grant`.
     /// A project overlay's hard deny
-    /// ([`crate::governance::OVERLAY_DENY_TAG`]) outranks the exemption.
+    /// ([`crate::governance::OVERLAY_DENY_TAG`]) and a rate-limit refusal both
+    /// outrank the exemption.
     /// Every other action is unaffected; a gate that never calls this is
     /// identical to before. Opt-in only — driven by the
     /// `[kernel.agent.subagents].governance_grant` config flag.
@@ -487,15 +488,16 @@ impl GovernanceGate {
     }
 
     /// Whether the operator exemption turns `decision` on `action` into a
-    /// permit: exempted, blocking, and not an overlay hard deny.
+    /// permit: exempted, blocking, and not final (see
+    /// [`crate::governance::GovernanceEngine::evaluate_flagged`]).
     fn grant_applies(
         &self,
         action: &str,
         decision: &crate::governance::GovernanceDecision,
-        hard_deny: bool,
+        is_final: bool,
     ) -> bool {
         use crate::governance::GovernanceDecision;
-        !hard_deny
+        !is_final
             && self.exempt_actions.contains(action)
             && matches!(
                 decision,
@@ -597,8 +599,8 @@ impl GovernanceGate {
     ) -> Option<GateVerdict> {
         use crate::governance::GovernanceDecision;
         let request = Self::build_request(agent_id, action, context);
-        let (result, hard_deny) = self.engine.evaluate_flagged(&request, caller);
-        let grant_applied = self.grant_applies(action, &result.decision, hard_deny);
+        let (result, is_final) = self.engine.evaluate_flagged(&request, caller);
+        let grant_applied = self.grant_applies(action, &result.decision, is_final);
         let decision = if grant_applied {
             GovernanceDecision::Permit
         } else {
@@ -679,7 +681,7 @@ impl GateBackend for GovernanceGate {
 
     fn check(&self, agent_id: &str, action: &str, context: &serde_json::Value) -> GateDecision {
         let request = Self::build_request(agent_id, action, context);
-        let (result, hard_deny) = self.engine.evaluate_flagged(&request, None);
+        let (result, is_final) = self.engine.evaluate_flagged(&request, None);
 
         use crate::governance::GovernanceDecision;
 
@@ -687,7 +689,7 @@ impl GateBackend for GovernanceGate {
         // for an explicitly-exempted action. The engine still ran and its
         // verdict is preserved for the audit witness below — the grant flips
         // the *gate outcome*, not the *governance evaluation*.
-        let grant_applied = self.grant_applies(action, &result.decision, hard_deny);
+        let grant_applied = self.grant_applies(action, &result.decision, is_final);
 
         let decision = if grant_applied {
             GateDecision::Permit { token: None }

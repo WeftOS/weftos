@@ -12,8 +12,8 @@ operator exemption. This file states both behaviours:
   (`exemption_overrides_hard_deny`) and as the mutant the differential test must catch;
 * `gateFixed`    — the decided behaviour (`gateFixed_hard_stands`), which `gate.rs` now implements
   (differential test `crates/clawft-kernel/tests/governance_gate_drt.rs`).
-Rate limiting is not modelled: `gate.rs` also refuses the grant on a rate-limited request that any
-hard-deny rule selects (see `formal/SPEC-GAPS.md`).
+Rate limiting is not modelled: `gate.rs` also refuses the grant on every rate-limited request,
+whatever the rules say (see `formal/SPEC-GAPS.md`).
 -/
 
 namespace WeftGov

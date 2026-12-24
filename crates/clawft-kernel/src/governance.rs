@@ -1402,12 +1402,13 @@ impl GovernanceEngine {
         self.evaluate_flagged(request, caller).0
     }
 
-    /// [`Self::evaluate_for_caller`], also saying whether an overlay hard deny
-    /// ([`OVERLAY_DENY_TAG`]) stands behind the verdict. The gate must not let
-    /// an operator exemption override one (F1, `formal/WeftGov/Exempt.lean`).
+    /// [`Self::evaluate_for_caller`], also saying whether the verdict is final:
+    /// no operator exemption may override it. Two verdicts are:
     ///
-    /// A rate-limited request is refused before its rules run, so there the
-    /// flag is set whenever a hard-deny rule selects the request at all.
+    /// - one with an overlay hard deny ([`OVERLAY_DENY_TAG`]) behind it (F1,
+    ///   `formal/WeftGov/Exempt.lean`);
+    /// - a rate-limit refusal, per principal or per peer. An exemption lifts
+    ///   what a rule says about an action, not the quota.
     pub(crate) fn evaluate_flagged(
         &self,
         request: &GovernanceRequest,
@@ -1443,13 +1444,6 @@ impl GovernanceEngine {
             } else {
                 format!("evaluation quota exceeded for principal '{principal}'")
             };
-            // Iterate in place: this is the path a flood takes.
-            let hard = self.rules.iter().any(|r| {
-                r.active
-                    && matches!(r.severity, RuleSeverity::Blocking | RuleSeverity::Critical)
-                    && r.sop_category.as_deref() == Some(OVERLAY_DENY_TAG)
-                    && r.selectors_match(request)
-            });
             let refused = GovernanceResult {
                 decision: GovernanceDecision::Deny(format!("rate limited: {why}")),
                 evaluated_rules: Vec::new(),
@@ -1457,7 +1451,7 @@ impl GovernanceEngine {
                 threshold_exceeded: false,
                 principal: Some(attributed),
             };
-            return (refused, hard);
+            return (refused, true);
         }
 
         let magnitude = self.scored(&request.effect);
