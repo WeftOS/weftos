@@ -15,7 +15,8 @@
 //!    rule, so a rule set that lost that rule still fails closed.
 //! 6. The governance engine evaluates the derived 5D effect vector with
 //!    every rule except the default-deny category (effect ceiling and any
-//!    other distributed rules still apply).
+//!    other distributed rules still apply). A default-deny rule that a project
+//!    overlay hardened ([`OVERLAY_DEFAULT_DENY_TAG`]) counts as that category.
 
 use std::sync::Arc;
 
@@ -28,7 +29,7 @@ use crate::chain::{self, ChainManager};
 use crate::gate::{GateBackend, GateDecision};
 use crate::governance::{
     GatePrincipal, GovernanceDecision, GovernanceEngine, GovernanceRequest, GovernanceRule,
-    ProjectAttestation,
+    OVERLAY_DEFAULT_DENY_TAG, ProjectAttestation,
 };
 use crate::revocation::{RevocationKind, RevocationList};
 
@@ -130,7 +131,10 @@ impl WorkloadGate {
         let mut permitted_engine = GovernanceEngine::new(risk_threshold, human_approval);
         let mut default_rule_ids = Vec::new();
         for rule in rules {
-            if rule.sop_category.as_deref() == Some(DEFAULT_DENY_CATEGORY) {
+            if matches!(
+                rule.sop_category.as_deref(),
+                Some(DEFAULT_DENY_CATEGORY | OVERLAY_DEFAULT_DENY_TAG)
+            ) {
                 if rule.active {
                     default_rule_ids.push(rule.id.clone());
                 }

@@ -56,10 +56,11 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::governance::{
-    GovernanceBranch, GovernanceRule, GovernanceRuleType, OVERLAY_APPROVAL_TAG, OVERLAY_DENY_TAG,
-    RuleSeverity,
+    GovernanceBranch, GovernanceRule, GovernanceRuleType, OVERLAY_APPROVAL_TAG,
+    OVERLAY_DEFAULT_DENY_TAG, OVERLAY_DENY_TAG, RuleSeverity,
 };
 use crate::parent_policy::{ParentPolicy, ParentPolicyError, parent_rules_hash};
+use crate::workload_governance::policy::DEFAULT_DENY_CATEGORY;
 
 /// Largest overlay or parent-policy file read, in bytes.
 pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
@@ -521,14 +522,22 @@ pub fn merge(parent: &ParentPolicy, overlay: &Overlay) -> Result<Effective, Over
     // their tag; the engine reads that tag on General rules only, so a browser
     // or binding-thread rule carrying it is an ordinary block and is hardened
     // too (card 8c9a26e0). The tag replaces the rule's `sop_category` in the
-    // child. Lean: `hardenFixed`, `overlay_merge_tightens`.
+    // child. The workload default-deny rule is found by that category, so it
+    // gets its own hard-deny tag and stays liftable by a `WorkloadGate`
+    // permit. Lean: `hardenFixed`, `overlay_merge_tightens`.
     if limits.human_approval_required == Some(true) && parent.limits.human_approval_required != Some(true) {
         for r in rules.iter_mut().filter(|r| {
             matches!(r.severity, RuleSeverity::Blocking | RuleSeverity::Critical)
                 && !(r.rule_type == GovernanceRuleType::General
                     && r.sop_category.as_deref() == Some(OVERLAY_APPROVAL_TAG))
         }) {
-            r.sop_category = Some(OVERLAY_DENY_TAG.to_owned());
+            let tag = match r.sop_category.as_deref() {
+                Some(DEFAULT_DENY_CATEGORY | OVERLAY_DEFAULT_DENY_TAG) => {
+                    OVERLAY_DEFAULT_DENY_TAG
+                }
+                _ => OVERLAY_DENY_TAG,
+            };
+            r.sop_category = Some(tag.to_owned());
         }
     }
     let parent_ids: std::collections::BTreeSet<String> =

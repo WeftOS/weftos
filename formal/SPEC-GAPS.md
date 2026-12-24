@@ -87,6 +87,14 @@ Source plan: `docs/research/lean-governance-proofs-2026-12-08.md` (§7). Card: b
   a tool selector, a threshold-only rule, or a browser or binding-thread rule, so such overlays are
   accepted (`overlap_check_misses_denies`). The parent's deny still stands (`parent_deny_stands`).
   It ignores principals, so it can also refuse an overlap that no request could hit.
+- **The overlay theorems cover the engine and `GovernanceGate`, not `WorkloadGate`.** `WorkloadGate`
+  (`workload_governance/gate.rs`) reads the same merged rules differently: a rule in the workload
+  default-deny category is left out of its engine and applies only when no workload permit matches.
+  The model has neither permits nor that category, so nothing here says what a merge does to a
+  workload decision. Hardening the default deny like any other rule made it refuse every
+  `workload.*` action, permit or not; the merge now tags it `OVERLAY_DEFAULT_DENY_TAG`, which the
+  engine treats as a hard deny and `WorkloadGate` as the default deny. Covered by
+  `governance_overlay_workload_tests` only.
 
 ### Abstractions
 | Abstracted | Rust | Consequence |
@@ -128,11 +136,12 @@ long principals or a learned scorer.
 - **An overlay can add hard denies to parent rules.** When an overlay raises
   `limits.human_approval_required` and the parent had not, `governance_overlay::merge` replaces the
   `sop_category` of every parent Blocking / Critical rule, of every kind, except a General approval
-  rule, with `OVERLAY_DENY_TAG`. F1 therefore also cancels operator exemptions for those rules: the child
+  rule, with `OVERLAY_DENY_TAG` (`OVERLAY_DEFAULT_DENY_TAG` for the workload default deny; the model
+  has one hard-deny tag for both). F1 therefore also cancels operator exemptions for those rules: the child
   gate refuses an exempted action that such a rule fires on, where the parent's gate would grant it.
   Tightening only (`overlay_merge_tightens_gate`); `hardenFixed` in `Overlay.lean` says which rules get the tag.
-- **The hard-deny tag is unauthenticated.** `OVERLAY_DENY_TAG` is a plain string in
-  `GovernanceRule::sop_category`. `RuleDistribution::merge` accepts an unsigned record with any tag
+- **The hard-deny tags are unauthenticated.** `OVERLAY_DENY_TAG` and `OVERLAY_DEFAULT_DENY_TAG` are
+  plain strings in `GovernanceRule::sop_category`. `RuleDistribution::merge` accepts an unsigned record with any tag
   (signatures only gate superseding). An unsigned gossip record carrying it on a blocking rule makes a
   gate that loads it refuse a matching action despite an exemption. Tightening only, but any peer whose
   records are merged can cancel an operator grant. No in-tree code outside the module and its tests

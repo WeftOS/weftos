@@ -143,6 +143,11 @@ pub const OVERLAY_DENY_TAG: &str = "project-overlay:deny";
 /// engine-wide `human_approval_required` flag is off.
 pub const OVERLAY_APPROVAL_TAG: &str = "project-overlay:approval";
 
+/// `sop_category` of a workload default-deny rule that an overlay hardened.
+/// The engine treats it as [`OVERLAY_DENY_TAG`]; `WorkloadGate` still treats
+/// it as the default-deny rule, which a matching permit lifts.
+pub const OVERLAY_DEFAULT_DENY_TAG: &str = "project-overlay:workload.default_deny";
+
 impl GovernanceRule {
     /// Get rules by SOP category from a slice of rules.
     pub fn filter_by_category<'a>(
@@ -1492,7 +1497,10 @@ impl GovernanceEngine {
                     ) {
                         has_blocking = true;
                         other_blocking = true;
-                        hard_deny |= rule.sop_category.as_deref() == Some(OVERLAY_DENY_TAG);
+                        hard_deny |= matches!(
+                            rule.sop_category.as_deref(),
+                            Some(OVERLAY_DENY_TAG | OVERLAY_DEFAULT_DENY_TAG)
+                        );
                         note_blocking_reason(&mut blocking_reason, reason);
                     } else {
                         // Non-blocking browser_policy only records a warning;
@@ -1510,7 +1518,10 @@ impl GovernanceEngine {
                         RuleSeverity::Blocking | RuleSeverity::Critical => {
                             has_blocking = true;
                             other_blocking = true;
-                            hard_deny |= rule.sop_category.as_deref() == Some(OVERLAY_DENY_TAG);
+                            hard_deny |= matches!(
+                            rule.sop_category.as_deref(),
+                            Some(OVERLAY_DENY_TAG | OVERLAY_DEFAULT_DENY_TAG)
+                        );
                             // Canonical reason: a binding-thread block always
                             // supplies the decision text (first one wins among
                             // binding-thread rules), regardless of rule order.
@@ -1535,7 +1546,7 @@ impl GovernanceEngine {
                     if applies {
                         has_blocking = true;
                         match rule.sop_category.as_deref() {
-                            Some(OVERLAY_DENY_TAG) => hard_deny = true,
+                            Some(OVERLAY_DENY_TAG | OVERLAY_DEFAULT_DENY_TAG) => hard_deny = true,
                             Some(OVERLAY_APPROVAL_TAG) => needs_approval = true,
                             _ => other_blocking = true,
                         }
