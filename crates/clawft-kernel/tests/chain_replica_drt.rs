@@ -24,7 +24,8 @@ mod chain_events;
 mod drt_rules;
 
 use chain_cases::{
-    CHAIN, Delivery, RESERVED_KINDS, RESERVED_SOURCES, batch_events, case_at, start,
+    CHAIN, Delivery, LOCAL_ONLY_KINDS, LOCAL_ONLY_PAIRS, LOCAL_ONLY_SOURCES, RESERVED_KINDS,
+    RESERVED_SOURCES, batch_events, case_at, start,
 };
 use chain_events::{payload_hash, peer, preimage, trusted};
 
@@ -156,6 +157,8 @@ enum Check {
     Trim,
     /// Leave `pq.cutover` off the reserved kinds (C4).
     Cutover,
+    /// Replicate what a node folds from its own chain.
+    LocalOnly,
     /// Let NUL into `source` and `kind` (C3).
     Nul,
     /// Read a `null` payload back as none (C6).
@@ -168,6 +171,15 @@ enum Check {
     ChainId,
     Gap,
     PrevHash,
+}
+
+/// `is_local_only`, written out again.
+fn local_only(e: &ChainEvent) -> bool {
+    let (source, kind) = (e.source.trim(), e.kind.trim());
+    LOCAL_ONLY_SOURCES.contains(&source)
+        || LOCAL_ONLY_KINDS.contains(&kind)
+        || LOCAL_ONLY_PAIRS.contains(&(source, kind))
+        || e.payload.as_ref().is_some_and(|p| p.get("tree_root_hash").is_some())
 }
 
 /// The acceptance rule in plain Rust with one check left out.
@@ -185,12 +197,13 @@ impl Mutant {
         if !self.on(Check::Cutover) && e.kind.trim() == "pq.cutover" {
             return false;
         }
-        self.on(Check::Reserved)
+        let listed = self.on(Check::Reserved)
             && if self.on(Check::Trim) {
                 is_reserved_source(&e.source) || is_reserved_kind(&e.kind)
             } else {
                 RESERVED_SOURCES.contains(&&*e.source) || RESERVED_KINDS.contains(&&*e.kind)
-            }
+            };
+        listed || (self.on(Check::LocalOnly) && local_only(e))
     }
 
     /// The event as this copy of the rule reads it.
@@ -487,7 +500,7 @@ fn the_vectors_catch_every_missing_check() {
     // out changes the reported refusal but lets nothing in. NullPayload keeps
     // honest events out rather than letting others in.
     let lets_events_in = [
-        Reserved, Trim, Cutover, Nul, Head, Recompute, Signature, ChainId, Gap, PrevHash,
+        Reserved, Trim, Cutover, LocalOnly, Nul, Head, Recompute, Signature, ChainId, Gap, PrevHash,
     ];
     for check in lets_events_in.into_iter().chain([Fork, Links, NullPayload]) {
         let bad = bad_blocks(&v, |i, c| mutant_outcome(Some(check), i, c)).len();

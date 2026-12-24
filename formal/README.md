@@ -59,15 +59,19 @@ What a node accepts from a peer. Gaps and open defects: `SPEC-GAPS.md`, section 
 |---|---|
 | `WeftGov/ChainEvent.lean` | an event, the exact bytes `compute_event_hash` covers, and when they determine the fields: `preimage_covered`, `only_the_boundary_is_ambiguous`, `nul_moves_the_boundary` (C3) |
 | `WeftGov/Chain.lean` | `append_replica_verified`: `accepted_extends_tip`, `run_sound`, `run_appends`, `sound_localAppend`, `occupied_sequence_unchanged`, `fork_refused`, `different_content_is_a_fork`, `equal_head_equal_preimages`, `equal_head_equal_history`, `uncovered_fields_are_free` (C1) |
-| `WeftGov/ChainReplica.lean` | `ReplicaProof::verify_batch`, `append_signed` and the mesh batch loop: `proof_establishes`, `proof_fixes_batch`, `accepted_history_is_the_signers`, `applyBatch_is_run`, `unverified_batch_changes_nothing`, `proof_ignores_uncovered_fields`; mutants `no_link_check_is_unsound`, `no_trim_misses_a_padded_source` |
-| `WeftGov/ChainGuards.lean` | what the replication checks protect: `reserved_refused`, `reserved_never_replicated`, `replication_cannot_stop_saves`, `run_nulFree`, `localAppend_nulFree`; `replication_cannot_swallow_an_append`; `localAppend_old_read`; mutants `unreserved_cutover_stops_saves` (C4), `nul_splits_one_head` (C3), `planted_key_swallows_an_append` (C2), `old_null_read_refuses_an_honest_event` (C6) |
+| `WeftGov/ChainNames.lean` | what replication refuses by name: the reserved sources and kinds, and what a node folds from its own chain (`is_local_only`) |
+| `WeftGov/ChainReplica.lean` | `ReplicaProof::verify_batch`, `append_signed` and the mesh batch loop: `proof_establishes`, `proof_fixes_batch`, `accepted_history_is_the_signers`, `applyBatch_is_run`, `applyBatch_history_is_the_signers_prefix`, `unverified_batch_changes_nothing`, `proof_ignores_uncovered_fields`; mutants `no_link_check_is_unsound`, `no_trim_misses_a_padded_source` |
+| `WeftGov/ChainGuards.lean` | what the replication checks protect: `reserved_refused`, `reserved_never_replicated`, `local_only_never_replicated`, `replication_cannot_stop_saves`, `run_nulFree`, `localAppend_nulFree`; `replication_cannot_swallow_an_append`; `localAppend_old_read`; mutants `unreserved_cutover_stops_saves` (C4), `nul_splits_one_head` (C3), `planted_key_swallows_an_append` (C2), `old_null_read_refuses_an_honest_event` (C6), `listed_names_admit_a_store_grant` |
 | `tools/ChainDrtGen.lean` | writes the vectors, with its own SHAKE-256 |
 
 **What a `ReplicaProof` establishes**, if signatures cannot be forged: the trusted signer signed this
 `(chain id, sequence, hash)`, and the batch recomputes and links up to it. If that signer only signs
 heads of its own linked log, then after an accepted event the receiver's whole history is the signer's,
 in every field the hash covers (given `NoCollision`, and no NUL in `source` or `kind`, which replication
-refuses).
+refuses). That is `accepted_history_is_the_signers`, about one event (`append_signed`). A batch can
+apply part of itself; `applyBatch_history_is_the_signers_prefix` says that whenever it changed anything,
+the receiver's whole history is the signer's up to some point, not necessarily up to the signed head.
+Replication is not wired in production: only tests call it.
 **What it does not**: who authored an event, that the events are true or allowed, that the head is
 recent, that the batch fits this receiver's chain (`accept` checks that), that the signer showed the
 same history to everyone, or any field outside the hash (sub-second time, idempotency key).
@@ -77,7 +81,7 @@ the two logs being compared. It is never an axiom, and never global injectivity,
 
 `crates/clawft-kernel/tests/chain_replica_drt.rs` compares 2,048 cases with the real `ChainManager`
 (half one event at a time through `append_signed`, half as JSON batches through `MeshRuntime`), on every
-refusal, the log length and the head hash. Thirteen mutants each leave out one check or restore an old behaviour; all are caught.
+refusal, the log length and the head hash. Fourteen mutants each leave out one check or restore an old behaviour; all are caught.
 `chain_replica_gaps.rs` holds the open defects as ignored, failing tests.
 
 ```sh

@@ -83,7 +83,11 @@ Source plan: `docs/research/lean-governance-proofs-2026-12-08.md` (§7). Card: b
   records are merged can cancel an operator grant. No in-tree code outside the module and its tests
   builds or receives a `RuleGossipEnvelope` today, so this applies once a transport is wired up.
 
-## Chain model (`WeftGov/ChainEvent.lean`, `Chain.lean`, `ChainReplica.lean`)
+## Chain model (`WeftGov/ChainEvent.lean`, `ChainNames.lean`, `Chain.lean`, `ChainReplica.lean`)
+
+**Chain replication is not wired in production.** `set_chain_replication` and
+`handle_chain_sync_outcome` are called only by tests, so what follows about peers describes the code,
+not a running node.
 
 ### Open defects found by the model (2026-12-23)
 Each has a failing `#[ignore]` test in `crates/clawft-kernel/tests/chain_replica_gaps.rs`. Source lines
@@ -103,6 +107,7 @@ are at `25aa01144`. When one is fixed: remove the `#[ignore]`, change the model,
 | C3 | `source` and `kind` could contain NUL, the byte that separates them in the hash, so one signature covered two splits | replication refuses such a name (`NulInName`), local appends replace NUL with U+FFFD, the caller doors refuse it. `run_nulFree`, `localAppend_nulFree`; `nul_splits_one_head` is the old rule | the hash format is unchanged and the loaders check no names, so stored chains load as before. A stored event that already has a NUL no longer replicates, and the peer's batch fails there |
 | C4 | a replicated `chain` / `pq.cutover` marker was folded as authority, so a node without an ML-DSA-65 key refused every later save | `pq.cutover` is in `RESERVED_KINDS`: refused from replication and the caller doors under any source. `replication_cannot_stop_saves`; `unreserved_cutover_stops_saves` is the old rule | **replication from a dual-signing peer stops at that peer's own marker.** Nodes dual-sign by default, and the marker is near the start of the chain. Chain sync is not called in production yet; following such a peer needs authority events to be verified or stored without authority |
 | C6 | a `Some(Value::Null)` payload was hashed as `null` but read back as `None` | a `null` in a stored or replicated event is now read as written (`present_payload`), and a local append stores it as none. `null_read_as_none_breaks_recompute`, `old_null_read_refuses_an_honest_event`, `localAppend_old_read` | a chain saved with such an event loads again, payload included. New local events have no `null` payload, so an older node can read them |
+| folds | replicated events were believed by folds that no list covered: `store.client` (a peer got client-store Admin), `placement` `config.set` (vocabulary rollback floor), any `tree_root_hash` and `tree` checkpoints (the resource-tree check at boot), `spatial_bvh` (the spatial index), `identity.key_rotation` (refuses a later Ed25519 rotation), `project.genesis` (suppresses the node's own) | replication refuses them (`is_local_only`); the local writers and caller doors are unchanged. `local_only_never_replicated`; `listed_names_admit_a_store_grant` is the old rule | **replication stops at the first such event.** Kernel chains carry `tree_root_hash` in their boot events, so following a real peer stops near its start |
 
 The node's own first dual-signed save, the write-ahead log and the chain loaders have no name check, so
 chains that hold a marker still load. A follower that accepted a peer's marker before the fix keeps it.
@@ -121,22 +126,21 @@ move.
   stable across a round trip. The vectors use small integer payloads and `null` only.
 
 ### Not covered
-- **Which names ought to be reserved.** The theorem is about the two lists as written. These folds also
-  change what a node does, are on neither list, and take replicated events:
-  - `last_tree_root_hash` reads `tree_root_hash` from any event (`root_hash` from `tree` checkpoints);
-    boot discards a resource-tree checkpoint that disagrees with it.
-  - `chain_version_floor` reads `placement` / `config.set`: a large pinned version makes the node refuse
-    its capability vocabulary as a rollback.
-  - `identity` / `identity.key_rotation` is folded by the client store and by
-    `refuse_if_cut_over`; both verify signatures, but not that the rotation is this node's own.
-  - `spatial_bvh` events are replayed into the spatial index at boot.
-
-  `KERNEL_SOURCES` (`governance` and others) are accepted from peers by design.
+- **Open owner decision: an allow-list of replicable sources.** Replication takes every name except the
+  ones listed, so a new fold is believed from a peer until someone lists it. An allow-list would fail
+  closed. The theorems are about the lists as written; which folds read them was found by reading the
+  code. `KERNEL_SOURCES` (`governance` and others) are accepted from peers by design.
+  `verify_lineage`, `aggregate_scorecard`, `fold_node_states` and `verify_governance_genesis` read
+  replicable events too; no production code calls them.
+- The caller doors (`chain.append`, the tracing bridge, a wasm guest) do not refuse the local-only
+  names. This model is about replication only.
 - `attach_wal`, checkpoints and their signatures, witness entries, subscribers. Of `append_idempotent`
   only the key lookup is modelled, and it is not differentially tested.
 - `payloadHash` and `eventHash` refusals of `append_replica_verified`: `verify_batch` always refuses first,
   so no public door reaches them and the differential test never sees them.
-- A batch can apply part of itself before it stops: at a reserved event by design.
+- **A batch is not atomic** (`handle_chain_sync_outcome`). It stops cleanly at a reserved or local-only
+  event, and fails at any other refusal; either way what it applied before stays.
+  `applyBatch_history_is_the_signers_prefix` says that part is still the signer's history.
 - Sequence `u64::MAX`: replication saturates there (modelled); a local append adds 1 unchecked (excluded by
   `sound_localAppend`).
 - Availability. Nothing says an honest event is accepted, only what an accepted one satisfies. A node whose

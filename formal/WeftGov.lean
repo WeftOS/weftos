@@ -5,6 +5,7 @@ import WeftGov.Merge
 import WeftGov.Exempt
 import WeftGov.DrtCase
 import WeftGov.ChainEvent
+import WeftGov.ChainNames
 import WeftGov.Chain
 import WeftGov.ChainReplica
 import WeftGov.ChainGuards

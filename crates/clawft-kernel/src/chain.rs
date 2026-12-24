@@ -327,6 +327,46 @@ pub fn is_reserved_kind(kind: &str) -> bool {
     RESERVED_KINDS.contains(&kind.trim())
 }
 
+// What a node folds from its own chain: a replicated copy would carry the
+// sender's authority or claims into it. Replication refuses these beside the
+// reserved names. The local writers append directly and the caller doors are
+// not changed. Replicating only an allow-list of sources instead is an open
+// owner decision (`formal/SPEC-GAPS.md`).
+
+/// Folded by source.
+const LOCAL_ONLY_SOURCES: &[&str] = &[
+    // Client-store gate events and snapshots: a peer's would grant Admin.
+    "store.client",
+    // Replayed into the spatial index at boot.
+    "spatial_bvh",
+];
+/// Folded by kind, under any source.
+const LOCAL_ONLY_KINDS: &[&str] = &[
+    // The chain export is read by kind: after a PQ one, Ed25519 rotation is refused.
+    "identity.key_rotation",
+    // A project writes no genesis of its own once its chain holds one.
+    "project.genesis",
+];
+/// Folded by source and kind.
+const LOCAL_ONLY_PAIRS: &[(&str, &str)] = &[
+    // The resource-tree hash boot checks its checkpoint against.
+    ("tree", "tree.checkpoint"),
+    ("tree", "checkpoint"),
+    // The capability vocabulary's rollback floor.
+    ("placement", EVENT_KIND_CONFIG_SET),
+];
+/// [`ChainManager::last_tree_root_hash`] reads this payload key from any event.
+const LOCAL_ONLY_PAYLOAD_KEY: &str = "tree_root_hash";
+
+/// Is this event local to the node that wrote it, so replication refuses it?
+pub fn is_local_only(source: &str, kind: &str, payload: Option<&serde_json::Value>) -> bool {
+    let (source, kind) = (source.trim(), kind.trim());
+    LOCAL_ONLY_SOURCES.contains(&source)
+        || LOCAL_ONLY_KINDS.contains(&kind)
+        || LOCAL_ONLY_PAIRS.contains(&(source, kind))
+        || payload.is_some_and(|p| p.get(LOCAL_ONLY_PAYLOAD_KEY).is_some())
+}
+
 /// Domain-tag prefix of every project-key signed format
 /// (`weftos-project-cert-v1`, `-anchor-v1`, `-anchor-record-v1`, forward
 /// header, ...). A signer that takes caller-chosen bytes under a key it does
@@ -360,7 +400,10 @@ fn without_nul(name: String) -> String {
 /// so a forged authority event is refused as such whatever the local chain
 /// looks like.
 fn refuse_replicated_names(event: &ChainEvent) -> Result<(), AppendSignedError> {
-    if is_reserved_source(&event.source) || is_reserved_kind(&event.kind) {
+    if is_reserved_source(&event.source)
+        || is_reserved_kind(&event.kind)
+        || is_local_only(&event.source, &event.kind, event.payload.as_ref())
+    {
         return Err(AppendSignedError::ReservedSource { event_source: event.source.clone() });
     }
     if has_nul(&event.source) || has_nul(&event.kind) {

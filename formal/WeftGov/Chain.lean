@@ -1,4 +1,4 @@
-import WeftGov.ChainEvent
+import WeftGov.ChainNames
 
 /-!
 # WeftGov.Chain — A4: which replicated events a node accepts
@@ -12,30 +12,7 @@ The log is kept newest first; the Rust `Vec` is newest last.
 
 namespace WeftGov.Chain
 
-variable {P : Type}
-
-/-! ## Reserved names -/
-
-/-- `RESERVED_SOURCES`. -/
-def reservedSources : List String := ["user.projects", "project.anchor", "auth.token"]
-
-/-- `RESERVED_KINDS`. -/
-def reservedKinds : List String := ["governance.overlay.applied", "workload.journal", "pq.cutover"]
-
-/-- Unicode `White_Space`, which Rust `str::trim` strips. -/
-def isSpace (c : Char) : Bool :=
-  let n := c.toNat
-  (9 ≤ n && n ≤ 13) || n == 0x20 || n == 0x85 || n == 0xA0 || n == 0x1680 ||
-    (0x2000 ≤ n && n ≤ 0x200A) || n == 0x2028 || n == 0x2029 || n == 0x202F || n == 0x205F ||
-    n == 0x3000
-
-def trim (s : List Char) : List Char := ((s.dropWhile isSpace).reverse.dropWhile isSpace).reverse
-
-def isReserved (names : List String) (s : String) : Bool :=
-  names.any fun r => r.toList == trim s.toList
-
-def Event.reserved (e : Event P) : Bool :=
-  isReserved reservedSources e.source || isReserved reservedKinds e.kind
+variable {P : Type} [Payload P]
 
 /-! ## The local chain and the acceptance rule -/
 
@@ -117,18 +94,21 @@ structure Sound (C : Crypto P) (s : State P) : Prop where
   tip    : s.lastHash = (s.log.head?.map (·.hash)).getD zeroHash
   next   : s.next = (s.log.head?.map (succSat ·.seq)).getD 0
 
+omit [Payload P] in
 theorem Linked.tail {C : Crypto P} {cid : UInt32} {e : Event P} {l : List (Event P)}
     (h : Linked C cid (e :: l)) : Linked C cid l := by
   cases l with
   | nil => trivial
   | cons a r => exact h.2.2.2.2
 
+omit [Payload P] in
 theorem Linked.head {C : Crypto P} {cid : UInt32} {e : Event P} {l : List (Event P)}
     (h : Linked C cid (e :: l)) : e.Recomputes C ∧ e.chainId = cid := by
   cases l with
   | nil => exact ⟨h.1, h.2.1⟩
   | cons a r => exact ⟨h.1, h.2.1⟩
 
+omit [Payload P] in
 theorem Linked.mem {C : Crypto P} {cid : UInt32} {l : List (Event P)} (h : Linked C cid l) :
     ∀ e ∈ l, e.Recomputes C ∧ e.chainId = cid := by
   induction l with
@@ -139,6 +119,7 @@ theorem Linked.mem {C : Crypto P} {cid : UInt32} {l : List (Event P)} (h : Linke
     · exact h.head
     · exact ih h.tail e he
 
+omit [Payload P] in
 /-- The tip's sequence is the number of events below it, so nothing is missing or repeated. -/
 theorem Linked.seq_eq {C : Crypto P} {cid : UInt32} {e : Event P} {l : List (Event P)}
     (h : Linked C cid (e :: l)) : e.seq.toNat = l.length := by
@@ -146,6 +127,7 @@ theorem Linked.seq_eq {C : Crypto P} {cid : UInt32} {e : Event P} {l : List (Eve
   | nil => simp [h.2.2.1]
   | cons a l ih => rw [h.2.2.1, ih h.2.2.2.2]; simp
 
+omit [Payload P] in
 theorem Linked.seq_lt {C : Crypto P} {cid : UInt32} {l : List (Event P)} (h : Linked C cid l) :
     ∀ e ∈ l, e.seq.toNat < l.length := by
   induction l with
@@ -157,6 +139,7 @@ theorem Linked.seq_lt {C : Crypto P} {cid : UInt32} {l : List (Event P)} (h : Li
     · have := ih h.tail e he
       simp; omega
 
+omit [Payload P] in
 /-- Sequences in a linked log are unique. -/
 theorem Linked.seq_unique {C : Crypto P} {cid : UInt32} {l : List (Event P)} (h : Linked C cid l) :
     ∀ a ∈ l, ∀ b ∈ l, a.seq = b.seq → a = b := by
@@ -174,6 +157,7 @@ theorem Linked.seq_unique {C : Crypto P} {cid : UInt32} {l : List (Event P)} (h 
 
 /-! ## Theorem 1: an accepted event extends the tip -/
 
+omit [Payload P] in
 theorem checkLink_none {C : Crypto P} {s : State P} {e : Event P} (h : checkLink C s e = none) :
     (∀ a ∈ s.log, a.seq ≠ e.seq) ∧ e.chainId = s.chainId ∧ e.seq = s.next ∧ e.prev = s.lastHash ∧
       e.Recomputes C := by
@@ -247,6 +231,7 @@ theorem accepted_extends_tip {C : Crypto P} {s s' : State P} {e : Event P}
 def State.push (s : State P) (e : Event P) : State P :=
   { s with log := e :: s.log, lastHash := e.hash, next := succSat e.seq }
 
+omit [Payload P] in
 theorem sound_push {C : Crypto P} {s : State P} {e : Event P} (hs : Sound C s)
     (hnew : ∀ a ∈ s.log, a.seq ≠ e.seq) (hc : e.chainId = s.chainId) (hseq : e.seq = s.next)
     (hp : e.prev = s.lastHash) (hr : e.Recomputes C) : Sound C (s.push e) := by
@@ -305,6 +290,7 @@ def localAppend (C : Crypto P) (s : State P) (e : Event P) : State P :=
     payloadHash := C.payloadHash payload, source := scrub e.source, kind := scrub e.kind }
   s.push { placed with hash := C.H placed.preimage }
 
+omit [Payload P] in
 /-- **Local appends keep the log linked too**, so any mix of local and replicated events does. The
 last `u64` sequence is excluded: the Rust adds 1 to it unchecked. -/
 theorem sound_localAppend {C : Crypto P} {s : State P} (hs : Sound C s) (e : Event P)
@@ -388,6 +374,7 @@ theorem different_content_is_a_fork {C : Crypto P} {s : State P} {a e : Event P}
 /-- The bytes hashed for a log's events. -/
 def preimages (l : List (Event P)) : List (List UInt8) := l.map Event.preimage
 
+omit [Payload P] in
 /-- **Equal head hash, equal hashed history**: same length, and the same bytes hashed at every
 position. The only assumption is that `H` does not collide between these two logs. -/
 theorem equal_head_equal_preimages {C : Crypto P} {cid cid' : UInt32} {a b : Event P}
@@ -416,6 +403,7 @@ theorem equal_head_equal_preimages {C : Crypto P} {cid cid' : UInt32} {a b : Eve
       simp only [preimages, List.map_cons, List.cons.injEq] at this ⊢
       exact ⟨hp, this⟩
 
+omit [Payload P] in
 /-- **Equal head hash, equal history** in every covered field, when no name contains a NUL. -/
 theorem equal_head_equal_history {C : Crypto P} {cid cid' : UInt32} {a b : Event P}
     {as bs : List (Event P)} (ha : Linked C cid (a :: as)) (hb : Linked C cid' (b :: bs))
@@ -436,6 +424,7 @@ theorem equal_head_equal_history {C : Crypto P} {cid cid' : UInt32} {a b : Event
       exact ⟨preimage_covered (hna x (by simp)) (hnb y (by simp)) hp.1,
         ih (fun e he => hna e (by simp [he])) lb hp.2 (fun e he => hnb e (by simp [he]))⟩
 
+omit [Payload P] in
 /-- Payloads too, when `compute_payload_hash` does not collide on them. That needs the canonical
 JSON to determine the value, `H` not to collide on it, and no payload to hash to zero. -/
 theorem equal_covered_equal_payload {C : Crypto P} {a b : Event P} (ha : a.Recomputes C)

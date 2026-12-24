@@ -7,7 +7,7 @@ use clawft_kernel::ChainEvent;
 use clawft_kernel::chain_replica::ReplicaProof;
 use serde_json::{Value, json};
 
-use crate::chain_events::{genesis, next_event, peer, rehash, stranger};
+use crate::chain_events::{genesis, next_event, payload_hash, peer, rehash, stranger};
 use crate::drt_rules::SplitMix;
 
 pub const CHAIN: u32 = 7;
@@ -20,6 +20,26 @@ const KINDS: [&str; 4] = ["peer.join", "boot", "gate.deny", "config.set"];
 pub const RESERVED_SOURCES: [&str; 3] = ["user.projects", "project.anchor", "auth.token"];
 pub const RESERVED_KINDS: [&str; 3] =
     ["governance.overlay.applied", "workload.journal", "pq.cutover"];
+pub const LOCAL_ONLY_SOURCES: [&str; 2] = ["store.client", "spatial_bvh"];
+pub const LOCAL_ONLY_KINDS: [&str; 2] = ["identity.key_rotation", "project.genesis"];
+pub const LOCAL_ONLY_PAIRS: [(&str, &str); 3] = [
+    ("tree", "tree.checkpoint"),
+    ("tree", "checkpoint"),
+    ("placement", "config.set"),
+];
+/// What defect 22 names: every folded source, kind and pair, then two near
+/// misses. An empty side keeps the drawn one.
+const FOLDED_NAMES: [(&str, &str); 9] = [
+    ("store.client", ""),
+    ("spatial_bvh", ""),
+    ("", "identity.key_rotation"),
+    ("", "project.genesis"),
+    ("tree", "tree.checkpoint"),
+    ("tree", "checkpoint"),
+    ("placement", "config.set"),
+    ("placement", "peer.join"),
+    ("tree", "boot"),
+];
 
 /// One drawn delivery; the fields and defect numbers are documented on
 /// `Delivery` in `ChainDrtGen.lean`.
@@ -39,7 +59,7 @@ pub struct Delivery {
 impl Delivery {
     fn draw(g: &mut SplitMix) -> Self {
         Self {
-            defect: g.draw(22),
+            defect: g.draw(24),
             proof: g.draw(16),
             source: g.draw(4),
             kind: g.draw(4),
@@ -127,6 +147,19 @@ impl Delivery {
             }
             20 => e.source.push_str("\0x"),
             21 => e.kind.push_str("\0x"),
+            22 => {
+                let (source, kind) = FOLDED_NAMES[pick % 9];
+                if !source.is_empty() {
+                    e.source = format!("{pad}{source}{pad}");
+                }
+                if !kind.is_empty() {
+                    e.kind = format!("{pad}{kind}{pad}");
+                }
+            }
+            23 => {
+                e.payload = Some(json!({ "tree_root_hash": "ff" }));
+                e.payload_hash = payload_hash(e.payload.as_ref());
+            }
             _ => return e,
         }
         rehash(e)

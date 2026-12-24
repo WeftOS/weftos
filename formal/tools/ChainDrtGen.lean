@@ -78,8 +78,12 @@ def blockSize : Nat := 32
 def blocks : Nat := 64
 def goldCount : Nat := 128
 
-/-- A payload is a number `n`: the JSON object `{"n":<n>}`, except 5, which is `null`. -/
-def crypto : Crypto Nat := ⟨shake256, fun n => utf8 (if n == 5 then "null" else s!"\{\"n\":{n}}")⟩
+/-- A payload is a number `n`: the JSON object `{"n":<n>}`, except 5, which is `null`, and 6, which
+is `{"tree_root_hash":"ff"}`. -/
+def crypto : Crypto Nat := ⟨shake256, fun n => utf8 (if n == 5 then "null"
+  else if n == 6 then "{\"tree_root_hash\":\"ff\"}" else s!"\{\"n\":{n}}")⟩
+
+instance : Payload Nat := ⟨(· == 6)⟩
 
 /-- Whitespace put around a reserved name; the last entry is not whitespace. -/
 def pads : List String := ["", " ", "\t\n", "\u00a0", "\u3000", "\u0085", "\u2028", "\u200b"]
@@ -91,7 +95,7 @@ structure Delivery where
   /-- 0-6 honest, 7 the ADR-129 cutover marker, 8 sequence +1, 9 other chain, 10 wrong prev, 11 forged hash, 12 forged payload
   hash (rehashed), 13 edited payload, 14 reserved source, 15 reserved kind, 16 fork, 17 replay,
   18 replay with edited unhashed fields, 19 edited source without rehash, 20 NUL in the source,
-  21 NUL in the kind. -/
+  21 NUL in the kind, 22 a name a node folds (or a near miss), 23 a `tree_root_hash` payload. -/
   defect  : Nat
   /-- 0-11 good, 12 unknown signer, 13 signature over another head, 14 another sequence,
   15 another chain. -/
@@ -106,7 +110,7 @@ structure Delivery where
   deriving Inhabited
 
 def drawDelivery : Gen Delivery := do
-  let defect ← draw 22
+  let defect ← draw 24
   let proof ← draw 16
   let source ← draw 4
   let kind ← draw 4
@@ -146,6 +150,13 @@ def genesis : Ev :=
 
 instance : Inhabited Ev := ⟨genesis⟩
 
+/-- What defect 22 names: every folded source, kind and pair, then two near misses. An empty side
+keeps the drawn one. -/
+def foldedNames : List (String × String) :=
+  [("store.client", ""), ("spatial_bvh", ""), ("", "identity.key_rotation"), ("", "project.genesis"),
+   ("tree", "tree.checkpoint"), ("tree", "checkpoint"), ("placement", "config.set"),
+   ("placement", "peer.join"), ("tree", "boot")]
+
 /-- The honest event after `log` (newest first), before any defect. `payload` 0 is none. -/
 def Delivery.honest (d : Delivery) (tip : Ev) : Ev :=
   let payload := if d.payload == 0 then none else some d.payload
@@ -177,6 +188,12 @@ def Delivery.event (d : Delivery) (log : List Ev) : Ev :=
   | 19 => { e with source := "forged" }
   | 20 => rehash { e with source := e.source ++ "\x00x" }
   | 21 => rehash { e with kind := e.kind ++ "\x00x" }
+  | 22 =>
+    let (source, kind) := foldedNames[d.pick % 9]!
+    rehash { e with
+      source := if source == "" then e.source else padded source
+      kind := if kind == "" then e.kind else padded kind }
+  | 23 => rehash { e with payload := some 6, payloadHash := crypto.payloadHash (some 6) }
   | _ => e
 
 /-- A signature is who signed and what. -/
@@ -226,7 +243,7 @@ def batch (ds : List Delivery) : List Ev :=
   log.reverse.tail
 
 /-- A batch starts at the genesis event (an overlap) when the last draw is even. Only the last
-delivery's proof defect counts. Defects 7-13 and 19-21 are kept with probability about 1/4 so that long
+delivery's proof defect counts. Defects 7-13 and 19-23 are kept with probability about 1/4 so that long
 batches get through. Codes: `[20 + applied, stopped sequence or 0]`, or `[refusal]`. -/
 def asBatch (ds : List Delivery) : State Nat × List Nat :=
   let soften (d : Delivery) : Delivery :=

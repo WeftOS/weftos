@@ -9,7 +9,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use clawft_kernel::chain::{is_caller_reserved_kind, is_caller_reserved_source};
+use clawft_kernel::chain::{
+    AppendSignedError, EVENT_KIND_CONFIG_SET, is_caller_reserved_kind, is_caller_reserved_source,
+};
+use clawft_kernel::key_rotation::{KIND_KEY_ROTATION, SOURCE_IDENTITY};
 use clawft_kernel::mesh_chain::ChainSyncResponse;
 use clawft_kernel::{ChainEvent, ChainManager, MeshRuntime};
 use ed25519_dalek::SigningKey;
@@ -141,6 +144,65 @@ fn a_stored_chain_with_a_nul_name_still_loads() {
 fn a_caller_cannot_append_a_cutover_marker() {
     assert!(is_caller_reserved_kind("pq.cutover"));
     assert!(is_caller_reserved_kind(" pq.cutover\n"));
+}
+
+/// Every source, kind and payload key some fold on a node believes.
+#[test]
+fn replication_refuses_everything_a_node_folds() {
+    let folded = [
+        // Client-store gate events and snapshot records.
+        ("store.client", "store.client.gate.grant", None),
+        ("store.client", "store.snapshot", None),
+        ("placement", EVENT_KIND_CONFIG_SET, None),
+        ("spatial_bvh", "bvh.insert", None),
+        ("tree", "tree.checkpoint", Some(json!({"root_hash": "ff"}))),
+        ("tree", "checkpoint", Some(json!({"root_hash": "ff"}))),
+        ("mesh", "peer.note", Some(json!({"tree_root_hash": "ff"}))),
+        (SOURCE_IDENTITY, KIND_KEY_ROTATION, None),
+        ("mesh", KIND_KEY_ROTATION, None),
+        ("mesh", "project.genesis", None),
+        (" store.client\n", "store.snapshot", None),
+    ];
+    for (source, kind, payload) in folded {
+        let (cm, g) = sink();
+        let cm = Arc::new(cm);
+        let event = next_event(&g, source, kind, payload);
+        assert_eq!(sync(cm.clone(), std::slice::from_ref(&event)), Ok(0), "{source:?} {kind}");
+        assert_eq!(cm.len(), 1, "{source:?} {kind}");
+        let proof = peer().sign_event(&event).expect("ed25519 signs");
+        let refused = cm.append_signed(event, &proof, &trusted());
+        assert!(matches!(refused, Err(AppendSignedError::ReservedSource { .. })), "{source:?} {kind}");
+    }
+}
+
+/// The names beside those still replicate.
+#[test]
+fn replication_still_takes_what_no_node_folds() {
+    let (cm, g) = sink();
+    let mut events = Vec::new();
+    let mut tip = g;
+    for (source, kind) in [
+        ("config", EVENT_KIND_CONFIG_SET),
+        ("placement", "workload.placed"),
+        ("tree", "tree.insert"),
+        ("governance", "governance.permit"),
+        ("mesh", "checkpoint"),
+    ] {
+        tip = next_event(&tip, source, kind, Some(json!({"root_hash": "ff"})));
+        events.push(tip.clone());
+    }
+    assert_eq!(sync(Arc::new(cm), &events), Ok(events.len()));
+}
+
+/// The local writers append under those names as before.
+#[test]
+fn a_local_writer_still_appends_what_replication_refuses() {
+    let cm = ChainManager::new(7, 0);
+    cm.append("store.client", "store.client.gate.grant", None);
+    cm.append("placement", EVENT_KIND_CONFIG_SET, None);
+    cm.append("kernel", "boot.ready", Some(json!({"tree_root_hash": "ab"})));
+    assert_eq!(cm.last_tree_root_hash().as_deref(), Some("ab"));
+    assert_eq!(cm.len(), 4);
 }
 
 #[test]

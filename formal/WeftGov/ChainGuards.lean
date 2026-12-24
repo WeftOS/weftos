@@ -8,7 +8,7 @@ Each theorem comes with the rule as it was before the fix, and the run it admitt
 
 namespace WeftGov.Chain
 
-variable {P : Type}
+variable {P : Type} [Payload P]
 
 /-! ### Theorem 4: reserved names -/
 
@@ -46,7 +46,7 @@ def canSave (hasPqKey : Bool) (log : List (Event P)) : Bool := hasPqKey || !log.
 theorem isCutover_reserved {e : Event P} (h : e.isCutover = true) : e.reserved = true := by
   simp only [Event.isCutover, Bool.and_eq_true, beq_iff_eq] at h
   have : isReserved reservedKinds "pq.cutover" = true := by decide +kernel
-  simp [Event.reserved, h.2, this]
+  simp [Event.reserved, Event.listed, h.2, this]
 
 /-- **No replicated event can take a node's ability to save**: if it could save before any run of
 them, it can after. -/
@@ -69,7 +69,7 @@ theorem replication_cannot_stop_saves {C : Crypto P} (s : State P) (es : List (E
 /-- The reserved names before C4 was fixed. -/
 def checksWithoutCutover : Checks P where
   reserved e := isReserved reservedSources e.source ||
-    isReserved ["governance.overlay.applied", "workload.journal"] e.kind
+    isReserved ["governance.overlay.applied", "workload.journal"] e.kind || e.localOnly
   nulName := checks.nulName
   stored := checks.stored
 
@@ -125,6 +125,7 @@ theorem scrub_nulFree (s : String) : (0 : UInt8) ∉ utf8 (scrub s) := by
   · decide
   · assumption
 
+omit [Payload P] in
 /-- What a local append stores has no NUL, whatever it was given. -/
 theorem localAppend_nulFree (C : Crypto P) (s : State P) (e : Event P) :
     ∀ x ∈ (localAppend C s e).log, x ∈ s.log ∨ x.NulFree := by
@@ -140,6 +141,7 @@ def checksWithoutNul : Checks P where
   nulName _ := false
   stored := checks.stored
 
+omit [Payload P] in
 /-- The first event of an empty chain 7 passes every linkage check. -/
 theorem checkLink_first (C : Crypto P) (e : Event P) (hs : e.seq = 0) (hc : e.chainId = 7)
     (hp : e.prev = zeroHash) (hpl : e.payload = none) (hph : e.payloadHash = zeroHash)
@@ -158,12 +160,12 @@ theorem nul_splits_one_head (C : Crypto Unit) :
   have hab : a.preimage = b.preimage := (nul_moves_the_boundary a).1
   have ha : a.hash = C.H a.preimage := rfl
   have hb : b.hash = C.H b.preimage := by rw [← hab]; rfl
-  have unreserved (src knd : String) (h : isReserved reservedSources src = false)
-      (h' : isReserved reservedKinds knd = false) (e : Event Unit) (hs : e.source = src)
-      (hk : e.kind = knd) : (checksWithoutNul (P := Unit)).reserved e = false := by
-    simp [checksWithoutNul, Event.reserved, hs, hk, h, h']
-  have hra := unreserved "a" "b\x00c" (by decide +kernel) (by decide +kernel) a rfl rfl
-  have hrb := unreserved "a\x00b" "c" (by decide +kernel) (by decide +kernel) b rfl rfl
+  have hra : (checksWithoutNul (P := Unit)).reserved a = false := by
+    show a0.reserved = false
+    decide +kernel
+  have hrb : (checksWithoutNul (P := Unit)).reserved b = false := by
+    show Event.reserved ({ a0 with source := "a\x00b", kind := "c" } : Event Unit) = false
+    decide +kernel
   refine ⟨⟨7, [], zeroHash, 0⟩, ⟨7, [a], a.hash, 1⟩, ⟨7, [b], b.hash, 1⟩, a, b,
     ⟨trivial, rfl, rfl⟩, ?_, ?_, ?_, ?_⟩
   · unfold acceptWith
@@ -178,6 +180,44 @@ theorem nul_splits_one_head (C : Crypto Unit) :
     rfl
   · show "a" ≠ "a\x00b"
     decide +kernel
+
+/-! ### What a node folds from its own chain -/
+
+/-- **Nothing a node folds enters by replication**: a local-only event in the log was there before. -/
+theorem local_only_never_replicated {C : Crypto P} (s : State P) (es : List (Event P)) :
+    ∀ e ∈ (run C s es).log, e.localOnly = true → e ∈ s.log :=
+  fun e he h => reserved_never_replicated s es e he (by simp [Event.reserved, h])
+
+/-- The reserved names alone, before those folds were covered. -/
+def checksListedOnly : Checks P where
+  reserved := Event.listed
+  nulName := checks.nulName
+  stored := checks.stored
+
+/-- **The two lists were not enough**: one replicated event put a client-store grant in the log. -/
+theorem listed_names_admit_a_store_grant : ∃ (C : Crypto Unit) (s s' : State Unit) (e : Event Unit),
+    Sound C s ∧ e.localOnly = true ∧ acceptWith checksListedOnly C s e = .ok s' := by
+  let e0 : Event Unit :=
+    ⟨0, 7, 0, 0, zeroHash, zeroHash, zeroHash, "store.client", "store.client.gate.grant", none, none, none⟩
+  let one : Hash := Vector.replicate 32 1
+  let C : Crypto Unit := ⟨fun _ => one, fun _ => []⟩
+  let e : Event Unit := { e0 with hash := one }
+  have hl : e.localOnly = true := by
+    show e0.localOnly = true
+    decide +kernel
+  have hr : (checksListedOnly (P := Unit)).reserved e = false := by
+    show e0.listed = false
+    decide +kernel
+  have hz : (checksListedOnly (P := Unit)).nulName e = false := by
+    have : e.NulFree := by
+      show e0.NulFree
+      decide +kernel
+    simp [checksListedOnly, checks, this]
+  refine ⟨C, ⟨7, [], zeroHash, 0⟩, ⟨7, [e], one, 1⟩, e, ⟨trivial, rfl, rfl⟩, hl, ?_⟩
+  unfold acceptWith
+  rw [ite_eq_right (by simp [hr]), ite_eq_right (by simp [hz]),
+    checkLink_first C e rfl rfl rfl rfl rfl rfl]
+  rfl
 
 /-! ### The idempotency key (C2) -/
 
@@ -228,10 +268,9 @@ theorem planted_key_swallows_an_append (C : Crypto Unit) :
   let k : Hash := Vector.replicate 32 5
   let e0 : Event Unit := ⟨0, 7, 0, 0, zeroHash, zeroHash, zeroHash, "mesh", "peer.join", none, none, none⟩
   let e : Event Unit := { e0 with hash := C.H e0.preimage, idem := some k }
-  have h1 : isReserved reservedSources "mesh" = false := by decide +kernel
-  have h2 : isReserved reservedKinds "peer.join" = false := by decide +kernel
   have hr : (checksKeepingKey (P := Unit)).reserved e = false := by
-    simp [checksKeepingKey, Event.reserved, e, e0, h1, h2]
+    show e0.reserved = false
+    decide +kernel
   have hz0 : e0.NulFree := by decide +kernel
   have hz : (checksKeepingKey (P := Unit)).nulName e = false := by
     have : e.NulFree := hz0
@@ -250,6 +289,7 @@ theorem planted_key_swallows_an_append (C : Crypto Unit) :
 rule above takes events unchanged. -/
 def readNullAsNone (C : Crypto P) (e : Event P) : Event P := { e with payload := C.dropNull e.payload }
 
+omit [Payload P] in
 /-- **The old reading was unsound**: an event that recomputes with a `null` payload stops doing so,
 unless `H` sends `null` to zero. -/
 theorem null_read_as_none_breaks_recompute {C : Crypto P} {e : Event P} {p : P}
@@ -290,6 +330,7 @@ theorem old_null_read_refuses_an_honest_event : ∃ (C : Crypto Unit) (s s' : St
     unfold accept acceptWith
     rw [ite_eq_right (by simp [checks, hr']), ite_eq_right (by simp [checks, hz']), hl]
 
+omit [Payload P] in
 /-- **What a local append stores reads the same either way**, so a node still on the old reading can
 take it. -/
 theorem localAppend_old_read (C : Crypto P) (s : State P) (e : Event P) :
