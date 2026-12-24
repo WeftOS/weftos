@@ -614,12 +614,19 @@ impl GovernanceGate {
     /// Extract an [`EffectVector`] from the gate context JSON.
     ///
     /// Looks for an `"effect"` object with `risk`, `fairness`, `privacy`,
-    /// `novelty`, `security` fields. Returns default if absent.
+    /// `novelty`, `security` fields. An absent effect, or an absent
+    /// dimension, is zero. A present effect that is not an object, or a
+    /// present dimension that is not a number (`null` included), is
+    /// unreadable and counts as over the threshold.
     fn extract_effect(context: &serde_json::Value) -> crate::governance::EffectVector {
-        context
-            .get("effect")
-            .and_then(|v| serde_json::from_value::<crate::governance::EffectVector>(v.clone()).ok())
-            .unwrap_or_default()
+        use crate::governance::EffectVector;
+        match context.get("effect") {
+            None => EffectVector::default(),
+            Some(serde_json::Value::Object(declared)) => {
+                EffectVector::from_declared(|key| declared.get(key))
+            }
+            Some(_) => EffectVector::unreadable(),
+        }
     }
 
     /// Extract string context map from JSON for governance request.

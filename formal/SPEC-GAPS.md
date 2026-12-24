@@ -64,13 +64,17 @@ Source plan: `docs/research/lean-governance-proofs-2026-12-08.md` (§7). Card: b
   `gateFixed` and covered only by the unit test `a_rate_limited_grant_cannot_slip_past_a_hard_deny`.
 
 ## Behaviour outside the model (review, 2026-12-23)
-- **An unreadable effect reads as zero** (board card `664c81f2`). `GovernanceGate::extract_effect`
-  (`gate.rs`) deserialises `context["effect"]` with `.ok().unwrap_or_default()`, so one wrong-typed
-  dimension turns the whole vector into zeros. A NaN dimension behaves likewise without a learned
-  scorer: `magnitude > risk_threshold` is false (JSON cannot carry NaN; it would come from code that
-  builds the `EffectVector`). The model takes `thr` as given, so no theorem notices. General rules
-  without `force_on_match` then do not fire, and a binding-thread rule, which reads the effect, can
-  miss too. `http_api::extract_effect_vector` likewise reads an unreadable key as `0.0`.
+- **An unreadable effect counts as over the threshold** (board card `664c81f2`, fixed). The model
+  takes `thr` as given and says nothing about how Rust derives it. In Rust a PRESENT
+  `context["effect"]` that is not an object, or a present dimension that is not a number (`null`
+  included), is read as NaN; a NaN or infinite dimension makes the engine treat the score as over
+  every threshold (learned scorer included), and a binding-thread rule treats an unreadable
+  `security` as a mismatch. An ABSENT effect or dimension is still zero, because in-tree producers
+  send partial objects. `http_api::extract_effect_vector` reads its keys the same way. Tested by
+  `gate_effect_tests` and by the malformed-effect run in `governance_gate_drt.rs`.
+  Still open: **unknown keys inside `effect` are ignored**, so `{"rsik": 0.9}` reads as zero; and a
+  NaN `risk_threshold` set by a non-overlay caller is not rejected at construction, so no finite
+  score is over it.
 - **An overlay can add hard denies to parent rules.** When an overlay raises
   `limits.human_approval_required` and the parent had not, `governance_overlay::merge` replaces the
   `sop_category` of every parent Blocking / Critical rule that is not an approval rule, of every kind,

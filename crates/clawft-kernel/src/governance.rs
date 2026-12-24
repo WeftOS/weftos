@@ -377,6 +377,10 @@ impl std::fmt::Display for RuleSeverity {
 /// Each dimension is scored from 0.0 (no impact) to 1.0 (maximum impact).
 /// The magnitude of the vector determines whether an action exceeds
 /// the environment's governance threshold.
+///
+/// A dimension that is not a finite number is **unreadable**: the engine
+/// counts the whole effect as over every threshold. An absent dimension
+/// is zero.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EffectVector {
     /// Risk score: probability of negative outcome.
@@ -401,6 +405,45 @@ pub struct EffectVector {
 }
 
 impl EffectVector {
+    /// `true` when every dimension is a finite number.
+    pub fn is_finite(&self) -> bool {
+        [
+            self.risk,
+            self.fairness,
+            self.privacy,
+            self.novelty,
+            self.security,
+        ]
+        .iter()
+        .all(|dimension| dimension.is_finite())
+    }
+
+    /// Read declared dimensions through `get`. An absent one is zero; a
+    /// present one that is not a number is unreadable (NaN).
+    pub(crate) fn from_declared<'a>(
+        get: impl Fn(&str) -> Option<&'a serde_json::Value>,
+    ) -> Self {
+        let read = |key| get(key).map_or(0.0, |v| v.as_f64().unwrap_or(f64::NAN));
+        Self {
+            risk: read("risk"),
+            fairness: read("fairness"),
+            privacy: read("privacy"),
+            novelty: read("novelty"),
+            security: read("security"),
+        }
+    }
+
+    /// An effect that was declared but could not be read at all.
+    pub(crate) fn unreadable() -> Self {
+        Self {
+            risk: f64::NAN,
+            fairness: f64::NAN,
+            privacy: f64::NAN,
+            novelty: f64::NAN,
+            security: f64::NAN,
+        }
+    }
+
     /// Compute the magnitude of the effect vector (L2 norm).
     ///
     /// Preserved as the stable hardcoded scalar. The EML-backed variant
@@ -952,16 +995,34 @@ fn apply_binding_thread_rule(
         .get("binding_thread_status")
         .map(|s| s.as_str())
         .unwrap_or("");
+    let effect = &request.effect;
     let mismatch = status == "mismatch"
         // Agent loop / KernelEffectGate signal mismatch via elevated
         // security effect from `effect_for_binding_thread(false)`.
-        || request.effect.security >= 0.99
-        || (status.is_empty() && request.effect.magnitude() > 0.8);
+        // An unreadable security value could be that signal.
+        || !effect.security.is_finite()
+        || effect.security >= 0.99
+        || (status.is_empty() && over_threshold(effect.magnitude(), 0.8));
 
     if mismatch {
         Some(BINDING_THREAD_MISMATCH_REASON.to_string())
     } else {
         None
+    }
+}
+
+/// Whether a score is over `threshold`. A score that is not finite is over
+/// every threshold, including an infinite or NaN one.
+fn over_threshold(score: f64, threshold: f64) -> bool {
+    !score.is_finite() || score > threshold
+}
+
+/// A score as decision reasons print it.
+fn score_text(score: f64) -> String {
+    if score.is_finite() {
+        format!("{score:.2}")
+    } else {
+        "unreadable or non-finite".to_owned()
     }
 }
 
@@ -1399,11 +1460,8 @@ impl GovernanceEngine {
             return (refused, hard);
         }
 
-        #[cfg(feature = "ecc")]
-        let magnitude = request.effect.score(self.scorer.as_ref());
-        #[cfg(not(feature = "ecc"))]
-        let magnitude = request.effect.score();
-        let threshold_exceeded = magnitude > self.risk_threshold;
+        let magnitude = self.scored(&request.effect);
+        let threshold_exceeded = over_threshold(magnitude, self.risk_threshold);
 
         let mut evaluated_rules = Vec::new();
         let mut has_warning = false;
@@ -1494,8 +1552,10 @@ impl GovernanceEngine {
                             )
                         } else {
                             format!(
-                                "rule '{}': effect magnitude {magnitude:.2} > threshold {:.2}",
-                                rule.id, self.risk_threshold
+                                "rule '{}': effect magnitude {} > threshold {:.2}",
+                                rule.id,
+                                score_text(magnitude),
+                                self.risk_threshold
                             )
                         };
                         note_blocking_reason(&mut blocking_reason, reason);
@@ -1518,7 +1578,8 @@ impl GovernanceEngine {
             }
         } else if threshold_exceeded && has_warning {
             GovernanceDecision::PermitWithWarning(format!(
-                "effect magnitude {magnitude:.2} approaches threshold {:.2}",
+                "effect magnitude {} approaches threshold {:.2}",
+                score_text(magnitude),
                 self.risk_threshold
             ))
         } else {
@@ -1533,6 +1594,18 @@ impl GovernanceEngine {
             principal: Some(attributed),
         };
         (result, hard_deny)
+    }
+
+    /// The score a decision compares with its threshold: NaN when any
+    /// dimension is unreadable, so no learned scorer can hide one.
+    fn scored(&self, effect: &EffectVector) -> f64 {
+        if !effect.is_finite() {
+            return f64::NAN;
+        }
+        #[cfg(feature = "ecc")]
+        return effect.score(self.scorer.as_ref());
+        #[cfg(not(feature = "ecc"))]
+        effect.score()
     }
 
     /// Active browser_policy rules only.
@@ -1602,14 +1675,12 @@ impl GovernanceEngine {
         // Apply environment-scoped magnitude check on top.
         //
         // NOTE(eml-swap): wired — Finding #5 (GovernanceScorerModel).
-        #[cfg(feature = "ecc")]
-        let magnitude = request.effect.score(self.scorer.as_ref());
-        #[cfg(not(feature = "ecc"))]
-        let magnitude = request.effect.score();
-        if magnitude > adjusted_threshold {
+        let magnitude = self.scored(&request.effect);
+        if over_threshold(magnitude, adjusted_threshold) {
             result.threshold_exceeded = true;
             result.decision = GovernanceDecision::Deny(format!(
-                "effect magnitude {magnitude:.2} exceeds {} environment threshold {adjusted_threshold:.2}",
+                "effect magnitude {} exceeds {} environment threshold {adjusted_threshold:.2}",
+                score_text(magnitude),
                 env.class,
             ));
         }
