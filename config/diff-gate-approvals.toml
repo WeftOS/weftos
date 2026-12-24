@@ -6866,3 +6866,123 @@ pattern     = "*"
 blob        = "0a676609e51428b7a0c322382970c6e06a20144d"
 reason      = "card 9306d28b: F2, rule gossip tighten-only, signed loosening"
 approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/chain.rs"
+pattern     = "*"
+blob        = "3d43ff4355c8f82213f40734a554891ba27b0f8c"
+reason      = "0.8.7 gate, overlay and chain fixes with review follow-ups (cards 934894d7 8c9a26e0 e64d3f96 664c81f2 bb0ecb37 2a4db636)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/gate.rs"
+pattern     = "*"
+blob        = "59201c725b9009d56d414a2a4c9a1bb543dcc323"
+reason      = "0.8.7 gate, overlay and chain fixes with review follow-ups (cards 934894d7 8c9a26e0 e64d3f96 664c81f2 bb0ecb37 2a4db636)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/governance.rs"
+pattern     = "*"
+blob        = "88511613937985b45645c2ee647c550db757a1aa"
+reason      = "0.8.7 gate, overlay and chain fixes with review follow-ups (cards 934894d7 8c9a26e0 e64d3f96 664c81f2 bb0ecb37 2a4db636)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/governance_overlay.rs"
+pattern     = "*"
+blob        = "b3a2c56627c49f7210692c1a19696ecdc594ab20"
+reason      = "0.8.7 gate, overlay and chain fixes with review follow-ups (cards 934894d7 8c9a26e0 e64d3f96 664c81f2 bb0ecb37 2a4db636)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/http_api.rs"
+pattern     = "*"
+blob        = "95cc03c11f235407d86f1b9357605165f48d0161"
+reason      = "0.8.7 gate, overlay and chain fixes with review follow-ups (cards 934894d7 8c9a26e0 e64d3f96 664c81f2 bb0ecb37 2a4db636)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/lib.rs"
+pattern     = "*"
+blob        = "d8419b8201fa4ca4d36aedc23c81437a6024abd8"
+reason      = "0.8.7 gate, overlay and chain fixes with review follow-ups (cards 934894d7 8c9a26e0 e64d3f96 664c81f2 bb0ecb37 2a4db636)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/licence/tests_fixes.rs"
+pattern     = "*"
+blob        = "ba97ca5b14c8f356bbede13a16e4fae75ab16a4b"
+reason      = "0.8.7 gate, overlay and chain fixes with review follow-ups (cards 934894d7 8c9a26e0 e64d3f96 664c81f2 bb0ecb37 2a4db636)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_runtime.rs"
+pattern     = "*"
+blob        = "b343a6ae14332fc4f15ae22eb5b36b03dc331cc4"
+reason      = "0.8.7 gate, overlay and chain fixes with review follow-ups (cards 934894d7 8c9a26e0 e64d3f96 664c81f2 bb0ecb37 2a4db636)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/overlay_runtime.rs"
+pattern     = "*"
+blob        = "7869c89b85874db2c68b4035ada35c522360d04b"
+reason      = "0.8.7 gate, overlay and chain fixes with review follow-ups (cards 934894d7 8c9a26e0 e64d3f96 664c81f2 bb0ecb37 2a4db636)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_governance/gate.rs"
+pattern     = "*"
+blob        = "9d8db6018d7a499a1c0b4ae0faa8ce15169a4529"
+reason      = "0.8.7 gate, overlay and chain fixes with review follow-ups (cards 934894d7 8c9a26e0 e64d3f96 664c81f2 bb0ecb37 2a4db636)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_governance/policy.rs"
+pattern     = "*"
+blob        = "4f04dd338ae583821c345bdf9d0b700bd976814d"
+reason      = "0.8.7 gate, overlay and chain fixes with review follow-ups (cards 934894d7 8c9a26e0 e64d3f96 664c81f2 bb0ecb37 2a4db636)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/workload_runtime/tests_leader.rs"
+pattern     = "*"
+blob        = "aea70ea4607fef553a2be9c96d6da60e720ac474"
+reason      = "0.8.7 gate, overlay and chain fixes with review follow-ups (cards 934894d7 8c9a26e0 e64d3f96 664c81f2 bb0ecb37 2a4db636)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/chain_bridge.rs"
+pattern     = "*"
+blob        = "81fbfec3a3f97e5134c413299e4a8cbf2d65bbf0"
+reason      = "0.8.7 gate, overlay and chain fixes with review follow-ups (cards 934894d7 8c9a26e0 e64d3f96 664c81f2 bb0ecb37 2a4db636)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/daemon.rs"
+pattern     = "*"
+blob        = "2c948515c34fc5f93b442ff21ca3e5c23374be91"
+reason      = "0.8.7 gate, overlay and chain fixes with review follow-ups (cards 934894d7 8c9a26e0 e64d3f96 664c81f2 bb0ecb37 2a4db636)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/governance_check_rpc.rs"
+pattern     = "*"
+blob        = "97719908b020f254563bf82bcca3bab10fc06e68"
+reason      = "0.8.7 gate, overlay and chain fixes with review follow-ups (cards 934894d7 8c9a26e0 e64d3f96 664c81f2 bb0ecb37 2a4db636)"
+approved_by = "owner"
