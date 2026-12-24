@@ -31,8 +31,8 @@ mod smt;
 pub use dag::{
     load_checkpoint, Checkpoint, DagError, DagEvent, DagStore, K6_CHAIN_SEAM_VERSION,
 };
-pub use mmr::MerkleMountainRange;
-pub use smt::SparseMerkleTree;
+pub use mmr::{MerkleMountainRange, MmrProof};
+pub use smt::{SmtProof, SparseMerkleTree};
 
 /// Re-export core hash / clock types so callers need one import path.
 pub use exo_core::{blake3_hash, Blake3Hash, EventId, HybridLogicalClock, Hlc, HLC};
@@ -80,7 +80,7 @@ mod contract_tests {
         let cp = load_checkpoint(&store, &e2.id).expect("checkpoint from tip");
         assert_eq!(cp.events_in_order().len(), 2);
         assert_eq!(cp.tip(), e2.id);
-        assert_eq!(K6_CHAIN_SEAM_VERSION, 1);
+        assert_eq!(K6_CHAIN_SEAM_VERSION, 2);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use exo_core::{blake3_hash, Blake3Hash, EventId, HybridLogicalClock, Hlc};
 
 /// Contract version for the K6 ChainManager seam mapping (bump on wire break).
-pub const K6_CHAIN_SEAM_VERSION: u32 = 1;
+pub const K6_CHAIN_SEAM_VERSION: u32 = 2;
 
 /// One DAG node: content-addressed event with optional parents.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,12 +33,11 @@ impl DagEvent {
     pub fn canonical_bytes(&self) -> Vec<u8> {
         let mut buf = Vec::new();
         buf.extend_from_slice(&self.hlc.to_bytes());
-        buf.extend_from_slice(self.source.as_bytes());
-        buf.push(0);
-        buf.extend_from_slice(self.kind.as_bytes());
-        buf.push(0);
-        buf.extend_from_slice(&(self.payload.len() as u64).to_be_bytes());
-        buf.extend_from_slice(&self.payload);
+        // Each variable field carries its length, so no two events share bytes.
+        for field in [self.source.as_bytes(), self.kind.as_bytes(), &self.payload] {
+            buf.extend_from_slice(&(field.len() as u64).to_be_bytes());
+            buf.extend_from_slice(field);
+        }
         for p in &self.parents {
             buf.extend_from_slice(p.0.as_bytes());
         }

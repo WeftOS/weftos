@@ -1,4 +1,8 @@
 //! Merkle Mountain Range — append-only membership structure.
+//!
+//! Leaves and interior nodes are hashed under different tags, so no interior
+//! hash can be offered as a leaf and the root determines the whole leaf list
+//! (`formal/WeftGov/Merkle.lean`, `mmr_root_injective`).
 
 use exo_core::{blake3_hash, Blake3Hash};
 
@@ -34,7 +38,7 @@ impl MerkleMountainRange {
     pub fn push(&mut self, leaf: Blake3Hash) -> usize {
         let idx = self.leaves.len();
         self.leaves.push(leaf);
-        self.peaks.push((leaf, 0));
+        self.peaks.push((hash_leaf(leaf), 0));
         self.merge_peaks();
         idx
     }
@@ -108,6 +112,13 @@ pub struct MmrProof {
     pub leaf: Blake3Hash,
     /// Full leaf list (stub). Future: mountain path + peaks only.
     pub all_leaves: Vec<Blake3Hash>,
+}
+
+/// A leaf's node hash: `blake3(0x00 || leaf)`.
+fn hash_leaf(leaf: Blake3Hash) -> Blake3Hash {
+    let mut data = [0u8; 33];
+    data[1..].copy_from_slice(leaf.as_bytes());
+    blake3_hash(&data)
 }
 
 fn hash_node(left: Blake3Hash, right: Blake3Hash) -> Blake3Hash {

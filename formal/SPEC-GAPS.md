@@ -236,6 +236,22 @@ move.
   once and takes the chain lock per event, so a local append in between leaves part of the batch
   applied), are recorded under "Chain model".
 
+## Merkle model (`WeftGov/Merkle.lean`)
+- It covers `weftos-exo-dag` only (mountain range, sparse tree, event content ids). No kernel code uses
+  that crate, so these theorems say nothing about a running node.
+- **Collision resistance is built into the model**: a digest is a term, equal only when built the same
+  way from the same parts. A length is one symbol (the Rust writes a `u64`).
+- **Sparse tree: only soundness is proved.** That an honest proof is accepted is tested, not proved.
+  There are no non-membership proofs. The root's byte encoding (`0x02` then fixed-width pairs) is assumed
+  one-to-one by modelling root equality as map equality.
+- **The mountain-range proof is a stub**: it carries every leaf, so a verifier does work in proportion
+  to what it is sent. A real path proof would need its own model.
+- `DagEvent` is `Deserialize`, and nothing checks a decoded event's `id` against its body. `DagStore`
+  takes no event from outside, so this is not reachable through the store.
+- Not modelled, and more important because they are live: the resource-tree root (board `deb33c1c`), the
+  mesh tree proof (`mesh_tree.rs`, which checks only that it is non-empty) and delegation chains
+  (board `5ed79ee0`).
+
 ## Trust base
 Lean kernel (mitigated by a multi-kernel check, Phase 1 criterion 2), the theorem STATEMENTS and
 definitions (need a second reviewer against `docs/governance/r9-g3-rule-order-review.md`), the

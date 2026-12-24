@@ -2,7 +2,8 @@
 
 **Date**: 2026-04-03
 **Status**: Accepted — partially implemented
-**Updated**: 2026-12-04. Status audited against the code; see "Implementation status (2026-12-04)" below.
+**Updated**: 2026-12-24. `exo-dag` encodings changed; see "Implementation status (2026-12-24)" below.
+2026-12-04: status audited against the code.
 **Deciders**: ECC Symposium (D6, Q1 Resolution)
 
 ## Context
@@ -66,3 +67,16 @@ sync can depend on them incrementally.
 - Coexistence is implemented. ECC cross-references hash with BLAKE3 (`crates/clawft-kernel/src/crossref.rs:78`) under `StructureTag` (`crossref.rs:21`). ExoChain (`chain.rs:376`) and the resource tree (`crates/exo-resource-tree/src/tree.rs:12`) stay on SHAKE-256.
 - The K6 unification has not happened. `exo-dag` (`DagStore`) is a workspace crate, but no kernel code uses it, and the chain has not been re-hashed.
 - The Context's claim that node ids use SHAKE-256 is out of date: node ids use SHA-256 (ADR-103 D11, `crates/clawft-kernel/src/node_id.rs:18`).
+
+## Implementation status (2026-12-24)
+
+The `exo-dag` commitments are modelled in `formal/WeftGov/Merkle.lean`. The model found three claims the
+code accepted and should not have, now fixed (`K6_CHAIN_SEAM_VERSION` 2):
+
+- Mountain-range leaves are hashed as `blake3(0x00 || leaf)`; interior nodes stay `blake3(0x01 || l || r)`.
+- `DagEvent` canonical bytes length-prefix `source`, `kind` and `payload` (`u64`, big-endian), after the
+  clock stamp and before the fixed-width parent ids.
+- `SparseMerkleTree::verify` refuses a proof whose siblings repeat the claimed key.
+
+A K6 cutover that re-hashes the chain must start from these encodings. Limits of the proofs are in
+`formal/SPEC-GAPS.md`, section "Merkle model".

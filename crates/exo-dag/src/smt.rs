@@ -78,7 +78,13 @@ impl SparseMerkleTree {
     }
 
     /// Verify membership against a root.
+    ///
+    /// A sibling that repeats the claimed key is refused: it would overwrite the
+    /// claimed value, and the rebuilt root would then vouch for another one.
     pub fn verify(proof: &SmtProof, root: Blake3Hash) -> bool {
+        if proof.siblings.iter().any(|(k, _)| *k == proof.key) {
+            return false;
+        }
         let mut tree = SparseMerkleTree::new();
         tree.update(proof.key, proof.value);
         for (k, v) in &proof.siblings {

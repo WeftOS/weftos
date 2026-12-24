@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `weftos-exo-dag`: three commitments accepted claims they should refuse. A sparse Merkle proof could
+  claim a value the tree did not hold, an interior hash of the mountain range passed as a leaf, and two
+  events with NUL bytes in `source` or `kind` got the same content id. No kernel code uses the crate.
+
+### Changed
+- `weftos-exo-dag`: mountain-range roots and DAG content ids are computed differently, and
+  `K6_CHAIN_SEAM_VERSION` is 2. Values computed by an earlier version do not match.
+  `MmrProof` and `SmtProof` are now exported.
+
 ## [0.8.7-rc.1] - 2026-12-24
 
 A boot fix and a set of governance and chain fixes found while proving the gate in Lean.

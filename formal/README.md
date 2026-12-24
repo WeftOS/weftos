@@ -106,6 +106,21 @@ cd formal && lake build    # then regenerate the vectors, about 2 min:
 lake env lean --run tools/ChainDrtGen.lean ../crates/clawft-kernel/tests/data/chain_replica_drt_v1.txt
 ```
 
+## Merkle commitments (A5)
+
+`WeftGov/Merkle.lean`: `mmr_root_injective`, `mmr_sound`, `mmr_complete`, `smt_sound`,
+`field_injective`, `event_bytes_injective`, with the old forgeries as `mmr_untagged_confusable`,
+`smt_raw_forgeable` and `event_bytes_nul_ambiguous`. Limits: `SPEC-GAPS.md`, section "Merkle model".
+
+`crates/exo-dag/tests/merkle_drt.rs` compares mountain-range roots for 1 to 65 leaves and 4,000 sparse
+proofs with the model; `soundness.rs` holds the three forgeries.
+
+```sh
+scripts/build.sh test weftos-exo-dag
+cd formal && lake build    # then regenerate the vectors:
+lake env lean --run tools/MerkleDrtGen.lean ../crates/exo-dag/tests/data/merkle_drt_v1.txt
+```
+
 ## Rules (from the plan, Q8/Q9)
 Exports only, never untrusted Lean source, on any verifier node. Permitted axioms: `propext`,
 `Quot.sound`, `Classical.choice`. No `sorry`, no `native_decide`; `decide +kernel` is allowed.
