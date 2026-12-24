@@ -3,11 +3,19 @@
 //! - [`DelegationCert`]: grant / revoke with Ed25519 signatures
 //! - Certificate chain validation against a trust-anchor public key
 //! - Time-bounded expiry (`expires_at`)
+//!
+//! A chain passes authority from key to key: each certificate names the key
+//! that may extend it, and no link may widen the scope. The model and its
+//! proofs are in `formal/WeftGov/Delegation.lean`.
 
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
 use crate::model::ResourceId;
+use crate::permission::resource_in_scope;
+
+/// Domain tag of the signed message. Bump it when the message layout changes.
+const MESSAGE_TAG: &[u8] = b"weftos-delegation-v2";
 
 /// Errors from delegation grant / verify / chain validation.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -37,11 +45,9 @@ pub enum DelegationError {
 
 /// A signed delegation certificate granting temporary access.
 ///
-/// The signable payload is the canonical UTF-8 bytes of
-/// `grantor|grantee|resource|created_at|expires_at|parent_sig_hex`.
-/// `signature_hex` is the Ed25519 signature over that payload by the
-/// grantor's signing key. `grantor_pubkey_hex` is the grantor's
-/// verifying key (32-byte hex).
+/// `signature_hex` is the grantor's Ed25519 signature over
+/// [`canonical_message`](Self::canonical_message). `grantor_pubkey_hex` is the
+/// grantor's verifying key (32-byte hex).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DelegationCert {
     /// Who granted the delegation (principal id / DID string).
@@ -63,29 +69,44 @@ pub struct DelegationCert {
     /// Optional parent certificate signature hex (links a chain).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_signature_hex: Option<String>,
+    /// The grantee's verifying key (32-byte hex). Only the holder of this key
+    /// may extend the chain; `None` means the grant may not be passed on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grantee_pubkey_hex: Option<String>,
 }
 
 impl DelegationCert {
     /// Canonical signable message for this certificate (without signature).
+    ///
+    /// A tag, then every field with its length (`u64`, big-endian), so no two
+    /// certificates share a message. An absent field is marked as absent.
     pub fn canonical_message(&self) -> Vec<u8> {
-        let exp = self
-            .expires_at
-            .map(|t| t.to_rfc3339())
-            .unwrap_or_else(|| "none".into());
-        let parent = self.parent_signature_hex.as_deref().unwrap_or("none");
-        format!(
-            "{}|{}|{}|{}|{}|{}",
-            self.grantor,
-            self.grantee,
-            self.resource.0.as_str(),
-            self.created_at.to_rfc3339(),
-            exp,
-            parent
-        )
-        .into_bytes()
+        let created = self.created_at.to_rfc3339();
+        let expires = self.expires_at.map(|t| t.to_rfc3339());
+        let fields = [
+            Some(self.grantor.as_str()),
+            Some(self.grantee.as_str()),
+            Some(self.resource.0.as_str()),
+            Some(created.as_str()),
+            expires.as_deref(),
+            self.parent_signature_hex.as_deref(),
+            self.grantee_pubkey_hex.as_deref(),
+        ];
+        let mut message = MESSAGE_TAG.to_vec();
+        for field in fields {
+            match field {
+                Some(text) => {
+                    message.push(1);
+                    message.extend_from_slice(&(text.len() as u64).to_be_bytes());
+                    message.extend_from_slice(text.as_bytes());
+                }
+                None => message.push(0),
+            }
+        }
+        message
     }
 
-    /// Grant a new leaf certificate signed by `grantor_key`.
+    /// Grant a certificate signed by `grantor_key` that may not be passed on.
     pub fn grant(
         grantor: impl Into<String>,
         grantee: impl Into<String>,
@@ -94,25 +115,56 @@ impl DelegationCert {
         expires_at: Option<chrono::DateTime<chrono::Utc>>,
         parent: Option<&DelegationCert>,
     ) -> Self {
-        let grantor = grantor.into();
-        let grantee = grantee.into();
-        let created_at = chrono::Utc::now();
-        let parent_signature_hex = parent.map(|p| p.signature_hex.clone());
-        let mut cert = Self {
-            grantor,
-            grantee,
+        Self::unsigned(grantor, grantee, resource, expires_at, parent).signed(grantor_key)
+    }
+
+    /// Like [`grant`](Self::grant), but the holder of `grantee_key` may extend
+    /// the chain, within `resource`.
+    pub fn grant_delegable(
+        grantor: impl Into<String>,
+        grantee: impl Into<String>,
+        resource: ResourceId,
+        grantor_key: &SigningKey,
+        grantee_key: &VerifyingKey,
+        expires_at: Option<chrono::DateTime<chrono::Utc>>,
+        parent: Option<&DelegationCert>,
+    ) -> Self {
+        let mut cert = Self::unsigned(grantor, grantee, resource, expires_at, parent);
+        cert.grantee_pubkey_hex = Some(bytes_to_hex(&grantee_key.to_bytes()));
+        cert.signed(grantor_key)
+    }
+
+    fn unsigned(
+        grantor: impl Into<String>,
+        grantee: impl Into<String>,
+        resource: ResourceId,
+        expires_at: Option<chrono::DateTime<chrono::Utc>>,
+        parent: Option<&DelegationCert>,
+    ) -> Self {
+        Self {
+            grantor: grantor.into(),
+            grantee: grantee.into(),
             resource,
-            created_at,
+            created_at: chrono::Utc::now(),
             expires_at,
             revoked: false,
-            grantor_pubkey_hex: bytes_to_hex(&grantor_key.verifying_key().to_bytes()),
+            grantor_pubkey_hex: String::new(),
             signature_hex: String::new(),
-            parent_signature_hex,
-        };
-        let msg = cert.canonical_message();
-        let sig = grantor_key.sign(&msg);
-        cert.signature_hex = bytes_to_hex(&sig.to_bytes());
-        cert
+            parent_signature_hex: parent.map(|p| p.signature_hex.clone()),
+            grantee_pubkey_hex: None,
+        }
+    }
+
+    fn signed(mut self, key: &SigningKey) -> Self {
+        self.grantor_pubkey_hex = bytes_to_hex(&key.verifying_key().to_bytes());
+        let signature = key.sign(&self.canonical_message());
+        self.signature_hex = bytes_to_hex(&signature.to_bytes());
+        self
+    }
+
+    /// Whether `grantor_pubkey_hex` is `key`. Says nothing about the signature.
+    pub(crate) fn names_issuer(&self, key: &VerifyingKey) -> bool {
+        decode_hex_32(&self.grantor_pubkey_hex).is_ok_and(|bytes| bytes == key.to_bytes())
     }
 
     /// Mark this certificate revoked (local state). Re-signing is not
@@ -129,7 +181,7 @@ impl DelegationCert {
         let vk = VerifyingKey::from_bytes(&pk)
             .map_err(|e| DelegationError::BadPublicKey(e.to_string()))?;
         let sig = Signature::from_bytes(&sig_bytes);
-        vk.verify(&self.canonical_message(), &sig)
+        vk.verify_strict(&self.canonical_message(), &sig)
             .map_err(|_| DelegationError::VerificationFailed)
     }
 
@@ -152,7 +204,15 @@ impl DelegationCert {
 /// verifying key). Each subsequent cert must:
 /// 1. Pass [`DelegationCert::validate`],
 /// 2. List the previous cert's grantee as its grantor,
-/// 3. Carry `parent_signature_hex == previous.signature_hex`.
+/// 3. Be signed by the key the previous cert names for its grantee,
+/// 4. Carry `parent_signature_hex == previous.signature_hex`,
+/// 5. Stay within the previous cert's resource scope.
+///
+/// Revocation is local state on each certificate, not a signed statement.
+///
+/// # Errors
+///
+/// The first failing check, as a [`DelegationError`].
 pub fn validate_chain(
     chain: &[DelegationCert],
     trust_anchor: &VerifyingKey,
@@ -164,8 +224,7 @@ pub fn validate_chain(
 
     // Root must match trust anchor pubkey.
     let root = &chain[0];
-    let root_pk = decode_hex_32(&root.grantor_pubkey_hex).map_err(DelegationError::BadPublicKey)?;
-    if root_pk != trust_anchor.to_bytes() {
+    if !root.names_issuer(trust_anchor) {
         return Err(DelegationError::ChainBroken(
             "root grantor pubkey does not match trust anchor".into(),
         ));
@@ -180,6 +239,25 @@ pub fn validate_chain(
             return Err(DelegationError::ChainBroken(format!(
                 "link {i}: grantor '{}' != parent grantee '{}'",
                 cert.grantor, prev.grantee
+            )));
+        }
+        let Some(named) = &prev.grantee_pubkey_hex else {
+            return Err(DelegationError::ChainBroken(format!(
+                "link {i}: parent may not be passed on"
+            )));
+        };
+        let named = decode_hex_32(named).map_err(DelegationError::BadPublicKey)?;
+        let signer =
+            decode_hex_32(&cert.grantor_pubkey_hex).map_err(DelegationError::BadPublicKey)?;
+        if signer != named {
+            return Err(DelegationError::ChainBroken(format!(
+                "link {i}: not signed by the parent grantee's key"
+            )));
+        }
+        if !resource_in_scope(&cert.resource, &prev.resource) {
+            return Err(DelegationError::ChainBroken(format!(
+                "link {i}: scope '{}' is outside parent scope '{}'",
+                cert.resource, prev.resource
             )));
         }
         match &cert.parent_signature_hex {
@@ -316,21 +394,22 @@ mod tests {
         let mid_key = key(5);
         let leaf_key = key(6);
 
-        let root = DelegationCert::grant(
+        let root = DelegationCert::grant_delegable(
             "root",
             "mid",
             ResourceId::new("/apps"),
             &root_key,
+            &mid_key.verifying_key(),
             Some(Utc::now() + Duration::hours(2)),
             None,
         );
         // Mid is both grantee of root and grantor of leaf; mid signs with mid_key.
-        // For chain link grantor-name matching we use principal names, not keys.
-        let mid = DelegationCert::grant(
+        let mid = DelegationCert::grant_delegable(
             "mid",
             "leaf-agent",
             ResourceId::new("/apps/secret"),
             &mid_key,
+            &leaf_key.verifying_key(),
             Some(Utc::now() + Duration::hours(1)),
             Some(&root),
         );

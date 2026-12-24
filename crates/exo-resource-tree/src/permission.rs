@@ -26,7 +26,8 @@
 //! [`CapabilityChecker::grant`]. Evaluation order (SPARC §5.1):
 //!
 //! 1. Cache hit
-//! 2. Walk resource → root: valid delegation cert for principal → Allow
+//! 2. Walk resource → root: valid delegation cert for principal, issued by a
+//!    trust anchor → Allow
 //! 3. First matching ACL policy (most-specific-first)
 //! 4. Consent-layer evaluate (if consent policies configured)
 //! 5. Default-deny
@@ -230,8 +231,9 @@ pub fn resource_in_scope(requested: &ResourceId, scope: &ResourceId) -> bool {
 
 /// LRU-style cache of evaluated permission decisions.
 ///
-/// Per the K1 spec (§5.2) the cache is keyed by
-/// `(principal, resource_id, action)`. The scaffold uses the
+/// The cache is keyed by `(principal, role, resource_id, action)`: a policy
+/// may match on the role, so an answer for one role is not one for another.
+/// The scaffold uses the
 /// "clear when full" eviction strategy from the spec (true LRU is
 /// residual). Hits and misses are tracked for tuning.
 #[derive(Debug)]
@@ -245,6 +247,7 @@ pub struct EffectiveAclCache {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct CacheKey {
     principal: Principal,
+    role: Role,
     resource: ResourceId,
     action: Action,
 }
@@ -264,11 +267,13 @@ impl EffectiveAclCache {
     pub fn get(
         &self,
         principal: &Principal,
+        role: &Role,
         resource: &ResourceId,
         action: &Action,
     ) -> Option<Decision> {
         let key = CacheKey {
             principal: principal.clone(),
+            role: role.clone(),
             resource: resource.clone(),
             action: action.clone(),
         };
@@ -288,6 +293,7 @@ impl EffectiveAclCache {
     pub fn put(
         &self,
         principal: Principal,
+        role: Role,
         resource: ResourceId,
         action: Action,
         decision: Decision,
@@ -301,6 +307,7 @@ impl EffectiveAclCache {
         entries.insert(
             CacheKey {
                 principal,
+                role,
                 resource,
                 action,
             },
@@ -354,8 +361,9 @@ impl Default for EffectiveAclCache {
 /// Walks from the requested resource up to root:
 ///
 /// 1. **Delegation shortcut** — active, non-expired, non-revoked cert
-///    whose grantee matches the principal and whose resource scope
-///    covers the request → [`Decision::Delegate`] (allowed).
+///    signed by a trust anchor, whose grantee matches the principal and
+///    whose resource scope covers the request → [`Decision::Delegate`]
+///    (allowed). With no trust anchor, no stored cert grants anything.
 /// 2. **ACL** — first matching policy (most-specific-first).
 /// 3. **Consent** — if consent policies are configured, evaluate with
 ///    risk score; Deny-by-policy and high-risk deny.
@@ -366,6 +374,8 @@ pub struct CapabilityChecker {
     policies: Mutex<HashMap<ResourceId, Vec<AclPolicy>>>,
     /// Per-resource active delegation certificates (WEFT-131).
     delegations: Mutex<HashMap<ResourceId, Vec<DelegationCert>>>,
+    /// Keys whose certificates this checker honours.
+    trust_anchors: Vec<VerifyingKey>,
     /// Consent-layer policies (WEFT-554 foundation / exo_consent stand-in).
     consent_policies: Mutex<Vec<ConsentPolicy>>,
     /// Principal DID string → risk score (0–100).
@@ -387,6 +397,7 @@ impl CapabilityChecker {
         Self {
             policies: Mutex::new(HashMap::new()),
             delegations: Mutex::new(HashMap::new()),
+            trust_anchors: Vec::new(),
             consent_policies: Mutex::new(Vec::new()),
             risk_scores: Mutex::new(HashMap::new()),
             risk_deny_threshold: 90,
@@ -396,6 +407,12 @@ impl CapabilityChecker {
             consent_enabled: false,
             cache: EffectiveAclCache::new(1024),
         }
+    }
+
+    /// Honour stored delegations signed by `key`.
+    pub fn with_trust_anchor(mut self, key: VerifyingKey) -> Self {
+        self.trust_anchors.push(key);
+        self
     }
 
     /// Enable consent-layer evaluation after ACL miss.
@@ -419,9 +436,10 @@ impl CapabilityChecker {
     /// Attach an ACL policy to a resource.
     pub fn add_policy(&self, resource: ResourceId, policy: AclPolicy) {
         if let Ok(mut policies) = self.policies.lock() {
-            policies.entry(resource.clone()).or_default().push(policy);
+            policies.entry(resource).or_default().push(policy);
         }
-        self.cache.invalidate_resource(&resource);
+        // Policies are inherited, so answers below `resource` are stale too.
+        self.cache.clear();
     }
 
     /// Convenience: grant `action` on `resource` to `principal`.
@@ -436,7 +454,8 @@ impl CapabilityChecker {
 
     /// Register a delegation certificate on a resource node.
     ///
-    /// Does not re-verify signature here (caller may validate first).
+    /// A stored certificate is honoured only if a trust anchor signed it; pass
+    /// a longer chain to [`Self::check_with_delegation_chain`] instead.
     /// Invalidates the grantee's cache entries.
     pub fn add_delegation(&self, resource: ResourceId, cert: DelegationCert) {
         let grantee = Principal::new(&cert.grantee);
@@ -548,17 +567,21 @@ impl CapabilityChecker {
         action: &Action,
         resource: &ResourceId,
     ) -> Decision {
-        if let Some(d) = self.cache.get(principal, resource, action) {
+        if let Some(d) = self.cache.get(principal, role, resource, action) {
             return d;
         }
 
         let decision = self.evaluate_uncached(principal, role, action, resource, Utc::now());
-        self.cache.put(
-            principal.clone(),
-            resource.clone(),
-            action.clone(),
-            decision.clone(),
-        );
+        // A delegation can expire with no call to invalidate it: never cache one.
+        if decision != Decision::Delegate {
+            self.cache.put(
+                principal.clone(),
+                role.clone(),
+                resource.clone(),
+                action.clone(),
+                decision.clone(),
+            );
+        }
         decision
     }
 
@@ -629,7 +652,8 @@ impl CapabilityChecker {
                         if !resource_in_scope(resource, &cert.resource) {
                             continue;
                         }
-                        if cert.validate(now).is_ok() {
+                        let trusted = self.trust_anchors.iter().any(|k| cert.names_issuer(k));
+                        if trusted && cert.validate(now).is_ok() {
                             return Decision::Delegate;
                         }
                     }
@@ -916,8 +940,8 @@ mod tests {
 
     #[test]
     fn delegation_shortcut_allows_grantee() {
-        let checker = CapabilityChecker::new();
-        let root = key(1);
+                let root = key(1);
+        let checker = CapabilityChecker::new().with_trust_anchor(root.verifying_key());
         let admin = Did::weft("admin").unwrap();
         let worker = Principal::from_did(Did::weft("worker").unwrap());
         let scope = ResourceId::new("/apps/secret");
@@ -951,8 +975,8 @@ mod tests {
 
     #[test]
     fn revoked_delegation_denies() {
-        let checker = CapabilityChecker::new();
-        let root = key(2);
+                let root = key(2);
+        let checker = CapabilityChecker::new().with_trust_anchor(root.verifying_key());
         let worker = Principal::from_did(Did::weft("worker").unwrap());
         let scope = ResourceId::new("/x");
         let mut cert = DelegationCert::grant(
@@ -973,8 +997,8 @@ mod tests {
 
     #[test]
     fn expired_delegation_denies() {
-        let checker = CapabilityChecker::new();
-        let root = key(3);
+                let root = key(3);
+        let checker = CapabilityChecker::new().with_trust_anchor(root.verifying_key());
         let worker = Principal::from_did(Did::weft("worker").unwrap());
         let scope = ResourceId::new("/x");
         let cert = DelegationCert::grant(
@@ -1005,19 +1029,21 @@ mod tests {
         let mid_key = key(5);
         let leaf_key = key(6);
 
-        let root = DelegationCert::grant(
+        let root = DelegationCert::grant_delegable(
             "did:weft:root",
             "did:weft:mid",
             ResourceId::new("/apps"),
             &root_key,
+            &mid_key.verifying_key(),
             Some(Utc::now() + Duration::hours(2)),
             None,
         );
-        let mid = DelegationCert::grant(
+        let mid = DelegationCert::grant_delegable(
             "did:weft:mid",
             "did:weft:leaf-agent",
             ResourceId::new("/apps/secret"),
             &mid_key,
+            &leaf_key.verifying_key(),
             Some(Utc::now() + Duration::hours(1)),
             Some(&root),
         );
@@ -1140,8 +1166,8 @@ mod tests {
 
     #[test]
     fn revoke_delegation_invalidates() {
-        let checker = CapabilityChecker::new();
-        let root = key(7);
+                let root = key(7);
+        let checker = CapabilityChecker::new().with_trust_anchor(root.verifying_key());
         let worker = Principal::from_did(Did::weft("worker").unwrap());
         let scope = ResourceId::new("/apps");
         let cert = DelegationCert::grant(

@@ -14,3 +14,4 @@ import WeftGov.Chain
 import WeftGov.ChainReplica
 import WeftGov.ChainGuards
 import WeftGov.Merkle
+import WeftGov.Delegation

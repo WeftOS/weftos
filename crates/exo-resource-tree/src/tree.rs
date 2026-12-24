@@ -1197,8 +1197,8 @@ mod tests {
         tree.insert(apps.clone(), ResourceKind::Namespace, ResourceId::root())
             .unwrap();
 
-        let checker = CapabilityChecker::new();
         let key = SigningKey::from_bytes(&[11u8; 32]);
+        let checker = CapabilityChecker::new().with_trust_anchor(key.verifying_key());
         let worker = Principal::from_did(Did::weft("worker").unwrap());
         let cert = DelegationCert::grant(
             "did:weft:admin",

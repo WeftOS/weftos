@@ -121,6 +121,21 @@ cd formal && lake build    # then regenerate the vectors:
 lake env lean --run tools/MerkleDrtGen.lean ../crates/exo-dag/tests/data/merkle_drt_v1.txt
 ```
 
+## Delegation chains (A6)
+
+`WeftGov/Delegation.lean`: `chain_signers_named`, `chain_hands_on`, `chain_within_root`, `chain_live`,
+`message_injective`, with the old forgeries as `old_accepts_stranger`, `old_accepts_wider_scope` and
+`pipe_ambiguous`. Limits: `SPEC-GAPS.md`, section "Delegation model".
+
+`crates/exo-resource-tree/tests/delegation_drt.rs` judges 3,000 chains, really signed, as the model does;
+`delegation_soundness.rs` holds the forgeries and the cache defects.
+
+```sh
+scripts/build.sh test exo-resource-tree
+cd formal && lake build    # then regenerate the vectors:
+lake env lean --run tools/DelegationDrtGen.lean ../crates/exo-resource-tree/tests/data/delegation_drt_v1.txt
+```
+
 ## Rules (from the plan, Q8/Q9)
 Exports only, never untrusted Lean source, on any verifier node. Permitted axioms: `propext`,
 `Quot.sound`, `Classical.choice`. No `sorry`, no `native_decide`; `decide +kernel` is allowed.

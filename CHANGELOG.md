@@ -11,11 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `weftos-exo-dag`: three commitments accepted claims they should refuse. A sparse Merkle proof could
   claim a value the tree did not hold, an interior hash of the mountain range passed as a leaf, and two
   events with NUL bytes in `source` or `kind` got the same content id. No kernel code uses the crate.
+- `exo-resource-tree` delegation: any key could extend a chain by using the grantee's name, a link could
+  widen its parent's scope, a `|` in a name moved it into the next field, and a stored self-signed
+  certificate was honoured. No code outside the crate calls this API.
+- `exo-resource-tree` permission cache: an answer for one role was returned for another, a deny added on
+  a parent did not reach a child already answered, and an expired delegation stayed allowed.
 
 ### Changed
 - `weftos-exo-dag`: mountain-range roots and DAG content ids are computed differently, and
   `K6_CHAIN_SEAM_VERSION` is 2. Values computed by an earlier version do not match.
   `MmrProof` and `SmtProof` are now exported.
+- `exo-resource-tree`: certificates signed by an earlier version no longer verify. Only a certificate made
+  with `grant_delegable` can be extended. `CapabilityChecker` honours a stored certificate only if a key
+  given to `with_trust_anchor` signed it. `EffectiveAclCache::get` and `put` take the role, and
+  delegations are checked on every call instead of cached.
 
 ## [0.8.7-rc.1] - 2026-12-24
 

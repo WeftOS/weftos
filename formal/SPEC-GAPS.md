@@ -252,6 +252,19 @@ move.
   mesh tree proof (`mesh_tree.rs`, which checks only that it is non-empty) and delegation chains
   (board `5ed79ee0`).
 
+## Delegation model (`WeftGov/Delegation.lean`)
+- It covers `validate_chain` in `exo-resource-tree`, which nothing outside that crate calls.
+- **Signatures are assumed unforgeable** (`intact` with `signer`). Names are numbers and the bytes of the
+  signed message are only shown to be one-to-one (`message_injective`), not compared with the Rust.
+- **Revocation is a local, unsigned bit.** Whoever holds a certificate can clear it. A real revocation
+  needs a signed statement, which does not exist.
+- A delegation carries **no action or role**: a stored certificate allows every action, `Admin` included.
+- There is no limit on chain length, and an intermediate key can pass on everything it was given.
+- `chain_within_root` needs a root scope that starts with `/`.
+- The permission checker around the chain (stored certificates, ACLs, cache) is covered by Rust tests
+  only.
+- Not modelled: `clawft-delegation`'s `WorkDelegationCert`, a separate format with its own verifier.
+
 ## Trust base
 Lean kernel (mitigated by a multi-kernel check, Phase 1 criterion 2), the theorem STATEMENTS and
 definitions (need a second reviewer against `docs/governance/r9-g3-rule-order-review.md`), the
