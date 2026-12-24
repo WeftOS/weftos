@@ -5,7 +5,7 @@
 use chrono::DateTime;
 use clawft_kernel::ChainEvent;
 use clawft_kernel::chain_replica::ReplicaProof;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::chain_events::{genesis, next_event, peer, rehash, stranger};
 use crate::drt_rules::SplitMix;
@@ -43,7 +43,7 @@ impl Delivery {
             proof: g.draw(16),
             source: g.draw(4),
             kind: g.draw(4),
-            payload: g.draw(5),
+            payload: g.draw(6),
             secs: g.draw(100_000),
             rule: g.draw(3),
             pad: g.draw(8),
@@ -68,7 +68,10 @@ impl Delivery {
     }
 
     fn honest(&self, tip: &ChainEvent) -> ChainEvent {
-        let payload = (self.payload != 0).then(|| json!({ "n": self.payload }));
+        let payload = (self.payload != 0).then(|| match self.payload {
+            5 => Value::Null,
+            n => json!({ "n": n }),
+        });
         let mut e = next_event(
             tip,
             SOURCES[self.source as usize],

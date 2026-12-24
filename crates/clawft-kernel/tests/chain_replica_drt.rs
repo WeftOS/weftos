@@ -158,6 +158,8 @@ enum Check {
     Cutover,
     /// Let NUL into `source` and `kind` (C3).
     Nul,
+    /// Read a `null` payload back as none (C6).
+    NullPayload,
     Head,
     Links,
     Recompute,
@@ -189,6 +191,14 @@ impl Mutant {
             } else {
                 RESERVED_SOURCES.contains(&&*e.source) || RESERVED_KINDS.contains(&&*e.kind)
             }
+    }
+
+    /// The event as this copy of the rule reads it.
+    fn read(&self, mut e: ChainEvent) -> ChainEvent {
+        if !self.on(Check::NullPayload) {
+            e.payload = e.payload.filter(|p| !p.is_null());
+        }
+        e
     }
 
     fn refused_name(&self, e: &ChainEvent) -> Option<u8> {
@@ -261,6 +271,7 @@ impl Door for Mutant {
     }
 
     fn deliver(&mut self, event: ChainEvent, proof: &ReplicaProof) -> u8 {
+        let event = self.read(event);
         if let Some(refusal) = self.refused_name(&event) {
             return refusal;
         }
@@ -271,6 +282,7 @@ impl Door for Mutant {
     }
 
     fn batch(&mut self, events: Vec<ChainEvent>, proof: ReplicaProof) -> Vec<u8> {
+        let events: Vec<ChainEvent> = events.into_iter().map(|e| self.read(e)).collect();
         if let Err(refusal) = self.verify(&events, &proof) {
             return vec![refusal];
         }
@@ -472,11 +484,12 @@ fn the_vectors_catch_every_missing_check() {
     let intact = bad_blocks(&v, |i, c| mutant_outcome(None, i, c));
     assert!(intact.is_empty(), "the unmutated copy differs: {intact:?}");
     // Fork and Links are also covered by the prev_hash check, so leaving one
-    // out changes the reported refusal but lets nothing in.
+    // out changes the reported refusal but lets nothing in. NullPayload keeps
+    // honest events out rather than letting others in.
     let lets_events_in = [
         Reserved, Trim, Cutover, Nul, Head, Recompute, Signature, ChainId, Gap, PrevHash,
     ];
-    for check in lets_events_in.into_iter().chain([Fork, Links]) {
+    for check in lets_events_in.into_iter().chain([Fork, Links, NullPayload]) {
         let bad = bad_blocks(&v, |i, c| mutant_outcome(Some(check), i, c)).len();
         let longer = v
             .gold

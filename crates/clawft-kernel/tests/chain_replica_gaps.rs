@@ -162,7 +162,6 @@ fn a_prefix_that_mixes_chains_is_refused() {
 }
 
 #[test]
-#[ignore = "C6: a JSON null payload reads back as no payload, so the event stops verifying"]
 fn a_null_payload_survives_a_save_and_load() {
     let cm = ChainManager::new(7, 0);
     cm.append("kernel", "note", Some(Value::Null));
@@ -173,7 +172,26 @@ fn a_null_payload_survives_a_save_and_load() {
 }
 
 #[test]
-#[ignore = "C6: a JSON null payload reads back as no payload, so honest replication is refused"]
+fn a_local_append_stores_a_null_payload_as_none() {
+    let e = ChainManager::new(7, 0).append("kernel", "note", Some(Value::Null));
+    assert_eq!(e.payload, None);
+}
+
+/// A chain written before the fix can hold a `null` payload. It loads from
+/// disk again, and the payload its hash covers is still there.
+#[test]
+fn a_stored_chain_with_a_null_payload_still_loads() {
+    let g = genesis(7, start());
+    let old = next_event(&g, "kernel", "note", Some(Value::Null));
+    let cm = ChainManager::from_events(vec![g, old], 0).expect("loads");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("chain.rvf");
+    cm.save_to_rvf(&path).expect("saves");
+    let loaded = ChainManager::load_from_rvf(&path, 0).expect("reads it back");
+    assert_eq!(loaded.tail(1)[0].payload, Some(Value::Null));
+}
+
+#[test]
 fn a_null_payload_replicates() {
     let (cm, g) = sink();
     let event = next_event(&g, "kernel", "note", Some(Value::Null));

@@ -296,11 +296,13 @@ theorem run_sound {C : Crypto P} {s : State P} (hs : Sound C s) (es : List (Even
 /-- `without_nul`: a local append cannot fail, so a NUL in a name becomes U+FFFD. -/
 def scrub (s : String) : String := String.ofList (s.toList.map fun c => if c = '\x00' then '\uFFFD' else c)
 
-/-- `LocalChain::append_with_key`: the node fills in the position and the hashes of its own event. -/
+/-- `LocalChain::append_with_key`: the node fills in the position and the hashes of its own event,
+and stores a `null` payload as none. -/
 def localAppend (C : Crypto P) (s : State P) (e : Event P) : State P :=
+  let payload := C.dropNull e.payload
   let placed := { e with
-    seq := s.next, chainId := s.chainId, prev := s.lastHash, payloadHash := C.payloadHash e.payload
-    source := scrub e.source, kind := scrub e.kind }
+    seq := s.next, chainId := s.chainId, prev := s.lastHash, payload := payload
+    payloadHash := C.payloadHash payload, source := scrub e.source, kind := scrub e.kind }
   s.push { placed with hash := C.H placed.preimage }
 
 /-- **Local appends keep the log linked too**, so any mix of local and replicated events does. The

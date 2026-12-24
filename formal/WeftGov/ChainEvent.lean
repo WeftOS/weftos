@@ -55,6 +55,10 @@ def Crypto.payloadHash (C : Crypto P) : Option P → Hash
   | none => zeroHash
   | some p => C.H (C.canon p)
 
+/-- A payload whose canonical JSON is `null` counts as none: what `append_with_key` stores, and how
+serde's `Option` read one before C6. -/
+def Crypto.dropNull (C : Crypto P) (o : Option P) : Option P := o.filter fun p => C.canon p != utf8 "null"
+
 def ruleBytes : Option Hash → List UInt8
   | none => []
   | some r => 1 :: r.toList

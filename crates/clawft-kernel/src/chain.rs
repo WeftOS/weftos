@@ -203,6 +203,19 @@ fn cutover_in_events(events: &[ChainEvent]) -> Option<crate::chain_pq::Cutover> 
 use serde::{Deserialize, Serialize};
 use tracing::{debug, info, warn};
 
+/// Read a present `payload` field as `Some`, including an explicit `null`.
+///
+/// serde reads `null` into `Option::None` by default, which drops the
+/// payload that `payload_hash` covers, so the event stops verifying. Writers
+/// omit the field when there is no payload, so a present `null` can only be
+/// `Some(Value::Null)`.
+fn present_payload<'de, D>(deserializer: D) -> Result<Option<serde_json::Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    serde_json::Value::deserialize(deserializer).map(Some)
+}
+
 /// A chain event -- one entry in the append-only log.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChainEvent {
@@ -224,8 +237,9 @@ pub struct ChainEvent {
     pub source: String,
     /// Event kind (e.g. "boot", "service.start", "peer.join").
     pub kind: String,
-    /// Optional payload (JSON).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Optional payload (JSON). A local append stores a `null` payload as
+    /// none; an explicit `null` in a stored or replicated event is kept.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_payload")]
     pub payload: Option<serde_json::Value>,
     /// Optional idempotency key for replay protection (WEFT-103).
     ///
@@ -1251,6 +1265,8 @@ impl LocalChain {
         idempotency_key: Option<[u8; 32]>,
     ) -> &ChainEvent {
         let (source, kind) = (without_nul(source), without_nul(kind));
+        // Older nodes read `null` back as no payload and then fail to verify it.
+        let payload = payload.filter(|p| !p.is_null());
         let timestamp = Utc::now();
         let payload_hash = compute_payload_hash(&payload);
         let rule_hash = self.stamp_rule_hash();
@@ -1327,7 +1343,7 @@ impl LocalChain {
 struct RvfChainPayload {
     source: String,
     kind: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_payload")]
     payload: Option<serde_json::Value>,
     /// Hex-encoded 32-byte payload hash.
     payload_hash: String,

@@ -244,4 +244,62 @@ theorem planted_key_swallows_an_append (C : Crypto Unit) :
     rfl
   · simp [appendIdempotent, idempotencyLookback, e]
 
+/-! ### A `null` payload (C6) -/
+
+/-- How a stored or replicated event was read before C6. It is now read as it was written, so the
+rule above takes events unchanged. -/
+def readNullAsNone (C : Crypto P) (e : Event P) : Event P := { e with payload := C.dropNull e.payload }
+
+/-- **The old reading was unsound**: an event that recomputes with a `null` payload stops doing so,
+unless `H` sends `null` to zero. -/
+theorem null_read_as_none_breaks_recompute {C : Crypto P} {e : Event P} {p : P}
+    (h : e.Recomputes C) (hp : e.payload = some p) (hn : C.canon p = utf8 "null")
+    (hz : C.H (utf8 "null") ≠ zeroHash) : ¬ (readNullAsNone C e).Recomputes C := by
+  intro h'
+  have h1 : e.payloadHash = zeroHash := by
+    simpa [readNullAsNone, Crypto.dropNull, hp, hn, Option.filter_some, Crypto.payloadHash] using h'.1
+  have h2 : e.payloadHash = C.H (utf8 "null") := by simpa [hp, hn, Crypto.payloadHash] using h.1
+  exact hz (h2.symm.trans h1)
+
+/-- **So an honest event was refused**: the rule takes it as written, and refuses what the old
+reading handed it. -/
+theorem old_null_read_refuses_an_honest_event : ∃ (C : Crypto Unit) (s s' : State Unit) (e : Event Unit),
+    Sound C s ∧ accept C s e = .ok s' ∧ accept C s (readNullAsNone C e) = .error .payloadHash := by
+  let one : Hash := Vector.replicate 32 1
+  let C : Crypto Unit := ⟨fun _ => one, fun _ => utf8 "null"⟩
+  let e : Event Unit := ⟨0, 7, 0, 0, zeroHash, one, one, "mesh", "peer.join", some (), none, none⟩
+  have hr : Event.reserved e = false := by decide +kernel
+  have hz : e.NulFree := by decide +kernel
+  have hr' : Event.reserved (readNullAsNone C e) = false := hr
+  have hz' : (readNullAsNone C e).NulFree := hz
+  have hread : readNullAsNone C e = { e with payload := none } := by
+    have : C.dropNull e.payload = none := by decide +kernel
+    simp only [readNullAsNone, this]
+  have hne : one ≠ zeroHash := by decide +kernel
+  refine ⟨C, ⟨7, [], zeroHash, 0⟩, ⟨7, [e], one, 1⟩, e, ⟨trivial, rfl, rfl⟩, ?_, ?_⟩
+  · have hl : checkLink C ⟨7, [], zeroHash, 0⟩ e = none := by
+      simp [checkLink, e, C, Crypto.payloadHash]
+    unfold accept acceptWith
+    rw [ite_eq_right (by simp [checks, hr]), ite_eq_right (by simp [checks, hz]), hl]
+    rfl
+  · have hl : checkLink C ⟨7, [], zeroHash, 0⟩ { e with payload := none } = some .payloadHash := by
+      simp [checkLink, e, Crypto.payloadHash, hne]
+    have hr' : Event.reserved ({ e with payload := none } : Event Unit) = false := hr
+    have hz' : Event.NulFree ({ e with payload := none } : Event Unit) := hz
+    rw [hread]
+    unfold accept acceptWith
+    rw [ite_eq_right (by simp [checks, hr']), ite_eq_right (by simp [checks, hz']), hl]
+
+/-- **What a local append stores reads the same either way**, so a node still on the old reading can
+take it. -/
+theorem localAppend_old_read (C : Crypto P) (s : State P) (e : Event P) :
+    ∀ x ∈ (localAppend C s e).log, x ∈ s.log ∨ readNullAsNone C x = x := by
+  intro x hx
+  simp only [localAppend, State.push, List.mem_cons] at hx
+  rcases hx with rfl | hx
+  · have : C.dropNull (C.dropNull e.payload) = C.dropNull e.payload := by
+      simp [Crypto.dropNull, Option.filter_filter]
+    exact .inr (by simp only [readNullAsNone, this])
+  · exact .inl hx
+
 end WeftGov.Chain

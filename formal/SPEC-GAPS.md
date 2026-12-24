@@ -93,7 +93,6 @@ are at `25aa01144`. When one is fixed: remove the `#[ignore]`, change the model,
 |---|---|---|---|
 | C1 | The hash covers `timestamp.timestamp()`, whole seconds, although `ChainEvent::hash` and `compute_event_hash` say it covers all fields | `chain.rs:456` | a relay, or anyone who can edit the JSON chain file, changes the sub-second time of a signed event undetected; equal heads do not mean equal timestamps |
 | C5 | `verify_integrity` checks neither consecutive sequences nor one chain id | `chain.rs:2322` | `from_events` and the file loaders accept a log with a hole or with mixed chains. `Sound` is then false at the start, and no theorem about the log applies |
-| C6 | a `Some(Value::Null)` payload hashes as `null` but reads back as `None` | `chain.rs:410` | an event the node wrote itself no longer verifies: the saved chain does not load and the event never replicates |
 | C7 | the payload hash is over re-serialised JSON, and `serde_json` without `float_roundtrip` parses some floats one step off | `chain.rs:410`; `chain_wal.rs:172`; `mesh_runtime.rs:1716`, `1725` | 96 of 1,000 ordinary scores are refused in replication. The write-ahead log is JSON as well: after a restart that replays such an event, the node refuses its own log and boot fails (`boot.rs:1437`) |
 
 ### Fixed
@@ -103,6 +102,7 @@ are at `25aa01144`. When one is fixed: remove the `#[ignore]`, change the model,
 | C2 | a peer's `idempotency_key`, outside the hash, was stored, so a planted key made `append_idempotent` return the peer's event and drop its own | replication stores the event without a key. `replication_cannot_swallow_an_append`; `planted_key_swallows_an_append` is the old rule | no de-duplication across nodes by a replicated key. A key planted before the fix and still in a JSON chain file or write-ahead log cannot be told from the node's own (RVF files drop all keys) |
 | C3 | `source` and `kind` could contain NUL, the byte that separates them in the hash, so one signature covered two splits | replication refuses such a name (`NulInName`), local appends replace NUL with U+FFFD, the caller doors refuse it. `run_nulFree`, `localAppend_nulFree`; `nul_splits_one_head` is the old rule | the hash format is unchanged and the loaders check no names, so stored chains load as before. A stored event that already has a NUL no longer replicates, and the peer's batch fails there |
 | C4 | a replicated `chain` / `pq.cutover` marker was folded as authority, so a node without an ML-DSA-65 key refused every later save | `pq.cutover` is in `RESERVED_KINDS`: refused from replication and the caller doors under any source. `replication_cannot_stop_saves`; `unreserved_cutover_stops_saves` is the old rule | **replication from a dual-signing peer stops at that peer's own marker.** Nodes dual-sign by default, and the marker is near the start of the chain. Chain sync is not called in production yet; following such a peer needs authority events to be verified or stored without authority |
+| C6 | a `Some(Value::Null)` payload was hashed as `null` but read back as `None` | a `null` in a stored or replicated event is now read as written (`present_payload`), and a local append stores it as none. `null_read_as_none_breaks_recompute`, `old_null_read_refuses_an_honest_event`, `localAppend_old_read` | a chain saved with such an event loads again, payload included. New local events have no `null` payload, so an older node can read them |
 
 The node's own first dual-signed save, the write-ahead log and the chain loaders have no name check, so
 chains that hold a marker still load. A follower that accepted a peer's marker before the fix keeps it.
@@ -117,8 +117,8 @@ move.
 - `NoCollision` for SHAKE-256, and `Unforgeable` for Ed25519 / ML-DSA-65. Both are hypotheses of the
   theorems that need them. Key resolution, pinning and the downgrade rule are one abstract check.
 - The chain starts `Sound`. `ChainManager::new` gives that; `from_events` and the loaders do not (C5).
-- Payload equality needs that the canonical JSON determines the value and is stable; C6 and C7 show it is not
-  stable across a round trip. The vectors use small integer payloads only.
+- Payload equality needs that the canonical JSON determines the value and is stable; C7 shows it is not
+  stable across a round trip. The vectors use small integer payloads and `null` only.
 
 ### Not covered
 - **Which names ought to be reserved.** The theorem is about the two lists as written. These folds also

@@ -78,8 +78,8 @@ def blockSize : Nat := 32
 def blocks : Nat := 64
 def goldCount : Nat := 128
 
-/-- A payload is a number `n`, the JSON object `{"n":<n>}`. -/
-def crypto : Crypto Nat := ⟨shake256, fun n => utf8 s!"\{\"n\":{n}}"⟩
+/-- A payload is a number `n`: the JSON object `{"n":<n>}`, except 5, which is `null`. -/
+def crypto : Crypto Nat := ⟨shake256, fun n => utf8 (if n == 5 then "null" else s!"\{\"n\":{n}}")⟩
 
 /-- Whitespace put around a reserved name; the last entry is not whitespace. -/
 def pads : List String := ["", " ", "\t\n", "\u00a0", "\u3000", "\u0085", "\u2028", "\u200b"]
@@ -110,7 +110,7 @@ def drawDelivery : Gen Delivery := do
   let proof ← draw 16
   let source ← draw 4
   let kind ← draw 4
-  let payload ← draw 5
+  let payload ← draw 6
   let secs ← draw 100000
   let rule ← draw 3
   let pad ← draw 8
