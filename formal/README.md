@@ -25,6 +25,7 @@ any binary, not a cog. Plan: `docs/research/lean-governance-proofs-2026-12-08.md
 cd formal
 lake build                 # a few seconds once the toolchain is installed
 sh tools/axiom-audit.sh    # axiom + sorry gate
+sh tools/audit-selftest.sh # negative control: plants bad proofs, the audit must reject each
 ```
 
 Toolchain pin: `lean-toolchain` (Lean 4.36.0, about 3 GB on disk). Install it outside a full home
