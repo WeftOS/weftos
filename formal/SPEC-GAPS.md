@@ -56,29 +56,31 @@ Source plan: `docs/research/lean-governance-proofs-2026-12-08.md` (§7). Card: b
 
 ## Overlay merge (`WeftGov/Overlay*.lean`, A3)
 
-### Open defects found by the model (Rust not changed)
-- **A3-1: an overlay can loosen a parent deny into an escalation.** `merge` (`governance_overlay.rs`,
-  the loop under "Review M1") skips every parent rule tagged `OVERLAY_APPROVAL_TAG`, whatever its
-  kind. The engine honours that tag on GENERAL rules only; a blocking `BrowserPolicy` or
-  `BindingThread` rule with it is an ordinary block, so the parent alone denies. When the overlay
-  sets `human_approval_required = true` and the parent had not, that rule stays soft and the verdict
-  becomes `EscalateToHuman`. Case: parent rule `BP-002` (browser policy, blocking, approval tag), no
-  limits; overlay `[limits] human_approval_required = true`; a browser asks for `tool.agent_spawn`.
-  Lean: `overlay_merge_can_loosen`. Rust: `raising_human_approval_keeps_a_tagged_parent_deny`
-  (ignored, fails). No in-tree code outside tests builds such a rule, but the tag is a free string and
-  neither `verify_parent_policy` nor `merge` refuses it. Fix: keep the tag only when `rule_type` is
-  `General` (`hardenFixed`; `overlay_mergeFixed_tightens` then holds with no hypothesis). After the
-  fix, define `merge` as `mergeWith hardenFixed` and regenerate the vectors, which otherwise fail.
+### Fixed
+- **A3-1: an overlay could loosen a parent deny into an escalation** (board card `8c9a26e0`, fixed).
+  `merge` (`governance_overlay.rs`, the loop under "Review M1") skipped every parent rule tagged
+  `OVERLAY_APPROVAL_TAG`, whatever its kind, while the engine honours that tag on GENERAL rules only.
+  It now keeps the tag only on a `General` rule (`hardenFixed`), and `overlay_merge_tightens` holds
+  with no hypothesis. The old step is kept as `hardenOld` / `mergeOld`;
+  `overlay_mergeOld_can_loosen` shows that it loosened, and `overlay_merge_drt.rs` catches it as a
+  mutant. Rust: `raising_human_approval_keeps_a_tagged_parent_deny`.
+- **Unnamed approvals in two overlays collided** (fixed). A parent merged from an overlay already
+  holds `overlay.approval[i]`, so a second overlay with an unnamed approval was refused as an id
+  collision and the project kernel could not boot. The merge now takes `overlay.approval[i]#2`,
+  `#3` and so on (`unnamed_approval_id`, `freeApprovalId`). No id of a merge that was accepted
+  before changes. That the Rust loop and the model's bounded search agree is checked by
+  `overlay_merge_drt.rs`, not proved.
+
+### Open defect found by the model (Rust not changed)
 - **A3-2: `effective_hash` depends on some listing orders.** Generated rule ids carry a position:
   `id[n]` for the n-th glob of an entry, `overlay.approval[i]` for the i-th approval entry without an
-  id. Reordering those moves `effective_hash` (the chain's `rule_hash`) although `overlay_hash`
+  id (with a `#n` suffix when the parent holds it). Reordering those moves `effective_hash` (the chain's `rule_hash`) although `overlay_hash`
   stays the same. Not a loosening. Rust:
   `effective_hash_ignores_the_order_of_globs_and_unnamed_approvals` (ignored, fails).
 
 ### What the theorems do and do not say
-- `overlay_merge_tightens` compares two engines given the same request, score and agent. `Safe` is
-  its only hypothesis: if the overlay raises the human-approval flag, no blocking browser or
-  binding-thread rule of the parent carries the approval tag. Strictness is
+- `overlay_merge_tightens` compares two engines given the same request, score and agent. It has no
+  hypothesis on the parent or the overlay. Strictness is
   Deny > EscalateToHuman > PermitWithWarning > Permit.
 - `overlay_merge_tightens_gate` assumes the same operator exemptions on both sides and covers refusals,
   not the warning label.
@@ -88,13 +90,21 @@ Source plan: `docs/research/lean-governance-proofs-2026-12-08.md` (§7). Card: b
   action with a parent deny that `parent_view` sees (active, blocking, `force_on_match`, general,
   no tool selector, a non-empty action selector). It does not see an empty or absent action selector,
   a tool selector, a threshold-only rule, or a browser or binding-thread rule, so such overlays are
-  accepted (`overlap_check_misses_denies`). The parent's deny still stands (`parent_deny_stands`,
-  under `Safe`). It ignores principals, so it can also refuse an overlap that no request could hit.
+  accepted (`overlap_check_misses_denies`). The parent's deny still stands (`parent_deny_stands`).
+  It ignores principals, so it can also refuse an overlap that no request could hit.
+- **The overlay theorems cover the engine and `GovernanceGate`, not `WorkloadGate`.** `WorkloadGate`
+  (`workload_governance/gate.rs`) reads the same merged rules differently: a rule in the workload
+  default-deny category is left out of its engine and applies only when no workload permit matches.
+  The model has neither permits nor that category, so nothing here says what a merge does to a
+  workload decision. Hardening the default deny like any other rule made it refuse every
+  `workload.*` action, permit or not; the merge now tags it `OVERLAY_DEFAULT_DENY_TAG`, which the
+  engine treats as a hard deny and `WorkloadGate` as the default deny. Covered by
+  `governance_overlay_workload_tests` only.
 
 ### Abstractions
 | Abstracted | Rust | Consequence |
 |---|---|---|
-| thresholds and score | `f64`, `GovernanceScorerModel` | IEEE-754 bit patterns of non-negative numbers, compared as `Nat`; a NaN or negative score exceeds nothing. `-0.0` is read as `0.0`. How the score is computed is outside, but it must be the same on both sides |
+| thresholds and score | `f64`, `GovernanceScorerModel` | IEEE-754 bit patterns of non-negative numbers, compared as `Nat`; an unreadable or non-finite score (`none`) is over every threshold, as in the engine, and a negative one exceeds nothing. `-0.0` is read as `0.0`. How the score is computed is outside, but it must be the same on both sides |
 | strings | UTF-8 `str` | lists of characters; same equality and prefixes |
 | browser / binding predicates | `apply_browser_policy_rule`, `apply_binding_thread_rule` | any function of kind, id, description and request; the merge changes none of these |
 | `tool` selector input | `context["tool"]`, else `context["gate_action"]` | one resolved string |
@@ -110,27 +120,33 @@ long principals or a learned scorer.
 ## Exemption model (`WeftGov/Exempt.lean`)
 - **F1 is fixed** (card `9306d28b`): `gate.rs` implements `gateFixed`, checked by differential test
   `governance_gate_drt.rs` at both places a grant applies. `gateCurrent` is the old behaviour.
-- **Not in the model: rate limiting.** A quota refusal happens before any rule runs. `gate.rs` lets
-  an exemption override it, as before, EXCEPT when any active blocking hard-deny rule selects the
-  request (whatever its effect threshold or predicate would have said). That is stricter than
-  `gateFixed` and covered only by the unit test `a_rate_limited_grant_cannot_slip_past_a_hard_deny`.
+- **Not in the model: rate limiting.** A quota refusal (per principal or per peer) happens before
+  any rule runs, and `gate.rs` never lets an exemption override it (card `bb0ecb37`). The model has
+  no quota, so `gateFixed` neither states nor contradicts this; it is covered by the unit tests
+  `an_operator_exemption_never_overrides_the_rate_limit` and
+  `a_rate_limited_grant_cannot_slip_past_a_hard_deny`.
 
 ## Behaviour outside the model (review, 2026-12-23)
-- **An unreadable effect reads as zero** (board card `664c81f2`). `GovernanceGate::extract_effect`
-  (`gate.rs`) deserialises `context["effect"]` with `.ok().unwrap_or_default()`, so one wrong-typed
-  dimension turns the whole vector into zeros. A NaN dimension behaves likewise without a learned
-  scorer: `magnitude > risk_threshold` is false (JSON cannot carry NaN; it would come from code that
-  builds the `EffectVector`). The model takes `thr` as given, so no theorem notices. General rules
-  without `force_on_match` then do not fire, and a binding-thread rule, which reads the effect, can
-  miss too. `http_api::extract_effect_vector` likewise reads an unreadable key as `0.0`.
+- **An unreadable effect counts as over the threshold** (board card `664c81f2`, fixed). The model
+  takes `thr` as given and says nothing about how Rust derives it. In Rust a PRESENT
+  `context["effect"]` that is not an object, or a present dimension that is not a number (`null`
+  included), is read as NaN; a NaN or infinite dimension makes the engine treat the score as over
+  every threshold (learned scorer included), and a binding-thread rule treats an unreadable
+  `security` as a mismatch. An ABSENT effect or dimension is still zero, because in-tree producers
+  send partial objects. `http_api::extract_effect_vector` reads its keys the same way. Tested by
+  `gate_effect_tests` and by the malformed-effect run in `governance_gate_drt.rs`.
+  Still open: **unknown keys inside `effect` are ignored**, so `{"rsik": 0.9}` reads as zero; and a
+  NaN `risk_threshold` set by a non-overlay caller is not rejected at construction, so no finite
+  score is over it.
 - **An overlay can add hard denies to parent rules.** When an overlay raises
   `limits.human_approval_required` and the parent had not, `governance_overlay::merge` replaces the
-  `sop_category` of every parent Blocking / Critical rule that is not an approval rule, of every kind,
-  with `OVERLAY_DENY_TAG`. F1 therefore also cancels operator exemptions for those rules: the child
+  `sop_category` of every parent Blocking / Critical rule, of every kind, except a General approval
+  rule, with `OVERLAY_DENY_TAG` (`OVERLAY_DEFAULT_DENY_TAG` for the workload default deny; the model
+  has one hard-deny tag for both). F1 therefore also cancels operator exemptions for those rules: the child
   gate refuses an exempted action that such a rule fires on, where the parent's gate would grant it.
-  Tightening only (`overlay_merge_tightens_gate`); `harden` in `Overlay.lean` says which rules get the tag.
-- **The hard-deny tag is unauthenticated.** `OVERLAY_DENY_TAG` is a plain string in
-  `GovernanceRule::sop_category`. `RuleDistribution::merge` accepts an unsigned record with any tag
+  Tightening only (`overlay_merge_tightens_gate`); `hardenFixed` in `Overlay.lean` says which rules get the tag.
+- **The hard-deny tags are unauthenticated.** `OVERLAY_DENY_TAG` and `OVERLAY_DEFAULT_DENY_TAG` are
+  plain strings in `GovernanceRule::sop_category`. `RuleDistribution::merge` accepts an unsigned record with any tag
   (signatures only gate superseding). An unsigned gossip record carrying it on a blocking rule makes a
   gate that loads it refuse a matching action despite an exemption. Tightening only, but any peer whose
   records are merged can cancel an operator grant. No in-tree code outside the module and its tests

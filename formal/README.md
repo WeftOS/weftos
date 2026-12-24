@@ -12,8 +12,8 @@ any binary, not a cog. Plan: `docs/research/lean-governance-proofs-2026-12-08.md
 | `WeftGov/MergeLww.lean` | the merge before F2 was fixed, kept as the hazard: it converges and `merge_can_loosen` |
 | `WeftGov/Exempt.lean` | F1: `gateCurrent` (old hazard) vs `gateFixed` (owner decision, now in `gate.rs`); `firing_hard_deny_stands` |
 | `WeftGov/Glob.lean` | selectors and globs; `globsOverlap_iff` (the overlap check is exact for non-empty globs), `globsOverlap_misses_empty` |
-| `WeftGov/Overlay.lean` | A3: definitions only. Rules with selectors, the project-overlay merge (`merge` as in the Rust, `mergeFixed` as proposed) and its refusals |
-| `WeftGov/OverlayTighten.lean` | `overlay_merge_tightens` and `_gate` (tighten-only, under `Safe`), `overlay_merge_can_loosen` (defect A3-1: false without `Safe`), `overlay_mergeFixed_tightens` (no hypothesis), `merge_limits_tighten`, `append_rules_tightens` (user overlay), `overlay_deny_always_denies`, `overlay_approval_never_permits`, `parent_deny_stands`, `accepted_approval_is_disjoint`, `overlap_check_misses_denies`; mutant `merge_without_hardening_loosens` |
+| `WeftGov/Overlay.lean` | A3: definitions only. Rules with selectors, the project-overlay merge (`merge` as in the Rust, `mergeOld` as before card `8c9a26e0`) and its refusals |
+| `WeftGov/OverlayTighten.lean` | `overlay_merge_tightens` and `_gate` (tighten-only, no hypothesis), `overlay_mergeOld_can_loosen` (defect A3-1, fixed: the old merge was not), `merge_limits_tighten`, `append_rules_tightens` (user overlay), `overlay_deny_always_denies`, `overlay_approval_never_permits`, `parent_deny_stands`, `accepted_approval_is_disjoint`, `overlap_check_misses_denies`; mutant `merge_without_hardening_loosens` |
 | `WeftGov/OverlayHash.lean` | `effectiveHash_perm` (parent rules, deny entries and named approval entries in any order), and where order does show (defect A3-2): `glob_order_changes_the_rules`, `anonymous_approval_order_changes_the_rules` |
 | `WeftGov/DrtCase.lean` | PRNG, digests and rule drawing the vector tools share; no claims |
 | `tools/DrtGen.lean`, `tools/MergeDrtGen.lean`, `tools/OverlayDrtGen.lean` | write the differential-test vectors the Rust harnesses read |
@@ -45,8 +45,9 @@ the set in force and the engine verdict. The last-writer-wins merge is its mutan
 `crates/clawft-kernel/tests/overlay_merge_drt.rs` does it for `governance_overlay::merge`: 32,768
 cases (8,253 accepted) comparing acceptance, every merged rule, the limits, and the engine verdicts of
 the parent alone and of the merge on four requests each. Its mutants are a merge that does not harden
-the parent's rules and one that lets the overlay raise the threshold. Its two `#[ignore]`d tests are
-the open defects A3-1 and A3-2 (`SPEC-GAPS.md`); they FAIL when run with `scripts/build.sh test ... --ignored`.
+the parent's rules, one that keeps the approval tag on a rule of any kind, and one that lets the
+overlay raise the threshold. Its `#[ignore]`d test is the open defect A3-2 (`SPEC-GAPS.md`); it FAILS
+when run with `scripts/build.sh test ... --ignored`.
 
 Regenerate the vectors after a model change (about 40 s):
 

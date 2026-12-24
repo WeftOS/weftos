@@ -166,7 +166,8 @@ impl OverlayGate {
     fn swap(&self, mut gate: GovernanceGate, hash: [u8; 32], cell: &RuleHashCell) {
         let mut w = self.inner.write().unwrap_or_else(|e| e.into_inner());
         // Keep what the kernel configured on the running gate (exemptions,
-        // rate limit, scorer); a fresh gate would fall back to defaults.
+        // rate limit, scorer) and the quota already spent: a fresh gate would
+        // fall back to defaults and admit a rate-limited principal again.
         gate.inherit_config(&w);
         *w = gate;
         cell.set(Some(hash));
@@ -203,6 +204,21 @@ impl GateBackend for OverlayGate {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .check_detailed(agent_id, action, context)
+    }
+
+    /// As [`Self::check_detailed`]. The trait default would drop `caller`, and
+    /// with it the per-connection quota and the peer ceiling.
+    fn check_detailed_for_caller(
+        &self,
+        caller: &crate::governance::QuotaCaller<'_>,
+        agent_id: &str,
+        action: &str,
+        context: &serde_json::Value,
+    ) -> Option<crate::gate::GateVerdict> {
+        self.inner
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .check_detailed_for_caller(caller, agent_id, action, context)
     }
 }
 

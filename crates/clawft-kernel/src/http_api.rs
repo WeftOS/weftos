@@ -241,16 +241,10 @@ impl HttpApiHandler {
 /// Extract an [`EffectVector`] from the context map.
 ///
 /// Looks for keys `"risk"`, `"fairness"`, `"privacy"`, `"novelty"`,
-/// `"security"` and parses their values as f64.
+/// `"security"`. An absent key is zero; a present value that is not a
+/// number is unreadable and counts as over the threshold.
 fn extract_effect_vector(context: &HashMap<String, serde_json::Value>) -> EffectVector {
-    let f = |key: &str| -> f64 { context.get(key).and_then(|v| v.as_f64()).unwrap_or(0.0) };
-    EffectVector {
-        risk: f("risk"),
-        fairness: f("fairness"),
-        privacy: f("privacy"),
-        novelty: f("novelty"),
-        security: f("security"),
-    }
+    EffectVector::from_declared(|key| context.get(key))
 }
 
 // ── Route dispatch helper ─────────────────────────────────────
@@ -467,5 +461,15 @@ mod tests {
         assert!((ev.risk - 0.7).abs() < f64::EPSILON);
         assert!((ev.security - 0.3).abs() < f64::EPSILON);
         assert!((ev.fairness - 0.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn an_unreadable_dimension_is_not_scored_as_zero() {
+        let mut ctx = HashMap::new();
+        ctx.insert("risk".into(), serde_json::json!("0.95"));
+        ctx.insert("security".into(), serde_json::Value::Null);
+        let ev = extract_effect_vector(&ctx);
+        assert!(ev.risk.is_nan() && ev.security.is_nan(), "{ev:?}");
+        assert!(ev.fairness.abs() < f64::EPSILON, "an absent one stays zero");
     }
 }

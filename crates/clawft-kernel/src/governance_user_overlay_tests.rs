@@ -8,9 +8,9 @@ use crate::governance::{
     GovernanceDecision, GovernanceEngine, GovernanceRequest, GovernanceRule, RuleSeverity,
 };
 use crate::governance_overlay::{
-    Overlay, OverlayError, load_user_overlay_rules, user_overlay_rules,
+    Overlay, OverlayError, load_user_overlay_rules, merge, user_overlay_rules,
 };
-use crate::governance_overlay_tests::{engine_of, ov, rule};
+use crate::governance_overlay_tests::{engine_of, ov, parent_with, rule};
 use crate::parent_policy::parent_rules_hash;
 use clawft_types::config::overlay::Limits;
 
@@ -106,4 +106,43 @@ fn the_user_overlay_can_only_tighten() {
             .expect_err(toml);
         assert_eq!(err.key(), key, "{toml}: {err}");
     }
+}
+
+fn ids(rules: &[GovernanceRule]) -> Vec<&str> {
+    rules.iter().map(|r| r.id.as_str()).collect()
+}
+
+fn approval(actions: &str) -> Overlay {
+    ov(&format!("[[require_approval]]\nactions = [{actions}]\n"))
+}
+
+#[test]
+fn unnamed_approvals_in_user_and_project_overlays_get_distinct_ids() {
+    let mut base = genesis();
+    base.extend(user_overlay_rules(&base, &approval("\"net.fetch\"")).expect("user overlay"));
+
+    let parent = parent_with(base, Limits::default(), 1);
+    let child = merge(&parent, &approval("\"cron.add\"")).expect("project overlay");
+    assert_eq!(ids(&child.rules)[2..], ["overlay.approval[0]", "overlay.approval[0]#2"]);
+
+    let parent = parent_with(child.rules, child.limits, 2);
+    let grandchild = merge(&parent, &approval("\"tool.write\"")).expect("nested overlay");
+    assert_eq!(ids(&grandchild.rules)[4..], ["overlay.approval[0]#3"]);
+
+    let e = engine_of(grandchild.rules, 0.7, false);
+    for action in ["net.fetch", "cron.add", "tool.write"] {
+        let d = ask(&e, "agent-1", action);
+        assert!(matches!(d, GovernanceDecision::EscalateToHuman(_)), "{action}: {d:?}");
+    }
+}
+
+#[test]
+fn a_generated_approval_id_that_does_not_collide_is_unchanged() {
+    // Several globs expand to `[0][0]`, `[0][1]`, which the parent does not
+    // hold, so this merge was accepted before and keeps its ids.
+    let mut base = genesis();
+    base.extend(user_overlay_rules(&base, &approval("\"net.fetch\"")).expect("user overlay"));
+    let parent = parent_with(base, Limits::default(), 1);
+    let child = merge(&parent, &approval("\"cron.add\", \"cron.remove\"")).expect("merge");
+    assert_eq!(ids(&child.rules)[3..], ["overlay.approval[0][0]", "overlay.approval[0][1]"]);
 }

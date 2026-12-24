@@ -13,7 +13,8 @@ Abstractions (see `formal/SPEC-GAPS.md`):
 * a threshold is the IEEE-754 bit pattern of a non-negative `f64`, on which the order of the numbers
   is the order of `Nat`. NaN and negative overlay values have a bit pattern above `one`, so the range
   check refuses them as Rust does (`-0.0` is the exception; read it as `0.0`);
-* a request's score is `none` when it exceeds nothing (NaN or negative);
+* a request's score is `none` when it is unreadable or not finite, which the engine counts as over
+  every threshold (card `664c81f2`);
 * whether a browser or binding-thread rule fires is an arbitrary function `Pred` of the rule's kind,
   id and description and the request: everything those two Rust functions read;
 * a refusal is `none`: which error is reported, and in which order, is not modelled.
@@ -55,7 +56,7 @@ def defaultRisk : Nat := 0x3FE6666666666666
 def exceeds (q : Req) (risk : Nat) : Bool :=
   match q.score with
   | some s => decide (risk < s)
-  | none => false
+  | none => true
 
 def idChar (c : Char) : Bool :=
   c.isAlphanum || c == '.' || c == '_' || c == '-' || c == ':'
@@ -229,13 +230,26 @@ def expand (base : Str) (actions : List Str) (reason : Str) (tag : Tag) (princip
 def DenyEntry.rules (d : DenyEntry) : List RawRule :=
   expand d.id d.actions d.reason .deny d.principal
 
-def approvalId (i : Nat) : Str := "overlay.approval[".toList ++ nat i ++ [']']
+/-- The `k`-th candidate base id of the `i`-th approval entry: `overlay.approval[i]`, then `…#2`,
+`…#3`. -/
+def approvalId (i k : Nat) : Str :=
+  "overlay.approval[".toList ++ nat i ++ [']'] ++ (if k == 0 then [] else '#' :: nat (k + 1))
 
-def ApprovalEntry.rules (a : ApprovalEntry) (i : Nat) : List RawRule :=
-  expand (a.id.getD (approvalId i)) a.actions a.reason .approval a.principal
+/-- `unnamed_approval_id`: the first candidate whose rule ids the parent does not hold. The Rust
+loops; `taken.length + 1` candidates are enough because no two share a rule id. The fallback is
+therefore never used (not proved), and the collision check would refuse it. -/
+def freeApprovalId (taken : List Str) (i count : Nat) : Str :=
+  (((List.range (taken.length + 1)).map (approvalId i)).find? fun base =>
+    (List.range count).all fun n => !taken.contains (normId (globId base count n))).getD
+      (approvalId i 0)
 
-def Overlay.added (o : Overlay) : List RawRule :=
-  o.deny.flatMap DenyEntry.rules ++ o.approval.zipIdx.flatMap fun (a, i) => a.rules i
+/-- `taken` is the parent's rule ids, which only an entry without an id looks at. -/
+def ApprovalEntry.rules (taken : List Str) (a : ApprovalEntry) (i : Nat) : List RawRule :=
+  expand (a.id.getD (freeApprovalId taken i a.actions.length)) a.actions a.reason .approval
+    a.principal
+
+def Overlay.added (o : Overlay) (taken : List Str) : List RawRule :=
+  o.deny.flatMap DenyEntry.rules ++ o.approval.zipIdx.flatMap fun (a, i) => a.rules taken i
 
 /-! ## The merge -/
 
@@ -259,13 +273,13 @@ def Overlay.approvalGlobs (o : Overlay) : List Str := o.approval.flatMap (·.act
 def Overlay.shapeOk (o : Overlay) : Bool :=
   o.wellFormed && o.ids.all validId && decide (o.ids.map normId).Nodup &&
     o.deny.all (fun d => actionsOk d.actions && principalOk d.principal) &&
-    o.approval.all (fun a => actionsOk a.actions && principalOk a.principal) &&
-    decide (o.added.map fun r => normId r.id).Nodup
+    o.approval.all (fun a => actionsOk a.actions && principalOk a.principal)
 
-/-- Checks of the overlay against the parent's rules. -/
+/-- Checks of the overlay and its rules against the parent's rules. -/
 def Overlay.fitsRules (o : Overlay) (p : Parent) : Bool :=
   o.ids.all (fun i => !p.ids.contains (normId i)) &&
-    o.added.all (fun r => !p.ids.contains (normId r.id)) &&
+    decide ((o.added p.ids).map fun r => normId r.id).Nodup &&
+    (o.added p.ids).all (fun r => !p.ids.contains (normId r.id)) &&
     o.approvalGlobs.all fun g => p.denyGlobs.all fun d => !globsOverlap g d
 
 def accepts (p : Parent) (o : Overlay) : Bool :=
@@ -275,27 +289,29 @@ def accepts (p : Parent) (o : Overlay) : Bool :=
 def raised (p : Parent) (o : Overlay) : Bool :=
   (mergeLimits p o.limits).human == some true && p.limits.human != some true
 
-/-- What `merge` does to each parent rule when the flag is raised: blocking rules that are not
-approval rules become hard denies. As in the Rust today, the rule KIND is not looked at. -/
-def harden (r : RawRule) : RawRule :=
-  if r.sev == .blocking && r.tag != .approval then { r with tag := .deny } else r
-
-/-- The merge, with the hardening step as a parameter so that variants can be compared. -/
-def mergeWith (h : RawRule → RawRule) (p : Parent) (o : Overlay) : Option Effective :=
-  if accepts p o then
-    some ⟨(if raised p o then p.rules.map h else p.rules) ++ o.added, mergeLimits p o.limits⟩
-  else none
-
-/-- `governance_overlay::merge` as it is in the Rust. -/
-def merge : Parent → Overlay → Option Effective := mergeWith harden
-
-/-- The proposed fix: only a GENERAL approval rule keeps its tag. The engine never reads the
-approval tag on a browser or binding-thread rule; there it is an ordinary block. -/
+/-- What `merge` does to each parent rule when the flag is raised: every blocking rule becomes a
+hard deny, except a GENERAL approval rule. The engine never reads the approval tag on a browser or
+binding-thread rule; there it is an ordinary block. -/
 def hardenFixed (r : RawRule) : RawRule :=
   if r.sev == .blocking && !(r.tag == .approval && r.kind == .general) then
     { r with tag := .deny }
   else r
 
-def mergeFixed : Parent → Overlay → Option Effective := mergeWith hardenFixed
+/-- The hardening step before card `8c9a26e0`, which did not look at the rule KIND. Kept as the
+documented hazard (`overlay_mergeOld_can_loosen`); nothing in the Rust does this now. -/
+def hardenOld (r : RawRule) : RawRule :=
+  if r.sev == .blocking && r.tag != .approval then { r with tag := .deny } else r
+
+/-- The merge, with the hardening step as a parameter so that variants can be compared. -/
+def mergeWith (h : RawRule → RawRule) (p : Parent) (o : Overlay) : Option Effective :=
+  if accepts p o then
+    some ⟨(if raised p o then p.rules.map h else p.rules) ++ o.added p.ids, mergeLimits p o.limits⟩
+  else none
+
+/-- `governance_overlay::merge` as it is in the Rust. -/
+def merge : Parent → Overlay → Option Effective := mergeWith hardenFixed
+
+/-- The merge before card `8c9a26e0`. -/
+def mergeOld : Parent → Overlay → Option Effective := mergeWith hardenOld
 
 end WeftGov

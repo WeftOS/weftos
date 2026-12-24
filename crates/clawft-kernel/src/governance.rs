@@ -16,6 +16,7 @@
 //! `GovernanceDecision::Permit` (open governance).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use tracing::debug;
@@ -141,6 +142,11 @@ pub const OVERLAY_DENY_TAG: &str = "project-overlay:deny";
 /// D8). A matching blocking rule yields `EscalateToHuman` even when the
 /// engine-wide `human_approval_required` flag is off.
 pub const OVERLAY_APPROVAL_TAG: &str = "project-overlay:approval";
+
+/// `sop_category` of a workload default-deny rule that an overlay hardened.
+/// The engine treats it as [`OVERLAY_DENY_TAG`]; `WorkloadGate` still treats
+/// it as the default-deny rule, which a matching permit lifts.
+pub const OVERLAY_DEFAULT_DENY_TAG: &str = "project-overlay:workload.default_deny";
 
 impl GovernanceRule {
     /// Get rules by SOP category from a slice of rules.
@@ -376,6 +382,10 @@ impl std::fmt::Display for RuleSeverity {
 /// Each dimension is scored from 0.0 (no impact) to 1.0 (maximum impact).
 /// The magnitude of the vector determines whether an action exceeds
 /// the environment's governance threshold.
+///
+/// A dimension that is not a finite number is **unreadable**: the engine
+/// counts the whole effect as over every threshold. An absent dimension
+/// is zero.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EffectVector {
     /// Risk score: probability of negative outcome.
@@ -400,6 +410,45 @@ pub struct EffectVector {
 }
 
 impl EffectVector {
+    /// `true` when every dimension is a finite number.
+    pub fn is_finite(&self) -> bool {
+        [
+            self.risk,
+            self.fairness,
+            self.privacy,
+            self.novelty,
+            self.security,
+        ]
+        .iter()
+        .all(|dimension| dimension.is_finite())
+    }
+
+    /// Read declared dimensions through `get`. An absent one is zero; a
+    /// present one that is not a number is unreadable (NaN).
+    pub(crate) fn from_declared<'a>(
+        get: impl Fn(&str) -> Option<&'a serde_json::Value>,
+    ) -> Self {
+        let read = |key| get(key).map_or(0.0, |v| v.as_f64().unwrap_or(f64::NAN));
+        Self {
+            risk: read("risk"),
+            fairness: read("fairness"),
+            privacy: read("privacy"),
+            novelty: read("novelty"),
+            security: read("security"),
+        }
+    }
+
+    /// An effect that was declared but could not be read at all.
+    pub(crate) fn unreadable() -> Self {
+        Self {
+            risk: f64::NAN,
+            fairness: f64::NAN,
+            privacy: f64::NAN,
+            novelty: f64::NAN,
+            security: f64::NAN,
+        }
+    }
+
     /// Compute the magnitude of the effect vector (L2 norm).
     ///
     /// Preserved as the stable hardcoded scalar. The EML-backed variant
@@ -951,16 +1000,34 @@ fn apply_binding_thread_rule(
         .get("binding_thread_status")
         .map(|s| s.as_str())
         .unwrap_or("");
+    let effect = &request.effect;
     let mismatch = status == "mismatch"
         // Agent loop / KernelEffectGate signal mismatch via elevated
         // security effect from `effect_for_binding_thread(false)`.
-        || request.effect.security >= 0.99
-        || (status.is_empty() && request.effect.magnitude() > 0.8);
+        // An unreadable security value could be that signal.
+        || !effect.security.is_finite()
+        || effect.security >= 0.99
+        || (status.is_empty() && over_threshold(effect.magnitude(), 0.8));
 
     if mismatch {
         Some(BINDING_THREAD_MISMATCH_REASON.to_string())
     } else {
         None
+    }
+}
+
+/// Whether a score is over `threshold`. A score that is not finite is over
+/// every threshold, including an infinite or NaN one.
+fn over_threshold(score: f64, threshold: f64) -> bool {
+    !score.is_finite() || score > threshold
+}
+
+/// A score as decision reasons print it.
+fn score_text(score: f64) -> String {
+    if score.is_finite() {
+        format!("{score:.2}")
+    } else {
+        "unreadable or non-finite".to_owned()
     }
 }
 
@@ -1112,10 +1179,12 @@ pub struct GovernanceEngine {
     rules: Vec<GovernanceRule>,
     risk_threshold: f64,
     human_approval_required: bool,
-    /// Per-principal evaluation rate limiter (WEFT-148).
-    eval_limiter: crate::rate_limit::KeyedRateLimiter,
+    /// Per-principal evaluation rate limiter (WEFT-148). Shared with the
+    /// engine that replaces this one, so a rule rebuild keeps what is spent.
+    eval_limiter: Arc<crate::rate_limit::KeyedRateLimiter>,
     /// Aggregate evaluation ceiling per socket peer, across connections.
-    peer_limiter: crate::rate_limit::KeyedRateLimiter,
+    /// Shared like `eval_limiter`.
+    peer_limiter: Arc<crate::rate_limit::KeyedRateLimiter>,
     /// Optional learned scorer (Finding #5). When `None` the engine
     /// scores effect vectors with the hardcoded L2 norm; when set and
     /// trained the scorer's learned composite is used instead.
@@ -1133,12 +1202,12 @@ impl GovernanceEngine {
             rules: Vec::new(),
             risk_threshold,
             human_approval_required,
-            eval_limiter: crate::rate_limit::KeyedRateLimiter::new(
+            eval_limiter: Arc::new(crate::rate_limit::KeyedRateLimiter::new(
                 crate::rate_limit::DEFAULT_GOVERNANCE_EVAL_RATE,
-            ),
-            peer_limiter: crate::rate_limit::KeyedRateLimiter::new(
+            )),
+            peer_limiter: Arc::new(crate::rate_limit::KeyedRateLimiter::new(
                 crate::rate_limit::DEFAULT_GOVERNANCE_PEER_EVAL_RATE,
-            ),
+            )),
             #[cfg(feature = "ecc")]
             scorer: None,
         }
@@ -1153,12 +1222,12 @@ impl GovernanceEngine {
             rules: Vec::new(),
             risk_threshold: 1.0,
             human_approval_required: false,
-            eval_limiter: crate::rate_limit::KeyedRateLimiter::new(
+            eval_limiter: Arc::new(crate::rate_limit::KeyedRateLimiter::new(
                 crate::rate_limit::DEFAULT_GOVERNANCE_EVAL_RATE,
-            ),
-            peer_limiter: crate::rate_limit::KeyedRateLimiter::new(
+            )),
+            peer_limiter: Arc::new(crate::rate_limit::KeyedRateLimiter::new(
                 crate::rate_limit::DEFAULT_GOVERNANCE_PEER_EVAL_RATE,
-            ),
+            )),
             #[cfg(feature = "ecc")]
             scorer: None,
         }
@@ -1256,13 +1325,13 @@ impl GovernanceEngine {
         self.rules.push(rule);
     }
 
-    /// Take over the runtime configuration of the engine this one replaces
-    /// (evaluation rate limit and, under `ecc`, the learned scorer). Rules and
-    /// thresholds are not touched.
+    /// Take over the runtime state of the engine this one replaces: the rate
+    /// limiters (limits and what each caller has already spent) and, under
+    /// `ecc`, the learned scorer. Rules and thresholds are not touched.
     #[cfg(feature = "exochain")]
     pub(crate) fn inherit_config(&mut self, old: &GovernanceEngine) {
-        self.set_eval_rate_limit(old.eval_rate_limit());
-        self.set_peer_eval_rate_limit(old.peer_eval_rate_limit());
+        self.eval_limiter = Arc::clone(&old.eval_limiter);
+        self.peer_limiter = Arc::clone(&old.peer_limiter);
         #[cfg(feature = "ecc")]
         {
             self.scorer = old.scorer.clone();
@@ -1338,12 +1407,13 @@ impl GovernanceEngine {
         self.evaluate_flagged(request, caller).0
     }
 
-    /// [`Self::evaluate_for_caller`], also saying whether an overlay hard deny
-    /// ([`OVERLAY_DENY_TAG`]) stands behind the verdict. The gate must not let
-    /// an operator exemption override one (F1, `formal/WeftGov/Exempt.lean`).
+    /// [`Self::evaluate_for_caller`], also saying whether the verdict is final:
+    /// no operator exemption may override it. Two verdicts are:
     ///
-    /// A rate-limited request is refused before its rules run, so there the
-    /// flag is set whenever a hard-deny rule selects the request at all.
+    /// - one with an overlay hard deny ([`OVERLAY_DENY_TAG`]) behind it (F1,
+    ///   `formal/WeftGov/Exempt.lean`);
+    /// - a rate-limit refusal, per principal or per peer. An exemption lifts
+    ///   what a rule says about an action, not the quota.
     pub(crate) fn evaluate_flagged(
         &self,
         request: &GovernanceRequest,
@@ -1379,13 +1449,6 @@ impl GovernanceEngine {
             } else {
                 format!("evaluation quota exceeded for principal '{principal}'")
             };
-            // Iterate in place: this is the path a flood takes.
-            let hard = self.rules.iter().any(|r| {
-                r.active
-                    && matches!(r.severity, RuleSeverity::Blocking | RuleSeverity::Critical)
-                    && r.sop_category.as_deref() == Some(OVERLAY_DENY_TAG)
-                    && r.selectors_match(request)
-            });
             let refused = GovernanceResult {
                 decision: GovernanceDecision::Deny(format!("rate limited: {why}")),
                 evaluated_rules: Vec::new(),
@@ -1393,14 +1456,11 @@ impl GovernanceEngine {
                 threshold_exceeded: false,
                 principal: Some(attributed),
             };
-            return (refused, hard);
+            return (refused, true);
         }
 
-        #[cfg(feature = "ecc")]
-        let magnitude = request.effect.score(self.scorer.as_ref());
-        #[cfg(not(feature = "ecc"))]
-        let magnitude = request.effect.score();
-        let threshold_exceeded = magnitude > self.risk_threshold;
+        let magnitude = self.scored(&request.effect);
+        let threshold_exceeded = over_threshold(magnitude, self.risk_threshold);
 
         let mut evaluated_rules = Vec::new();
         let mut has_warning = false;
@@ -1437,7 +1497,10 @@ impl GovernanceEngine {
                     ) {
                         has_blocking = true;
                         other_blocking = true;
-                        hard_deny |= rule.sop_category.as_deref() == Some(OVERLAY_DENY_TAG);
+                        hard_deny |= matches!(
+                            rule.sop_category.as_deref(),
+                            Some(OVERLAY_DENY_TAG | OVERLAY_DEFAULT_DENY_TAG)
+                        );
                         note_blocking_reason(&mut blocking_reason, reason);
                     } else {
                         // Non-blocking browser_policy only records a warning;
@@ -1455,7 +1518,10 @@ impl GovernanceEngine {
                         RuleSeverity::Blocking | RuleSeverity::Critical => {
                             has_blocking = true;
                             other_blocking = true;
-                            hard_deny |= rule.sop_category.as_deref() == Some(OVERLAY_DENY_TAG);
+                            hard_deny |= matches!(
+                            rule.sop_category.as_deref(),
+                            Some(OVERLAY_DENY_TAG | OVERLAY_DEFAULT_DENY_TAG)
+                        );
                             // Canonical reason: a binding-thread block always
                             // supplies the decision text (first one wins among
                             // binding-thread rules), regardless of rule order.
@@ -1480,7 +1546,7 @@ impl GovernanceEngine {
                     if applies {
                         has_blocking = true;
                         match rule.sop_category.as_deref() {
-                            Some(OVERLAY_DENY_TAG) => hard_deny = true,
+                            Some(OVERLAY_DENY_TAG | OVERLAY_DEFAULT_DENY_TAG) => hard_deny = true,
                             Some(OVERLAY_APPROVAL_TAG) => needs_approval = true,
                             _ => other_blocking = true,
                         }
@@ -1491,8 +1557,10 @@ impl GovernanceEngine {
                             )
                         } else {
                             format!(
-                                "rule '{}': effect magnitude {magnitude:.2} > threshold {:.2}",
-                                rule.id, self.risk_threshold
+                                "rule '{}': effect magnitude {} > threshold {:.2}",
+                                rule.id,
+                                score_text(magnitude),
+                                self.risk_threshold
                             )
                         };
                         note_blocking_reason(&mut blocking_reason, reason);
@@ -1515,7 +1583,8 @@ impl GovernanceEngine {
             }
         } else if threshold_exceeded && has_warning {
             GovernanceDecision::PermitWithWarning(format!(
-                "effect magnitude {magnitude:.2} approaches threshold {:.2}",
+                "effect magnitude {} approaches threshold {:.2}",
+                score_text(magnitude),
                 self.risk_threshold
             ))
         } else {
@@ -1530,6 +1599,18 @@ impl GovernanceEngine {
             principal: Some(attributed),
         };
         (result, hard_deny)
+    }
+
+    /// The score a decision compares with its threshold: NaN when any
+    /// dimension is unreadable, so no learned scorer can hide one.
+    fn scored(&self, effect: &EffectVector) -> f64 {
+        if !effect.is_finite() {
+            return f64::NAN;
+        }
+        #[cfg(feature = "ecc")]
+        return effect.score(self.scorer.as_ref());
+        #[cfg(not(feature = "ecc"))]
+        effect.score()
     }
 
     /// Active browser_policy rules only.
@@ -1599,14 +1680,12 @@ impl GovernanceEngine {
         // Apply environment-scoped magnitude check on top.
         //
         // NOTE(eml-swap): wired — Finding #5 (GovernanceScorerModel).
-        #[cfg(feature = "ecc")]
-        let magnitude = request.effect.score(self.scorer.as_ref());
-        #[cfg(not(feature = "ecc"))]
-        let magnitude = request.effect.score();
-        if magnitude > adjusted_threshold {
+        let magnitude = self.scored(&request.effect);
+        if over_threshold(magnitude, adjusted_threshold) {
             result.threshold_exceeded = true;
             result.decision = GovernanceDecision::Deny(format!(
-                "effect magnitude {magnitude:.2} exceeds {} environment threshold {adjusted_threshold:.2}",
+                "effect magnitude {} exceeds {} environment threshold {adjusted_threshold:.2}",
+                score_text(magnitude),
                 env.class,
             ));
         }

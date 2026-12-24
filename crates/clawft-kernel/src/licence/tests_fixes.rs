@@ -259,7 +259,8 @@ async fn paging_stops_at_max_pages() {
     let b = tnode_with("node-b", Arc::new(AdmitAll), LicenceExchangeConfig { max_pages: 2, ..quiet_cfg() });
     link(&a, &b, true);
     b.ex.sync_peer("node-a").await;
-    wait_for("two pages", || held(&b) == 256).await;
+    // 256 entries, each a signature check and a fsync'd save.
+    wait_for_long("two pages", || held(&b) == 256).await;
     settle().await;
     assert_eq!(held(&b), 256, "a third page is not asked for");
     assert!(b.ex.pending.is_empty());

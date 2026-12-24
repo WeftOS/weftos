@@ -293,25 +293,37 @@ async fn another_kinds_workload_is_refused() {
 #[tokio::test]
 async fn a_leader_that_never_answers_fails_the_start_and_is_killed() {
     require_python!();
-    let r = rig_with(&[("STUB_NO_LISTEN", "1")]);
-    let h = r.load("bot-a", GRACE, Duration::from_millis(600)).await;
-    let t = Instant::now();
-    let e = r.rt.start(&h).await.unwrap_err();
-    assert!(
-        matches!(&e, RuntimeError::Backend(m) if m.contains("did not answer")),
-        "{e:?}"
-    );
-    assert!(
-        t.elapsed() < Duration::from_secs(8),
-        "the wait is bounded: {:?}",
-        t.elapsed()
-    );
-    let pid = read_num(&r.home("bot-a"), "pid.txt");
-    assert!(
-        gone(&r.home("bot-a"), pid).await,
-        "the failed start left its process behind"
-    );
-    assert_eq!(r.rt.status(&h).await.state, InstanceState::Exited);
+    // The startup wait also has to cover the stub's own start-up, which takes
+    // seconds on a loaded machine. A stub stopped before it wrote its pid and
+    // beat proves nothing about the kill, so that attempt is repeated with a
+    // longer wait. Every attempt must still fail the start in bounded time.
+    for wait in [600, 3_000, 15_000, 60_000].map(Duration::from_millis) {
+        let r = rig_with(&[("STUB_NO_LISTEN", "1")]);
+        let h = r.load("bot-a", GRACE, wait).await;
+        let t = Instant::now();
+        let e = r.rt.start(&h).await.unwrap_err();
+        assert!(
+            matches!(&e, RuntimeError::Backend(m) if m.contains("did not answer")),
+            "{e:?}"
+        );
+        assert!(
+            t.elapsed() < wait + Duration::from_millis(7_400),
+            "the wait is bounded: {:?}",
+            t.elapsed()
+        );
+        assert_eq!(r.rt.status(&h).await.state, InstanceState::Exited);
+        // The beat starts after the pid is written.
+        if !r.home("bot-a").join("beat").exists() {
+            continue;
+        }
+        let pid = read_num(&r.home("bot-a"), "pid.txt");
+        assert!(
+            gone(&r.home("bot-a"), pid).await,
+            "the failed start left its process behind"
+        );
+        return;
+    }
+    panic!("the stub leader never started, even with the longest startup wait");
 }
 
 #[tokio::test]

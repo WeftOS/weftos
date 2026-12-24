@@ -70,14 +70,23 @@ pub(crate) struct Running {
 }
 
 pub(crate) fn start(f: &Fixture) -> Running {
+    start_with(f, |g| {
+        g.with_eval_rate_limit(crate::rate_limit::RateLimitConfig::unlimited())
+    })
+}
+
+/// [`start`] with the boot gate configured by `configure` instead of given an
+/// unlimited quota.
+pub(crate) fn start_with(
+    f: &Fixture,
+    configure: impl FnOnce(GovernanceGate) -> GovernanceGate,
+) -> Running {
     let prepared = prepare(&f.paths).unwrap();
     let cm = Arc::new(ChainManager::new(0, 1000));
     prepared.commit(&cm).unwrap();
     prepared.install_provider(&cm);
     let (threshold, human) = prepared.engine_params();
-    let mut gate = GovernanceGate::new(threshold, human)
-        .with_chain(Arc::clone(&cm))
-        .with_eval_rate_limit(crate::rate_limit::RateLimitConfig::unlimited());
+    let mut gate = configure(GovernanceGate::new(threshold, human).with_chain(Arc::clone(&cm)));
     for r in prepared.rules().iter().cloned() {
         gate = gate.add_rule(r);
     }

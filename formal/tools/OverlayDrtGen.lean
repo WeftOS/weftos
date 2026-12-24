@@ -60,7 +60,8 @@ def binding : String := "soul.binding_thread_intact"
 def sevs : Array Sev := #[.advisory, .warning, .blocking, .blocking, .blocking, .blocking]
 def tags : Array Tag := #[.none, .none, .deny, .approval, .none]
 def parentIds : Array Str :=
-  #["p1", "P2 ", spawn, binding, "d1", "overlay.approval[0]", "d2[0]", "x-9"].map str
+  #["p1", "P2 ", spawn, binding, "d1", "overlay.approval[0]", "d2[0]", "x-9",
+    "overlay.approval[0]#2"].map str
 def parentActions : Array (Option Str) :=
   opts 3 ["", "tool.*", spawn, "workload.place*", "net.fetch", "a*b", "*"]
 def tools : Array (Option Str) := opts 4 ["agent_spawn", "sh*"]
@@ -206,9 +207,6 @@ def Case.outcome (c : Case) : String :=
     ";".intercalate (e.rules.map ruleText) ++ "#" ++ limitsText e.limits ++ "#" ++
       ",".intercalate ((c.pairs e).map fun (a, b) => s!"{a}{b}")
 
-def Case.safe (c : Case) : Bool :=
-  !raised c.parent c.overlay || c.parent.rules.all RawRule.approvalIsGeneral
-
 def main (args : List String) : IO Unit := do
   let [path] := args | throw (IO.userError "usage: OverlayDrtGen <output file>")
   let out ← IO.FS.Handle.mk path .write
@@ -222,7 +220,7 @@ def main (args : List String) : IO Unit := do
   let mut accepted := 0
   let mut raisedCount := 0
   let mut stricter := 0
-  let mut looser := 0
+  let mut looserOld := 0
   for b in [0:blocks] do
     let mut h := fnvInit
     for i in [0:blockSize] do
@@ -234,8 +232,10 @@ def main (args : List String) : IO Unit := do
         for (p, m) in c.pairs e do
           if p < m then stricter := stricter + 1
           if m < p then
-            looser := looser + 1
-            if c.safe then throw (IO.userError s!"case {b * blockSize + i} contradicts the theorem")
+            throw (IO.userError s!"case {b * blockSize + i} contradicts overlay_merge_tightens")
+      if let some e := mergeOld c.parent c.overlay then
+        looserOld := looserOld + (c.pairs e).countP fun (p, m) => m < p
     out.putStrLn s!"BLOCK\t{b}\t{hex h}"
   IO.println s!"cases={blocks * blockSize} accepted={accepted} raised={raisedCount} \
-    verdicts stricter={stricter} looser={looser} (all looser ones outside `Safe`)"
+    verdicts stricter={stricter} looser=0; the merge before card 8c9a26e0: looser={looserOld}"
+  if looserOld == 0 then throw (IO.userError "no case separates the merge from the old one")
