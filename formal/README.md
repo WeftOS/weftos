@@ -11,8 +11,12 @@ any binary, not a cog. Plan: `docs/research/lean-governance-proofs-2026-12-08.md
 | `WeftGov/Merge.lean` | F2: `RuleDistribution::merge` as set union: `Store.join_comm`, `_assoc`, `_idem`, `receiveAll_ext` (order and repeats do not matter), `unauthorised_never_loosens` (engine) and `_gate`, `mixed_unauthorised_never_loosens` (mixed into signed traffic), `evaluate_rules?_eq` (dropped records); mutant `naive_filter_diverges` |
 | `WeftGov/MergeLww.lean` | the merge before F2 was fixed, kept as the hazard: it converges and `merge_can_loosen` |
 | `WeftGov/Exempt.lean` | F1: `gateCurrent` (old hazard) vs `gateFixed` (owner decision, now in `gate.rs`); `firing_hard_deny_stands` |
-| `WeftGov/DrtCase.lean` | input generation the two vector tools share; no claims |
-| `tools/DrtGen.lean`, `tools/MergeDrtGen.lean` | write the differential-test vectors the Rust harnesses read |
+| `WeftGov/Glob.lean` | selectors and globs; `globsOverlap_iff` (the overlap check is exact for non-empty globs), `globsOverlap_misses_empty` |
+| `WeftGov/Overlay.lean` | A3: definitions only. Rules with selectors, the project-overlay merge (`merge` as in the Rust, `mergeFixed` as proposed) and its refusals |
+| `WeftGov/OverlayTighten.lean` | `overlay_merge_tightens` and `_gate` (tighten-only, under `Safe`), `overlay_merge_can_loosen` (defect A3-1: false without `Safe`), `overlay_mergeFixed_tightens` (no hypothesis), `merge_limits_tighten`, `append_rules_tightens` (user overlay), `overlay_deny_always_denies`, `overlay_approval_never_permits`, `parent_deny_stands`, `accepted_approval_is_disjoint`, `overlap_check_misses_denies`; mutant `merge_without_hardening_loosens` |
+| `WeftGov/OverlayHash.lean` | `effectiveHash_perm` (parent rules, deny entries and named approval entries in any order), and where order does show (defect A3-2): `glob_order_changes_the_rules`, `anonymous_approval_order_changes_the_rules` |
+| `WeftGov/DrtCase.lean` | PRNG, digests and rule drawing the vector tools share; no claims |
+| `tools/DrtGen.lean`, `tools/MergeDrtGen.lean`, `tools/OverlayDrtGen.lean` | write the differential-test vectors the Rust harnesses read |
 | `tools/axiom-audit.sh`, `tools/AxiomAudit.lean` | fails on `sorry`, `native_decide`, a build warning, a project `axiom`, any axiom outside `propext` / `Quot.sound` / `Classical.choice`, an unimported source, or zero theorems |
 
 ## Build
@@ -38,6 +42,12 @@ target compares the gate, with and without an operator exemption, against `gateF
 cases of unsigned, signed and forged records with real Ed25519 signatures, comparing the held set,
 the set in force and the engine verdict. The last-writer-wins merge is its mutant.
 
+`crates/clawft-kernel/tests/overlay_merge_drt.rs` does it for `governance_overlay::merge`: 32,768
+cases (8,253 accepted) comparing acceptance, every merged rule, the limits, and the engine verdicts of
+the parent alone and of the merge on four requests each. Its mutants are a merge that does not harden
+the parent's rules and one that lets the overlay raise the threshold. Its two `#[ignore]`d tests are
+the open defects A3-1 and A3-2 (`SPEC-GAPS.md`); they FAIL when run with `scripts/build.sh test ... --ignored`.
+
 Regenerate the vectors after a model change (about 40 s):
 
 ```sh
@@ -45,11 +55,13 @@ cd formal
 lake build
 lake env lean --run tools/DrtGen.lean ../crates/clawft-kernel/tests/data/governance_drt_v1.txt
 lake env lean --run tools/MergeDrtGen.lean ../crates/clawft-kernel/tests/data/rule_merge_drt_v1.txt
+lake env lean --run tools/OverlayDrtGen.lean ../crates/clawft-kernel/tests/data/overlay_merge_drt_v1.txt
 ```
 
 A changed vector file means the model's behaviour changed; review it as such. The PRNG and case
 encoding exist twice (`WeftGov/DrtCase.lean`, `tests/support/drt_rules.rs`); the `GOLD` lines check they
-agree. The G0 rule sets exist twice too (`tools/DrtGen.lean`, `tests/support/g0_domain.rs`).
+agree. The G0 rule sets exist twice too (`tools/DrtGen.lean`, `tests/support/g0_domain.rs`), and so do the
+overlay tables (`tools/OverlayDrtGen.lean`, `tests/support/overlay_cases.rs`).
 
 ## Chain replication (A4)
 
@@ -66,12 +78,13 @@ What a node accepts from a peer. Gaps and open defects: `SPEC-GAPS.md`, section 
 
 **What a `ReplicaProof` establishes**, if signatures cannot be forged: the trusted signer signed this
 `(chain id, sequence, hash)`, and the batch recomputes and links up to it. If that signer only signs
-heads of its own linked log, then after an accepted event the receiver's whole history is the signer's,
-in every field the hash covers (given `NoCollision`, and no NUL in `source` or `kind`, which replication
-refuses). That is `accepted_history_is_the_signers`, about one event (`append_signed`). A batch can
-apply part of itself; `applyBatch_history_is_the_signers_prefix` says that whenever it changed anything,
-the receiver's whole history is the signer's up to some point, not necessarily up to the signed head.
-Replication is not wired in production: only tests call it.
+heads of its own linked log, then after an event accepted by the single-event rule (`acceptSigned`,
+`append_signed`) the receiver's whole history is the signer's in every field the hash covers (given
+`NoCollision`, and no NUL in `source` or `kind`, which replication refuses). That is
+`accepted_history_is_the_signers`. A batch (`applyBatch`) can stop part way;
+`applyBatch_history_is_the_signers_prefix` says that whenever it changed anything, the receiver's whole
+history is the signer's up to some point, not necessarily up to the signed head.
+Replication is not wired in production today: only tests call it.
 **What it does not**: who authored an event, that the events are true or allowed, that the head is
 recent, that the batch fits this receiver's chain (`accept` checks that), that the signer showed the
 same history to everyone, or any field outside the hash (sub-second time, idempotency key).

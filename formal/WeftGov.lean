@@ -4,6 +4,10 @@ import WeftGov.MergeLww
 import WeftGov.Merge
 import WeftGov.Exempt
 import WeftGov.DrtCase
+import WeftGov.Glob
+import WeftGov.Overlay
+import WeftGov.OverlayTighten
+import WeftGov.OverlayHash
 import WeftGov.ChainEvent
 import WeftGov.ChainNames
 import WeftGov.Chain
