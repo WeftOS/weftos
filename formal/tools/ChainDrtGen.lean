@@ -152,7 +152,8 @@ def Delivery.honest (d : Delivery) (tip : Ev) : Ev :=
   rehash
     { seq := tip.seq + 1, chainId := cid, secs := (baseTime + d.secs).toUInt64, subsec := 0
       prev := tip.hash, hash := zeroHash, payloadHash := crypto.payloadHash payload
-      source := sources[d.source]!, kind := kinds[d.kind]!, payload := payload, idem := none
+      source := sources[d.source]!, kind := kinds[d.kind]!, payload := payload
+      idem := if d.pick % 5 == 0 then some (Vector.replicate 32 d.pick.toUInt8) else none
       ruleHash := if d.rule == 0 then some (Vector.replicate 32 d.pick.toUInt8) else none }
 
 /-- `log` is newest first and never empty. -/

@@ -73,15 +73,18 @@ fn an_edited_sub_second_time_is_refused() {
     assert!(cm.append_signed(edited, &proof, &trusted()).is_err());
 }
 
+// C2, fixed: replication drops the key.
 #[test]
-#[ignore = "C2: idempotency_key is outside the hash, so a relay can plant one and swallow a local append"]
 fn a_planted_idempotency_key_does_not_swallow_a_local_append() {
     let (cm, g) = sink();
     let signed = next_event(&g, "mesh", "peer.join", None);
     let proof = peer().sign_event(&signed).expect("ed25519 signs");
     let mut planted = signed;
     planted.idempotency_key = Some([5; 32]);
-    let _ = cm.append_signed(planted, &proof, &trusted());
+    let stored = cm
+        .append_signed(planted, &proof, &trusted())
+        .expect("the event itself is fine");
+    assert_eq!(stored.idempotency_key, None);
     let local = cm.append_idempotent("kernel", "audit", None, Some([5; 32]));
     assert_eq!(local.kind, "audit", "the local event was never appended");
 }

@@ -456,6 +456,10 @@ fn a_refusal_changes_nothing_and_the_chain_stays_sound() {
             assert_eq!(refused, before == after, "case {i}, {d:?}");
         }
         assert!(kernel.0.verify_integrity().valid, "case {i}");
+        assert!(
+            kernel.log().iter().all(|e| e.idempotency_key.is_none()),
+            "case {i}: a peer's idempotency key was stored"
+        );
         let sequences: Vec<u64> = kernel.log().iter().map(|e| e.sequence).collect();
         assert!(sequences.iter().copied().eq(0..sequences.len() as u64));
     }

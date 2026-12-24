@@ -55,13 +55,17 @@ inductive Refusal where
   | headMismatch | notLinked | unknownSigner | badSignature | nulName
   deriving DecidableEq, Repr
 
-/-- The name checks of the rule, as a parameter so a mutant can change them. -/
+/-- What a replicated event is stored as: the idempotency key is unsigned, so it is dropped. -/
+def Event.stored (e : Event P) : Event P := { e with idem := none }
+
+/-- The checks of the rule that a mutant can change, and what it stores. -/
 structure Checks (P : Type) where
   reserved : Event P → Bool
   nulName : Event P → Bool
+  stored : Event P → Event P
 
-/-- What the kernel does: `refuse_replicated_names`. -/
-def checks : Checks P := ⟨Event.reserved, fun e => !decide e.NulFree⟩
+/-- What the kernel does. -/
+def checks : Checks P := ⟨Event.reserved, fun e => !decide e.NulFree, Event.stored⟩
 
 /-- Position, linkage and both hashes. `find?` runs oldest first, as the Rust iterator does. -/
 def checkLink (C : Crypto P) (s : State P) (e : Event P) : Option Refusal :=
@@ -80,7 +84,7 @@ def acceptWith (k : Checks P) (C : Crypto P) (s : State P) (e : Event P) : Excep
   if k.nulName e then .error .nulName else
   match checkLink C s e with
   | some r => .error r
-  | none => .ok { s with log := e :: s.log, lastHash := e.hash, next := succSat e.seq }
+  | none => .ok { s with log := k.stored e :: s.log, lastHash := e.hash, next := succSat e.seq }
 
 /-- `append_replica_verified`. -/
 def accept (C : Crypto P) (s : State P) (e : Event P) : Except Refusal (State P) :=
@@ -205,7 +209,7 @@ theorem checkLink_none {C : Crypto P} {s : State P} {e : Event P} (h : checkLink
 theorem accept_ok {C : Crypto P} {s s' : State P} {e : Event P} (h : accept C s e = .ok s') :
     e.reserved = false ∧ (∀ a ∈ s.log, a.seq ≠ e.seq) ∧ e.chainId = s.chainId ∧ e.seq = s.next ∧
       e.prev = s.lastHash ∧ e.Recomputes C ∧
-      s' = { s with log := e :: s.log, lastHash := e.hash, next := succSat e.seq } := by
+      s' = { s with log := e.stored :: s.log, lastHash := e.hash, next := succSat e.seq } := by
   unfold accept acceptWith at h
   split at h
   · cases h
@@ -229,10 +233,10 @@ theorem accept_nulFree {C : Crypto P} {s s' : State P} {e : Event P} (h : accept
   simpa [checks] using hn
 
 /-- **An accepted event extends the tip**: the next sequence, this chain's id, the tip's hash as
-`prev_hash`, both hashes recomputing. It is appended unchanged and nothing else moves. -/
+`prev_hash`, both hashes recomputing. It is appended without its key and nothing else moves. -/
 theorem accepted_extends_tip {C : Crypto P} {s s' : State P} {e : Event P}
     (h : accept C s e = .ok s') :
-    s'.log = e :: s.log ∧ s'.chainId = s.chainId ∧ s'.lastHash = e.hash ∧
+    s'.log = e.stored :: s.log ∧ s'.chainId = s.chainId ∧ s'.lastHash = e.hash ∧
       e.seq = s.next ∧ e.chainId = s.chainId ∧ e.prev = s.lastHash ∧ e.Recomputes C := by
   obtain ⟨-, -, hc, hs, hp, hr, rfl⟩ := accept_ok h
   exact ⟨rfl, rfl, rfl, hs, hc, hp, hr⟩
@@ -328,7 +332,7 @@ theorem sound_localAppend {C : Crypto P} {s : State P} (hs : Sound C s) (e : Eve
 was delivered, in delivery order. -/
 theorem run_appends {C : Crypto P} (s : State P) (es : List (Event P)) :
     (run C s es).chainId = s.chainId ∧
-      ∃ new, (run C s es).log = new ++ s.log ∧ new.reverse.Sublist es := by
+      ∃ new, (run C s es).log = new ++ s.log ∧ new.reverse.Sublist (es.map Event.stored) := by
   induction es generalizing s with
   | nil => exact ⟨rfl, [], by simp [run]⟩
   | cons e es ih =>
@@ -337,11 +341,11 @@ theorem run_appends {C : Crypto P} (s : State P) (es : List (Event P)) :
     cases h : accept C s e with
     | error r =>
       simp only [h, after] at hid hn ⊢
-      exact ⟨hid, new, hn, hsub.cons e⟩
+      exact ⟨hid, new, hn, hsub.cons e.stored⟩
     | ok s' =>
       simp only [h, after] at hid hn ⊢
       obtain ⟨hl, hc, -⟩ := accepted_extends_tip h
-      exact ⟨hid.trans hc, new ++ [e], by simp [hn, hl], by simpa using hsub.cons_cons e⟩
+      exact ⟨hid.trans hc, new ++ [e.stored], by simp [hn, hl], by simpa using hsub.cons_cons e.stored⟩
 
 /-! ## Theorem 3: forks -/
 
@@ -441,15 +445,16 @@ theorem equal_covered_equal_payload {C : Crypto P} {a b : Event P} (ha : a.Recom
 /-! ## Findings C1 and C2: what the head hash does not fix -/
 
 /-- **The sub-second time and the idempotency key are free.** Whatever the chain accepts, it also
-accepts with those two fields replaced, and ends at the same head hash. So the word "covered" in
+accepts with those two fields replaced, and ends at the same head hash; the time is stored as sent,
+the key is not stored. So the word "covered" in
 `equal_head_equal_history` cannot be dropped, for any hash function. -/
 theorem uncovered_fields_are_free {C : Crypto P} {s s' : State P} {e : Event P} (n : Nat)
     (k : Option Hash) (h : accept C s e = .ok s') :
     ∃ s'', accept C s { e with subsec := n, idem := k } = .ok s'' ∧ s''.lastHash = s'.lastHash ∧
-      s''.log = { e with subsec := n, idem := k } :: s.log := by
+      s''.log = { e with subsec := n, idem := none } :: s.log := by
   obtain ⟨hr, hnew, hc, hs, hp, ⟨hph, hh⟩, rfl⟩ := accept_ok h
   let e' : Event P := { e with subsec := n, idem := k }
-  refine ⟨{ s with log := e' :: s.log, lastHash := e.hash, next := succSat e.seq }, ?_, rfl, rfl⟩
+  refine ⟨{ s with log := e'.stored :: s.log, lastHash := e.hash, next := succSat e.seq }, ?_, rfl, rfl⟩
   have hf : s.log.reverse.find? (·.seq == e.seq) = none :=
     List.find?_eq_none.mpr fun a ha => by simpa using hnew a (by simpa using ha)
   have hr' : Event.reserved { e with subsec := n, idem := k } = false := hr
@@ -464,5 +469,6 @@ theorem uncovered_fields_are_free {C : Crypto P} {s s' : State P} {e : Event P} 
       ite_eq_right (by simp [← hph]), ite_eq_right (by simp [← hh'])]
   unfold accept acceptWith
   rw [ite_eq_right (by simp [checks, hr']), ite_eq_right (by simp [checks, hz']), hl]
+  rfl
 
 end WeftGov.Chain

@@ -58,9 +58,9 @@ What a node accepts from a peer. Gaps and open defects: `SPEC-GAPS.md`, section 
 | File | Contents |
 |---|---|
 | `WeftGov/ChainEvent.lean` | an event, the exact bytes `compute_event_hash` covers, and when they determine the fields: `preimage_covered`, `only_the_boundary_is_ambiguous`, `nul_moves_the_boundary` (C3) |
-| `WeftGov/Chain.lean` | `append_replica_verified`: `accepted_extends_tip`, `run_sound`, `run_appends`, `sound_localAppend`, `occupied_sequence_unchanged`, `fork_refused`, `different_content_is_a_fork`, `equal_head_equal_preimages`, `equal_head_equal_history`, `uncovered_fields_are_free` (C1, C2) |
+| `WeftGov/Chain.lean` | `append_replica_verified`: `accepted_extends_tip`, `run_sound`, `run_appends`, `sound_localAppend`, `occupied_sequence_unchanged`, `fork_refused`, `different_content_is_a_fork`, `equal_head_equal_preimages`, `equal_head_equal_history`, `uncovered_fields_are_free` (C1) |
 | `WeftGov/ChainReplica.lean` | `ReplicaProof::verify_batch`, `append_signed` and the mesh batch loop: `proof_establishes`, `proof_fixes_batch`, `accepted_history_is_the_signers`, `applyBatch_is_run`, `unverified_batch_changes_nothing`, `proof_ignores_uncovered_fields`; mutants `no_link_check_is_unsound`, `no_trim_misses_a_padded_source` |
-| `WeftGov/ChainNames.lean` | the name checks: `reserved_refused`, `reserved_never_replicated`, `replication_cannot_stop_saves`, `run_nulFree`, `localAppend_nulFree`; mutants `unreserved_cutover_stops_saves` (C4), `nul_splits_one_head` (C3) |
+| `WeftGov/ChainGuards.lean` | what the replication checks protect: `reserved_refused`, `reserved_never_replicated`, `replication_cannot_stop_saves`, `run_nulFree`, `localAppend_nulFree`; `replication_cannot_swallow_an_append`; mutants `unreserved_cutover_stops_saves` (C4), `nul_splits_one_head` (C3), `planted_key_swallows_an_append` (C2) |
 | `tools/ChainDrtGen.lean` | writes the vectors, with its own SHAKE-256 |
 
 **What a `ReplicaProof` establishes**, if signatures cannot be forged: the trusted signer signed this

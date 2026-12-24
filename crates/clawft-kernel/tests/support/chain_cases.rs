@@ -78,6 +78,7 @@ impl Delivery {
         e.chain_id = CHAIN;
         e.timestamp = DateTime::from_timestamp(BASE_TIME + self.secs as i64, 0).expect("in range");
         e.rule_hash = (self.rule == 0).then_some([self.pick as u8; 32]);
+        e.idempotency_key = (self.pick % 5 == 0).then_some([self.pick as u8; 32]);
         rehash(e)
     }
 

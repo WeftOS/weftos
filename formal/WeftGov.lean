@@ -7,4 +7,4 @@ import WeftGov.DrtCase
 import WeftGov.ChainEvent
 import WeftGov.Chain
 import WeftGov.ChainReplica
-import WeftGov.ChainNames
+import WeftGov.ChainGuards

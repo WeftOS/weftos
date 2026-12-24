@@ -1,4 +1,4 @@
-import WeftGov.ChainNames
+import WeftGov.ChainGuards
 
 /-!
 # WeftGov.ChainReplica — A4: the signed head in front of replication, and what it means
@@ -269,7 +269,8 @@ theorem accepted_history_is_the_signers {C : Crypto P} {V : S → List UInt8 →
   have he : e = hd := by simp at hrev; exact hrev.1
   have hs' := (sound_accept hs hacc).linked
   rw [(accepted_extends_tip hacc).1] at hs' hcr ⊢
-  exact ⟨cid, a, as, hl, hha, equal_head_equal_preimages hs' hl hcr (by rw [he, hh, hha])⟩
+  exact ⟨cid, a, as, hl, hha, equal_head_equal_preimages hs' hl hcr
+    (show e.hash = a.hash by rw [he, hh, hha])⟩
 
 /-! ## What a proof does not establish -/
 
@@ -299,6 +300,7 @@ theorem no_link_check_is_unsound : ∃ (C : Crypto Unit) (s s' : State Unit) (e 
     have hz : e.NulFree := by decide +kernel
     simp [acceptNoLink, accept, acceptWith, checks, checkLink, hr, hz, C, g, e, Crypto.payloadHash,
       succSat]
+    rfl
   · intro h
     have : zeroHash = one := h.linked.2.2.2.1
     exact absurd this (by decide +kernel)

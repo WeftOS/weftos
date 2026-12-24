@@ -1,7 +1,7 @@
 import WeftGov.Chain
 
 /-!
-# What the name checks of `append_replica_verified` protect
+# What the checks of `append_replica_verified` protect
 
 Each theorem comes with the rule as it was before the fix, and the run it admitted.
 -/
@@ -30,7 +30,9 @@ theorem reserved_never_replicated {C : Crypto P} (s : State P) (es : List (Event
     | ok s' =>
       simp only [h, after, (accepted_extends_tip h).1, List.mem_cons] at he'
       rcases he' with rfl | he'
-      · simp [(accept_ok h).1] at hr
+      · have hx : x.stored.reserved = false := (accept_ok h).1
+        rw [hx] at hr
+        cases hr
       · exact he'
 
 /-! ### The ADR-129 cutover marker (C4) -/
@@ -69,6 +71,7 @@ def checksWithoutCutover : Checks P where
   reserved e := isReserved reservedSources e.source ||
     isReserved ["governance.overlay.applied", "workload.journal"] e.kind
   nulName := checks.nulName
+  stored := checks.stored
 
 /-- **The old lists were unsound**: one replicated event stopped an Ed25519-only node saving. -/
 theorem unreserved_cutover_stops_saves : ∃ (C : Crypto Unit) (s s' : State Unit) (e : Event Unit),
@@ -83,6 +86,7 @@ theorem unreserved_cutover_stops_saves : ∃ (C : Crypto Unit) (s s' : State Uni
   · have hr : (checksWithoutCutover (P := Unit)).reserved e = false := by decide +kernel
     have hn : (checksWithoutCutover (P := Unit)).nulName e = false := by decide +kernel
     simp [acceptWith, checkLink, hr, hn, C, g, e, Crypto.payloadHash, succSat]
+    rfl
 
 /-! ### NUL in a name (C3) -/
 
@@ -134,6 +138,13 @@ theorem localAppend_nulFree (C : Crypto P) (s : State P) (e : Event P) :
 def checksWithoutNul : Checks P where
   reserved := Event.reserved
   nulName _ := false
+  stored := checks.stored
+
+/-- The first event of an empty chain 7 passes every linkage check. -/
+theorem checkLink_first (C : Crypto P) (e : Event P) (hs : e.seq = 0) (hc : e.chainId = 7)
+    (hp : e.prev = zeroHash) (hpl : e.payload = none) (hph : e.payloadHash = zeroHash)
+    (hh : e.hash = C.H e.preimage) : checkLink C ⟨7, [], zeroHash, 0⟩ e = none := by
+  simp [checkLink, hs, hc, hp, hpl, hph, ← hh, Crypto.payloadHash]
 
 /-- **Without the check one hash, so one signature, covers two events**: a node that was sent `a` and
 a node that was sent `b` report the same head and hold different sources and kinds. -/
@@ -153,23 +164,84 @@ theorem nul_splits_one_head (C : Crypto Unit) :
     simp [checksWithoutNul, Event.reserved, hs, hk, h, h']
   have hra := unreserved "a" "b\x00c" (by decide +kernel) (by decide +kernel) a rfl rfl
   have hrb := unreserved "a\x00b" "c" (by decide +kernel) (by decide +kernel) b rfl rfl
-  have link (e : Event Unit) (hs : e.seq = 0) (hc : e.chainId = 7) (hp : e.prev = zeroHash)
-      (hpl : e.payload = none) (hph : e.payloadHash = zeroHash) (hh : e.hash = C.H e.preimage) :
-      checkLink C ⟨7, [], zeroHash, 0⟩ e = none := by
-    simp [checkLink, hs, hc, hp, hpl, hph, ← hh, Crypto.payloadHash]
   refine ⟨⟨7, [], zeroHash, 0⟩, ⟨7, [a], a.hash, 1⟩, ⟨7, [b], b.hash, 1⟩, a, b,
     ⟨trivial, rfl, rfl⟩, ?_, ?_, ?_, ?_⟩
   · unfold acceptWith
     rw [ite_eq_right (by simp [hra]), ite_eq_right (by simp [checksWithoutNul]),
-      link a rfl rfl rfl rfl rfl ha]
+      checkLink_first C a rfl rfl rfl rfl rfl ha]
     rfl
   · unfold acceptWith
     rw [ite_eq_right (by simp [hrb]), ite_eq_right (by simp [checksWithoutNul]),
-      link b rfl rfl rfl rfl rfl hb]
+      checkLink_first C b rfl rfl rfl rfl rfl hb]
     rfl
   · show a.hash = b.hash
     rfl
   · show "a" ≠ "a\x00b"
     decide +kernel
+
+/-! ### The idempotency key (C2) -/
+
+/-- `IDEMPOTENCY_LOOKBACK`. -/
+def idempotencyLookback : Nat := 1000
+
+/-- `append_idempotent` with a key: if a recent event holds it, nothing is appended. -/
+def appendIdempotent (C : Crypto P) (s : State P) (e : Event P) (k : Hash) : State P :=
+  if (s.log.take idempotencyLookback).any (·.idem == some k) then s
+  else localAppend C s { e with idem := some k }
+
+/-- Nothing replicated carries a key. -/
+theorem replicated_events_have_no_key {C : Crypto P} (s : State P) (es : List (Event P)) :
+    ∀ x ∈ (run C s es).log, x ∈ s.log ∨ x.idem = none := by
+  intro x hx
+  obtain ⟨-, new, hl, hsub⟩ := run_appends (C := C) s es
+  rw [hl, List.mem_append] at hx
+  rcases hx with hx | hx
+  · obtain ⟨y, -, rfl⟩ := List.mem_map.mp (hsub.subset (List.mem_reverse.mpr hx))
+    exact .inr rfl
+  · exact .inl hx
+
+/-- **No replicated event can swallow a local append**: a key the node had not used itself is still
+unused after any run of them. -/
+theorem replication_cannot_swallow_an_append {C : Crypto P} (s : State P) (es : List (Event P))
+    (e : Event P) (k : Hash) (h : ∀ x ∈ s.log, x.idem ≠ some k) :
+    appendIdempotent C (run C s es) e k = localAppend C (run C s es) { e with idem := some k } := by
+  unfold appendIdempotent
+  rw [ite_eq_right]
+  simp only [List.any_eq_true, beq_iff_eq, not_exists, not_and]
+  intro x hx
+  rcases replicated_events_have_no_key s es x (List.mem_of_mem_take hx) with hs | hn
+  · exact h x hs
+  · simp [hn]
+
+/-- The rule before C2 was fixed: the event was stored as the peer sent it. -/
+def checksKeepingKey : Checks P where
+  reserved := Event.reserved
+  nulName := checks.nulName
+  stored := id
+
+/-- **A peer could make the node drop its own append**: it planted a key on an event, which the hash
+and so the signature do not cover. -/
+theorem planted_key_swallows_an_append (C : Crypto Unit) :
+    ∃ (s s' : State Unit) (e x : Event Unit) (k : Hash),
+      Sound C s ∧ (∀ y ∈ s.log, y.idem ≠ some k) ∧ acceptWith checksKeepingKey C s e = .ok s' ∧
+        appendIdempotent C s' x k = s' := by
+  let k : Hash := Vector.replicate 32 5
+  let e0 : Event Unit := ⟨0, 7, 0, 0, zeroHash, zeroHash, zeroHash, "mesh", "peer.join", none, none, none⟩
+  let e : Event Unit := { e0 with hash := C.H e0.preimage, idem := some k }
+  have h1 : isReserved reservedSources "mesh" = false := by decide +kernel
+  have h2 : isReserved reservedKinds "peer.join" = false := by decide +kernel
+  have hr : (checksKeepingKey (P := Unit)).reserved e = false := by
+    simp [checksKeepingKey, Event.reserved, e, e0, h1, h2]
+  have hz0 : e0.NulFree := by decide +kernel
+  have hz : (checksKeepingKey (P := Unit)).nulName e = false := by
+    have : e.NulFree := hz0
+    simp [checksKeepingKey, checks, this]
+  refine ⟨⟨7, [], zeroHash, 0⟩, ⟨7, [e], e.hash, 1⟩, e, e0, k, ⟨trivial, rfl, rfl⟩,
+    by simp, ?_, ?_⟩
+  · unfold acceptWith
+    rw [ite_eq_right (by simp [hr]), ite_eq_right (by simp [hz]),
+      checkLink_first C e rfl rfl rfl rfl rfl rfl]
+    rfl
+  · simp [appendIdempotent, idempotencyLookback, e]
 
 end WeftGov.Chain

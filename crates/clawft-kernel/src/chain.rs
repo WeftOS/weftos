@@ -241,6 +241,9 @@ pub struct ChainEvent {
     /// chain commitment. This keeps existing chains hash-stable as
     /// the field rolls out and allows different writers to retry the
     /// same logical operation without invalidating the ledger.
+    ///
+    /// Because it is outside the hash, no signature covers it, so it is
+    /// local to the node: replication drops a peer's key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<[u8; 32]>,
     /// Hash of the kind-registry rules in force when this event was
@@ -2150,8 +2153,11 @@ impl ChainManager {
     /// replica proof the caller has already verified (a batch checked with
     /// [`ReplicaProof::verify_batch`](crate::chain_replica::ReplicaProof::verify_batch)).
     /// Never call this on an unverified event.
-    pub(crate) fn append_replica_verified(&self, event: ChainEvent) -> Result<ChainEvent, AppendSignedError> {
+    pub(crate) fn append_replica_verified(&self, mut event: ChainEvent) -> Result<ChainEvent, AppendSignedError> {
         refuse_replicated_names(&event)?;
+        // Unsigned: a planted key would make a later `append_idempotent` here
+        // return the peer's event and drop its own.
+        event.idempotency_key = None;
         let mut chain = self.inner.lock().unwrap();
 
         // Idempotent: already have this exact event.
