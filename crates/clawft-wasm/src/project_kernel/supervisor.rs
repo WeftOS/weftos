@@ -1,5 +1,5 @@
 //! Guest identity, certification, tighten-only governance and signed chain.
-use crate::identity::{ack_check, cert_check, engine, governance_overlay_effect, parent, policy};
+use crate::identity::{ack_check, cert_check, engine, engine_replacing, governance_overlay_effect, parent, policy};
 use crate::{
     Result, abi, bridge,
     chain::ChainManager,
@@ -334,6 +334,7 @@ impl Kernel {
                     || kind.is_empty()
                     || crate::chain::is_caller_reserved_source(source)
                     || crate::chain::is_caller_reserved_kind(kind)
+                    || crate::chain::is_local_only(source, kind, Some(&req["params"]["payload"]))
                 {
                     return Err("reserved chain event".into());
                 }
@@ -353,7 +354,7 @@ impl Kernel {
                 let hash = e.effective_hash;
                 self.chain
                     .set_rule_hash_provider(Arc::new(move || Some(hash)));
-                self.engine = engine(&e);
+                self.engine = engine_replacing(&self.engine, &e);
                 self.effective = e;
                 self.record_policy()?;
                 Ok(json!({"rule_hash":self.effective.effective_hash_hex()}))

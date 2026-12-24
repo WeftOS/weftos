@@ -126,3 +126,42 @@ pub(crate) fn engine(e: &Effective) -> GovernanceEngine {
     }
     g
 }
+
+/// The engine a policy update installs: the new rules and thresholds, with the
+/// quota state of the engine it replaces, so an update cannot refill a quota.
+pub(crate) fn engine_replacing(old: &GovernanceEngine, e: &Effective) -> GovernanceEngine {
+    let mut next = engine(e);
+    next.inherit_config(old);
+    next
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clawft_kernel::governance::GovernanceRequest;
+
+    fn policy_without_rules() -> Effective {
+        Effective {
+            rules: Vec::new(),
+            limits: Default::default(),
+            deny_actions: Vec::new(),
+            require_approval_actions: Vec::new(),
+            parent_hash: [0; 32],
+            overlay_hash: [0; 32],
+            effective_hash: [0; 32],
+            parent_version: 1,
+        }
+    }
+
+    #[test]
+    fn a_policy_update_keeps_the_spent_quota() {
+        let policy = policy_without_rules();
+        let request = GovernanceRequest::new("a", "tool.x");
+        let limited = |engine: &GovernanceEngine| {
+            format!("{:?}", engine.evaluate(&request).decision).contains("rate limited")
+        };
+        let spent = engine(&policy);
+        assert!((0..5000).any(|_| limited(&spent)), "control: the quota runs out");
+        assert!(limited(&engine_replacing(&spent, &policy)));
+    }
+}

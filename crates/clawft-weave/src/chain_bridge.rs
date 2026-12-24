@@ -213,10 +213,10 @@ fn strip_debug_string_quotes(s: &str) -> &str {
 /// Forward a drained pending batch onto a [`ChainManager`]-like appender.
 ///
 /// Used by the daemon drain loop and by tests. Returns the number of
-/// events appended. Events naming a reserved source (see
-/// `clawft_kernel::project_identity::is_caller_reserved_source`) are dropped:
-/// tracing and `push_chain_event` let any code choose its source, and
-/// reserved sources belong to the daemon's own identity events.
+/// events appended. Tracing and `push_chain_event` let any code choose a
+/// source and kind, so events with a reserved source or kind, and events the
+/// node reads back as its own (`clawft_kernel::chain::is_local_only`), are
+/// dropped.
 #[cfg(feature = "exochain")]
 pub fn forward_pending_to_chain(cm: &clawft_kernel::chain::ChainManager) -> usize {
     let pending = clawft_core::chain_event::drain_pending_chain_events();
@@ -228,6 +228,10 @@ pub fn forward_pending_to_chain(cm: &clawft_kernel::chain::ChainManager) -> usiz
         }
         if clawft_kernel::chain::is_caller_reserved_kind(&evt.kind) {
             tracing::warn!(source = %evt.source, kind = %evt.kind, "dropping pending chain event with a reserved kind");
+            continue;
+        }
+        if clawft_kernel::chain::is_local_only(&evt.source, &evt.kind, evt.payload.as_ref()) {
+            tracing::warn!(source = %evt.source, kind = %evt.kind, "dropping pending chain event the node reads back as its own");
             continue;
         }
         cm.append(&evt.source, &evt.kind, evt.payload);
@@ -421,5 +425,29 @@ mod tests {
         clawft_core::chain_event::push_chain_event("graphify", "graphify.build", None);
         assert_eq!(forward_pending_to_chain(&cm), 1);
         assert!(cm.tail_from(0).iter().all(|e| e.kind != "workload.journal"));
+    }
+
+    #[cfg(feature = "exochain")]
+    #[test]
+    fn an_event_the_node_reads_back_as_its_own_is_not_forwarded() {
+        let _guard = buffer_lock();
+        let _ = drain_pending_chain_events();
+        let cm = clawft_kernel::chain::ChainManager::new(0, 1000);
+        let before = cm.tail_from(0).len();
+        for (source, kind) in [
+            ("store.client", "store.client.gate.grant"),
+            ("spatial_bvh", "bvh.insert"),
+            ("graphify", "identity.key_rotation"),
+            ("graphify", "project.genesis"),
+            ("tree", "tree.checkpoint"),
+            ("placement", clawft_kernel::chain::EVENT_KIND_CONFIG_SET),
+        ] {
+            clawft_core::chain_event::push_chain_event(source, kind, None);
+        }
+        let forged_root = Some(serde_json::json!({"tree_root_hash": "00"}));
+        clawft_core::chain_event::push_chain_event("graphify", "graphify.build", forged_root);
+        clawft_core::chain_event::push_chain_event("graphify", "graphify.build", None);
+        assert_eq!(forward_pending_to_chain(&cm), 1);
+        assert_eq!(cm.tail_from(0).len(), before + 1);
     }
 }

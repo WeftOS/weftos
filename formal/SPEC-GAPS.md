@@ -219,9 +219,9 @@ move.
 
 ## Limits found by the second review of A3 and A4 (2026-12-24)
 - **The overlay theorems cover `GovernanceEngine` and the governance gate only.** The model's `Tag` has
-  no `workload.default_deny`, so neither the proofs nor the differential test see `WorkloadGate`. An
-  overlay that requires human approval currently makes that gate refuse every place and stop.
-- **Unnamed approvals in the user and project overlays collide** (`IdCollision overlay.approval[0]`).
+  no `workload.default_deny`, so neither the proofs nor the differential test see `WorkloadGate`. That
+  gate's handling of a hardened default deny is covered by Rust tests only (fixed, card `d0b104b5`).
+- **Unnamed approvals in the user and project overlays collided** (fixed, card `a0ee64e9`; see below).
 - **A reload does not reach everything.** A tightened overlay does not rebuild the inference workload
   gate, and no rebuild of the cogbus policy snapshot was found, until restart.
 - **`effective_hash` also moves** when only the letter case of an entry id changes (`overlay_hash` does not).
@@ -229,8 +229,9 @@ move.
   also read by the client-store gate (`store.client.gate.*`, can grant Admin), placement `config.set`,
   any payload carrying `tree_root_hash`, and `spatial_bvh` `bvh.*`. Fixed for replication (`is_local_only`,
   "folds" row under "Chain model"). `reserved_never_replicated` still does not mean "no authority event
-  is replicated": the lists are deny-lists (open owner decision under "Chain model"), and the local
-  caller doors accept these names.
+  is replicated": the lists are deny-lists (open owner decision under "Chain model"). The caller
+  doors (`chain.append`, `chain_bridge`, the project guest) refuse the same events since the third
+  review: a forged `store.client.gate.grant` through `push_chain_event` gave Admin.
 - Replication not being wired in production, and a batch not being one step (`mesh_runtime.rs` verifies
   once and takes the chain lock per event, so a local append in between leaves part of the batch
   applied), are recorded under "Chain model".

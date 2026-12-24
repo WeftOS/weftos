@@ -329,9 +329,10 @@ pub fn is_reserved_kind(kind: &str) -> bool {
 
 // What a node folds from its own chain: a replicated copy would carry the
 // sender's authority or claims into it. Replication refuses these beside the
-// reserved names. The local writers append directly and the caller doors are
-// not changed. Replicating only an allow-list of sources instead is an open
-// owner decision (`formal/SPEC-GAPS.md`).
+// reserved names. The local writers append directly; the caller doors
+// (`chain.append`, `chain_bridge`, the project guest) refuse these too, or a
+// caller could write what a peer may not. Replicating only an allow-list is an
+// open owner decision (`formal/SPEC-GAPS.md`).
 
 /// Folded by source.
 const LOCAL_ONLY_SOURCES: &[&str] = &[

@@ -57,10 +57,9 @@ use sha2::{Digest, Sha256};
 
 use crate::governance::{
     GovernanceBranch, GovernanceRule, GovernanceRuleType, OVERLAY_APPROVAL_TAG,
-    OVERLAY_DEFAULT_DENY_TAG, OVERLAY_DENY_TAG, RuleSeverity,
+    DEFAULT_DENY_CATEGORY, OVERLAY_DEFAULT_DENY_TAG, OVERLAY_DENY_TAG, RuleSeverity,
 };
 use crate::parent_policy::{ParentPolicy, ParentPolicyError, parent_rules_hash};
-use crate::workload_governance::policy::DEFAULT_DENY_CATEGORY;
 
 /// Largest overlay or parent-policy file read, in bytes.
 pub const MAX_FILE_BYTES: u64 = 1024 * 1024;

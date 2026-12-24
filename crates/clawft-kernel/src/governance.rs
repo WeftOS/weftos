@@ -148,6 +148,11 @@ pub const OVERLAY_APPROVAL_TAG: &str = "project-overlay:approval";
 /// it as the default-deny rule, which a matching permit lifts.
 pub const OVERLAY_DEFAULT_DENY_TAG: &str = "project-overlay:workload.default_deny";
 
+/// SOP category marking rules that a matching permit rule lifts. Defined here
+/// because the overlay merge, which the project guest compiles without
+/// `workload_governance`, reads it.
+pub const DEFAULT_DENY_CATEGORY: &str = "workload.default_deny";
+
 impl GovernanceRule {
     /// Get rules by SOP category from a slice of rules.
     pub fn filter_by_category<'a>(
@@ -1328,8 +1333,7 @@ impl GovernanceEngine {
     /// Take over the runtime state of the engine this one replaces: the rate
     /// limiters (limits and what each caller has already spent) and, under
     /// `ecc`, the learned scorer. Rules and thresholds are not touched.
-    #[cfg(feature = "exochain")]
-    pub(crate) fn inherit_config(&mut self, old: &GovernanceEngine) {
+    pub fn inherit_config(&mut self, old: &GovernanceEngine) {
         self.eval_limiter = Arc::clone(&old.eval_limiter);
         self.peer_limiter = Arc::clone(&old.peer_limiter);
         #[cfg(feature = "ecc")]
@@ -1519,9 +1523,9 @@ impl GovernanceEngine {
                             has_blocking = true;
                             other_blocking = true;
                             hard_deny |= matches!(
-                            rule.sop_category.as_deref(),
-                            Some(OVERLAY_DENY_TAG | OVERLAY_DEFAULT_DENY_TAG)
-                        );
+                                rule.sop_category.as_deref(),
+                                Some(OVERLAY_DENY_TAG | OVERLAY_DEFAULT_DENY_TAG)
+                            );
                             // Canonical reason: a binding-thread block always
                             // supplies the decision text (first one wins among
                             // binding-thread rules), regardless of rule order.

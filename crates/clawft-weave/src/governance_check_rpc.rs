@@ -75,10 +75,9 @@ fn parse(params: &Value) -> Result<Query, String> {
         ctx.insert("tool".into(), Value::String(t));
     }
     // `effect` rides inside the gate context, as `GateBackend::check` expects.
+    // Without a top-level one, a `context.effect` stays for the gate to judge.
     match obj.get("effect") {
-        None | Some(Value::Null) => {
-            ctx.remove("effect");
-        }
+        None | Some(Value::Null) => {}
         Some(e) => {
             serde_json::from_value::<clawft_kernel::governance::EffectVector>(e.clone())
                 .map_err(|err| format!("`effect`: {err}"))?;
@@ -478,5 +477,21 @@ mod tests {
         assert!(denied > 0, "checks past the ceiling are denied");
         let r = call(conn(1001, 100)).await;
         assert!(!limited(&r), "another peer must be unaffected: {}", result(&r)["reason"]);
+    }
+
+    #[test]
+    fn an_effect_sent_in_context_is_judged_as_the_gate_judges_it() {
+        let g = deny_gate();
+        for effect in [json!({"risk": 0.95}), json!("high"), Value::Null] {
+            let ctx = json!({"effect": effect});
+            assert!(g.check("a", "tool.x", &ctx).is_deny(), "control: {effect}");
+            for params in [
+                json!({"agent_id": "a", "action": "tool.x", "context": ctx}),
+                json!({"agent_id": "a", "action": "tool.x", "context": ctx, "effect": null}),
+            ] {
+                let r = check(Some(&g), &params);
+                assert_eq!(result(&r)["decision"], "deny", "{params}");
+            }
+        }
     }
 }

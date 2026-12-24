@@ -51,8 +51,7 @@ pub const GOVERNED_ACTIONS: &[&str] = &[
 pub const DEFAULT_DENY_RULE_ID: &str = "WORKLOAD-DEFAULT-DENY";
 /// Rule id of the effect-magnitude ceiling that still applies after a permit.
 pub const EFFECT_CEILING_RULE_ID: &str = "WORKLOAD-EFFECT-CEILING";
-/// SOP category marking rules that a matching permit rule lifts.
-pub const DEFAULT_DENY_CATEGORY: &str = "workload.default_deny";
+pub use crate::governance::DEFAULT_DENY_CATEGORY;
 
 /// Whether `action` is one of [`GOVERNED_ACTIONS`].
 pub fn is_governed_action(action: &str) -> bool {

@@ -7409,6 +7409,17 @@ async fn dispatch(
                         "chain.append: this event kind is reserved for the daemon's own records",
                     );
                 }
+                // The typed record cannot carry a payload key the fold reads.
+                if clawft_kernel::chain::is_local_only(
+                    &append_params.source,
+                    &append_params.record.kind,
+                    None,
+                ) {
+                    return Response::error_with_kind(
+                        "reserved_event",
+                        "chain.append: the daemon reads this event back as its own record",
+                    );
+                }
                 let cm = {
                     let k = kernel.read().await;
                     k.chain_manager().cloned()
