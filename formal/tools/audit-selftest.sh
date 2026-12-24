@@ -39,9 +39,12 @@ run_case() {
 run_case clean "AUDIT OK" "" none
 run_case sorry_in_source "sorry / native_decide found in sources" \
     'theorem planted : False := by sorry' imported
-# Not spelled as the keyword, so only the check inside Lean can see it.
-run_case sorry_axiom "depends on forbidden axioms" \
-    'theorem planted : False := sorryAx False false' imported
+# Not spelled as the keyword, so the source search misses it: the build warning (--wfail) stops it.
+run_case sorry_axiom "declaration uses" 'theorem planted : False := sorryAx False false' imported
+# A theorem resting on a planted axiom: only the dependency walk inside Lean reports this.
+run_case axiom_dependency "depends on forbidden axioms" \
+    'axiom hidden : False
+theorem planted : False := hidden' imported
 run_case project_axiom "project declares an axiom" 'axiom planted : False' imported
 run_case unimported_source "is not imported by WeftGov.lean" 'theorem planted : True := trivial' none
 

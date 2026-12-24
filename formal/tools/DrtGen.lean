@@ -69,19 +69,19 @@ def Case.enc (c : Case) : String :=
 The abstraction below is hand written: for each rule and request, whether the rule is selected
 and whether its browser / binding predicate fires. -/
 
-inductive Req where
+inductive G0Req where
   | spawnLow | spawnHigh | nativeHigh | nativeLow | binding
   deriving DecidableEq
 
-def Req.all : List (String × Req) :=
+def G0Req.all : List (String × G0Req) :=
   [("browser_spawn_low", .spawnLow), ("browser_spawn_high", .spawnHigh),
    ("native_high", .nativeHigh), ("native_low", .nativeLow), ("binding_mismatch", .binding)]
 
-def Req.thr : Req → Bool
+def G0Req.thr : G0Req → Bool
   | .spawnHigh | .nativeHigh | .binding => true
   | _ => false
 
-def Req.isSpawn : Req → Bool
+def G0Req.isSpawn : G0Req → Bool
   | .spawnLow | .spawnHigh => true
   | _ => false
 
@@ -89,7 +89,7 @@ inductive G0 where
   | spawnApproval | warnBp | bp1 (s : Sev) | bt (s : Sev)
   | gen (s : Sev) | ovlApprove | ovlDeny
 
-def G0.abstract (q : Req) : G0 → Option Rule
+def G0.abstract (q : G0Req) : G0 → Option Rule
   -- selectors `tool.agent_spawn` / `agent_spawn`
   | .spawnApproval => if q.isSpawn then some ⟨.general, .blocking, .none, false, true⟩ else none
   -- spawn description: fires on a browser spawn
@@ -136,7 +136,7 @@ def main (args : List String) : IO Unit := do
   for (setName, set) in g0Sets do
     let orders := perms set
     for human in [false, true] do
-      for (reqName, q) in Req.all do
+      for (reqName, q) in G0Req.all do
         let v := evaluate human q.thr (set.filterMap (G0.abstract q))
         let w := gateFixed true human q.thr (set.filterMap (G0.abstract q))
         for p in orders do
