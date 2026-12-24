@@ -237,7 +237,10 @@ homepage = "https://github.com/WeftOS/weftos"
 [workspace.dependencies]
 # Serialization
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# float_roundtrip: chain events are hashed over their JSON and re-read from the
+# write-ahead log and from peers. Without it some f64 values parse one step off,
+# the payload hash no longer matches and the daemon refuses its own log.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 toml = "0.8"
 
 # Async runtime
