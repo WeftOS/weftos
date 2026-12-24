@@ -302,6 +302,9 @@ pub mod container;
 pub mod cron;
 pub mod environment;
 pub mod error;
+/// Lean proof attestations recorded on the chain (ADR-136).
+#[cfg(feature = "exochain")]
+pub mod formal_attestation;
 #[cfg(feature = "exochain")]
 pub mod gate;
 pub mod governance;

@@ -14,7 +14,7 @@ and that no other path takes caller-chosen names is a reading of the source, not
 namespace WeftGov.Chain
 
 /-- `KERNEL_SOURCES`: refused from callers, not from replication. -/
-def kernelSources : List String := ["governance", "project", "project.supervisor", "leaf.admin"]
+def kernelSources : List String := ["governance", "project", "project.supervisor", "leaf.admin", "formal"]
 
 /-- `has_nul`. -/
 def hasNul (s : String) : Bool := s.toList.contains (Char.ofNat 0)

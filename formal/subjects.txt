@@ -1,0 +1,17 @@
+# The Rust files the models in WeftGov/ describe, one repository path per line.
+# `tools/attest.mjs` hashes these into a proof attestation. Add a file here with
+# the model that describes it. Bid scoring (A8) has no Rust yet.
+crates/clawft-kernel/src/governance.rs
+crates/clawft-kernel/src/rule_distribution.rs
+crates/clawft-kernel/src/governance_overlay.rs
+crates/clawft-kernel/src/chain.rs
+crates/clawft-kernel/src/chain_replica.rs
+crates/clawft-kernel/src/mesh_admit_gate.rs
+crates/clawft-kernel/src/workload_governance/gate.rs
+crates/clawft-kernel/src/workload_governance/policy.rs
+crates/clawft-kernel/src/workload_governance/effect.rs
+crates/exo-dag/src/dag.rs
+crates/exo-dag/src/mmr.rs
+crates/exo-dag/src/smt.rs
+crates/exo-resource-tree/src/delegation.rs
+crates/exo-resource-tree/src/permission.rs

@@ -28,6 +28,11 @@ pub enum ChainCommand {
     Checkpoint,
     /// Verify chain integrity (hash linking).
     Verify,
+    /// Record a Lean proof attestation on the chain (ADR-136).
+    Attest {
+        /// JSON written by `formal/tools/attest.mjs`.
+        file: std::path::PathBuf,
+    },
     /// Show one event in full with its checkpoint-signature coverage.
     Get {
         /// Sequence number of the event (omit with --from/--to).
@@ -153,6 +158,19 @@ pub async fn run(args: ChainArgs) -> anyhow::Result<()> {
             for err in &result.errors {
                 println!("  - {err}");
             }
+        }
+        ChainCommand::Attest { file } => {
+            let text = std::fs::read_to_string(&file)
+                .map_err(|e| anyhow::anyhow!("read {}: {e}", file.display()))?;
+            let params: serde_json::Value = serde_json::from_str(&text)
+                .map_err(|e| anyhow::anyhow!("parse {}: {e}", file.display()))?;
+            let resp = client.call(Request::with_params("chain.attest", params)).await?;
+            if !resp.ok {
+                anyhow::bail!("{}", resp.error.unwrap_or_default());
+            }
+            let result = resp.result.unwrap_or_default();
+            println!("Attestation recorded at sequence {}", result["sequence"]);
+            println!("  Hash: {}", result["hash"].as_str().unwrap_or(""));
         }
         ChainCommand::Get { sequence, from, to, limit, no_signatures } => {
             let (method, params) = match (sequence, from, to) {

@@ -93,6 +93,8 @@ pub fn required_capability(method: &str) -> Capability {
         "workload.node.reset-floor" => Capability::Admin,
         // Card e821c460: resetting a leaf's replay floor is a trust change.
         "leaf.reset_floor" => Capability::Admin,
+        // ADR-136: an attestation speaks for the operator about the code.
+        "chain.attest" => Capability::Admin,
         // Fleet manager: a location label is an operator decision on the chain.
         "fleet.location.set" => Capability::Admin,
         // Rotating the node's dashboard credential (locally or on a peer).
@@ -650,6 +652,7 @@ mod tests {
             "workload.node.unbind",
             "workload.node.reset-floor",
             "leaf.reset_floor",
+            "chain.attest",
             "workload.cog.checkout.approve",
             "workload.cog.checkout",
             "workload.cog.checkout.release",

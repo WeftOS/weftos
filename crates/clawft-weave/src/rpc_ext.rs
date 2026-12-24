@@ -647,6 +647,13 @@ const ROUTES: &[ExtRoute] = &[
         capability: Capability::Read,
         handler: crate::display_rpc::handle,
     },
+    // ADR-136: record a Lean proof attestation on the chain.
+    #[cfg(feature = "exochain")]
+    ExtRoute {
+        prefix: "chain.attest",
+        capability: Capability::Admin,
+        handler: crate::proof_attest_rpc::handle,
+    },
     // Card e821c460: reset a reflashed leaf's replay floor (Admin, chain-recorded).
     #[cfg(feature = "mesh")]
     ExtRoute {
@@ -1065,6 +1072,13 @@ const ROUTES: &[ExtRoute] = &[
         prefix: "display.status",
         capability: Capability::Read,
         handler: crate::display_rpc::handle,
+    },
+    // ADR-136: record a Lean proof attestation on the chain.
+    #[cfg(feature = "exochain")]
+    ExtRoute {
+        prefix: "chain.attest",
+        capability: Capability::Admin,
+        handler: crate::proof_attest_rpc::handle,
     },
     // Card e821c460: reset a reflashed leaf's replay floor (Admin, chain-recorded).
     #[cfg(feature = "mesh")]

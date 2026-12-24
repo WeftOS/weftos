@@ -162,7 +162,7 @@ its results are decisions still open: see `SPEC-GAPS.md`, section "Bid scoring a
 `WeftGov/Doors.lean` (what callers may append): `door_accepts_only_replicable`, `blind_door_suffices`.
 
 `workload_drt.rs` judges every effect under an allow-all permit and 4,000 random cases as the model
-does; `doors_drt.rs` runs 16,170 name pairs through the door filters. Limits: `SPEC-GAPS.md`.
+does; `doors_drt.rs` runs 17,556 name pairs through the door filters. Limits: `SPEC-GAPS.md`.
 
 ```sh
 scripts/build.sh test clawft-kernel --test workload_drt
@@ -170,6 +170,19 @@ scripts/build.sh test clawft-kernel --test doors_drt
 cd formal && lake env lean --run tools/WorkloadDrtGen.lean ../crates/clawft-kernel/tests/data/workload_drt_v1.txt
 lake env lean --run tools/DoorsDrtGen.lean ../crates/clawft-kernel/tests/data/doors_drt_v1.txt
 ```
+
+## Proof attestations (ADR-136)
+
+`subjects.txt` lists the modelled Rust files. With those and the specification committed, this runs
+the audit and writes a record of what was proved about which hashes:
+
+```sh
+node formal/tools/attest.mjs > attestation.json   # from the repository root, `lake` on PATH
+weaver chain attest attestation.json              # appends it to the daemon's chain
+```
+
+The record is evidence only. Nothing reads it to decide anything, and it does not show that the Rust
+matches the model; the differential tests above do that.
 
 ## Rules (from the plan, Q8/Q9)
 Exports only, never untrusted Lean source, on any verifier node. Permitted axioms: `propext`,

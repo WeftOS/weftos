@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Proof attestations on the chain** (ADR-136, proposed). `formal/tools/attest.mjs` records which
+  source hashes a Lean proof run covered, and `weaver chain attest <file>` (`chain.attest`, Admin)
+  appends it under the reserved `formal` source. It is evidence only: nothing reads it to allow or
+  refuse anything.
+
 ### Fixed
 - **A damaged host ban list no longer lifts every ban.** A `revoked.json` (or `revoked_hosts.json`)
   that could not be read or parsed loaded as empty, and the list was rewritten in place, so an

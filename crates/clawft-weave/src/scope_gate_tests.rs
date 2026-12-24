@@ -624,7 +624,22 @@ fn journal_allowance_opens_no_other_chain_method() {
     for m in ["chain.local", "chain.export", "chain.reset", "chain.status.x", "chain.append.x", "chain.get.x"] {
         assert!(decide(OutsideProjectPolicy::ReadOnly, m, true, || false).is_err(), "{m} still denied for Admin");
     }
-    // The only user-level entries that touch the chain are the journal write and read-back methods.
-    let chain: Vec<_> = USER_LEVEL_ALLOW.iter().filter(|m| m.starts_with("chain.")).collect();
-    assert_eq!(chain, vec![&"chain.append", &"chain.checkpoint", &"chain.get", &"chain.get_range"]);
+    // The only user-level entries that touch the chain are the journal write and read-back methods
+    // and `chain.attest` (ADR-136), which writes one fixed, validated record.
+    let mut chain: Vec<_> =
+        USER_LEVEL_ALLOW.iter().copied().filter(|m| m.starts_with("chain.")).collect();
+    chain.sort_unstable();
+    let expected =
+        ["chain.append", "chain.attest", "chain.checkpoint", "chain.get", "chain.get_range"];
+    assert_eq!(chain, expected);
+}
+
+/// ADR-136: a proof attestation is a user-level Admin act.
+#[test]
+fn chain_attest_is_user_level_admin_outside_a_project() {
+    let m = "chain.attest";
+    assert!(decide(OutsideProjectPolicy::ReadOnly, m, true, || false).is_ok());
+    assert!(decide(OutsideProjectPolicy::ReadOnly, m, false, || false).is_err());
+    assert!(decide(OutsideProjectPolicy::DenyAll, m, true, || false).is_err());
+    assert!(!READ_ONLY_ALLOW.contains(&m));
 }

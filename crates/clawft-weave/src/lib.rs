@@ -148,6 +148,10 @@ pub mod scope_gate_journal;
 /// `governance.check`: read-only dry-run verdict from the governance engine (Tapestry R9).
 #[cfg(feature = "exochain")]
 pub mod governance_check_rpc;
+
+/// ADR-136: `chain.attest` records a Lean proof attestation on the chain.
+#[cfg(feature = "exochain")]
+pub mod proof_attest_rpc;
 /// `governance.parent.push|update` and `governance.reload` (ADR-103 D8).
 #[cfg(any(unix, windows))]
 pub mod governance_push;

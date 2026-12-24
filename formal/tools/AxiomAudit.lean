@@ -41,6 +41,7 @@ run_cmd do
   let targets := env.constants.fold (init := (#[] : Array Name)) fun acc n _ =>
     if inProject n || (`WeftGov).isPrefixOf n then acc.push n else acc
   let mut theorems : Array Name := #[]
+  let mut used : Array Name := #[]
   for n in targets.qsort Name.lt do
     match env.find? n with
     | some (.axiomInfo _) => failures := failures.push m!"project declares an axiom: {n}"
@@ -49,7 +50,9 @@ run_cmd do
       if !n.isInternalDetail && (← liftCoreM <| findDeclarationRanges? n).isSome then
         theorems := theorems.push n
     | _ => pure ()
-    let bad := (← liftCoreM <| collectAxioms n).filter (!permitted.contains ·)
+    let axioms ← liftCoreM <| collectAxioms n
+    used := used ++ axioms.filter (!used.contains ·)
+    let bad := axioms.filter (!permitted.contains ·)
     unless bad.isEmpty do
       failures := failures.push m!"{n} depends on forbidden axioms: {bad.toList}"
   if theorems.isEmpty then
@@ -58,5 +61,7 @@ run_cmd do
     throwError "AXIOM AUDIT FAILED\n{MessageData.joinSep failures.toList "\n"}"
   for n in theorems do
     logInfo m!"theorem {n}"
+  for n in used.qsort Name.lt do
+    logInfo m!"axiom {n}"
   logInfo m!"AUDIT OK: {theorems.size} theorems, {targets.size} declarations, \
     only {permitted} used"

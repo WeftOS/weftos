@@ -298,12 +298,19 @@ pub fn is_reserved_source(source: &str) -> bool {
 /// Sources the kernel's own code appends under and that a project kernel
 /// trusts when it reads its chain back (review M3): `governance` (the
 /// rollback floor reads `governance.overlay.applied`), `project` (genesis)
-/// and `project.supervisor`. Refused, with [`RESERVED_SOURCES`], from the two
-/// caller doors (the `chain.append` RPC and `chain_bridge`). Not refused
-/// from replication ([`ChainManager::append_signed`]): every chain carries
+/// and `project.supervisor`; `leaf.admin`; and `formal` (proof attestations,
+/// which only the daemon's `chain.attest` verb writes). Refused, with
+/// [`RESERVED_SOURCES`], from the two caller doors (the `chain.append` RPC and
+/// `chain_bridge`). Not refused from replication ([`ChainManager::append_signed`]): every chain carries
 /// governance events and a peer's must sync; a project kernel replicates
 /// nothing (its mesh is off).
-pub const KERNEL_SOURCES: &[&str] = &["governance", "project", "project.supervisor", "leaf.admin"];
+pub const KERNEL_SOURCES: &[&str] = &[
+    "governance",
+    "project",
+    "project.supervisor",
+    "leaf.admin",
+    "formal",
+];
 
 /// Event kinds folded as authority regardless of the source they carry.
 /// Refused from replication and from the caller doors under any source:
