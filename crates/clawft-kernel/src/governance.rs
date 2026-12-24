@@ -430,6 +430,7 @@ impl EffectVector {
 
     /// Read declared dimensions through `get`. An absent one is zero; a
     /// present one that is not a number is unreadable (NaN).
+    #[cfg(any(feature = "exochain", feature = "http-api"))]
     pub(crate) fn from_declared<'a>(
         get: impl Fn(&str) -> Option<&'a serde_json::Value>,
     ) -> Self {
@@ -444,6 +445,7 @@ impl EffectVector {
     }
 
     /// An effect that was declared but could not be read at all.
+    #[cfg(any(feature = "exochain", feature = "http-api"))]
     pub(crate) fn unreadable() -> Self {
         Self {
             risk: f64::NAN,
