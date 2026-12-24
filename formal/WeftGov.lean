@@ -8,3 +8,6 @@ import WeftGov.Glob
 import WeftGov.Overlay
 import WeftGov.OverlayTighten
 import WeftGov.OverlayHash
+import WeftGov.ChainEvent
+import WeftGov.Chain
+import WeftGov.ChainReplica
