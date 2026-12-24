@@ -1,4 +1,4 @@
-import WeftGov.Chain
+import WeftGov.ChainGuards
 
 /-!
 # WeftGov.ChainReplica — A4: the signed head in front of replication, and what it means
@@ -22,7 +22,7 @@ sub-second time and idempotency key (`proof_ignores_uncovered_fields`).
 
 namespace WeftGov.Chain
 
-variable {P S : Type}
+variable {P S : Type} [Payload P]
 
 /-- Result of resolving the signer and checking the signature. -/
 inductive SigCheck where
@@ -77,6 +77,7 @@ def verifyBatch (C : Crypto P) (V : S → List UInt8 → SigCheck) (p : ReplicaP
 def acceptSigned (C : Crypto P) (V : S → List UInt8 → SigCheck) (s : State P) (p : ReplicaProof S)
     (e : Event P) : Except Refusal (State P) :=
   if e.reserved then .error .reserved else
+  if !decide e.NulFree then .error .nulName else
   match verifyBatch C V p [e] with
   | some r => .error r
   | none => accept C s e
@@ -113,6 +114,8 @@ theorem acceptSigned_ok {C : Crypto P} {V : S → List UInt8 → SigCheck} {s s'
     {p : ReplicaProof S} {e : Event P} (h : acceptSigned C V s p e = .ok s') :
     verifyBatch C V p [e] = none ∧ accept C s e = .ok s' := by
   unfold acceptSigned at h
+  split at h
+  · cases h
   split at h
   · cases h
   split at h
@@ -175,6 +178,7 @@ hypothesis: Ed25519 / ML-DSA-65 and key custody are outside the model. -/
 def Unforgeable (V : S → List UInt8 → SigCheck) (Signed : List UInt8 → Prop) : Prop :=
   ∀ sig m, V sig m = .ok → Signed m
 
+omit [Payload P] in
 /-- **What a verified proof establishes**: the batch is not empty, ends at the signed head, names the
 signed chain throughout, recomputes and links, and the signer signed that head. -/
 theorem proof_establishes {C : Crypto P} {V : S → List UInt8 → SigCheck}
@@ -200,10 +204,12 @@ theorem proof_establishes {C : Crypto P} {V : S → List UInt8 → SigCheck}
   · cases h
   · cases h
 
+omit [Payload P] in
 theorem chained_recomputes {C : Crypto P} {e : Event P} {l : List (Event P)}
     (h : chained C (e :: l) = true) : e.Recomputes C := by
   cases l <;> simp_all [chained]
 
+omit [Payload P] in
 /-- Two linked runs with one head hash agree as far back as the shorter one goes. -/
 theorem chained_same_head {C : Crypto P} {a b : Event P} {as bs : List (Event P)}
     (ha : chained C (a :: as) = true) (hb : chained C (b :: bs) = true)
@@ -227,6 +233,7 @@ theorem chained_same_head {C : Crypto P} {a b : Event P} {as bs : List (Event P)
       simp only [preimages, List.map_cons] at this ⊢
       exact List.cons_prefix_cons.mpr ⟨hp, this⟩
 
+omit [Payload P] in
 /-- **A proof fixes its batch**: two batches of equal length that verify under one proof hashed the
 same bytes at every position, unless `H` collides between them. -/
 theorem proof_fixes_batch {C : Crypto P} {V : S → List UInt8 → SigCheck} {p : ReplicaProof S}
@@ -266,10 +273,78 @@ theorem accepted_history_is_the_signers {C : Crypto P} {V : S → List UInt8 →
   have he : e = hd := by simp at hrev; exact hrev.1
   have hs' := (sound_accept hs hacc).linked
   rw [(accepted_extends_tip hacc).1] at hs' hcr ⊢
-  exact ⟨cid, a, as, hl, hha, equal_head_equal_preimages hs' hl hcr (by rw [he, hh, hha])⟩
+  exact ⟨cid, a, as, hl, hha, equal_head_equal_preimages hs' hl hcr
+    (show e.hash = a.hash by rw [he, hh, hha])⟩
+
+omit [Payload P] in
+/-- A run that links up to the head of the signer's log lies in that log: each of its events has the
+hash of one the signer holds. -/
+theorem chained_in_signed {C : Crypto P} {h a : Event P} {rest as : List (Event P)} {cid : UInt32}
+    (hc : chained C (h :: rest) = true) (hl : Linked C cid (a :: as)) (hh : h.hash = a.hash)
+    (hcr : NoCollision C.H (preimages (h :: rest)) (preimages (a :: as))) :
+    ∀ x ∈ h :: rest, ∃ b bs, (b :: bs) <:+ (a :: as) ∧ x.hash = b.hash ∧ Linked C cid (b :: bs) := by
+  induction rest generalizing h a as with
+  | nil =>
+    intro x hx
+    obtain rfl := List.mem_singleton.mp hx
+    exact ⟨a, as, List.suffix_refl _, hh, hl⟩
+  | cons h' r ih =>
+    intro x hx
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact ⟨a, as, List.suffix_refl _, hh, hl⟩
+    have hp : h.preimage = a.preimage := hcr _ (by simp [preimages]) _ (by simp [preimages])
+      (by rw [← (chained_recomputes hc).2, ← hl.head.1.2, hh])
+    simp only [chained, Bool.and_eq_true, decide_eq_true_eq] at hc
+    obtain ⟨⟨⟨-, hprev⟩, hseq⟩, hc'⟩ := hc
+    obtain ⟨hs, -, hpp, -⟩ := preimage_front hp
+    cases as with
+    | nil =>
+      have : a.seq.toNat = 0 := by rw [hl.2.2.1]; rfl
+      rw [hs] at hseq
+      omega
+    | cons a' as =>
+      have hh' : h'.hash = a'.hash := by rw [← hprev, hpp, hl.2.2.2.1]
+      obtain ⟨b, bs, hsuf, hx', hlb⟩ := ih hc' hl.tail hh'
+        (fun u hu v hv => hcr u (List.mem_cons_of_mem _ hu) v (List.mem_cons_of_mem _ hv)) x hx
+      exact ⟨b, bs, hsuf.trans (List.suffix_cons _ _), hx', hlb⟩
+
+/-- **A batch that changes anything leaves the receiver on the signer's history.** However it ended
+(finished, stopped at a reserved event, or refused part way), the receiver's whole log hashed the same
+bytes as the signer's log up to some point. -/
+theorem applyBatch_history_is_the_signers_prefix {C : Crypto P} {V : S → List UInt8 → SigCheck}
+    {Signed : List UInt8 → Prop} {s : State P} {p : ReplicaProof S} {es : List (Event P)}
+    (hs : Sound C s) (hV : Unforgeable V Signed)
+    (honest : ∀ m, Signed m → ∃ cid a as, m = headMessage cid a.seq a.hash ∧ Linked C cid (a :: as) ∧
+      NoCollision C.H (preimages es ++ preimages (applyBatch C V s p es).1.log) (preimages (a :: as)))
+    (h : verifyBatch C V p es = none) (hne : (applyBatch C V s p es).1.log ≠ s.log) :
+    ∃ cid a as, Linked C cid (a :: as) ∧ p.headHash = a.hash ∧
+      preimages (applyBatch C V s p es).1.log <:+ preimages (a :: as) := by
+  obtain ⟨hd, rest, hrev, -, hh, -, hc, hsig⟩ := proof_establishes hV h
+  obtain ⟨cid, a, as, hm, hl, hcr⟩ := honest _ hsig
+  have hha := (headMessage_inj hm).2.2
+  obtain ⟨pre, hpre, hrun⟩ := applyBatch_is_run C V s p es
+  obtain ⟨-, new, hlog, hsub⟩ := run_appends (C := C) s pre
+  have hfinal := (run_sound hs pre).linked
+  rw [hrun, hlog] at hne hcr ⊢
+  rw [hlog] at hfinal
+  cases new with
+  | nil => exact absurd rfl hne
+  | cons t new =>
+    obtain ⟨y, hy, rfl⟩ : ∃ y ∈ pre, y.stored = t := by
+      simpa using hsub.subset (List.mem_reverse.mpr List.mem_cons_self)
+    have hyes : y ∈ hd :: rest := by rw [← hrev]; simpa using hpre.subset hy
+    have hes : ∀ u ∈ preimages (hd :: rest), u ∈ preimages es := by
+      intro u hu; rw [← hrev] at hu; simpa [preimages] using hu
+    obtain ⟨b, bs, hsuf, hx, hlb⟩ := chained_in_signed hc hl (hh.trans hha)
+      (fun u hu v hv => hcr u (List.mem_append_left _ (hes u hu)) v hv) y hyes
+    have hsub' : preimages (b :: bs) <:+ preimages (a :: as) := hsuf.map Event.preimage
+    have heq := equal_head_equal_preimages (a := y.stored) (as := new ++ s.log) hfinal hlb
+      (fun u hu v hv => hcr u (List.mem_append_right _ hu) v (hsub'.subset hv)) hx
+    exact ⟨cid, a, as, hl, hha, heq ▸ hsub'⟩
 
 /-! ## What a proof does not establish -/
 
+omit [Payload P] in
 /-- **Findings C1 and C2**: a proof verifies as well for an event whose sub-second time and
 idempotency key were replaced on the way. -/
 theorem proof_ignores_uncovered_fields {C : Crypto P} {V : S → List UInt8 → SigCheck}
@@ -293,7 +368,10 @@ theorem no_link_check_is_unsound : ∃ (C : Crypto Unit) (s s' : State Unit) (e 
   refine ⟨C, ⟨7, [g], one, 1⟩, ⟨7, [e, g], one, 2⟩, e, ?_, ?_, ?_⟩
   · exact ⟨⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩, rfl, by decide⟩
   · have hr : e.reserved = false := by decide +kernel
-    simp [acceptNoLink, accept, hr, C, g, e, Crypto.payloadHash, succSat]
+    have hz : e.NulFree := by decide +kernel
+    simp [acceptNoLink, accept, acceptWith, checks, checkLink, hr, hz, C, g, e, Crypto.payloadHash,
+      succSat]
+    rfl
   · intro h
     have : zeroHash = one := h.linked.2.2.2.1
     exact absurd this (by decide +kernel)

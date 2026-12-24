@@ -9,6 +9,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
+use clawft_kernel::chain::{
+    AppendSignedError, EVENT_KIND_CONFIG_SET, is_caller_reserved_kind, is_caller_reserved_source,
+};
+use clawft_kernel::key_rotation::{KIND_KEY_ROTATION, SOURCE_IDENTITY};
 use clawft_kernel::mesh_chain::ChainSyncResponse;
 use clawft_kernel::{ChainEvent, ChainManager, MeshRuntime};
 use ed25519_dalek::SigningKey;
@@ -72,21 +76,24 @@ fn an_edited_sub_second_time_is_refused() {
     assert!(cm.append_signed(edited, &proof, &trusted()).is_err());
 }
 
+// C2, fixed: replication drops the key.
 #[test]
-#[ignore = "C2: idempotency_key is outside the hash, so a relay can plant one and swallow a local append"]
 fn a_planted_idempotency_key_does_not_swallow_a_local_append() {
     let (cm, g) = sink();
     let signed = next_event(&g, "mesh", "peer.join", None);
     let proof = peer().sign_event(&signed).expect("ed25519 signs");
     let mut planted = signed;
     planted.idempotency_key = Some([5; 32]);
-    let _ = cm.append_signed(planted, &proof, &trusted());
+    let stored = cm
+        .append_signed(planted, &proof, &trusted())
+        .expect("the event itself is fine");
+    assert_eq!(stored.idempotency_key, None);
     let local = cm.append_idempotent("kernel", "audit", None, Some([5; 32]));
     assert_eq!(local.kind, "audit", "the local event was never appended");
 }
 
+// C3, fixed: replication and every append door keep NUL out of the names.
 #[test]
-#[ignore = "C3: a NUL inside source or kind moves the field boundary without changing the hash"]
 fn a_moved_source_kind_boundary_is_refused() {
     let (cm, g) = sink();
     let signed = next_event(&g, "a", "b\0c", None);
@@ -97,16 +104,105 @@ fn a_moved_source_kind_boundary_is_refused() {
     assert!(cm.append_signed(moved, &proof, &trusted()).is_err());
 }
 
+// C4, fixed: the marker is a reserved kind.
 #[test]
-#[ignore = "C4: chain/pq.cutover is an authority event but not reserved, so a peer can stop a node saving"]
 fn a_replicated_cutover_marker_does_not_stop_an_ed25519_node_saving() {
     let (cm, g) = sink();
     let cm = Arc::new(cm.with_signing_key(SigningKey::from_bytes(&[3; 32])));
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("chain.rvf");
     cm.save_to_rvf(&path).expect("saves before the event");
-    let _ = sync(cm.clone(), &[next_event(&g, "chain", "pq.cutover", None)]);
+    let applied = sync(cm.clone(), &[next_event(&g, "chain", "pq.cutover", None)]);
+    assert_eq!(applied, Ok(0), "the batch stops at the marker");
+    assert_eq!(cm.len(), 1);
     cm.save_to_rvf(&path).expect("still saves after the event");
+}
+
+#[test]
+fn a_local_append_never_stores_a_nul_in_a_name() {
+    let cm = ChainManager::new(7, 0);
+    let e = cm.append("a\0b", "c\0", None);
+    assert_eq!((e.source.as_str(), e.kind.as_str()), ("a\u{FFFD}b", "c\u{FFFD}"));
+    assert!(cm.verify_integrity().valid);
+    assert!(is_caller_reserved_source("a\0b"));
+    assert!(is_caller_reserved_kind("c\0"));
+}
+
+/// A chain that already holds such a name still loads and verifies.
+#[test]
+fn a_stored_chain_with_a_nul_name_still_loads() {
+    let g = genesis(7, start());
+    let old = next_event(&g, "a\0b", "c", None);
+    let cm = ChainManager::from_events(vec![g, old], 0).expect("loads");
+    assert_eq!(cm.len(), 2);
+    assert!(cm.verify_integrity().valid);
+}
+
+/// The caller doors (`chain.append`, the tracing bridge, a wasm guest) are
+/// closed too, under any source and with padding.
+#[test]
+fn a_caller_cannot_append_a_cutover_marker() {
+    assert!(is_caller_reserved_kind("pq.cutover"));
+    assert!(is_caller_reserved_kind(" pq.cutover\n"));
+}
+
+/// Every source, kind and payload key some fold on a node believes.
+#[test]
+fn replication_refuses_everything_a_node_folds() {
+    let folded = [
+        // Client-store gate events and snapshot records.
+        ("store.client", "store.client.gate.grant", None),
+        ("store.client", "store.snapshot", None),
+        ("placement", EVENT_KIND_CONFIG_SET, None),
+        ("spatial_bvh", "bvh.insert", None),
+        ("tree", "tree.checkpoint", Some(json!({"root_hash": "ff"}))),
+        ("tree", "checkpoint", Some(json!({"root_hash": "ff"}))),
+        ("mesh", "peer.note", Some(json!({"tree_root_hash": "ff"}))),
+        (SOURCE_IDENTITY, KIND_KEY_ROTATION, None),
+        ("mesh", KIND_KEY_ROTATION, None),
+        ("mesh", "project.genesis", None),
+        (" store.client\n", "store.snapshot", None),
+    ];
+    for (source, kind, payload) in folded {
+        let (cm, g) = sink();
+        let cm = Arc::new(cm);
+        let event = next_event(&g, source, kind, payload);
+        assert_eq!(sync(cm.clone(), std::slice::from_ref(&event)), Ok(0), "{source:?} {kind}");
+        assert_eq!(cm.len(), 1, "{source:?} {kind}");
+        let proof = peer().sign_event(&event).expect("ed25519 signs");
+        let refused = cm.append_signed(event, &proof, &trusted());
+        assert!(matches!(refused, Err(AppendSignedError::ReservedSource { .. })), "{source:?} {kind}");
+    }
+}
+
+/// The names beside those still replicate.
+#[test]
+fn replication_still_takes_what_no_node_folds() {
+    let (cm, g) = sink();
+    let mut events = Vec::new();
+    let mut tip = g;
+    for (source, kind) in [
+        ("config", EVENT_KIND_CONFIG_SET),
+        ("placement", "workload.placed"),
+        ("tree", "tree.insert"),
+        ("governance", "governance.permit"),
+        ("mesh", "checkpoint"),
+    ] {
+        tip = next_event(&tip, source, kind, Some(json!({"root_hash": "ff"})));
+        events.push(tip.clone());
+    }
+    assert_eq!(sync(Arc::new(cm), &events), Ok(events.len()));
+}
+
+/// The local writers append under those names as before.
+#[test]
+fn a_local_writer_still_appends_what_replication_refuses() {
+    let cm = ChainManager::new(7, 0);
+    cm.append("store.client", "store.client.gate.grant", None);
+    cm.append("placement", EVENT_KIND_CONFIG_SET, None);
+    cm.append("kernel", "boot.ready", Some(json!({"tree_root_hash": "ab"})));
+    assert_eq!(cm.last_tree_root_hash().as_deref(), Some("ab"));
+    assert_eq!(cm.len(), 4);
 }
 
 #[test]
@@ -128,7 +224,6 @@ fn a_prefix_that_mixes_chains_is_refused() {
 }
 
 #[test]
-#[ignore = "C6: a JSON null payload reads back as no payload, so the event stops verifying"]
 fn a_null_payload_survives_a_save_and_load() {
     let cm = ChainManager::new(7, 0);
     cm.append("kernel", "note", Some(Value::Null));
@@ -139,7 +234,26 @@ fn a_null_payload_survives_a_save_and_load() {
 }
 
 #[test]
-#[ignore = "C6: a JSON null payload reads back as no payload, so honest replication is refused"]
+fn a_local_append_stores_a_null_payload_as_none() {
+    let e = ChainManager::new(7, 0).append("kernel", "note", Some(Value::Null));
+    assert_eq!(e.payload, None);
+}
+
+/// A chain written before the fix can hold a `null` payload. It loads from
+/// disk again, and the payload its hash covers is still there.
+#[test]
+fn a_stored_chain_with_a_null_payload_still_loads() {
+    let g = genesis(7, start());
+    let old = next_event(&g, "kernel", "note", Some(Value::Null));
+    let cm = ChainManager::from_events(vec![g, old], 0).expect("loads");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("chain.rvf");
+    cm.save_to_rvf(&path).expect("saves");
+    let loaded = ChainManager::load_from_rvf(&path, 0).expect("reads it back");
+    assert_eq!(loaded.tail(1)[0].payload, Some(Value::Null));
+}
+
+#[test]
 fn a_null_payload_replicates() {
     let (cm, g) = sink();
     let event = next_event(&g, "kernel", "note", Some(Value::Null));
@@ -147,7 +261,6 @@ fn a_null_payload_replicates() {
 }
 
 #[test]
-#[ignore = "C7: serde_json parses some floats one step off, so honest replication is refused"]
 fn float_payloads_replicate() {
     let (cm, mut tip) = sink();
     let cm = Arc::new(cm);
@@ -172,7 +285,6 @@ fn float_payloads_replicate() {
 }
 
 #[test]
-#[ignore = "C7: the write-ahead log is JSON too, so one unlucky float makes a node refuse its own log"]
 fn a_float_payload_survives_a_restart_from_the_log() {
     let dir = tempfile::tempdir().expect("temp dir");
     let (wal, rvf) = (dir.path().join("chain.wal"), dir.path().join("chain.rvf"));

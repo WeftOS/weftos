@@ -203,6 +203,19 @@ fn cutover_in_events(events: &[ChainEvent]) -> Option<crate::chain_pq::Cutover> 
 use serde::{Deserialize, Serialize};
 use tracing::{debug, info, warn};
 
+/// Read a present `payload` field as `Some`, including an explicit `null`.
+///
+/// serde reads `null` into `Option::None` by default, which drops the
+/// payload that `payload_hash` covers, so the event stops verifying. Writers
+/// omit the field when there is no payload, so a present `null` can only be
+/// `Some(Value::Null)`.
+fn present_payload<'de, D>(deserializer: D) -> Result<Option<serde_json::Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    serde_json::Value::deserialize(deserializer).map(Some)
+}
+
 /// A chain event -- one entry in the append-only log.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChainEvent {
@@ -224,8 +237,9 @@ pub struct ChainEvent {
     pub source: String,
     /// Event kind (e.g. "boot", "service.start", "peer.join").
     pub kind: String,
-    /// Optional payload (JSON).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Optional payload (JSON). A local append stores a `null` payload as
+    /// none; an explicit `null` in a stored or replicated event is kept.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_payload")]
     pub payload: Option<serde_json::Value>,
     /// Optional idempotency key for replay protection (WEFT-103).
     ///
@@ -241,6 +255,9 @@ pub struct ChainEvent {
     /// chain commitment. This keeps existing chains hash-stable as
     /// the field rolls out and allows different writers to retry the
     /// same logical operation without invalidating the ledger.
+    ///
+    /// Because it is outside the hash, no signature covers it, so it is
+    /// local to the node: replication drops a peer's key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<[u8; 32]>,
     /// Hash of the kind-registry rules in force when this event was
@@ -288,16 +305,66 @@ pub fn is_reserved_source(source: &str) -> bool {
 /// nothing (its mesh is off).
 pub const KERNEL_SOURCES: &[&str] = &["governance", "project", "project.supervisor", "leaf.admin"];
 
-/// Event kinds a project kernel folds as authority regardless of the source
-/// they carry (the overlay rollback floor and `user_pin_used` read
-/// `governance.overlay.applied`). Refused from replication under any source:
-/// a forged replicated one with `parent_version = u64::MAX` would brick boot
-/// and reload.
-pub const RESERVED_KINDS: &[&str] = &["governance.overlay.applied", EVENT_KIND_WORKLOAD_JOURNAL];
+/// Event kinds folded as authority regardless of the source they carry.
+/// Refused from replication and from the caller doors under any source:
+///
+/// - `governance.overlay.applied` (the overlay rollback floor and
+///   `user_pin_used`): a forged replicated one with `parent_version =
+///   u64::MAX` would brick boot and reload.
+/// - `workload.journal`: the replay floor of the instance journal.
+/// - `pq.cutover` (ADR-129): a node whose chain holds it refuses every save
+///   without an ML-DSA-65 key, so only the node's own first dual-signed save
+///   may append it. A peer's own marker is refused too, so replication from a
+///   dual-signing peer stops there.
+pub const RESERVED_KINDS: &[&str] = &[
+    "governance.overlay.applied",
+    EVENT_KIND_WORKLOAD_JOURNAL,
+    crate::chain_pq::PQ_CUTOVER_KIND,
+];
 
 /// Is `kind` an authority-folded kind that replication must never carry?
 pub fn is_reserved_kind(kind: &str) -> bool {
     RESERVED_KINDS.contains(&kind.trim())
+}
+
+// What a node folds from its own chain: a replicated copy would carry the
+// sender's authority or claims into it. Replication refuses these beside the
+// reserved names. The local writers append directly and the caller doors are
+// not changed. Replicating only an allow-list of sources instead is an open
+// owner decision (`formal/SPEC-GAPS.md`).
+
+/// Folded by source.
+const LOCAL_ONLY_SOURCES: &[&str] = &[
+    // Client-store gate events and snapshots: a peer's would grant Admin.
+    "store.client",
+    // Replayed into the spatial index at boot.
+    "spatial_bvh",
+];
+/// Folded by kind, under any source.
+const LOCAL_ONLY_KINDS: &[&str] = &[
+    // The chain export is read by kind: after a PQ one, Ed25519 rotation is refused.
+    "identity.key_rotation",
+    // A project writes no genesis of its own once its chain holds one.
+    "project.genesis",
+];
+/// Folded by source and kind.
+const LOCAL_ONLY_PAIRS: &[(&str, &str)] = &[
+    // The resource-tree hash boot checks its checkpoint against.
+    ("tree", "tree.checkpoint"),
+    ("tree", "checkpoint"),
+    // The capability vocabulary's rollback floor.
+    ("placement", EVENT_KIND_CONFIG_SET),
+];
+/// [`ChainManager::last_tree_root_hash`] reads this payload key from any event.
+const LOCAL_ONLY_PAYLOAD_KEY: &str = "tree_root_hash";
+
+/// Is this event local to the node that wrote it, so replication refuses it?
+pub fn is_local_only(source: &str, kind: &str, payload: Option<&serde_json::Value>) -> bool {
+    let (source, kind) = (source.trim(), kind.trim());
+    LOCAL_ONLY_SOURCES.contains(&source)
+        || LOCAL_ONLY_KINDS.contains(&kind)
+        || LOCAL_ONLY_PAIRS.contains(&(source, kind))
+        || payload.is_some_and(|p| p.get(LOCAL_ONLY_PAYLOAD_KEY).is_some())
 }
 
 /// Domain-tag prefix of every project-key signed format
@@ -314,16 +381,48 @@ pub fn signs_project_domain(data: &[u8]) -> bool {
     data.starts_with(PROJECT_DOMAIN_PREFIX)
 }
 
+/// NUL separates `source` and `kind` in the event hash, so a name holding one
+/// would let two different pairs share a hash and a signature.
+fn has_nul(name: &str) -> bool {
+    name.contains('\0')
+}
+
+/// For local appends, which cannot fail: a NUL becomes U+FFFD.
+fn without_nul(name: String) -> String {
+    if !has_nul(&name) {
+        return name;
+    }
+    warn!(name = %name.escape_default(), "NUL in a chain event name; replaced with U+FFFD");
+    name.replace('\0', "\u{FFFD}")
+}
+
+/// What replication refuses by name, before any sequence or fork bookkeeping,
+/// so a forged authority event is refused as such whatever the local chain
+/// looks like.
+fn refuse_replicated_names(event: &ChainEvent) -> Result<(), AppendSignedError> {
+    if is_reserved_source(&event.source)
+        || is_reserved_kind(&event.kind)
+        || is_local_only(&event.source, &event.kind, event.payload.as_ref())
+    {
+        return Err(AppendSignedError::ReservedSource { event_source: event.source.clone() });
+    }
+    if has_nul(&event.source) || has_nul(&event.kind) {
+        return Err(AppendSignedError::NulInName { sequence: event.sequence });
+    }
+    Ok(())
+}
+
 /// May a caller (an RPC or a tracing emitter) NOT append an event of `kind`?
 /// Kinds the kernel folds as authority (or, for `workload.journal`, as the
 /// replay floor of the instance journal) are appended by its own code only.
+/// A NUL is refused too.
 pub fn is_caller_reserved_kind(kind: &str) -> bool {
-    is_reserved_kind(kind)
+    has_nul(kind) || is_reserved_kind(kind)
 }
 
 /// May a caller (an RPC or a tracing emitter) NOT append under `source`?
 pub fn is_caller_reserved_source(source: &str) -> bool {
-    is_reserved_source(source) || KERNEL_SOURCES.contains(&source.trim())
+    has_nul(source) || is_reserved_source(source) || KERNEL_SOURCES.contains(&source.trim())
 }
 
 /// Errors from [`ChainManager::append_signed`] (WEFT-105 / K6.4 replay).
@@ -345,6 +444,9 @@ pub enum AppendSignedError {
     /// The event's source is reserved for locally appended events.
     #[error("source {event_source:?} is reserved and cannot be replicated")]
     ReservedSource { event_source: String },
+    /// `source` or `kind` holds the NUL byte that separates them in the hash.
+    #[error("event seq {sequence} has a NUL in its source or kind")]
+    NulInName { sequence: u64 },
     /// Chain ID mismatch between local and remote event.
     #[error("chain_id mismatch: local={local}, remote={remote}")]
     ChainIdMismatch { local: u32, remote: u32 },
@@ -1205,6 +1307,9 @@ impl LocalChain {
         payload: Option<serde_json::Value>,
         idempotency_key: Option<[u8; 32]>,
     ) -> &ChainEvent {
+        let (source, kind) = (without_nul(source), without_nul(kind));
+        // Older nodes read `null` back as no payload and then fail to verify it.
+        let payload = payload.filter(|p| !p.is_null());
         let timestamp = Utc::now();
         let payload_hash = compute_payload_hash(&payload);
         let rule_hash = self.stamp_rule_hash();
@@ -1281,7 +1386,7 @@ impl LocalChain {
 struct RvfChainPayload {
     source: String,
     kind: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_payload")]
     payload: Option<serde_json::Value>,
     /// Hex-encoded 32-byte payload hash.
     payload_hash: String,
@@ -2096,9 +2201,7 @@ impl ChainManager {
         proof: &crate::chain_replica::ReplicaProof,
         keys: &dyn crate::chain_replica::ReplicaKeyResolver,
     ) -> Result<ChainEvent, AppendSignedError> {
-        if is_reserved_source(&event.source) || is_reserved_kind(&event.kind) {
-            return Err(AppendSignedError::ReservedSource { event_source: event.source.clone() });
-        }
+        refuse_replicated_names(&event)?;
         proof
             .verify_batch(std::slice::from_ref(&event), keys)
             .map_err(|reason| AppendSignedError::Unverified { sequence: event.sequence, reason })?;
@@ -2109,12 +2212,11 @@ impl ChainManager {
     /// replica proof the caller has already verified (a batch checked with
     /// [`ReplicaProof::verify_batch`](crate::chain_replica::ReplicaProof::verify_batch)).
     /// Never call this on an unverified event.
-    pub(crate) fn append_replica_verified(&self, event: ChainEvent) -> Result<ChainEvent, AppendSignedError> {
-        // First, before any sequence/fork bookkeeping, so a forged authority
-        // event is refused as such whatever the local chain looks like.
-        if is_reserved_source(&event.source) || is_reserved_kind(&event.kind) {
-            return Err(AppendSignedError::ReservedSource { event_source: event.source.clone() });
-        }
+    pub(crate) fn append_replica_verified(&self, mut event: ChainEvent) -> Result<ChainEvent, AppendSignedError> {
+        refuse_replicated_names(&event)?;
+        // Unsigned: a planted key would make a later `append_idempotent` here
+        // return the peer's event and drop its own.
+        event.idempotency_key = None;
         let mut chain = self.inner.lock().unwrap();
 
         // Idempotent: already have this exact event.

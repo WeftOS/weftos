@@ -1,4 +1,4 @@
-import WeftGov.ChainEvent
+import WeftGov.ChainNames
 
 /-!
 # WeftGov.Chain — A4: which replicated events a node accepts
@@ -12,30 +12,7 @@ The log is kept newest first; the Rust `Vec` is newest last.
 
 namespace WeftGov.Chain
 
-variable {P : Type}
-
-/-! ## Reserved names -/
-
-/-- `RESERVED_SOURCES`. -/
-def reservedSources : List String := ["user.projects", "project.anchor", "auth.token"]
-
-/-- `RESERVED_KINDS`. -/
-def reservedKinds : List String := ["governance.overlay.applied", "workload.journal"]
-
-/-- Unicode `White_Space`, which Rust `str::trim` strips. -/
-def isSpace (c : Char) : Bool :=
-  let n := c.toNat
-  (9 ≤ n && n ≤ 13) || n == 0x20 || n == 0x85 || n == 0xA0 || n == 0x1680 ||
-    (0x2000 ≤ n && n ≤ 0x200A) || n == 0x2028 || n == 0x2029 || n == 0x202F || n == 0x205F ||
-    n == 0x3000
-
-def trim (s : List Char) : List Char := ((s.dropWhile isSpace).reverse.dropWhile isSpace).reverse
-
-def isReserved (names : List String) (s : String) : Bool :=
-  names.any fun r => r.toList == trim s.toList
-
-def Event.reserved (e : Event P) : Bool :=
-  isReserved reservedSources e.source || isReserved reservedKinds e.kind
+variable {P : Type} [Payload P]
 
 /-! ## The local chain and the acceptance rule -/
 
@@ -52,22 +29,43 @@ def succSat (n : UInt64) : UInt64 := if n = 0xFFFFFFFFFFFFFFFF then n else n + 1
 
 inductive Refusal where
   | reserved | present | fork | chainId | gap | prevHash | payloadHash | eventHash
-  | headMismatch | notLinked | unknownSigner | badSignature
+  | headMismatch | notLinked | unknownSigner | badSignature | nulName
   deriving DecidableEq, Repr
 
-/-- `append_replica_verified`. `find?` runs oldest first, as the Rust iterator does. -/
-def accept (C : Crypto P) (s : State P) (e : Event P) : Except Refusal (State P) :=
-  if e.reserved then .error .reserved else
+/-- What a replicated event is stored as: the idempotency key is unsigned, so it is dropped. -/
+def Event.stored (e : Event P) : Event P := { e with idem := none }
+
+/-- The checks of the rule that a mutant can change, and what it stores. -/
+structure Checks (P : Type) where
+  reserved : Event P → Bool
+  nulName : Event P → Bool
+  stored : Event P → Event P
+
+/-- What the kernel does. -/
+def checks : Checks P := ⟨Event.reserved, fun e => !decide e.NulFree, Event.stored⟩
+
+/-- Position, linkage and both hashes. `find?` runs oldest first, as the Rust iterator does. -/
+def checkLink (C : Crypto P) (s : State P) (e : Event P) : Option Refusal :=
   match s.log.reverse.find? (·.seq == e.seq) with
-  | some a => if a.hash = e.hash then .error .present else .error .fork
+  | some a => some (if a.hash = e.hash then .present else .fork)
   | none =>
-    if e.chainId ≠ s.chainId then .error .chainId else
-    if e.seq < s.next then .error .fork else
-    if s.next < e.seq then .error .gap else
-    if e.prev ≠ s.lastHash then .error .prevHash else
-    if e.payloadHash ≠ C.payloadHash e.payload then .error .payloadHash else
-    if e.hash ≠ C.H e.preimage then .error .eventHash else
-    .ok { s with log := e :: s.log, lastHash := e.hash, next := succSat e.seq }
+    if e.chainId ≠ s.chainId then some .chainId else
+    if e.seq < s.next then some .fork else
+    if s.next < e.seq then some .gap else
+    if e.prev ≠ s.lastHash then some .prevHash else
+    if e.payloadHash ≠ C.payloadHash e.payload then some .payloadHash else
+    if e.hash ≠ C.H e.preimage then some .eventHash else none
+
+def acceptWith (k : Checks P) (C : Crypto P) (s : State P) (e : Event P) : Except Refusal (State P) :=
+  if k.reserved e then .error .reserved else
+  if k.nulName e then .error .nulName else
+  match checkLink C s e with
+  | some r => .error r
+  | none => .ok { s with log := k.stored e :: s.log, lastHash := e.hash, next := succSat e.seq }
+
+/-- `append_replica_verified`. -/
+def accept (C : Crypto P) (s : State P) (e : Event P) : Except Refusal (State P) :=
+  acceptWith checks C s e
 
 /-- The state after an attempt: a refusal changes nothing. -/
 def after (s : State P) (r : Except Refusal (State P)) : State P :=
@@ -96,18 +94,21 @@ structure Sound (C : Crypto P) (s : State P) : Prop where
   tip    : s.lastHash = (s.log.head?.map (·.hash)).getD zeroHash
   next   : s.next = (s.log.head?.map (succSat ·.seq)).getD 0
 
+omit [Payload P] in
 theorem Linked.tail {C : Crypto P} {cid : UInt32} {e : Event P} {l : List (Event P)}
     (h : Linked C cid (e :: l)) : Linked C cid l := by
   cases l with
   | nil => trivial
   | cons a r => exact h.2.2.2.2
 
+omit [Payload P] in
 theorem Linked.head {C : Crypto P} {cid : UInt32} {e : Event P} {l : List (Event P)}
     (h : Linked C cid (e :: l)) : e.Recomputes C ∧ e.chainId = cid := by
   cases l with
   | nil => exact ⟨h.1, h.2.1⟩
   | cons a r => exact ⟨h.1, h.2.1⟩
 
+omit [Payload P] in
 theorem Linked.mem {C : Crypto P} {cid : UInt32} {l : List (Event P)} (h : Linked C cid l) :
     ∀ e ∈ l, e.Recomputes C ∧ e.chainId = cid := by
   induction l with
@@ -118,6 +119,7 @@ theorem Linked.mem {C : Crypto P} {cid : UInt32} {l : List (Event P)} (h : Linke
     · exact h.head
     · exact ih h.tail e he
 
+omit [Payload P] in
 /-- The tip's sequence is the number of events below it, so nothing is missing or repeated. -/
 theorem Linked.seq_eq {C : Crypto P} {cid : UInt32} {e : Event P} {l : List (Event P)}
     (h : Linked C cid (e :: l)) : e.seq.toNat = l.length := by
@@ -125,6 +127,7 @@ theorem Linked.seq_eq {C : Crypto P} {cid : UInt32} {e : Event P} {l : List (Eve
   | nil => simp [h.2.2.1]
   | cons a l ih => rw [h.2.2.1, ih h.2.2.2.2]; simp
 
+omit [Payload P] in
 theorem Linked.seq_lt {C : Crypto P} {cid : UInt32} {l : List (Event P)} (h : Linked C cid l) :
     ∀ e ∈ l, e.seq.toNat < l.length := by
   induction l with
@@ -136,6 +139,7 @@ theorem Linked.seq_lt {C : Crypto P} {cid : UInt32} {l : List (Event P)} (h : Li
     · have := ih h.tail e he
       simp; omega
 
+omit [Payload P] in
 /-- Sequences in a linked log are unique. -/
 theorem Linked.seq_unique {C : Crypto P} {cid : UInt32} {l : List (Event P)} (h : Linked C cid l) :
     ∀ a ∈ l, ∀ b ∈ l, a.seq = b.seq → a = b := by
@@ -153,16 +157,13 @@ theorem Linked.seq_unique {C : Crypto P} {cid : UInt32} {l : List (Event P)} (h 
 
 /-! ## Theorem 1: an accepted event extends the tip -/
 
-theorem accept_ok {C : Crypto P} {s s' : State P} {e : Event P} (h : accept C s e = .ok s') :
-    e.reserved = false ∧ (∀ a ∈ s.log, a.seq ≠ e.seq) ∧ e.chainId = s.chainId ∧ e.seq = s.next ∧
-      e.prev = s.lastHash ∧ e.Recomputes C ∧
-      s' = { s with log := e :: s.log, lastHash := e.hash, next := succSat e.seq } := by
-  unfold accept at h
+omit [Payload P] in
+theorem checkLink_none {C : Crypto P} {s : State P} {e : Event P} (h : checkLink C s e = none) :
+    (∀ a ∈ s.log, a.seq ≠ e.seq) ∧ e.chainId = s.chainId ∧ e.seq = s.next ∧ e.prev = s.lastHash ∧
+      e.Recomputes C := by
+  unfold checkLink at h
   split at h
   · cases h
-  rename_i hr
-  split at h
-  · split at h <;> cases h
   rename_i hf
   split at h
   · cases h
@@ -182,19 +183,44 @@ theorem accept_ok {C : Crypto P} {s s' : State P} {e : Event P} (h : accept C s 
   split at h
   · cases h
   rename_i hh
-  refine ⟨by simpa using hr, ?_, by simpa using hc, ?_, by simpa using hp,
-    ⟨by simpa using hph, by simpa using hh⟩, by injection h with h; exact h.symm⟩
+  refine ⟨?_, by simpa using hc, ?_, by simpa using hp, ⟨by simpa using hph, by simpa using hh⟩⟩
   · intro a ha
     have := List.find?_eq_none.mp hf a (by simpa using ha)
     simpa using this
   · rw [UInt64.lt_iff_toNat_lt] at h1 h2
     exact UInt64.toNat_inj.mp (by omega)
 
+theorem accept_ok {C : Crypto P} {s s' : State P} {e : Event P} (h : accept C s e = .ok s') :
+    e.reserved = false ∧ (∀ a ∈ s.log, a.seq ≠ e.seq) ∧ e.chainId = s.chainId ∧ e.seq = s.next ∧
+      e.prev = s.lastHash ∧ e.Recomputes C ∧
+      s' = { s with log := e.stored :: s.log, lastHash := e.hash, next := succSat e.seq } := by
+  unfold accept acceptWith at h
+  split at h
+  · cases h
+  rename_i hr
+  split at h
+  · cases h
+  split at h
+  · cases h
+  rename_i hl
+  obtain ⟨hnew, hc, hs, hp, hrc⟩ := checkLink_none hl
+  exact ⟨by simpa [checks] using hr, hnew, hc, hs, hp, hrc, by injection h with h; exact h.symm⟩
+
+theorem accept_nulFree {C : Crypto P} {s s' : State P} {e : Event P} (h : accept C s e = .ok s') :
+    e.NulFree := by
+  unfold accept acceptWith at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  rename_i hn
+  simpa [checks] using hn
+
 /-- **An accepted event extends the tip**: the next sequence, this chain's id, the tip's hash as
-`prev_hash`, both hashes recomputing. It is appended unchanged and nothing else moves. -/
+`prev_hash`, both hashes recomputing. It is appended without its key and nothing else moves. -/
 theorem accepted_extends_tip {C : Crypto P} {s s' : State P} {e : Event P}
     (h : accept C s e = .ok s') :
-    s'.log = e :: s.log ∧ s'.chainId = s.chainId ∧ s'.lastHash = e.hash ∧
+    s'.log = e.stored :: s.log ∧ s'.chainId = s.chainId ∧ s'.lastHash = e.hash ∧
       e.seq = s.next ∧ e.chainId = s.chainId ∧ e.prev = s.lastHash ∧ e.Recomputes C := by
   obtain ⟨-, -, hc, hs, hp, hr, rfl⟩ := accept_ok h
   exact ⟨rfl, rfl, rfl, hs, hc, hp, hr⟩
@@ -205,6 +231,7 @@ theorem accepted_extends_tip {C : Crypto P} {s s' : State P} {e : Event P}
 def State.push (s : State P) (e : Event P) : State P :=
   { s with log := e :: s.log, lastHash := e.hash, next := succSat e.seq }
 
+omit [Payload P] in
 theorem sound_push {C : Crypto P} {s : State P} {e : Event P} (hs : Sound C s)
     (hnew : ∀ a ∈ s.log, a.seq ≠ e.seq) (hc : e.chainId = s.chainId) (hseq : e.seq = s.next)
     (hp : e.prev = s.lastHash) (hr : e.Recomputes C) : Sound C (s.push e) := by
@@ -251,12 +278,19 @@ theorem run_sound {C : Crypto P} {s : State P} (hs : Sound C s) (es : List (Even
   | nil => exact hs
   | cons e es ih => exact ih (sound_after hs e)
 
-/-- `LocalChain::append_with_key`: the node fills in the position and the hashes of its own event. -/
+/-- `without_nul`: a local append cannot fail, so a NUL in a name becomes U+FFFD. -/
+def scrub (s : String) : String := String.ofList (s.toList.map fun c => if c = '\x00' then '\uFFFD' else c)
+
+/-- `LocalChain::append_with_key`: the node fills in the position and the hashes of its own event,
+and stores a `null` payload as none. -/
 def localAppend (C : Crypto P) (s : State P) (e : Event P) : State P :=
+  let payload := C.dropNull e.payload
   let placed := { e with
-    seq := s.next, chainId := s.chainId, prev := s.lastHash, payloadHash := C.payloadHash e.payload }
+    seq := s.next, chainId := s.chainId, prev := s.lastHash, payload := payload
+    payloadHash := C.payloadHash payload, source := scrub e.source, kind := scrub e.kind }
   s.push { placed with hash := C.H placed.preimage }
 
+omit [Payload P] in
 /-- **Local appends keep the log linked too**, so any mix of local and replicated events does. The
 last `u64` sequence is excluded: the Rust adds 1 to it unchecked. -/
 theorem sound_localAppend {C : Crypto P} {s : State P} (hs : Sound C s) (e : Event P)
@@ -286,7 +320,7 @@ theorem sound_localAppend {C : Crypto P} {s : State P} (hs : Sound C s) (e : Eve
 was delivered, in delivery order. -/
 theorem run_appends {C : Crypto P} (s : State P) (es : List (Event P)) :
     (run C s es).chainId = s.chainId ∧
-      ∃ new, (run C s es).log = new ++ s.log ∧ new.reverse.Sublist es := by
+      ∃ new, (run C s es).log = new ++ s.log ∧ new.reverse.Sublist (es.map Event.stored) := by
   induction es generalizing s with
   | nil => exact ⟨rfl, [], by simp [run]⟩
   | cons e es ih =>
@@ -295,11 +329,11 @@ theorem run_appends {C : Crypto P} (s : State P) (es : List (Event P)) :
     cases h : accept C s e with
     | error r =>
       simp only [h, after] at hid hn ⊢
-      exact ⟨hid, new, hn, hsub.cons e⟩
+      exact ⟨hid, new, hn, hsub.cons e.stored⟩
     | ok s' =>
       simp only [h, after] at hid hn ⊢
       obtain ⟨hl, hc, -⟩ := accepted_extends_tip h
-      exact ⟨hid.trans hc, new ++ [e], by simp [hn, hl], by simpa using hsub.cons_cons e⟩
+      exact ⟨hid.trans hc, new ++ [e.stored], by simp [hn, hl], by simpa using hsub.cons_cons e.stored⟩
 
 /-! ## Theorem 3: forks -/
 
@@ -313,10 +347,11 @@ theorem occupied_sequence_unchanged {C : Crypto P} {s : State P} {a e : Event P}
 /-- **A different hash at an existing sequence is refused as a fork** (unless it is refused as
 reserved first). -/
 theorem fork_refused {C : Crypto P} {s : State P} {a e : Event P} (hs : Sound C s)
-    (hr : e.reserved = false) (ha : a ∈ s.log) (hseq : a.seq = e.seq) (hne : a.hash ≠ e.hash) :
+    (hr : e.reserved = false) (hz : e.NulFree) (ha : a ∈ s.log) (hseq : a.seq = e.seq) (hne : a.hash ≠ e.hash) :
     accept C s e = .error .fork := by
-  unfold accept
-  rw [ite_eq_right (by simp [hr])]
+  unfold accept acceptWith
+  rw [ite_eq_right (by simp [checks, hr]), ite_eq_right (by simp [checks, hz])]
+  unfold checkLink
   cases hf : s.log.reverse.find? (·.seq == e.seq) with
   | none => exact absurd (List.find?_eq_none.mp hf a (by simpa using ha)) (by simp [hseq])
   | some b =>
@@ -331,43 +366,15 @@ theorem different_content_is_a_fork {C : Crypto P} {s : State P} {a e : Event P}
     (hr : e.reserved = false) (ha : a ∈ s.log) (hseq : a.seq = e.seq) (he : e.Recomputes C)
     (hne : a.covered ≠ e.covered) (hna : a.NulFree) (hnf : e.NulFree)
     (hcr : NoCollision C.H [a.preimage] [e.preimage]) : accept C s e = .error .fork := by
-  refine fork_refused hs hr ha hseq fun hh => hne (preimage_covered hna hnf ?_)
+  refine fork_refused hs hr hnf ha hseq fun hh => hne (preimage_covered hna hnf ?_)
   exact hcr _ (by simp) _ (by simp) (by rw [← (hs.linked.mem a ha).1.2, ← he.2, hh])
-
-/-! ## Theorem 4: reserved names -/
-
-/-- **A reserved source or kind is refused** before anything else is looked at. -/
-theorem reserved_refused {C : Crypto P} (s : State P) {e : Event P} (h : e.reserved = true) :
-    accept C s e = .error .reserved := by
-  simp [accept, h]
-
-/-- **No reserved event enters by replication**: one in the log was there before. -/
-theorem reserved_never_replicated {C : Crypto P} (s : State P) (es : List (Event P)) :
-    ∀ e ∈ (run C s es).log, e.reserved = true → e ∈ s.log := by
-  induction es generalizing s with
-  | nil => exact fun e he _ => he
-  | cons x es ih =>
-    intro e he hr
-    have he' := ih (after s (accept C s x)) e he hr
-    cases h : accept C s x with
-    | error r => simpa [h, after] using he'
-    | ok s' =>
-      simp only [h, after, (accepted_extends_tip h).1, List.mem_cons] at he'
-      rcases he' with rfl | he'
-      · simp [(accept_ok h).1] at hr
-      · exact he'
-
-/-- Finding C4: the ADR-129 cutover marker is folded as authority (`cutover_in_events`) but is not on
-either list, so `reserved_never_replicated` says nothing about it. -/
-theorem cutover_marker_is_not_reserved :
-    isReserved reservedSources "chain" = false ∧ isReserved reservedKinds "pq.cutover" = false := by
-  decide +kernel
 
 /-! ## Theorem 5: the head hash fixes the history -/
 
 /-- The bytes hashed for a log's events. -/
 def preimages (l : List (Event P)) : List (List UInt8) := l.map Event.preimage
 
+omit [Payload P] in
 /-- **Equal head hash, equal hashed history**: same length, and the same bytes hashed at every
 position. The only assumption is that `H` does not collide between these two logs. -/
 theorem equal_head_equal_preimages {C : Crypto P} {cid cid' : UInt32} {a b : Event P}
@@ -396,6 +403,7 @@ theorem equal_head_equal_preimages {C : Crypto P} {cid cid' : UInt32} {a b : Eve
       simp only [preimages, List.map_cons, List.cons.injEq] at this ⊢
       exact ⟨hp, this⟩
 
+omit [Payload P] in
 /-- **Equal head hash, equal history** in every covered field, when no name contains a NUL. -/
 theorem equal_head_equal_history {C : Crypto P} {cid cid' : UInt32} {a b : Event P}
     {as bs : List (Event P)} (ha : Linked C cid (a :: as)) (hb : Linked C cid' (b :: bs))
@@ -416,6 +424,7 @@ theorem equal_head_equal_history {C : Crypto P} {cid cid' : UInt32} {a b : Event
       exact ⟨preimage_covered (hna x (by simp)) (hnb y (by simp)) hp.1,
         ih (fun e he => hna e (by simp [he])) lb hp.2 (fun e he => hnb e (by simp [he]))⟩
 
+omit [Payload P] in
 /-- Payloads too, when `compute_payload_hash` does not collide on them. That needs the canonical
 JSON to determine the value, `H` not to collide on it, and no payload to hash to zero. -/
 theorem equal_covered_equal_payload {C : Crypto P} {a b : Event P} (ha : a.Recomputes C)
@@ -427,24 +436,30 @@ theorem equal_covered_equal_payload {C : Crypto P} {a b : Event P} (ha : a.Recom
 /-! ## Findings C1 and C2: what the head hash does not fix -/
 
 /-- **The sub-second time and the idempotency key are free.** Whatever the chain accepts, it also
-accepts with those two fields replaced, and ends at the same head hash. So the word "covered" in
+accepts with those two fields replaced, and ends at the same head hash; the time is stored as sent,
+the key is not stored. So the word "covered" in
 `equal_head_equal_history` cannot be dropped, for any hash function. -/
 theorem uncovered_fields_are_free {C : Crypto P} {s s' : State P} {e : Event P} (n : Nat)
     (k : Option Hash) (h : accept C s e = .ok s') :
     ∃ s'', accept C s { e with subsec := n, idem := k } = .ok s'' ∧ s''.lastHash = s'.lastHash ∧
-      s''.log = { e with subsec := n, idem := k } :: s.log := by
+      s''.log = { e with subsec := n, idem := none } :: s.log := by
   obtain ⟨hr, hnew, hc, hs, hp, ⟨hph, hh⟩, rfl⟩ := accept_ok h
   let e' : Event P := { e with subsec := n, idem := k }
-  refine ⟨{ s with log := e' :: s.log, lastHash := e.hash, next := succSat e.seq }, ?_, rfl, rfl⟩
+  refine ⟨{ s with log := e'.stored :: s.log, lastHash := e.hash, next := succSat e.seq }, ?_, rfl, rfl⟩
   have hf : s.log.reverse.find? (·.seq == e.seq) = none :=
     List.find?_eq_none.mpr fun a ha => by simpa using hnew a (by simpa using ha)
   have hr' : Event.reserved { e with subsec := n, idem := k } = false := hr
+  have hz' : Event.NulFree { e with subsec := n, idem := k } := (accept_nulFree h : e.NulFree)
   have hh' : e.hash = C.H (Event.preimage { e with subsec := n, idem := k }) := hh
   have hlt : ¬ s.next < s.next := by rw [UInt64.lt_iff_toNat_lt]; omega
-  unfold accept
-  rw [ite_eq_right (by simp [hr'])]
-  simp only [hf]
-  rw [ite_eq_right (by simp [hc]), ite_eq_right (by rw [hs]; exact hlt), ite_eq_right (by rw [hs]; exact hlt),
-    ite_eq_right (by simp [hp]), ite_eq_right (by simp [← hph]), ite_eq_right (by simp [← hh'])]
+  have hl : checkLink C s e' = none := by
+    unfold checkLink
+    simp only [e', hf]
+    rw [ite_eq_right (by simp [hc]), ite_eq_right (by rw [hs]; exact hlt),
+      ite_eq_right (by rw [hs]; exact hlt), ite_eq_right (by simp [hp]),
+      ite_eq_right (by simp [← hph]), ite_eq_right (by simp [← hh'])]
+  unfold accept acceptWith
+  rw [ite_eq_right (by simp [checks, hr']), ite_eq_right (by simp [checks, hz']), hl]
+  rfl
 
 end WeftGov.Chain

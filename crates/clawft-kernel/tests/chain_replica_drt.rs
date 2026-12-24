@@ -24,7 +24,8 @@ mod chain_events;
 mod drt_rules;
 
 use chain_cases::{
-    CHAIN, Delivery, RESERVED_KINDS, RESERVED_SOURCES, batch_events, case_at, start,
+    CHAIN, Delivery, LOCAL_ONLY_KINDS, LOCAL_ONLY_PAIRS, LOCAL_ONLY_SOURCES, RESERVED_KINDS,
+    RESERVED_SOURCES, batch_events, case_at, start,
 };
 use chain_events::{payload_hash, peer, preimage, trusted};
 
@@ -44,6 +45,7 @@ mod code {
     pub const NOT_LINKED: u8 = 10;
     pub const UNKNOWN_SIGNER: u8 = 11;
     pub const BAD_SIGNATURE: u8 = 12;
+    pub const NUL_NAME: u8 = 13;
     /// A finished batch is this plus the number of events applied.
     pub const BATCH_DONE: u8 = 20;
 }
@@ -79,6 +81,7 @@ fn proof_code(e: &ReplicaProofError) -> u8 {
 fn refusal_code(e: &AppendSignedError) -> u8 {
     match e {
         AppendSignedError::ReservedSource { .. } => code::RESERVED,
+        AppendSignedError::NulInName { .. } => code::NUL_NAME,
         AppendSignedError::AlreadyPresent { .. } => code::PRESENT,
         AppendSignedError::Fork { .. } => code::FORK,
         AppendSignedError::ChainIdMismatch { .. } => code::CHAIN_ID,
@@ -101,6 +104,7 @@ fn mesh_code(message: &str) -> u8 {
         ("does not hash-link", code::NOT_LINKED),
         ("not a trusted node", code::UNKNOWN_SIGNER),
         ("proof signature rejected", code::BAD_SIGNATURE),
+        ("has a NUL in its source or kind", code::NUL_NAME),
     ]
     .iter()
     .find(|(text, _)| message.contains(text))
@@ -151,6 +155,14 @@ enum Check {
     Reserved,
     /// Compare reserved names as they are, without trimming.
     Trim,
+    /// Leave `pq.cutover` off the reserved kinds (C4).
+    Cutover,
+    /// Replicate what a node folds from its own chain.
+    LocalOnly,
+    /// Let NUL into `source` and `kind` (C3).
+    Nul,
+    /// Read a `null` payload back as none (C6).
+    NullPayload,
     Head,
     Links,
     Recompute,
@@ -159,6 +171,15 @@ enum Check {
     ChainId,
     Gap,
     PrevHash,
+}
+
+/// `is_local_only`, written out again.
+fn local_only(e: &ChainEvent) -> bool {
+    let (source, kind) = (e.source.trim(), e.kind.trim());
+    LOCAL_ONLY_SOURCES.contains(&source)
+        || LOCAL_ONLY_KINDS.contains(&kind)
+        || LOCAL_ONLY_PAIRS.contains(&(source, kind))
+        || e.payload.as_ref().is_some_and(|p| p.get("tree_root_hash").is_some())
 }
 
 /// The acceptance rule in plain Rust with one check left out.
@@ -173,12 +194,34 @@ impl Mutant {
     }
 
     fn reserved(&self, e: &ChainEvent) -> bool {
-        self.on(Check::Reserved)
+        if !self.on(Check::Cutover) && e.kind.trim() == "pq.cutover" {
+            return false;
+        }
+        let listed = self.on(Check::Reserved)
             && if self.on(Check::Trim) {
                 is_reserved_source(&e.source) || is_reserved_kind(&e.kind)
             } else {
                 RESERVED_SOURCES.contains(&&*e.source) || RESERVED_KINDS.contains(&&*e.kind)
-            }
+            };
+        listed || (self.on(Check::LocalOnly) && local_only(e))
+    }
+
+    /// The event as this copy of the rule reads it.
+    fn read(&self, mut e: ChainEvent) -> ChainEvent {
+        if !self.on(Check::NullPayload) {
+            e.payload = e.payload.filter(|p| !p.is_null());
+        }
+        e
+    }
+
+    fn refused_name(&self, e: &ChainEvent) -> Option<u8> {
+        if self.reserved(e) {
+            Some(code::RESERVED)
+        } else if self.on(Check::Nul) && (e.source.contains('\0') || e.kind.contains('\0')) {
+            Some(code::NUL_NAME)
+        } else {
+            None
+        }
     }
 
     fn verify(&self, events: &[ChainEvent], p: &ReplicaProof) -> Result<(), u8> {
@@ -208,8 +251,8 @@ impl Mutant {
     }
 
     fn accept(&mut self, e: ChainEvent) -> u8 {
-        if self.reserved(&e) {
-            return code::RESERVED;
+        if let Some(refusal) = self.refused_name(&e) {
+            return refusal;
         }
         let tip = self.log.last().expect("log holds a genesis event");
         if self.on(Check::Fork)
@@ -241,8 +284,9 @@ impl Door for Mutant {
     }
 
     fn deliver(&mut self, event: ChainEvent, proof: &ReplicaProof) -> u8 {
-        if self.reserved(&event) {
-            return code::RESERVED;
+        let event = self.read(event);
+        if let Some(refusal) = self.refused_name(&event) {
+            return refusal;
         }
         match self.verify(std::slice::from_ref(&event), proof) {
             Err(refusal) => refusal,
@@ -251,6 +295,7 @@ impl Door for Mutant {
     }
 
     fn batch(&mut self, events: Vec<ChainEvent>, proof: ReplicaProof) -> Vec<u8> {
+        let events: Vec<ChainEvent> = events.into_iter().map(|e| self.read(e)).collect();
         if let Err(refusal) = self.verify(&events, &proof) {
             return vec![refusal];
         }
@@ -436,6 +481,10 @@ fn a_refusal_changes_nothing_and_the_chain_stays_sound() {
             assert_eq!(refused, before == after, "case {i}, {d:?}");
         }
         assert!(kernel.0.verify_integrity().valid, "case {i}");
+        assert!(
+            kernel.log().iter().all(|e| e.idempotency_key.is_none()),
+            "case {i}: a peer's idempotency key was stored"
+        );
         let sequences: Vec<u64> = kernel.log().iter().map(|e| e.sequence).collect();
         assert!(sequences.iter().copied().eq(0..sequences.len() as u64));
     }
@@ -448,11 +497,12 @@ fn the_vectors_catch_every_missing_check() {
     let intact = bad_blocks(&v, |i, c| mutant_outcome(None, i, c));
     assert!(intact.is_empty(), "the unmutated copy differs: {intact:?}");
     // Fork and Links are also covered by the prev_hash check, so leaving one
-    // out changes the reported refusal but lets nothing in.
+    // out changes the reported refusal but lets nothing in. NullPayload keeps
+    // honest events out rather than letting others in.
     let lets_events_in = [
-        Reserved, Trim, Head, Recompute, Signature, ChainId, Gap, PrevHash,
+        Reserved, Trim, Cutover, LocalOnly, Nul, Head, Recompute, Signature, ChainId, Gap, PrevHash,
     ];
-    for check in lets_events_in.into_iter().chain([Fork, Links]) {
+    for check in lets_events_in.into_iter().chain([Fork, Links, NullPayload]) {
         let bad = bad_blocks(&v, |i, c| mutant_outcome(Some(check), i, c)).len();
         let longer = v
             .gold

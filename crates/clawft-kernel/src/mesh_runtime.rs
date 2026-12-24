@@ -1709,8 +1709,10 @@ impl MeshRuntime {
 
     /// [`Self::handle_chain_sync_response`] with a typed, non-fatal stop:
     /// replication halts cleanly at the first authority-bearing event
-    /// (a reserved source or kind, see `chain::RESERVED_SOURCES`) and says
-    /// where, instead of failing the batch. Verified replication of authority
+    /// (a reserved source or kind, see `chain::RESERVED_SOURCES`, or one local
+    /// to its writer, see `chain::is_local_only`) and says where, instead of
+    /// failing the batch. A batch is not atomic: what was applied before a
+    /// stop or a refusal stays. Verified replication of authority
     /// events is future work; skipping one would leave a sequence gap.
     pub fn handle_chain_sync_outcome(&self, data: &[u8]) -> KernelResult<ChainSyncOutcome> {
         let resp: ChainSyncResponse = serde_json::from_slice(data)
