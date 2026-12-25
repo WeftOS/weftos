@@ -6050,15 +6050,16 @@ Options:
 ```text
 Add a new cron job
 
-Usage: weft cron add [OPTIONS] --name <NAME> --schedule <SCHEDULE> --prompt <PROMPT>
+Usage: weft cron add [OPTIONS] --name <NAME> --interval <INTERVAL> --command <COMMAND>
 
 Options:
       --name <NAME>          Human-readable job name
   -v, --verbose              Enable verbose (debug-level) logging
+      --interval <INTERVAL>  Fire every N seconds
       --project <ULID>       Use the kernel serving this project (ULID; see `weft project list`)
-      --schedule <SCHEDULE>  Cron expression (e.g. "0 9 * * Mon-Fri")
-      --prompt <PROMPT>      Agent prompt to execute when the job fires
+      --command <COMMAND>    Command payload to send when the job fires
       --runtime <DIR>        Use the kernel whose runtime directory is DIR (overrides WEFTOS_RUNTIME_DIR)
+      --target <TARGET>      Target agent PID (sends cron fire messages to this agent)
   -c, --config <CONFIG>      Config file path (overrides auto-discovery)
   -h, --help                 Print help
 ```

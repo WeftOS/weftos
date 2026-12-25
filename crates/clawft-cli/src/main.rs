@@ -359,13 +359,17 @@ enum CronAction {
         #[arg(long)]
         name: String,
 
-        /// Cron expression (e.g. "0 9 * * Mon-Fri").
+        /// Fire every N seconds.
         #[arg(long)]
-        schedule: String,
+        interval: u64,
 
-        /// Agent prompt to execute when the job fires.
+        /// Command payload to send when the job fires.
         #[arg(long)]
-        prompt: String,
+        command: String,
+
+        /// Target agent PID (sends cron fire messages to this agent).
+        #[arg(long)]
+        target: Option<u64>,
 
         /// Config file path (overrides auto-discovery).
         #[arg(short, long)]
@@ -493,12 +497,13 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 }
                 CronAction::Add {
                     name,
-                    schedule,
-                    prompt,
+                    interval,
+                    command,
+                    target,
                     config,
                 } => {
                     let cfg = commands::load_config(&platform, config.as_deref()).await?;
-                    commands::cron::cron_add(name, schedule, prompt, &cfg).await?;
+                    commands::cron::cron_add(name, interval, command, target, &cfg).await?;
                 }
                 CronAction::Remove { job_id, config } => {
                     let cfg = commands::load_config(&platform, config.as_deref()).await?;
@@ -1072,6 +1077,30 @@ mod tests {
         let result =
             Cli::try_parse_from(["weft", "mcp", "add", "trail", "--", "uvx", "my-mcp"]);
         assert!(result.is_ok(), "parse error: {}", result.err().unwrap());
+    }
+
+    #[test]
+    fn cli_cron_add_parses() {
+        let cli = Cli::try_parse_from([
+            "weft", "cron", "add", "--name", "health", "--interval", "30", "--command", "ping",
+        ])
+        .expect("cron add should parse");
+        match cli.command {
+            Commands::Cron {
+                action:
+                    CronAction::Add {
+                        interval,
+                        command,
+                        target,
+                        ..
+                    },
+            } => {
+                assert_eq!(interval, 30);
+                assert_eq!(command, "ping");
+                assert!(target.is_none());
+            }
+            _ => panic!("expected cron add"),
+        }
     }
 
     #[test]
