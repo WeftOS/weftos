@@ -1,7 +1,7 @@
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use rvf_crypto::{
-    chain_entry_hash, create_witness_chain, encode_chain_entry, shake256_256, verify_witness_chain,
-    WitnessEntry, WITNESS_ENTRY_SIZE,
+    chain_entry_hash, create_witness_chain, shake256_256, verify_witness_chain, WitnessEntry,
+    WITNESS_ENTRY_SIZE,
 };
 
 use crate::error::{BridgeError, Result};
@@ -44,11 +44,7 @@ pub fn build_witness_bundle(
     raw_entries.push(WitnessEntry {
         prev_hash: [0u8; 32],
         action_hash: shake256_256(&run_bytes),
-        timestamp_ns: snapshot
-            .run
-            .created_at
-            .timestamp_nanos_opt()
-            .unwrap_or(0) as u64,
+        timestamp_ns: snapshot.run.created_at.timestamp_nanos_opt().unwrap_or(0) as u64,
         witness_type: WITNESS_TYPE_RUN_HEADER,
     });
 
@@ -68,10 +64,7 @@ pub fn build_witness_bundle(
     raw_entries.push(WitnessEntry {
         prev_hash: [0u8; 32],
         action_hash: shake256_256(&vec_bytes),
-        timestamp_ns: snapshot
-            .exported_at
-            .timestamp_nanos_opt()
-            .unwrap_or(0) as u64,
+        timestamp_ns: snapshot.exported_at.timestamp_nanos_opt().unwrap_or(0) as u64,
         witness_type: WITNESS_TYPE_VECTOR_DIGEST,
     });
 
@@ -80,10 +73,7 @@ pub fn build_witness_bundle(
     raw_entries.push(WitnessEntry {
         prev_hash: [0u8; 32],
         action_hash: snapshot_digest,
-        timestamp_ns: snapshot
-            .exported_at
-            .timestamp_nanos_opt()
-            .unwrap_or(0) as u64,
+        timestamp_ns: snapshot.exported_at.timestamp_nanos_opt().unwrap_or(0) as u64,
         witness_type: WITNESS_TYPE_SNAPSHOT_SEAL,
     });
 
@@ -109,7 +99,7 @@ pub fn build_witness_bundle(
 }
 
 pub fn compute_chain_root(chain_bytes: &[u8]) -> Result<[u8; 32]> {
-    if chain_bytes.is_empty() || chain_bytes.len() % WITNESS_ENTRY_SIZE != 0 {
+    if chain_bytes.is_empty() || !chain_bytes.len().is_multiple_of(WITNESS_ENTRY_SIZE) {
         return Err(BridgeError::VerificationFailed(format!(
             "invalid witness chain byte length: {}",
             chain_bytes.len()
@@ -190,9 +180,6 @@ pub fn verify_witness_bundle(
         }
         (None, None) => {}
     }
-
-    // Sanity check `encode_chain_entry` parity on the seal entry
-    let _ = encode_chain_entry;
 
     Ok(recomputed.witness_root)
 }

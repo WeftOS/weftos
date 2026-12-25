@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 use crate::crypto::{build_witness_bundle, verify_witness_bundle};
 use crate::embedder::{LocalHashEmbedder, TextEmbedder};
 use crate::error::{BridgeError, Result};
-use crate::model::{EncryptionEnvelope, TraceVectorRecord, WorkflowSnapshot, SNAPSHOT_SCHEMA_VERSION};
+use crate::live_query::MAX_TOP_K;
+use crate::model::{
+    EncryptionEnvelope, TraceVectorRecord, WorkflowSnapshot, SNAPSHOT_SCHEMA_VERSION,
+};
 
 // File-level metadata keys stored inside the `.rvf` container.
 pub const META_SCHEMA_VERSION: &str = "weftos.workflow.schema_version";
@@ -395,10 +398,12 @@ pub fn query_rvf_container(
     let active_embedder: &dyn TextEmbedder = embedder.unwrap_or(&default_embedder);
 
     let query_vec = active_embedder.embed(query_text);
-    let mut qopts = QueryOptions::default();
-    qopts.include_metadata = true;
+    let qopts = QueryOptions {
+        include_metadata: true,
+        ..Default::default()
+    };
 
-    let results = store.query(&query_vec, top_k.max(1), &qopts)?;
+    let results = store.query(&query_vec, top_k.clamp(1, MAX_TOP_K), &qopts)?;
 
     // Also decode snapshot metadata as fallback map if needed.
     let snapshot_map: HashMap<u64, TraceVectorRecord> =

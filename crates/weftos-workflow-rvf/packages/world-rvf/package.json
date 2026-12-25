@@ -14,8 +14,11 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "pretest": "npm run build",
+    "pretest:contract": "npm run build",
     "test": "vitest run",
     "test:contract": "vitest run test/world-contract.test.ts",
+    "pretest:superpowers": "npm run build",
     "test:superpowers": "vitest run test/rvf-superpowers.test.ts"
   },
   "dependencies": {

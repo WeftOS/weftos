@@ -1,22 +1,25 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::StatusCode;
+use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use ed25519_dalek::SigningKey;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, Notify};
+use tokio::sync::{broadcast, Mutex, Notify};
 use tracing::info;
 
 use crate::error::Result;
-use crate::live_world::{CreateEventInput, LiveRvfWorld, LiveWorldError, SearchEngine};
+use crate::live_guard::{loopback_addrs, require_guard, write_discovery, DiscoveryFile, Guard};
+use crate::live_types::{CreateEventInput, LiveWorldError, LiveWorldStats, SearchEngine};
+use crate::live_world::LiveRvfWorld;
 
 struct AppState {
     world: Mutex<LiveRvfWorld>,
@@ -172,14 +175,6 @@ struct RvfBranchBody {
     child_path: String,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DiscoveryFile {
-    url: String,
-    pid: u32,
-    rvf_path: String,
-}
-
 pub fn discovery_path_for(rvf_path: &Path) -> PathBuf {
     let mut os = rvf_path.as_os_str().to_os_string();
     os.push(".server.json");
@@ -187,7 +182,7 @@ pub fn discovery_path_for(rvf_path: &Path) -> PathBuf {
 }
 
 async fn health(State(st): State<Arc<AppState>>) -> Json<Value> {
-    let stats = st.world.lock().unwrap().stats();
+    let stats = st.world.lock().await.stats();
     Json(json!({ "ok": true, "rvfPath": stats.rvf_path, "fileId": stats.file_id_hex }))
 }
 
@@ -200,7 +195,7 @@ async fn create_event(
     State(st): State<Arc<AppState>>,
     Json(body): Json<CreateEventInput>,
 ) -> std::result::Result<Json<Value>, LiveWorldError> {
-    let res = st.world.lock().unwrap().create_event(body)?;
+    let res = st.world.lock().await.create_event(body)?;
     Ok(Json(serde_json::to_value(res)?))
 }
 
@@ -212,7 +207,7 @@ async fn get_run(
     let run = st
         .world
         .lock()
-        .unwrap()
+        .await
         .get_run(&run_id, q.resolve_data.as_deref())?;
     Ok(Json(serde_json::to_value(run)?))
 }
@@ -227,13 +222,15 @@ async fn list_runs(
             .map(|x| x.to_string())
             .collect()
     });
-    let runs = st.world.lock().unwrap().list_runs(
+    let runs = st.world.lock().await.list_runs(
         q.workflow_name.as_deref(),
         statuses.as_deref(),
         q.limit.unwrap_or(100),
         q.resolve_data.as_deref(),
     );
-    Ok(Json(json!({ "data": runs, "cursor": null, "hasMore": false })))
+    Ok(Json(
+        json!({ "data": runs, "cursor": null, "hasMore": false }),
+    ))
 }
 
 async fn get_step(
@@ -244,7 +241,7 @@ async fn get_step(
     let step = st
         .world
         .lock()
-        .unwrap()
+        .await
         .get_step(&run_id, &step_id, q.resolve_data.as_deref())?;
     Ok(Json(serde_json::to_value(step)?))
 }
@@ -257,16 +254,18 @@ async fn list_steps(
     let steps = st
         .world
         .lock()
-        .unwrap()
+        .await
         .list_steps(&run_id, q.resolve_data.as_deref());
-    Ok(Json(json!({ "data": steps, "cursor": null, "hasMore": false })))
+    Ok(Json(
+        json!({ "data": steps, "cursor": null, "hasMore": false }),
+    ))
 }
 
 async fn get_event(
     State(st): State<Arc<AppState>>,
     AxumPath((run_id, event_id)): AxumPath<(String, String)>,
 ) -> std::result::Result<Json<Value>, LiveWorldError> {
-    let ev = st.world.lock().unwrap().get_event(&run_id, &event_id)?;
+    let ev = st.world.lock().await.get_event(&run_id, &event_id)?;
     Ok(Json(serde_json::to_value(ev)?))
 }
 
@@ -275,7 +274,7 @@ async fn list_events(
     AxumPath(run_id): AxumPath<String>,
     Query(q): Query<ListEventsQuery>,
 ) -> std::result::Result<Json<Value>, LiveWorldError> {
-    let (data, cursor, has_more, snapshot) = st.world.lock().unwrap().list_events(
+    let (data, cursor, has_more, snapshot) = st.world.lock().await.list_events(
         &run_id,
         q.cursor.as_deref(),
         q.limit,
@@ -297,16 +296,18 @@ async fn list_events_by_correlation(
     let data = st
         .world
         .lock()
-        .unwrap()
+        .await
         .list_events_by_correlation_id(&q.correlation_id, q.resolve_data.as_deref());
-    Ok(Json(json!({ "data": data, "cursor": null, "hasMore": false })))
+    Ok(Json(
+        json!({ "data": data, "cursor": null, "hasMore": false }),
+    ))
 }
 
 async fn get_hook(
     State(st): State<Arc<AppState>>,
     AxumPath(hook_id): AxumPath<String>,
 ) -> std::result::Result<Json<Value>, LiveWorldError> {
-    let hook = st.world.lock().unwrap().get_hook(&hook_id)?;
+    let hook = st.world.lock().await.get_hook(&hook_id)?;
     Ok(Json(serde_json::to_value(hook)?))
 }
 
@@ -314,7 +315,7 @@ async fn get_hook_by_token(
     State(st): State<Arc<AppState>>,
     Query(q): Query<HookTokenQuery>,
 ) -> std::result::Result<Json<Value>, LiveWorldError> {
-    let hook = st.world.lock().unwrap().get_hook_by_token(&q.token)?;
+    let hook = st.world.lock().await.get_hook_by_token(&q.token)?;
     Ok(Json(serde_json::to_value(hook)?))
 }
 
@@ -322,8 +323,10 @@ async fn list_hooks(
     State(st): State<Arc<AppState>>,
     Query(q): Query<ListHooksQuery>,
 ) -> std::result::Result<Json<Value>, LiveWorldError> {
-    let hooks = st.world.lock().unwrap().list_hooks(q.run_id.as_deref());
-    Ok(Json(json!({ "data": hooks, "cursor": null, "hasMore": false })))
+    let hooks = st.world.lock().await.list_hooks(q.run_id.as_deref());
+    Ok(Json(
+        json!({ "data": hooks, "cursor": null, "hasMore": false }),
+    ))
 }
 
 async fn stream_write(
@@ -334,7 +337,7 @@ async fn stream_write(
     let idx = st
         .world
         .lock()
-        .unwrap()
+        .await
         .stream_write(&body.run_id, &body.name, body.data_b64)?;
     let _ = st.stream_notify.send(key);
     Ok(Json(json!({ "index": idx })))
@@ -347,7 +350,7 @@ async fn stream_close(
     let key = format!("{}::{}", body.run_id, body.name);
     st.world
         .lock()
-        .unwrap()
+        .await
         .stream_close(&body.run_id, &body.name)?;
     let _ = st.stream_notify.send(key);
     Ok(Json(json!({ "closed": true })))
@@ -364,7 +367,7 @@ async fn stream_chunks(
     let (chunks, closed) = st
         .world
         .lock()
-        .unwrap()
+        .await
         .stream_get_chunks(&q.run_id, &q.name, start);
     if !chunks.is_empty() || closed || q.wait_ms.unwrap_or(0) == 0 {
         return Ok(Json(json!({ "chunks": chunks, "closed": closed })));
@@ -385,7 +388,7 @@ async fn stream_chunks(
     let (chunks, closed) = st
         .world
         .lock()
-        .unwrap()
+        .await
         .stream_get_chunks(&q.run_id, &q.name, start);
     Ok(Json(json!({ "chunks": chunks, "closed": closed })))
 }
@@ -394,7 +397,7 @@ async fn stream_list(
     State(st): State<Arc<AppState>>,
     Query(q): Query<StreamListQuery>,
 ) -> Json<Value> {
-    let names = st.world.lock().unwrap().stream_list(&q.run_id);
+    let names = st.world.lock().await.stream_list(&q.run_id);
     Json(json!({ "streams": names }))
 }
 
@@ -402,7 +405,7 @@ async fn rvf_search(
     State(st): State<Arc<AppState>>,
     Json(body): Json<RvfSearchBody>,
 ) -> std::result::Result<Json<Value>, LiveWorldError> {
-    let hits = st.world.lock().unwrap().search(
+    let hits = st.world.lock().await.search(
         &body.text,
         body.engine.unwrap_or_default(),
         body.top_k.unwrap_or(10),
@@ -419,7 +422,7 @@ async fn rvf_branch(
     let report = st
         .world
         .lock()
-        .unwrap()
+        .await
         .branch_cow(Path::new(&body.child_path))?;
     Ok(Json(serde_json::to_value(report)?))
 }
@@ -427,25 +430,37 @@ async fn rvf_branch(
 async fn rvf_verify(
     State(st): State<Arc<AppState>>,
 ) -> std::result::Result<Json<Value>, LiveWorldError> {
-    let report = st.world.lock().unwrap().verify_live()?;
+    let report = st.world.lock().await.verify_live()?;
     Ok(Json(serde_json::to_value(report)?))
 }
 
-async fn rvf_stats(State(st): State<Arc<AppState>>) -> Json<Value> {
-    let stats = st.world.lock().unwrap().stats();
-    Json(serde_json::to_value(stats).unwrap())
+async fn rvf_stats(State(st): State<Arc<AppState>>) -> Json<LiveWorldStats> {
+    Json(st.world.lock().await.stats())
 }
 
 /// Runs the single-writer Live RVF World server on `listen_addr` (e.g. `127.0.0.1:0`).
+///
+/// Every request needs `Authorization: Bearer <token>`; the token is written to
+/// the owner-only discovery file next to the `.rvf` file.
+///
+/// # Errors
+///
+/// Refuses a `listen_addr` that is not loopback, and fails if the world cannot
+/// be opened or the address bound.
 pub async fn serve_live_rvf_world(
     rvf_path: PathBuf,
     listen_addr: &str,
     signing_key: Option<SigningKey>,
 ) -> Result<()> {
+    let addrs = loopback_addrs(listen_addr).await?;
     let world = LiveRvfWorld::open_or_create(&rvf_path, signing_key)?;
+    let listener = TcpListener::bind(&addrs[..]).await?;
+    let bound: SocketAddr = listener.local_addr()?;
+    let url = format!("http://{bound}");
+
     let (stream_tx, _) = broadcast::channel::<String>(256);
     let shutdown = Arc::new(Notify::new());
-
+    let guard = Arc::new(Guard::new(bound));
     let state = Arc::new(AppState {
         world: Mutex::new(world),
         stream_notify: stream_tx,
@@ -474,26 +489,29 @@ pub async fn serve_live_rvf_world(
         .route("/v1/rvf/branch", post(rvf_branch))
         .route("/v1/rvf/verify", get(rvf_verify))
         .route("/v1/rvf/stats", get(rvf_stats))
+        .layer(middleware::from_fn_with_state(guard.clone(), require_guard))
         .with_state(state);
-
-    let listener = TcpListener::bind(listen_addr).await?;
-    let bound: SocketAddr = listener.local_addr()?;
-    let url = format!("http://{bound}");
 
     // Write atomic discovery file so multiple Node processes share this single `.rvf` writer.
     let disc_path = discovery_path_for(&rvf_path);
-    let disc_tmp = disc_path.with_extension("json.tmp");
-    let disc = DiscoveryFile {
-        url: url.clone(),
-        pid: std::process::id(),
-        rvf_path: rvf_path.display().to_string(),
-    };
-    std::fs::write(&disc_tmp, serde_json::to_vec(&disc)?)?;
-    std::fs::rename(&disc_tmp, &disc_path)?;
+    let rvf_text = rvf_path.display().to_string();
+    write_discovery(
+        &disc_path,
+        &DiscoveryFile {
+            url: &url,
+            pid: std::process::id(),
+            rvf_path: &rvf_text,
+            token: guard.token(),
+        },
+    )?;
 
-    // Print single JSON ready line on stdout for auto-spawners
-    println!("{}", serde_json::to_string(&disc)?);
-    info!("weftos-workflow-rvf live server listening on {url} for {}", rvf_path.display());
+    // Single JSON ready line for auto-spawners. The token stays out of stdout,
+    // which ends up in logs.
+    println!(
+        "{}",
+        json!({ "url": url, "pid": std::process::id(), "rvfPath": rvf_text })
+    );
+    info!("weftos-workflow-rvf live server listening on {url} for {rvf_text}");
 
     let shutdown_signal = async move {
         tokio::select! {

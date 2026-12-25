@@ -14,8 +14,11 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "pretest": "npm run build",
+    "pretest:contract": "npm run build",
     "test": "vitest run",
     "test:contract": "vitest run test/world-contract.test.ts",
+    "pretest:ruvector": "npm run build",
     "test:ruvector": "vitest run test/ruvector-world.test.ts"
   },
   "dependencies": {

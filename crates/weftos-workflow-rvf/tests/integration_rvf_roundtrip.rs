@@ -201,10 +201,15 @@ fn sample_snapshot() -> WorkflowSnapshot {
 
 #[test]
 fn test_local_embedder_deterministic_and_semantic() {
-    let a = compute_local_hash_embedding("stripe payment card declined error", DEFAULT_EMBEDDING_DIM);
-    let b = compute_local_hash_embedding("stripe payment card declined error", DEFAULT_EMBEDDING_DIM);
+    let a =
+        compute_local_hash_embedding("stripe payment card declined error", DEFAULT_EMBEDDING_DIM);
+    let b =
+        compute_local_hash_embedding("stripe payment card declined error", DEFAULT_EMBEDDING_DIM);
     let near = compute_local_hash_embedding("stripe card declined failure", DEFAULT_EMBEDDING_DIM);
-    let far = compute_local_hash_embedding("kubernetes pod scheduled gpu cluster", DEFAULT_EMBEDDING_DIM);
+    let far = compute_local_hash_embedding(
+        "kubernetes pod scheduled gpu cluster",
+        DEFAULT_EMBEDDING_DIM,
+    );
 
     assert_eq!(a, b);
     assert!((cosine_sim(&a, &b) - 1.0).abs() < 1e-5);
@@ -243,7 +248,13 @@ fn test_seal_verify_query_and_tamper_detection() {
     assert!(verify_rvf_container(&rvf_path, Some(&wrong_pk)).is_err());
 
     // 4. Offline semantic HNSW query (no Postgres!)
-    let hits = query_rvf_container(&rvf_path, "stripe card_declined insufficient_funds", 3, None).unwrap();
+    let hits = query_rvf_container(
+        &rvf_path,
+        "stripe card_declined insufficient_funds",
+        3,
+        None,
+    )
+    .unwrap();
     assert!(!hits.is_empty());
     assert_eq!(hits[0].step_id, "step_01");
     assert_eq!(hits[0].record_kind, "step_error");

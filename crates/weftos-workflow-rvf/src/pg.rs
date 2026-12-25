@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use ed25519_dalek::SigningKey;
 use futures_util::future::poll_fn;
 use serde_json::Value;
@@ -442,6 +442,24 @@ pub async fn list_unexported_terminal_runs(client: &Client) -> Result<Vec<String
     Ok(rows.into_iter().map(|r| r.get::<_, String>("id")).collect())
 }
 
+/// `<out_dir>/<run_id>.rvf`, for a run id that is safe as a file name.
+///
+/// Run ids come from the database, so anything but ASCII letters, digits, `_`
+/// and `-` is refused.
+fn archive_path(out_dir: &Path, run_id: &str) -> Result<PathBuf> {
+    let safe = !run_id.is_empty()
+        && run_id.len() <= 128
+        && run_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));
+    if !safe {
+        return Err(BridgeError::InvalidArgument(format!(
+            "run id {run_id:?} is not safe as a file name"
+        )));
+    }
+    Ok(out_dir.join(format!("{run_id}.rvf")))
+}
+
 /// Exports all unexported terminal runs to `<out_dir>/<run_id>.rvf`.
 pub async fn export_all_unexported_runs(
     client: &mut Client,
@@ -453,7 +471,14 @@ pub async fn export_all_unexported_runs(
     let run_ids = list_unexported_terminal_runs(client).await?;
     let mut receipts = Vec::with_capacity(run_ids.len());
     for run_id in run_ids {
-        let out_path = out_dir.join(format!("{run_id}.rvf"));
+        // One hostile id must not stop the rest of the batch.
+        let out_path = match archive_path(out_dir, &run_id) {
+            Ok(path) => path,
+            Err(e) => {
+                warn!("skipping run: {e}");
+                continue;
+            }
+        };
         let receipt = export_run_to_rvf(client, &run_id, &out_path, signing_key).await?;
         receipts.push(receipt);
     }
@@ -616,7 +641,8 @@ pub async fn watch_and_archive_terminal_runs(
         .await?;
 
     // Initial backfill
-    let initial = export_all_unexported_runs(&mut worker_client, &out_dir, signing_key.as_ref()).await?;
+    let initial =
+        export_all_unexported_runs(&mut worker_client, &out_dir, signing_key.as_ref()).await?;
     info!(
         "initial backfill exported {} terminal run(s) to {}",
         initial.len(),
@@ -640,7 +666,13 @@ pub async fn watch_and_archive_terminal_runs(
             maybe_run_id = rx.recv() => {
                 match maybe_run_id {
                     Some(run_id) => {
-                        let out_path = out_dir.join(format!("{run_id}.rvf"));
+                        let out_path = match archive_path(&out_dir, &run_id) {
+                            Ok(path) => path,
+                            Err(e) => {
+                                warn!("skipping run: {e}");
+                                continue;
+                            }
+                        };
                         match export_run_to_rvf(&mut worker_client, &run_id, &out_path, signing_key.as_ref()).await {
                             Ok(r) => info!(
                                 "sealed run={} status={} events={} vectors={} root={} -> {}",
@@ -672,7 +704,33 @@ pub async fn watch_and_archive_terminal_runs(
         }
     }
 
-    let _keep_alive = listen_client;
-    let _: DateTime<Utc> = Utc::now();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn archive_path_accepts_only_plain_names() {
+        let dir = Path::new("out");
+        assert_eq!(
+            archive_path(dir, "wrun_01-ab").unwrap(),
+            dir.join("wrun_01-ab.rvf")
+        );
+        let long = "a".repeat(129);
+        for bad in [
+            "",
+            "..",
+            "../x",
+            "a/b",
+            "a\\b",
+            "/etc/passwd",
+            "a.b",
+            "a\0b",
+            &long,
+        ] {
+            assert!(archive_path(dir, bad).is_err(), "accepted {bad:?}");
+        }
+    }
 }

@@ -47,7 +47,10 @@ pub fn compute_local_hash_embedding(text: &str, dim: usize) -> Vec<f32> {
         vec[idx2] += sign2 * weight * 0.5;
     };
 
-    for tok in trimmed.split(|c: char| !is_token_char(c)).filter(|t| !t.is_empty()) {
+    for tok in trimmed
+        .split(|c: char| !is_token_char(c))
+        .filter(|t| !t.is_empty())
+    {
         accumulate(&format!("w:{tok}"), 2.0);
         let chars: Vec<char> = tok.chars().collect();
         if chars.len() >= 3 {
