@@ -14,7 +14,9 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "pretest": "npm run build",
+    "build:fixtures": "cd test/kill/app && workflow build",
+    "lint": "tsc -p tsconfig.lint.json",
+    "pretest": "npm run build && npm run build:fixtures",
     "pretest:contract": "npm run build",
     "test": "vitest run",
     "test:contract": "vitest run test/world-contract.test.ts",

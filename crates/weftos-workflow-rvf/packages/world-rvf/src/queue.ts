@@ -19,8 +19,37 @@ export interface RvfQueueOptions {
 }
 
 const nextUlid = monotonicFactory();
-const MAX_DELIVERY_ATTEMPTS = 5;
 const MAX_TIMEOUT_SECONDS = 3600;
+/** Failed deliveries after which a message is given up (world-local's cap). */
+const MAX_FAILED_DELIVERIES = 256;
+/** Failed deliveries retried quickly before the delay grows past 5 s. */
+const QUICK_RETRIES = 32;
+
+/** Delay before the retry that follows the `failures`-th failed delivery. */
+export function retryDelayMs(failures: number): number {
+  if (failures <= QUICK_RETRIES) return Math.min(5_000, 200 * 2 ** (failures - 1));
+  return Math.min(60_000, 5_000 * 2 ** (failures - QUICK_RETRIES));
+}
+
+function isInvoke(message: QueuePayload): boolean {
+  return (
+    typeof message === 'object' &&
+    message !== null &&
+    'invoke' in message &&
+    (message as Record<string, unknown>).invoke === true
+  );
+}
+
+/** One message and how far its delivery has got. */
+interface Envelope {
+  queueName: ValidQueueName;
+  message: QueuePayload;
+  messageId: MessageId;
+  createdAtIso: string;
+  attempt: number;
+  deliveryCount: number;
+  failures: number;
+}
 
 function createRunGate() {
   const tails = new Map<string, Promise<void>>();
@@ -81,16 +110,9 @@ export function createRvfQueue(options: RvfQueueOptions = {}): Queue & { close()
     activeTimers.add(t);
   };
 
-  const deliver = async (
-    queueName: ValidQueueName,
-    message: QueuePayload,
-    messageId: MessageId,
-    createdAtIso: string,
-    attempt: number,
-    deliveryCount: number
-  ): Promise<unknown> => {
-    if (closed) return undefined;
-
+  /** Sends one delivery. Rejects if the handler could not be reached. */
+  const send = async (envelope: Envelope): Promise<{ response: Response; text: string }> => {
+    const { queueName, message, messageId, createdAtIso, attempt, deliveryCount } = envelope;
     const prefix = resolvePrefix(queueName);
     const bodyBuf = serializeQueueMessage(message);
     const headers: Record<string, string> = {
@@ -106,86 +128,77 @@ export function createRvfQueue(options: RvfQueueOptions = {}): Queue & { close()
     const directHandler = directHandlers.get(prefix);
     const routePath = customRoutes.get(prefix) ?? WORKFLOW_FLOW_ROUTE;
     const targetUrl = `${resolveBaseUrl()}${routePath.startsWith('/') ? routePath : `/${routePath}`}`;
+    const init = { method: 'POST', headers, body: new Uint8Array(bodyBuf) };
+    const response = directHandler
+      ? await directHandler(new Request(targetUrl, init))
+      : await fetch(targetUrl, init);
+    return { response, text: await response.text() };
+  };
 
-    let response: Response;
-    if (directHandler) {
-      const req = new Request(targetUrl, {
-        method: 'POST',
-        headers,
-        body: new Uint8Array(bodyBuf),
-      });
-      response = await directHandler(req);
-    } else {
-      response = await fetch(targetUrl, {
-        method: 'POST',
-        headers,
-        body: new Uint8Array(bodyBuf),
-      });
-    }
-
-    const text = await response.text();
-    let parsed: Record<string, unknown> | null = null;
+  const parseBody = (text: string): Record<string, unknown> | null => {
     try {
-      parsed = text ? (JSON.parse(text) as Record<string, unknown>) : null;
+      return text ? (JSON.parse(text) as Record<string, unknown>) : null;
     } catch {
-      parsed = null;
+      return null;
+    }
+  };
+
+  /** Delivers a message, scheduling whatever delivery has to follow. */
+  const deliver = async (envelope: Envelope): Promise<void> => {
+    if (closed) return;
+
+    let outcome: { response: Response; text: string } | undefined;
+    let failure = '';
+    try {
+      outcome = await send(envelope);
+    } catch (err) {
+      // Typically the app's server is not listening yet: recovery at start()
+      // can run before it is.
+      failure = String(err);
     }
 
-    if (response.ok) {
-      // invoke: true returns `{ result }`
-      if (
-        typeof message === 'object' &&
-        message !== null &&
-        'invoke' in message &&
-        (message as Record<string, unknown>).invoke === true
-      ) {
-        return parsed?.result;
-      }
-
-      // Check for `{ timeoutSeconds: n }` redelivery / handoff
+    if (outcome?.response.ok) {
+      const parsed = parseBody(outcome.text);
+      // `{ timeoutSeconds: n }` asks for a redelivery; 0 is a handoff, which
+      // does not count as an attempt.
       if (parsed && typeof parsed.timeoutSeconds === 'number' && Number.isFinite(parsed.timeoutSeconds)) {
         const delaySec = Math.min(Math.max(0, parsed.timeoutSeconds), MAX_TIMEOUT_SECONDS);
-        const isHandoff = delaySec === 0;
-        const nextAttempt = isHandoff ? attempt : attempt + 1;
-        const nextDeliveryCount = deliveryCount + 1;
-
-        if (!closed) {
-          scheduleTimer(delaySec * 1000, () => {
-            const p = deliver(
-              queueName,
-              message,
-              messageId,
-              createdAtIso,
-              nextAttempt,
-              nextDeliveryCount
-            )
-              .catch(() => {})
-              .finally(() => inFlight.delete(p));
-            inFlight.add(p);
-          });
-        }
+        later(delaySec * 1000, {
+          ...envelope,
+          attempt: delaySec === 0 ? envelope.attempt : envelope.attempt + 1,
+          deliveryCount: envelope.deliveryCount + 1,
+          failures: 0,
+        });
       }
-      return undefined;
+      return;
     }
 
-    // Retry on transient 5xx failures
-    if (response.status >= 500 && attempt < MAX_DELIVERY_ATTEMPTS && !closed) {
-      const backoffMs = Math.min(5_000, 200 * 2 ** (attempt - 1));
-      scheduleTimer(backoffMs, () => {
-        const p = deliver(
-          queueName,
-          message,
-          messageId,
-          createdAtIso,
-          attempt + 1,
-          deliveryCount + 1
-        )
-          .catch(() => {})
-          .finally(() => inFlight.delete(p));
-        inFlight.add(p);
-      });
+    const failures = envelope.failures + 1;
+    if (failures >= MAX_FAILED_DELIVERIES) {
+      console.error(
+        `[world-rvf] giving up on ${envelope.messageId} (${envelope.queueName}) after ${failures} failed deliveries; ` +
+          `its run stays as it is until the next start(). Last error: ${failure || outcome?.text}`
+      );
+      return;
     }
-    return undefined;
+    later(retryDelayMs(failures), {
+      ...envelope,
+      // A delivery that never reached the handler is not one of its attempts.
+      attempt: outcome ? envelope.attempt + 1 : envelope.attempt,
+      deliveryCount: outcome ? envelope.deliveryCount + 1 : envelope.deliveryCount,
+      failures,
+    });
+  };
+
+  const dispatch = (envelope: Envelope): void => {
+    const p: Promise<void> = deliver(envelope)
+      .catch((err) => console.error(`[world-rvf] delivery of ${envelope.messageId} failed: ${String(err)}`))
+      .finally(() => inFlight.delete(p));
+    inFlight.add(p);
+  };
+
+  const later = (ms: number, envelope: Envelope): void => {
+    scheduleTimer(ms, () => dispatch(envelope));
   };
 
   const queue: Queue['queue'] = async (
@@ -223,30 +236,29 @@ export function createRvfQueue(options: RvfQueueOptions = {}): Queue & { close()
         ? Math.min(opts.delaySeconds, MAX_TIMEOUT_SECONDS) * 1000
         : 0;
 
+    const envelope: Envelope = {
+      queueName,
+      message,
+      messageId,
+      createdAtIso,
+      attempt: 1,
+      deliveryCount: 1,
+      failures: 0,
+    };
+
     // Invoke messages wait synchronously for the response
-    if (
-      typeof message === 'object' &&
-      message !== null &&
-      'invoke' in message &&
-      (message as Record<string, unknown>).invoke === true
-    ) {
-      const result = await deliver(queueName, message, messageId, createdAtIso, 1, 1);
+    if (isInvoke(message)) {
+      let result: unknown;
+      if (!closed) {
+        const { response, text } = await send(envelope);
+        if (response.ok) result = parseBody(text)?.result;
+      }
       return { messageId, result } as { messageId: MessageId };
     }
 
-    const launch = () => {
-      const p = deliver(queueName, message, messageId, createdAtIso, 1, 1)
-        .catch(() => {})
-        .finally(() => inFlight.delete(p));
-      inFlight.add(p);
-    };
-
-    if (delayMs > 0) {
-      scheduleTimer(delayMs, launch);
-    } else {
-      // Queue asynchronously on next macrotask so caller receives messageId before handler executes
-      scheduleTimer(0, launch);
-    }
+    // On the next macrotask at the earliest, so the caller receives the
+    // messageId before the handler runs.
+    later(delayMs, envelope);
 
     return { messageId };
   };
@@ -310,12 +322,7 @@ export function createRvfQueue(options: RvfQueueOptions = {}): Queue & { close()
           messageId,
         });
 
-        if (
-          typeof body === 'object' &&
-          body !== null &&
-          'invoke' in body &&
-          (body as Record<string, unknown>).invoke === true
-        ) {
+        if (isInvoke(body)) {
           return Response.json({ result });
         }
 

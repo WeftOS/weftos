@@ -26,7 +26,7 @@ MIT Licensed — standalone crate & packages in the WeftOS ecosystem.
 │  WORKFLOW_TARGET_WORLD=@weftos/world-rvf                           │
 │                                                                    │
 │  • Storage (runs / events / steps / hooks) + In-Band Fence (412)   │
-│  • Queue (in memory: timers, idempotency, per-run serialization)   │
+│  • Queue (in memory; rebuilt from the event log at start())        │
 │  • Streamer (live ReadableStream + getChunks + getInfo)            │
 │  • world.rvf.{ search, branch, verify, stats }                     │
 └───────────────────────────────┬────────────────────────────────────┘
@@ -65,7 +65,15 @@ npm install
 npm run build
 ```
 
-The queue is memory-only: pending timers, idempotency keys and undelivered messages are lost when the Node process exits. Stored runs, events, hooks and streams are not.
+### Restarts
+
+The queue is memory-only, so timers, idempotency keys and undelivered messages are lost when the Node process exits. Stored runs, events, hooks and streams are not. `world.start()` puts every pending and running run back on the queue, and the Workflow SDK replays each from its event log. Call `start()` in the process that serves the flow route.
+
+- Delivery is at least once. A step that was running when the process died runs again and uses one of its retries, so make step effects idempotent. A step with `maxRetries = 0` is not run again; it fails.
+- One process per store recovers. A second process that calls `start()` while the first is alive skips recovery, and does not take over if the first dies later.
+- A process that only reads or signals runs can set `recoverActiveRuns: false` (or `WORKFLOW_RVF_RECOVER_ACTIVE_RUNS=0`).
+- A delivery that cannot reach its handler is retried up to 256 times over a few hours, then logged and dropped until the next `start()`.
+- Only a restart of the Node process recovers. If the store server dies while the Node process lives, restart the Node process.
 
 Point any Vercel Workflow SDK v5 app at the live `.rvf` World:
 
@@ -135,7 +143,9 @@ weftos-workflow-rvf live-stats ./world.rvf
 ### Limits
 
 - A write is refused when serialized state plus witness chain would exceed 64 MiB.
-- Each write stores the whole state again and nothing compacts the file, so it grows with every write.
+- Each write stores the whole state again. Once the file passes 32 MiB and four times its last compacted size, the superseded copies are compacted away. A COW child is never compacted, so it keeps growing with every write.
+- If compacting fails, the write that triggered it is kept and later writes are refused until the store server restarts.
+- An in-band write is recorded at the `occurredAt` it was sent with. The SDK continues from such a write before it lands, and re-runs the step if the stored time differs.
 
 ### Optional `ruvector-postgres` Bridge CLI
 
@@ -152,13 +162,16 @@ weftos-workflow-rvf hydrate ./run.rvf --database-url "$TARGET_POSTGRES_URL"
 
 ## Verification & Test Suites
 
+`scripts/build.sh workflow-rvf` (from the repository root) builds, lints and tests the crate and both packages. The parts:
+
 ```bash
 # 1. Rust live RVF World + COW branching + HNSW/RaBitQ/DiskANN + archive roundtrip
 #    (the Postgres round trip returns early unless WORKFLOW_POSTGRES_URL is set)
 cargo test
 
 # 2. Official Vercel @workflow/world-testing contract suite (20 passed, 10 skipped by the suite for this kind of world; zero Postgres)
-#    + Live RVF superpowers suite (COW workflow fork, 3-engine search, crash recovery)
+#    + Live RVF superpowers suite (COW workflow fork, 3-engine search, reopen)
+#    + kill tests (SIGKILL a flow host mid-run and check the run completes once)
 cd packages/world-rvf && npm test
 
 # 3. Postgres bridge package: needs a running ruvector-postgres (docker compose up -d),

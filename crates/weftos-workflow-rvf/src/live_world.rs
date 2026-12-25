@@ -1,7 +1,7 @@
 //! The live world: one `.rvf` file, one writer.
 //!
-//! Every mutation is applied to a [`Draft`], committed to the file and only then
-//! adopted in memory. See [`live_store`](crate::live_store) for the layout.
+//! Every mutation is applied to a `Draft`, committed to the file and only then
+//! adopted in memory. The `live_store` module describes the layout.
 
 use std::path::{Path, PathBuf};
 
@@ -17,6 +17,11 @@ use crate::live_store::{self, MAX_SNAPSHOT_BYTES};
 use crate::live_transition::Draft;
 use crate::live_types::*;
 use crate::live_verify::verify_store;
+
+/// A file smaller than this is never compacted.
+const COMPACTION_FLOOR_BYTES: u64 = 32 * 1024 * 1024;
+/// How many times its last compacted size a file may reach before the next one.
+const COMPACTION_GROWTH: u64 = 4;
 
 /// Live Vercel Workflow World backed directly by a single `.rvf` Cognitive Container
 /// (`rvf-runtime` HNSW + RaBitQ + COW branching + `ruvector-diskann` Vamana graph +
@@ -36,6 +41,11 @@ pub struct LiveRvfWorld {
     next_free_vector_id: u64,
     store_is_signed: bool,
     snapshot_limit: usize,
+    compaction_floor: u64,
+    /// File size after the last compaction by this process; 0 before the first.
+    compacted_size: u64,
+    /// Why the store takes no more writes, after a failed compaction.
+    compaction_error: Option<String>,
     diskann: LiveDiskAnnIndex,
     signing_key: Option<SigningKey>,
 }
@@ -131,6 +141,9 @@ impl LiveRvfWorld {
             next_free_vector_id,
             store_is_signed: loaded.signer.is_some(),
             snapshot_limit: MAX_SNAPSHOT_BYTES,
+            compaction_floor: COMPACTION_FLOOR_BYTES,
+            compacted_size: 0,
+            compaction_error: None,
             diskann,
             signing_key,
         })
@@ -144,6 +157,11 @@ impl LiveRvfWorld {
     /// [`MAX_SNAPSHOT_BYTES`] are capped to it.
     pub fn set_snapshot_limit(&mut self, bytes: usize) {
         self.snapshot_limit = bytes.min(MAX_SNAPSHOT_BYTES);
+    }
+
+    /// Changes the size below which the file is never compacted.
+    pub fn set_compaction_floor(&mut self, bytes: u64) {
+        self.compaction_floor = bytes;
     }
 
     pub(crate) fn store(&self) -> &RvfStore {
@@ -168,6 +186,11 @@ impl LiveRvfWorld {
             return Err(LiveWorldError::BadRequest(
                 "this live world is signed; its signing key is required to change it".into(),
             ));
+        }
+        if let Some(reason) = &self.compaction_error {
+            return Err(LiveWorldError::Internal(format!(
+                "compacting the store failed ({reason}); restart the store server"
+            )));
         }
         Ok(())
     }
@@ -232,7 +255,35 @@ impl LiveRvfWorld {
         for (id, vector) in ids.into_iter().zip(vectors) {
             self.diskann.upsert(id, vector);
         }
+        self.compact_if_bloated();
         Ok(())
+    }
+
+    /// Rewrites the file once superseded snapshots are most of it.
+    ///
+    /// Every commit appends a whole copy of the world, so without this the file
+    /// grows with the square of history. The commit that got here is already
+    /// durable, so a failure is not that write's failure. It does stop later
+    /// writes: the handle may no longer point at the file on disk.
+    fn compact_if_bloated(&mut self) {
+        // A COW child is left alone: its cluster maps are not rewritten here.
+        if self.store.is_cow_child() {
+            return;
+        }
+        let limit = self
+            .compaction_floor
+            .max(self.compacted_size.saturating_mul(COMPACTION_GROWTH));
+        let size = |path: &Path| std::fs::metadata(path).map_or(0, |m| m.len());
+        if size(&self.path) <= limit {
+            return;
+        }
+        match self.store.compact() {
+            Ok(_) => self.compacted_size = size(&self.path),
+            Err(e) => {
+                tracing::error!(path = %self.path.display(), error = %e, "compaction failed");
+                self.compaction_error = Some(e.to_string());
+            }
+        }
     }
 
     /// Atomic Vercel Workflow v5 `events.create()` state transition persisted into `.rvf`.
