@@ -1,0 +1,20 @@
+services:
+  ruvector-postgres:
+    image: ruvnet/ruvector-postgres:latest
+    container_name: weftos-workflow-ruvector-pg
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-workflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-workflow}
+      POSTGRES_DB: ${POSTGRES_DB:-workflow}
+    ports:
+      - "${WORKFLOW_PG_PORT:-5439}:5432"
+    volumes:
+      - ruvector_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-workflow} -d ${POSTGRES_DB:-workflow}"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  ruvector_pg_data:

@@ -224,6 +224,8 @@ exclude = [
     "crates/weftos-n6-node",
     # WEFT-33: cargo-fuzz harness (own [workspace] + nightly/libfuzzer).
     "crates/clawft-core/fuzz",
+    # Live Vercel Durable Workflow SDK v5 World on RuVector RVF (own MIT [workspace] + nested npm packages).
+    "crates/weftos-workflow-rvf",
 ]
 
 [workspace.package]

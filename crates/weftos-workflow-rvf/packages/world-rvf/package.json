@@ -1,0 +1,34 @@
+{
+  "name": "@weftos/world-rvf",
+  "version": "0.2.0",
+  "description": "True live Vercel Durable Workflow SDK v5 World backed directly by RuVector RVF (.rvf Cognitive Container) with Copy-on-Write branching, HNSW/RaBitQ/DiskANN search, and SHAKE-256 witness chains",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "test:contract": "vitest run test/world-contract.test.ts",
+    "test:superpowers": "vitest run test/rvf-superpowers.test.ts"
+  },
+  "dependencies": {
+    "@workflow/errors": "^5.0.0",
+    "@workflow/world": "^5.5.3",
+    "ulid": "^3.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@workflow/world-testing": "^5.1.19",
+    "tsx": "^4.19.2",
+    "typescript": "^5.8.2",
+    "vitest": "^4.1.10",
+    "workflow": "^5.13.2"
+  }
+}
