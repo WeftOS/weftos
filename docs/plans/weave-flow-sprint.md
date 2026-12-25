@@ -121,7 +121,7 @@ Then one live run on a real question, read by the owner.
 | Learning | Failure memory, estimate against actual, calibration, cross-project transfer |
 | Human signal | Ratings and reasons, answerable multiple-choice questions, time-scrubber graph view |
 | Surfaces | Librarian MCP, research UI merge, passkey signing, read-only external interface |
-| Lanes and data | Claude, Codex, Grok and local lanes; privacy boundary per client; per-operation model and spend |
+| Lanes and data | Hosted and local lanes; privacy boundary per client; per-operation model and spend |
 
 ## 8. Still open
 

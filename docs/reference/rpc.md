@@ -19,7 +19,7 @@ Method sets here are the registration points; per-method parameters and results 
 - [`assess.*`](#assess) (7)
 - [`atom.*`](#atom) (2)
 - [`auth.*`](#auth) (4)
-- [`chain.*`](#chain) (10)
+- [`chain.*`](#chain) (12)
 - [`cluster.*`](#cluster) (7)
 - [`cog.*`](#cog) (5)
 - [`cogbus.*`](#cogbus) (1)
@@ -132,6 +132,7 @@ Extension routes (prefix match unless the name is exact):
 | Method | Capability | Handler |
 |--------|------------|---------|
 | `chain.append` | Write | `daemon.rs` |
+| `chain.attest` | Admin | `proof_attest_rpc.rs` |
 | `chain.checkpoint` | Admin | `daemon.rs` |
 | `chain.export` | Read | `daemon.rs` |
 | `chain.get` | Read | `daemon.rs` |
@@ -141,6 +142,12 @@ Extension routes (prefix match unless the name is exact):
 | `chain.subscribe` | Read | `daemon.rs (streaming intercept)` |
 | `chain.tail` | Read | `daemon.rs` |
 | `chain.verify` | Read | `daemon.rs` |
+
+Extension routes (prefix match unless the name is exact):
+
+| Route | Capability | Handler | Build condition |
+|-------|------------|---------|-----------------|
+| `chain.attest` | Admin | `proof_attest_rpc::handle` | `feature = "exochain"` |
 
 ## cluster
 
