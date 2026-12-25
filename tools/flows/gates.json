@@ -1,0 +1,26 @@
+{
+  "gates": [
+    {
+      "name": "diff-gate",
+      "command": "bash scripts/diff-gate.sh --base {base} --head HEAD",
+      "ownerApproval": true
+    },
+    { "name": "check", "command": "scripts/build.sh check" },
+    {
+      "name": "clippy",
+      "command": "pkgs=$(python3 -I scripts/ci/affected-crates.py --base {base} | tr '\\n' ' ') && test -n \"$pkgs\" && scripts/build.sh clippy $pkgs"
+    },
+    {
+      "name": "test",
+      "command": "pkgs=$(python3 -I scripts/ci/affected-crates.py --base {base} | tr '\\n' ' ') && test -n \"$pkgs\" && scripts/build.sh test $pkgs --no-fail-fast"
+    }
+  ],
+  "protectedPaths": [
+    "config/diff-gate-approvals.toml",
+    "scripts/diff-gate.sh",
+    "scripts/build.sh",
+    "scripts/ci/",
+    "tools/diff-gate-tokens/",
+    "tools/flows/"
+  ]
+}

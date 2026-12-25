@@ -1,0 +1,36 @@
+{
+  "name": "@weftos/flows",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Durable card flows on the Vercel Workflow SDK and the RVF World (ADR-137)",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "weft-flows": "./bin/weft-flows.mjs"
+  },
+  "scripts": {
+    "setup:world": "npm --prefix ../../crates/weftos-workflow-rvf/packages/world-rvf ci && npm --prefix ../../crates/weftos-workflow-rvf/packages/world-rvf run build",
+    "build": "tsc -p tsconfig.json && node scripts/build-flows.mjs",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "lint": "eslint src test scripts",
+    "test:unit": "npm run build && vitest run --exclude 'test/e2e*.test.ts'",
+    "test": "npm run build && vitest run"
+  },
+  "dependencies": {
+    "@weftos/world-rvf": "file:../../crates/weftos-workflow-rvf/packages/world-rvf",
+    "@workflow/builders": "5.4.0",
+    "@workflow/errors": "5.3.3",
+    "@workflow/world": "5.5.3",
+    "workflow": "5.13.2"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.5",
+    "@types/node": "22.20.8",
+    "eslint": "9.39.5",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.77.0",
+    "vitest": "4.1.10"
+  }
+}
