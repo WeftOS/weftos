@@ -2,7 +2,14 @@ pub mod crypto;
 pub mod diskann;
 pub mod embedder;
 pub mod error;
+mod live_branch;
+mod live_guard;
+mod live_query;
 pub mod live_server;
+mod live_store;
+mod live_transition;
+mod live_types;
+mod live_verify;
 pub mod live_world;
 pub mod model;
 pub mod pg;
@@ -15,14 +22,19 @@ pub use embedder::{
     LocalHashEmbedder, TextEmbedder, DEFAULT_EMBEDDING_DIM, LOCAL_HASH_EMBEDDER_ID,
 };
 pub use error::{BridgeError, Result};
+pub use live_query::MAX_TOP_K;
 pub use live_server::serve_live_rvf_world;
-pub use live_world::{
-    slot_to_event_id, verify_live_rvf_file, CowBranchReport, CreateEventInput, CreateEventOutput,
-    EventLogSnapshot, LiveEvent, LiveHook, LiveRun, LiveRvfWorld, LiveSearchHit, LiveStep,
-    LiveStream, LiveStreamChunk, LiveVectorMeta, LiveVerifyReport, LiveWait, LiveWorldError,
-    LiveWorldState, LiveWorldStats, SearchEngine, LIVE_META_STATE_JSON, LIVE_META_WITNESS_CHAIN,
-    LIVE_WORLD_VERSION,
+pub use live_store::{
+    live_chunk_key, LiveHead, LIVE_META_HEAD, LIVE_WORLD_VERSION, MAX_SNAPSHOT_BYTES,
 };
+pub use live_types::{
+    slot_to_event_id, CowBranchReport, CreateEventInput, CreateEventOutput, EventLogSnapshot,
+    LiveEvent, LiveHook, LiveRun, LiveSearchHit, LiveStep, LiveStream, LiveStreamChunk,
+    LiveVectorMeta, LiveVerifyReport, LiveWait, LiveWorldError, LiveWorldState, LiveWorldStats,
+    SearchEngine,
+};
+pub use live_verify::verify_live_rvf_file;
+pub use live_world::LiveRvfWorld;
 pub use model::{
     CausalEdgeRecord, EncryptionEnvelope, TraceVectorRecord, WorkflowEventRecord,
     WorkflowHookRecord, WorkflowRunRecord, WorkflowSnapshot, WorkflowStepRecord,

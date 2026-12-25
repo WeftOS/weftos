@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use ed25519_dalek::SigningKey;
+use ed25519_dalek::{SigningKey, VerifyingKey};
 use tracing_subscriber::EnvFilter;
 
 use weftos_workflow_rvf::{
@@ -48,10 +48,12 @@ enum Commands {
         #[arg(long, env = "WORKFLOW_RVF_PATH")]
         rvf: PathBuf,
         /// Loopback address to bind (use `127.0.0.1:0` for ephemeral port).
+        /// Other addresses are refused.
         #[arg(long, default_value = "127.0.0.1:0")]
         listen: String,
         /// Optional 64-char hex Ed25519 signing seed to attest live witness updates.
-        #[arg(long, env = "WORKFLOW_RVF_SIGNING_KEY_HEX")]
+        /// Prefer the environment variable: command lines are visible to other users.
+        #[arg(long, env = "WORKFLOW_RVF_SIGNING_KEY_HEX", hide_env_values = true)]
         sign_key_hex: Option<String>,
     },
     /// Create a Copy-on-Write (COW) child `.rvf` branch from an existing live `.rvf` World.
@@ -59,9 +61,13 @@ enum Commands {
         /// Parent live `.rvf` path.
         #[arg(long)]
         parent: PathBuf,
-        /// Child `.rvf` path to create via `RvfStore::branch()`.
+        /// Child `.rvf` path to create via `RvfStore::branch()`: a new file in
+        /// the parent's directory.
         #[arg(long)]
         child: PathBuf,
+        /// Signing seed, required when the parent is signed.
+        #[arg(long, env = "WORKFLOW_RVF_SIGNING_KEY_HEX", hide_env_values = true)]
+        sign_key_hex: Option<String>,
     },
     /// Semantically query a live `.rvf` World using HNSW, 1-bit RaBitQ, or DiskANN Vamana.
     LiveQuery {
@@ -81,46 +87,47 @@ enum Commands {
     /// Verify the live SHAKE-256 witness chain and COW lineage of a live `.rvf` World.
     LiveVerify {
         rvf_path: PathBuf,
+        /// Optional 64-char hex Ed25519 public key to require and verify against.
+        #[arg(long)]
+        expected_pubkey_hex: Option<String>,
     },
     /// Print storage, vector, witness, and COW lineage statistics for a live `.rvf` World.
-    LiveStats {
-        rvf_path: PathBuf,
-    },
+    LiveStats { rvf_path: PathBuf },
     /// Apply the idempotent `workflow_rv` RuVector schema and terminal-run trigger (Postgres bridge).
     Migrate {
-        #[arg(long, env = "WORKFLOW_POSTGRES_URL")]
+        #[arg(long, env = "WORKFLOW_POSTGRES_URL", hide_env_values = true)]
         database_url: String,
     },
     /// Export a single workflow run from ruvector-postgres into a sealed `.rvf` container.
     Export {
-        #[arg(long, env = "WORKFLOW_POSTGRES_URL")]
+        #[arg(long, env = "WORKFLOW_POSTGRES_URL", hide_env_values = true)]
         database_url: String,
         #[arg(long)]
         run_id: String,
         #[arg(long)]
         out: PathBuf,
         /// Optional 64-char hex Ed25519 signing seed to attest the container.
-        #[arg(long, env = "WORKFLOW_RVF_SIGNING_KEY_HEX")]
+        #[arg(long, env = "WORKFLOW_RVF_SIGNING_KEY_HEX", hide_env_values = true)]
         sign_key_hex: Option<String>,
     },
     /// Export all unexported terminal workflow runs into `<out_dir>/<run_id>.rvf`.
     ExportAll {
-        #[arg(long, env = "WORKFLOW_POSTGRES_URL")]
+        #[arg(long, env = "WORKFLOW_POSTGRES_URL", hide_env_values = true)]
         database_url: String,
         #[arg(long)]
         out_dir: PathBuf,
-        #[arg(long, env = "WORKFLOW_RVF_SIGNING_KEY_HEX")]
+        #[arg(long, env = "WORKFLOW_RVF_SIGNING_KEY_HEX", hide_env_values = true)]
         sign_key_hex: Option<String>,
     },
     /// Watch PostgreSQL `LISTEN workflow_rv_terminal_run` and auto-seal completed runs into `.rvf`.
     Watch {
-        #[arg(long, env = "WORKFLOW_POSTGRES_URL")]
+        #[arg(long, env = "WORKFLOW_POSTGRES_URL", hide_env_values = true)]
         database_url: String,
         #[arg(long)]
         out_dir: PathBuf,
         #[arg(long, default_value_t = 30)]
         sweep_seconds: u64,
-        #[arg(long, env = "WORKFLOW_RVF_SIGNING_KEY_HEX")]
+        #[arg(long, env = "WORKFLOW_RVF_SIGNING_KEY_HEX", hide_env_values = true)]
         sign_key_hex: Option<String>,
     },
     /// Verify a sealed `.rvf` archive container offline (SHAKE-256 witness chain, vector integrity, optional Ed25519 signature).
@@ -141,7 +148,7 @@ enum Commands {
     /// Verify a sealed `.rvf` archive container and hydrate its embeddings, causal edges, and snapshot into ruvector-postgres.
     Hydrate {
         rvf_path: PathBuf,
-        #[arg(long, env = "WORKFLOW_POSTGRES_URL")]
+        #[arg(long, env = "WORKFLOW_POSTGRES_URL", hide_env_values = true)]
         database_url: String,
         #[arg(long)]
         expected_pubkey_hex: Option<String>,
@@ -183,8 +190,12 @@ async fn main() -> Result<()> {
             let sk = parse_signing_key(sign_key_hex)?;
             serve_live_rvf_world(rvf, &listen, sk).await?;
         }
-        Commands::LiveBranch { parent, child } => {
-            let mut world = LiveRvfWorld::open_or_create(&parent, None)?;
+        Commands::LiveBranch {
+            parent,
+            child,
+            sign_key_hex,
+        } => {
+            let mut world = LiveRvfWorld::open(&parent, parse_signing_key(sign_key_hex)?)?;
             let report = world
                 .branch_cow(&child)
                 .map_err(|e| BridgeError::LiveWorld(e.to_string()))?;
@@ -198,7 +209,7 @@ async fn main() -> Result<()> {
             record_kind,
             status,
         } => {
-            let mut world = LiveRvfWorld::open_or_create(&rvf_path, None)?;
+            let mut world = LiveRvfWorld::open(&rvf_path, None)?;
             let hits = world
                 .search(
                     &text,
@@ -210,12 +221,23 @@ async fn main() -> Result<()> {
                 .map_err(|e| BridgeError::LiveWorld(e.to_string()))?;
             println!("{}", serde_json::to_string_pretty(&hits)?);
         }
-        Commands::LiveVerify { rvf_path } => {
-            let report = verify_live_rvf_file(&rvf_path)?;
+        Commands::LiveVerify {
+            rvf_path,
+            expected_pubkey_hex,
+        } => {
+            let expected = match expected_pubkey_hex {
+                Some(h) => Some(
+                    VerifyingKey::from_bytes(&parse_hex_32("expected-pubkey", &h)?).map_err(
+                        |e| BridgeError::InvalidArgument(format!("invalid expected-pubkey: {e}")),
+                    )?,
+                ),
+                None => None,
+            };
+            let report = verify_live_rvf_file(&rvf_path, expected.as_ref())?;
             println!("{}", serde_json::to_string_pretty(&report)?);
         }
         Commands::LiveStats { rvf_path } => {
-            let world = LiveRvfWorld::open_or_create(&rvf_path, None)?;
+            let world = LiveRvfWorld::open(&rvf_path, None)?;
             println!("{}", serde_json::to_string_pretty(&world.stats())?);
         }
         Commands::Migrate { database_url } => {

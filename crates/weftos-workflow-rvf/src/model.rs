@@ -6,9 +6,10 @@ pub const SNAPSHOT_SCHEMA_VERSION: u64 = 1;
 
 /// Encryption envelope descriptor. Plaintext is implemented in v0.1;
 /// post-quantum ML-KEM-768 + AES-256-GCM slots in cleanly as a new variant.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "mode", rename_all = "kebab-case")]
 pub enum EncryptionEnvelope {
+    #[default]
     Plaintext,
     /// Reserved extension hook for future PQ encryption (ML-KEM-768 + AES-256-GCM).
     PqMlKem768Aes256Gcm {
@@ -16,12 +17,6 @@ pub enum EncryptionEnvelope {
         kem_ciphertext_b64: String,
         nonce_b64: String,
     },
-}
-
-impl Default for EncryptionEnvelope {
-    fn default() -> Self {
-        Self::Plaintext
-    }
 }
 
 impl EncryptionEnvelope {

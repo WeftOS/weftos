@@ -32,6 +32,7 @@ fn live_cow_branching_and_three_engine_search() {
     let child_path = dir.path().join("child.rvf");
     let grandchild_path = dir.path().join("grandchild.rvf");
     let signing_key = SigningKey::from_bytes(&[0x7Au8; 32]);
+    let public_key = signing_key.verifying_key();
 
     // 1. Run workflows directly inside a live `.rvf` container (zero Postgres, zero SQLite)
     let mut parent = LiveRvfWorld::open_or_create(&parent_path, Some(signing_key.clone())).unwrap();
@@ -205,7 +206,11 @@ fn live_cow_branching_and_three_engine_search() {
     );
 
     // 4. Test all 3 vector search engines live inside the RVF container!
-    for engine in [SearchEngine::Hnsw, SearchEngine::RabitQ, SearchEngine::DiskAnn] {
+    for engine in [
+        SearchEngine::Hnsw,
+        SearchEngine::RabitQ,
+        SearchEngine::DiskAnn,
+    ] {
         let hits = parent
             .search(
                 "paymentFraudScreening velocity anomaly stripe card risk",
@@ -241,7 +246,10 @@ fn live_cow_branching_and_three_engine_search() {
     let child_verify = child.verify_live().unwrap();
     assert!(parent_verify.verified);
     assert!(child_verify.verified);
-    assert_ne!(parent_verify.witness_root_hex, child_verify.witness_root_hex);
+    assert_ne!(
+        parent_verify.witness_root_hex,
+        child_verify.witness_root_hex
+    );
 
     // 6. Close both, reopen from single `.rvf` files alone (crash-recovery check), and verify offline
     parent.close().unwrap();
@@ -271,9 +279,12 @@ fn live_cow_branching_and_three_engine_search() {
     );
     reopened_child.close().unwrap();
 
-    let offline_parent = verify_live_rvf_file(&parent_path).unwrap();
-    let offline_child = verify_live_rvf_file(&child_path).unwrap();
+    let offline_parent = verify_live_rvf_file(&parent_path, Some(&public_key)).unwrap();
+    let offline_child = verify_live_rvf_file(&child_path, Some(&public_key)).unwrap();
     assert!(offline_parent.verified);
     assert!(offline_child.verified);
-    assert_ne!(offline_parent.witness_root_hex, offline_child.witness_root_hex);
+    assert_ne!(
+        offline_parent.witness_root_hex,
+        offline_child.witness_root_hex
+    );
 }

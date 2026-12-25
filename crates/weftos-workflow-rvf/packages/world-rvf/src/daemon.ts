@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -9,12 +9,20 @@ export interface DaemonOptions {
   binaryPath?: string;
   signingKeyHex?: string;
   serverUrl?: string;
+  /** Bearer token for `serverUrl`; defaults to the one in the discovery file. */
+  serverToken?: string;
 }
 
 export interface DiscoveryInfo {
   url: string;
   pid: number;
   rvfPath: string;
+  token?: string;
+}
+
+interface Connection {
+  url: string;
+  token?: string;
 }
 
 function discoveryPathFor(rvfPath: string): string {
@@ -38,9 +46,48 @@ export function resolveRustBinary(explicit?: string): string {
   return 'weftos-workflow-rvf';
 }
 
-async function probeHealth(url: string, expectedRvfPath: string): Promise<boolean> {
+function isLoopbackUrl(url: string): boolean {
+  try {
+    const { protocol, hostname } = new URL(url);
+    return protocol === 'http:' && /^(127(\.\d{1,3}){3}|localhost|\[::1\])$/.test(hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Reads `<rvfPath>.server.json`, trusting it only if it is a regular file owned
+ * by this user with no group or other access, and names a loopback URL.
+ * Anything else could have been planted to capture requests.
+ */
+function readDiscovery(rvfPath: string): DiscoveryInfo | null {
+  try {
+    const path = discoveryPathFor(rvfPath);
+    const stat = lstatSync(path);
+    if (!stat.isFile()) return null;
+    // POSIX only: Windows has no uid or mode bits to check.
+    if (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0)) {
+      return null;
+    }
+    const disc = JSON.parse(readFileSync(path, 'utf8')) as DiscoveryInfo;
+    return disc.token && isLoopbackUrl(disc.url) ? disc : null;
+  } catch {
+    // Missing, partial or unreadable.
+    return null;
+  }
+}
+
+function authHeaders(token: string | undefined): Record<string, string> {
+  return token ? { authorization: `Bearer ${token}` } : {};
+}
+
+async function probeHealth(
+  { url, token }: Connection,
+  expectedRvfPath: string
+): Promise<boolean> {
   try {
     const res = await fetch(`${url}/v1/health`, {
+      headers: authHeaders(token),
       signal: AbortSignal.timeout(1_500),
     });
     if (!res.ok) return false;
@@ -55,7 +102,8 @@ async function probeHealth(url: string, expectedRvfPath: string): Promise<boolea
  * Manages the connection to the single-writer Rust Live RVF World daemon (`weftos-workflow-rvf serve`).
  *
  * - If an external `serverUrl` is provided, connects directly without spawning.
- * - If `<rvfPath>.server.json` points to a healthy daemon for the same `.rvf` file, shares it.
+ * - If an owner-only `<rvfPath>.server.json` points to a healthy daemon for the same `.rvf`
+ *   file, shares it.
  * - Otherwise spawns `weftos-workflow-rvf serve --rvf <rvfPath> --listen 127.0.0.1:0` and owns its lifecycle.
  */
 export class RvfDaemonClient {
@@ -63,8 +111,9 @@ export class RvfDaemonClient {
   private readonly binaryPath: string;
   private readonly signingKeyHex?: string;
   private readonly explicitUrl?: string;
+  private readonly explicitToken?: string;
 
-  private readyPromise: Promise<string> | null = null;
+  private readyPromise: Promise<Connection> | null = null;
   private child: ChildProcess | null = null;
   private owned = false;
   private closed = false;
@@ -75,9 +124,14 @@ export class RvfDaemonClient {
     this.binaryPath = resolveRustBinary(opts.binaryPath);
     this.signingKeyHex = opts.signingKeyHex ?? process.env.WORKFLOW_RVF_SIGNING_KEY_HEX;
     this.explicitUrl = opts.serverUrl ?? process.env.WORKFLOW_RVF_SERVER_URL;
+    this.explicitToken = opts.serverToken ?? process.env.WORKFLOW_RVF_SERVER_TOKEN;
   }
 
   async url(): Promise<string> {
+    return (await this.connection()).url;
+  }
+
+  private async connection(): Promise<Connection> {
     if (this.closed) {
       throw new Error(`RvfDaemonClient for ${this.rvfPath} is closed`);
     }
@@ -90,35 +144,32 @@ export class RvfDaemonClient {
     return this.readyPromise;
   }
 
-  private async connectOrSpawn(): Promise<string> {
+  private async connectOrSpawn(): Promise<Connection> {
+    const existing = readDiscovery(this.rvfPath);
     if (this.explicitUrl) {
-      return this.explicitUrl.replace(/\/+$/, '');
+      const url = this.explicitUrl.replace(/\/+$/, '');
+      const token = this.explicitToken ?? (existing?.url === url ? existing.token : undefined);
+      return { url, token };
     }
 
-    // 1. Check discovery file for an existing healthy daemon
-    const discPath = discoveryPathFor(this.rvfPath);
-    if (existsSync(discPath)) {
-      try {
-        const disc = JSON.parse(readFileSync(discPath, 'utf8')) as DiscoveryInfo;
-        if (disc.url && (await probeHealth(disc.url, this.rvfPath))) {
-          return disc.url;
-        }
-      } catch {
-        // Stale or partial discovery file — fall through to spawn
-      }
+    // 1. Share an existing healthy daemon
+    if (existing && (await probeHealth(existing, this.rvfPath))) {
+      return { url: existing.url, token: existing.token };
     }
 
     // 2. Ensure parent directory exists and spawn single-writer Rust RVF daemon
-    mkdirSync(dirname(this.rvfPath), { recursive: true });
+    mkdirSync(dirname(this.rvfPath), { recursive: true, mode: 0o700 });
 
     const args = ['serve', '--rvf', this.rvfPath, '--listen', '127.0.0.1:0'];
+    const env = { ...process.env };
+    // The seed goes through the environment only: argv is visible to other users.
     if (this.signingKeyHex) {
-      args.push('--sign-key-hex', this.signingKeyHex);
+      env.WORKFLOW_RVF_SIGNING_KEY_HEX = this.signingKeyHex;
     }
 
     const child = spawn(this.binaryPath, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env },
+      env,
     });
     this.child = child;
     this.owned = true;
@@ -140,7 +191,7 @@ export class RvfDaemonClient {
       stderrChunks.push(chunk.toString('utf8'));
     });
 
-    return await new Promise<string>((resolveReady, rejectReady) => {
+    const url = await new Promise<string>((resolveReady, rejectReady) => {
       let settled = false;
       const rl = createInterface({ input: child.stdout! });
 
@@ -199,6 +250,16 @@ export class RvfDaemonClient {
         }
       });
     });
+
+    // The token is in the discovery file, not on stdout.
+    const disc = readDiscovery(this.rvfPath);
+    if (!disc || disc.url !== url) {
+      killChild();
+      throw new Error(
+        `weftos-workflow-rvf is ready but ${discoveryPathFor(this.rvfPath)} is missing or not private to this user`
+      );
+    }
+    return { url, token: disc.token };
   }
 
   async request<T = unknown>(
@@ -206,10 +267,12 @@ export class RvfDaemonClient {
     path: string,
     body?: unknown
   ): Promise<{ status: number; data: T }> {
-    const base = await this.url();
-    const res = await fetch(`${base}${path}`, {
+    const { url, token } = await this.connection();
+    const headers = authHeaders(token);
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    const res = await fetch(`${url}${path}`, {
       method,
-      headers: body !== undefined ? { 'content-type': 'application/json' } : undefined,
+      headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     const text = await res.text();
@@ -235,10 +298,11 @@ export class RvfDaemonClient {
 
     if (this.owned && this.child) {
       const child = this.child;
-      const base = this.readyPromise ? await this.readyPromise.catch(() => null) : null;
-      if (base && child.exitCode === null && child.signalCode === null) {
-        await fetch(`${base}/v1/shutdown`, {
+      const ready = this.readyPromise ? await this.readyPromise.catch(() => null) : null;
+      if (ready && child.exitCode === null && child.signalCode === null) {
+        await fetch(`${ready.url}/v1/shutdown`, {
           method: 'POST',
+          headers: authHeaders(ready.token),
           signal: AbortSignal.timeout(1_500),
         }).catch(() => {});
       }

@@ -1,4 +1,3 @@
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
   EntityConflictError,
@@ -29,7 +28,12 @@ import { createRvfQueue } from './queue.js';
 export type RvfSearchEngine = 'hnsw' | 'rabitq' | 'diskann';
 
 export interface RvfWorldOptions {
-  /** Path to the live `.rvf` Cognitive Container file. Defaults to `$WORKFLOW_RVF_PATH` or `<WORKFLOW_LOCAL_DATA_DIR>/world.rvf`. */
+  /**
+   * Path to the live `.rvf` Cognitive Container file. Defaults, in order, to
+   * `$WORKFLOW_RVF_PATH`, `$WORKFLOW_RVF_DATA_DIR/world.rvf`, then
+   * `./.workflow-data/world.rvf`. `WORKFLOW_LOCAL_DATA_DIR` belongs to the
+   * Local World and is not read.
+   */
   rvfPath?: string;
   /** Path to the compiled `weftos-workflow-rvf` Rust binary (auto-detected if omitted). */
   binaryPath?: string;
@@ -37,6 +41,8 @@ export interface RvfWorldOptions {
   signingKeyHex?: string;
   /** Connect to an already-running `weftos-workflow-rvf serve` URL instead of auto-spawning. */
   serverUrl?: string;
+  /** Bearer token for `serverUrl` (or `$WORKFLOW_RVF_SERVER_TOKEN`). */
+  serverToken?: string;
   /** Base URL for loopback queue HTTP deliveries (defaults to `http://127.0.0.1:${PORT}`). */
   baseUrl?: string;
   /** Deployment ID reported by `getDeploymentId()`. */
@@ -83,11 +89,15 @@ export interface RvfCowBranchReport {
 
 export interface RvfVerifyReport {
   verified: boolean;
+  /** Whether the container carries a signature that verified. */
+  signed: boolean;
   rvfPath: string;
   fileIdHex: string;
   witnessEntries: number;
   witnessRootHex: string;
   vectorCount: number;
+  /** Stored vectors left behind by a failed write; never searched. */
+  untrackedVectorCount: number;
   runCount: number;
   eventCount: number;
 }
@@ -198,10 +208,9 @@ function reviveHook(raw: unknown): Hook {
 function resolveDefaultRvfPath(explicit?: string): string {
   if (explicit) return resolve(explicit);
   if (process.env.WORKFLOW_RVF_PATH) return resolve(process.env.WORKFLOW_RVF_PATH);
-  if (process.env.WORKFLOW_RVF_DATA_DIR) {
-    return resolve(join(process.env.WORKFLOW_RVF_DATA_DIR, 'world.rvf'));
-  }
-  return resolve(join(tmpdir(), 'weftos-world-rvf', `world-${process.pid}.rvf`));
+  // Stable across restarts: a per-process or temp path would lose the world.
+  const dataDir = process.env.WORKFLOW_RVF_DATA_DIR ?? '.workflow-data';
+  return resolve(join(dataDir, 'world.rvf'));
 }
 
 export function createWorld(options: RvfWorldOptions = {}): RvfWorld {
@@ -211,6 +220,7 @@ export function createWorld(options: RvfWorldOptions = {}): RvfWorld {
     binaryPath: options.binaryPath,
     signingKeyHex: options.signingKeyHex,
     serverUrl: options.serverUrl,
+    serverToken: options.serverToken,
   });
   const queue = createRvfQueue({
     baseUrl: options.baseUrl,

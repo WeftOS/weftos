@@ -278,7 +278,9 @@ describe('@weftos/world-rvf native RVF superpowers (zero Postgres, zero SQLite)'
     await w2.close();
 
     // Session 3: inspect the exact same `.rvf` file offline with the Rust CLI!
-    const bin = resolve(import.meta.dirname, '..', '..', '..', 'target', 'debug', 'weftos-workflow-rvf');
+    const bin =
+      process.env.WORKFLOW_RVF_BINARY ??
+      resolve(import.meta.dirname, '..', '..', '..', 'target', 'debug', 'weftos-workflow-rvf');
     const cliVerify = JSON.parse(execFileSync(bin, ['live-verify', rvfPath], { encoding: 'utf8' }));
     expect(cliVerify.verified).toBe(true);
     expect(cliVerify.runCount).toBe(1);
