@@ -3,6 +3,7 @@ pub mod diskann;
 pub mod embedder;
 pub mod error;
 mod live_branch;
+mod live_finished;
 mod live_guard;
 mod live_query;
 pub mod live_server;

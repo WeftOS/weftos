@@ -12,6 +12,7 @@ use rvf_runtime::{MetadataEntry, MetadataValue, VectorMetadata};
 use serde_json::{json, Value};
 
 use crate::embedder::{LocalHashEmbedder, TextEmbedder};
+use crate::live_finished::{is_terminal_run_status, refuse_after_finish, Target};
 use crate::live_types::*;
 use crate::live_verify::{
     stream_close_payload, stream_write_payload, WITNESS_TYPE_LIVE_EVENT, WITNESS_TYPE_STREAM_CLOSE,
@@ -38,10 +39,6 @@ pub(crate) struct Draft {
     pub(crate) witness_chain: Vec<u8>,
     pub(crate) witness_root: [u8; 32],
     pub(crate) vectors: Vec<PendingVector>,
-}
-
-fn is_terminal_run_status(status: &str) -> bool {
-    matches!(status, "completed" | "failed" | "cancelled")
 }
 
 fn summarize_json_short(v: Option<&Value>, max_len: usize) -> String {
@@ -180,7 +177,15 @@ impl Draft {
     ) -> LiveResult<CreateEventOutput> {
         // A JSON `null` reads back as absent, which would change the witnessed bytes.
         input.event_data = input.event_data.filter(|v| !v.is_null());
-        let now = Utc::now();
+        // The world's own clock, for what it decides.
+        let clock = Utc::now();
+        // What it records. The orchestrator carries on from its in-band writes
+        // before they land, so they keep the time they were sent with: replay
+        // must read the same one.
+        let now = match input.in_band {
+            Some(true) => input.occurred_at.unwrap_or(clock),
+            _ => clock,
+        };
         let data = input.event_data.clone().unwrap_or_else(|| json!({}));
         let ev_type = input.event_type.as_str();
 
@@ -293,7 +298,7 @@ impl Draft {
                 .push(event.clone());
 
             let ev_bytes = serde_json::to_vec(&event)?;
-            self.append_witness(&ev_bytes, WITNESS_TYPE_LIVE_EVENT, now);
+            self.append_witness(&ev_bytes, WITNESS_TYPE_LIVE_EVENT, clock);
 
             let summary = format!(
                 "workflow={workflow_name} | status=pending | input={}",
@@ -375,7 +380,7 @@ impl Draft {
                     .or_default()
                     .push(event.clone());
                 let ev_bytes = serde_json::to_vec(&event)?;
-                self.append_witness(&ev_bytes, WITNESS_TYPE_LIVE_EVENT, now);
+                self.append_witness(&ev_bytes, WITNESS_TYPE_LIVE_EVENT, clock);
                 return Ok(CreateEventOutput {
                     event,
                     run: Some(run),
@@ -432,8 +437,8 @@ impl Draft {
                 .and_then(|m| m.get(step_id))
             {
                 if let Some(retry_after) = step.retry_after {
-                    if retry_after > now {
-                        let secs = (retry_after - now).num_seconds().max(1) as u64;
+                    if retry_after > clock {
+                        let secs = (retry_after - clock).num_seconds().max(1) as u64;
                         return Err(LiveWorldError::TooEarly {
                             message: format!("Step {step_id} retryAfter not reached yet"),
                             retry_after: secs,
@@ -493,6 +498,26 @@ impl Draft {
             }
         }
 
+        // After the resume dedup, so a repeated resume of a finished run still
+        // answers with its recorded event.
+        let entity_id = input.correlation_id.as_deref().unwrap_or("");
+        refuse_after_finish(&Target {
+            event_type: ev_type,
+            run_status: &run_status,
+            step_status: self
+                .state
+                .steps_by_run
+                .get(&run_id)
+                .and_then(|m| m.get(entity_id))
+                .map(|s| s.status.as_str()),
+            wait_status: self
+                .state
+                .waits_by_run
+                .get(&run_id)
+                .and_then(|m| m.get(entity_id))
+                .map(|w| w.status.as_str()),
+        })?;
+
         // 4. Allocate next 1-based slot & update in-band counter
         let next_slot = {
             let run = self.state.runs.get_mut(&run_id).unwrap();
@@ -536,7 +561,7 @@ impl Draft {
                     summarize_json_short(run.output.as_ref(), 384)
                 );
                 out_run = Some(run.clone());
-                self.release_non_retained_hooks(&run_id, now);
+                self.release_non_retained_hooks(&run_id, clock);
                 pending_vector = Some((
                     String::new(),
                     "run_summary".into(),
@@ -555,7 +580,7 @@ impl Draft {
                     summarize_json_short(run.error.as_ref(), 384)
                 );
                 out_run = Some(run.clone());
-                self.release_non_retained_hooks(&run_id, now);
+                self.release_non_retained_hooks(&run_id, clock);
                 pending_vector = Some((
                     String::new(),
                     "run_error".into(),
@@ -568,7 +593,7 @@ impl Draft {
                 run.status = "cancelled".into();
                 run.completed_at = Some(now);
                 out_run = Some(run.clone());
-                self.release_non_retained_hooks(&run_id, now);
+                self.release_non_retained_hooks(&run_id, clock);
             }
             "step_created" => {
                 let step_id = input.correlation_id.clone().unwrap();
@@ -872,7 +897,7 @@ impl Draft {
 
         // Extend live SHAKE-256 witness chain on EVERY event!
         let ev_bytes = serde_json::to_vec(&event)?;
-        self.append_witness(&ev_bytes, WITNESS_TYPE_LIVE_EVENT, now);
+        self.append_witness(&ev_bytes, WITNESS_TYPE_LIVE_EVENT, clock);
 
         // Live-embed semantic vector into `.rvf` VEC/INDEX + DiskANN!
         if let Some((step_id, kind, status, text)) = pending_vector {

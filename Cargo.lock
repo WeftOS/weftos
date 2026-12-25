@@ -1582,7 +1582,6 @@ dependencies = [
  "clawft-types",
  "clawft-voice-talk",
  "comfy-table",
- "cron",
  "dirs",
  "ed25519-dalek 2.2.0",
  "pulldown-cmark 0.12.2",

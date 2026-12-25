@@ -1797,6 +1797,84 @@ CARGO_AUDIT_IGNORES=(
     --no-yanked
 )
 
+# ── Durable-flow World (ADR-137) ────────────────────────────────────
+# crates/weftos-workflow-rvf is a standalone Rust daemon plus its TS
+# packages. The TS tests spawn that daemon, so the crate builds first.
+# The Postgres tests apply migrations and write to the database named by
+# WORKFLOW_POSTGRES_URL, so they run only with WEFTOS_WORKFLOW_PG_TESTS=1.
+workflow_rvf_step() {
+    local label="$1" dir="$2"
+    shift 2
+    info "$label"
+    if [ "$DRY_RUN" = true ]; then
+        printf "  ${YELLOW}DRY${NC}   (cd %s && %s)\n" "${dir#"$ROOT"/}" "$*"
+        return 0
+    fi
+    if (cd "$dir" && "$@"); then
+        pass "$label"
+    else
+        local rc=$?
+        fail "$label (exit $rc)"
+        return "$rc"
+    fi
+}
+
+# Path of the daemon cargo just built, wherever the target directory is.
+workflow_rvf_binary() {
+    local meta
+    meta=$(cd "$1" && cargo metadata --no-deps --format-version 1) || return 1
+    printf '%s' "$meta" | python3 -c '
+import json, sys
+print(json.load(sys.stdin)["target_directory"] + "/debug/weftos-workflow-rvf")
+'
+}
+
+cmd_workflow_rvf() {
+    local dir="$ROOT/crates/weftos-workflow-rvf"
+    local world="$dir/packages/world-rvf" pg="$dir/packages/world-ruvector-pg"
+    header "weftos-workflow-rvf: Rust crate and TypeScript packages"
+    local tool
+    for tool in cargo node npm; do
+        command -v "$tool" >/dev/null 2>&1 || { fail "$tool not found"; return 1; }
+    done
+    timer_start
+
+    local pg_url=""
+    [ "${WEFTOS_WORKFLOW_PG_TESTS:-0}" = "1" ] && pg_url="${WORKFLOW_POSTGRES_URL:?WEFTOS_WORKFLOW_PG_TESTS=1 needs WORKFLOW_POSTGRES_URL}"
+    # A WORKFLOW_* setting from this shell could point a test at a running
+    # World or a real database.
+    local var
+    for var in ${!WORKFLOW_@}; do unset "$var"; done
+
+    workflow_rvf_step "cargo fmt --check" "$dir" cargo fmt --check || return $?
+    workflow_rvf_step "cargo build" "$dir" cargo build --locked || return $?
+    workflow_rvf_step "cargo clippy" "$dir" cargo clippy --locked --all-targets -- -D warnings || return $?
+    workflow_rvf_step "cargo test" "$dir" cargo test --locked || return $?
+
+    if [ "$DRY_RUN" != true ]; then
+        local binary
+        binary=$(workflow_rvf_binary "$dir") || { fail "cannot locate the built daemon"; return 1; }
+        export WORKFLOW_RVF_BINARY="$binary"
+    fi
+
+    workflow_rvf_step "world-rvf: npm ci" "$world" npm ci --no-audit --no-fund || return $?
+    workflow_rvf_step "world-rvf: build" "$world" npm run build || return $?
+    workflow_rvf_step "world-rvf: lint (tsc, strict, tests included)" "$world" npm run lint || return $?
+    workflow_rvf_step "world-rvf: tests" "$world" npm test || return $?
+
+    workflow_rvf_step "world-ruvector-pg: npm ci" "$pg" npm ci --no-audit --no-fund || return $?
+    workflow_rvf_step "world-ruvector-pg: build" "$pg" npm run build || return $?
+    workflow_rvf_step "world-ruvector-pg: lint (tsc, strict, tests included)" "$pg" npm run lint || return $?
+    if [ -n "$pg_url" ]; then
+        export WORKFLOW_POSTGRES_URL="$pg_url"
+        workflow_rvf_step "world-ruvector-pg: migrate" "$pg" npx --no-install bootstrap || return $?
+        workflow_rvf_step "world-ruvector-pg: tests" "$pg" npm test || return $?
+    else
+        skip "world-ruvector-pg tests: need a database (WEFTOS_WORKFLOW_PG_TESTS=1 and WORKFLOW_POSTGRES_URL)"
+    fi
+    timer_end
+}
+
 cmd_audit() {
     header "Running cargo audit (with 0.7.0 ignore-list)"
     if ! command -v cargo-audit >/dev/null 2>&1; then
@@ -3322,6 +3400,9 @@ ${BOLD}Commands:${NC}
                   (--force overrides). --prefix DIR installs elsewhere (for
                   verification). Restart the daemon afterward if running.
   gui-egui        Build native egui GUI binary (weft-gui-egui, requires --features native)
+  workflow-rvf    Build, lint and test crates/weftos-workflow-rvf and its TypeScript
+                  packages (ADR-137). Postgres tests only with
+                  WEFTOS_WORKFLOW_PG_TESTS=1 and WORKFLOW_POSTGRES_URL.
   wasi            Build WASM for WASI (wasm32-wasip2)
   browser         Build WASM for browser (wasm32-unknown-unknown)
   scope <name>    Build a native egui viewer crates/weftos-<name>-scope (room). The sensor-cog
@@ -3829,6 +3910,7 @@ main() {
         native-debug) cmd_native_debug ;;
         cos)          cmd_cos ;;
         cos-up)       cmd_cos_up ;;
+        workflow-rvf) cmd_workflow_rvf ;;
         cos-bridge)   cmd_cos_bridge ;;
         install)      cmd_install ;;
         gui-egui)     cmd_gui_egui ;;

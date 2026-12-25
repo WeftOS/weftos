@@ -22,6 +22,7 @@ fn ev(
         consumed_through: None,
         resume_id: None,
         resolve_data: None,
+        occurred_at: None,
     }
 }
 
@@ -130,6 +131,7 @@ fn live_cow_branching_and_three_engine_search() {
             consumed_through: None,
             resume_id: None,
             resolve_data: None,
+            occurred_at: None,
         })
         .unwrap_err();
     match stale_err {
@@ -287,4 +289,32 @@ fn live_cow_branching_and_three_engine_search() {
         offline_parent.witness_root_hex,
         offline_child.witness_root_hex
     );
+}
+
+/// The orchestrator carries on from an in-band write before it lands, so the
+/// stored time has to be the one it sent; other writers get the world's clock.
+#[test]
+fn only_an_in_band_write_keeps_the_time_it_was_sent_with() {
+    let dir = TempDir::new().unwrap();
+    let mut world = LiveRvfWorld::open_or_create(&dir.path().join("w.rvf"), None).unwrap();
+    let sent: chrono::DateTime<chrono::Utc> = "2020-01-02T03:04:05.678Z".parse().unwrap();
+    world
+        .create_event(ev(Some("wrun_t"), "run_created", None, None))
+        .unwrap();
+
+    let mut in_band = ev(Some("wrun_t"), "step_started", Some("step_1"), None);
+    in_band.in_band = Some(true);
+    in_band.expected_seq_in_band = Some(1);
+    in_band.occurred_at = Some(sent);
+    let written = world.create_event(in_band).unwrap();
+    assert_eq!(written.event.created_at, sent);
+    assert_eq!(written.step.unwrap().started_at, Some(sent));
+
+    let mut out_of_band = ev(Some("wrun_t"), "step_completed", Some("step_1"), None);
+    out_of_band.occurred_at = Some(sent);
+    let written = world.create_event(out_of_band).unwrap();
+    assert!(written.event.created_at > sent);
+
+    let (events, ..) = world.list_events("wrun_t", None, None, None, None).unwrap();
+    assert_eq!(events[1].created_at, sent);
 }

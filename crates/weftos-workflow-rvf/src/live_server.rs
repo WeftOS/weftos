@@ -97,6 +97,7 @@ struct ResolveQuery {
 struct ListRunsQuery {
     workflow_name: Option<String>,
     status: Option<String>,
+    cursor: Option<String>,
     limit: Option<usize>,
     resolve_data: Option<String>,
 }
@@ -222,14 +223,15 @@ async fn list_runs(
             .map(|x| x.to_string())
             .collect()
     });
-    let runs = st.world.lock().await.list_runs(
+    let (runs, cursor) = st.world.lock().await.list_runs(
         q.workflow_name.as_deref(),
         statuses.as_deref(),
+        q.cursor.as_deref(),
         q.limit.unwrap_or(100),
         q.resolve_data.as_deref(),
-    );
+    )?;
     Ok(Json(
-        json!({ "data": runs, "cursor": null, "hasMore": false }),
+        json!({ "data": runs, "cursor": cursor, "hasMore": cursor.is_some() }),
     ))
 }
 

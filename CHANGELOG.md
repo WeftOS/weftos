@@ -12,7 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`crates/weftos-workflow-rvf`** (PR #43): a standalone crate, outside the workspace, with two npm
   packages that run a workflow world on a live `.rvf` file, with an optional Postgres bridge. The local
   server takes loopback connections with a bearer token only, and verification recomputes event hashes,
-  the state digest and the signature. `scripts/build.sh` does not build or test it yet.
+  the state digest and the signature. Queued work and timers are recovered after a restart, and
+  `scripts/build.sh workflow-rvf` builds and tests it.
+- **Durable development flows** (ADR-137, `tools/flows`). `work-item@1` takes a board card through
+  claim, worktree, build, gate, review and fixes, then waits for the owner's signed approval before it
+  merges. A card needs a goal or an override. A flow never pushes, tags or publishes.
 - **Drive verbs for sparse trees.** `weaver store drive sparse|hydrate|evict|pool-gc`, and
   `--shared-cas` on `materialise` and `sparse`. The daemon names the pool; a caller only asks for it.
 - **Proof attestations on the chain** (ADR-136). `formal/tools/attest.mjs` records which
@@ -49,8 +53,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with `grant_delegable` can be extended. `CapabilityChecker` honours a stored certificate only if a key
   given to `with_trust_anchor` signed it. `EffectiveAclCache::get` and `put` take the role, and
   delegations are checked on every call instead of cached.
+- `weft cron add` takes `--interval <seconds>`, `--command` and an optional `--target` PID in place
+  of `--schedule` and `--prompt`.
 
 ### Fixed
+- `weft cron add` sends the fields the daemon accepts; the daemon always rejected the old ones.
 - A drive pull now lists the files it recorded but did not write because of the folder's selection
   (`not_placed`). They were counted as `unchanged`.
 - A file renamed by case only on the store (`readme.md` to `Readme.md`) was deleted from a drive on a
