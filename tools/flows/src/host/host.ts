@@ -60,6 +60,9 @@ export class FlowHost {
     if (agentLauncher === 'claude' && (!settings.ciScriptsDir || !settings.ciHost)) {
       throw new Refused('no-ci', 'gate jobs need WEFT_FLOWS_CI_DIR and WEFT_FLOWS_CI_HOST');
     }
+    if (!settings.projectId) {
+      throw new Refused('no-project', 'no .weftos/project.toml id in the main checkout; set WEFT_FLOWS_PROJECT_ID');
+    }
     await branchSha(settings.repo, target);
     if (!options.allowUnmergedCode) await assertMergedCode(settings.codeDir, settings.worktreesDir, target);
     const release = acquireHostLock(settings.stateDir);
@@ -76,7 +79,7 @@ export class FlowHost {
       opened = world;
       setWorld(world);
       const board = new ScriptBoard(settings.boardScript);
-      const chain = new DaemonChain(settings.daemonSocket);
+      const chain = new DaemonChain(settings.daemonSocket, settings.projectId);
       const runs = new RunRegistry(join(settings.stateDir, 'runs.json'));
       const jobs = new JobTable(join(settings.stateDir, 'jobs'), join(settings.codeDir, 'dist/jobs/runner.js'));
       const context: FlowContext = {

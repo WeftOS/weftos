@@ -16,7 +16,10 @@ export interface Chain {
 
 /** Appends through the daemon's `chain.append` RPC (the daemon writes the chain). */
 export class DaemonChain implements Chain {
-  constructor(private readonly socketPath: string) {}
+  constructor(
+    private readonly socketPath: string,
+    private readonly projectId: string,
+  ) {}
 
   check(): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -40,6 +43,8 @@ export class DaemonChain implements Chain {
       id: `flows-${Date.now()}`,
       auth: 'admin',
       proto: 1,
+      // Without it the daemon refuses every kind but the session journal.
+      project: this.projectId,
       params: {
         source: 'flows',
         record: {
@@ -56,7 +61,10 @@ export class DaemonChain implements Chain {
       let reply = '';
       const fail = (why: string) => {
         socket.destroy();
-        reject(new Error(`chain.append on ${this.socketPath} failed: ${why}`));
+        const message = `chain.append (${entry.kind}) on ${this.socketPath} failed: ${why}`;
+        // The caller retries, so without this the host looks idle.
+        console.warn(message);
+        reject(new Error(message));
       };
       socket.setTimeout(10_000, () => fail('timed out'));
       socket.on('error', (error) => fail(error.message));

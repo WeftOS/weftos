@@ -113,6 +113,8 @@ export interface ChainRecord {
 }
 
 /** Answers `chain.append` on a throwaway socket, as the daemon would. */
+export const PROJECT_ID = '01TESTPR0JECT0000000000000';
+
 export async function fakeDaemon(dir: string): Promise<{ socket: string; records: ChainRecord[]; server: Server }> {
   const socket = join(dir, 'd.sock');
   const records: ChainRecord[] = [];
@@ -122,8 +124,10 @@ export async function fakeDaemon(dir: string): Promise<{ socket: string; records
       text += chunk.toString();
       if (!text.includes('\n')) return;
       const request = JSON.parse(text.split('\n')[0]!);
-      if (request.method === 'chain.append') records.push(request.params.record);
-      connection.end(`${JSON.stringify({ ok: request.method === 'chain.append' })}\n`);
+      // As the real daemon: outside a project only the session journal may append.
+      const ok = request.method === 'chain.append' && request.project === PROJECT_ID;
+      if (ok) records.push(request.params.record);
+      connection.end(`${JSON.stringify(ok ? { ok } : { ok, error: 'not in a project' })}\n`);
     });
   });
   await new Promise<void>((done) => server.listen(socket, done));
@@ -156,6 +160,7 @@ export function testSettings(dir: string, repo: string, daemonSocket: string, ex
     worktreesDir: join(dir, 'wt'),
     boardScript: join(FLOWS_DIR, 'test/fixtures/stub-board.mjs'),
     daemonSocket,
+    projectId: PROJECT_ID,
     ciScriptsDir: join(dir, 'no-ci'),
     ciHost: 'nobody@invalid',
     jobDeadlineMs: 60_000,

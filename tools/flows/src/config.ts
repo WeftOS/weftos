@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +15,8 @@ export interface Settings {
   worktreesDir: string;
   boardScript: string;
   daemonSocket: string;
+  /** The registered WeftOS project the daemon files chain records under. */
+  projectId?: string;
   ciScriptsDir: string;
   ciHost: string;
   ciSeedLane?: string;
@@ -33,6 +36,18 @@ function positive(value: string | undefined, fallback: number, name: string): nu
   return n;
 }
 
+/** The `id` of the project manifest, or nothing if the checkout has none. */
+export function readProjectId(checkout: string): string | undefined {
+  let text: string;
+  try {
+    text = readFileSync(join(checkout, '.weftos', 'project.toml'), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+  return /^id\s*=\s*"([0-9A-Z]{26})"/m.exec(text)?.[1];
+}
+
 export async function loadSettings(env: NodeJS.ProcessEnv, repoFlag?: string): Promise<Settings> {
   const codeDir = CODE_DIR;
   const repo = resolve(repoFlag ?? env.WEFT_FLOWS_REPO ?? (await git(codeDir, 'rev-parse', '--show-toplevel')));
@@ -49,6 +64,8 @@ export async function loadSettings(env: NodeJS.ProcessEnv, repoFlag?: string): P
     daemonSocket:
       env.WEFT_FLOWS_DAEMON_SOCKET ??
       join(env.WEFTOS_RUNTIME_DIR ?? join(homedir(), '.weftos', 'run'), 'kernel.sock'),
+    // The manifest is untracked, so it is in the main checkout and not in worktrees.
+    projectId: env.WEFT_FLOWS_PROJECT_ID ?? readProjectId(dirname(common)),
     ciScriptsDir: env.WEFT_FLOWS_CI_DIR ?? '',
     ciHost: env.WEFT_FLOWS_CI_HOST ?? '',
     ciSeedLane: env.WEFT_FLOWS_CI_SEED,

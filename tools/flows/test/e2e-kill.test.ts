@@ -9,7 +9,7 @@ import { JobTable } from '../src/jobs/table.js';
 import { signApproval } from '../src/lib/approval.js';
 import { RunRegistry } from '../src/lib/runs.js';
 import {
-  CARD_ID, fakeDaemon, FLOWS_DIR, git, makeBoard, makeRepo, PASSPHRASE, remove, rvfBinary, scratch,
+  CARD_ID, PROJECT_ID, fakeDaemon, FLOWS_DIR, git, makeBoard, makeRepo, PASSPHRASE, remove, rvfBinary, scratch,
   STUB_LANE, stubFiles, TARGET, until,
 } from './helpers.js';
 
@@ -35,6 +35,7 @@ async function rig(scenario: object, env: Record<string, string> = {}) {
     WEFT_FLOWS_WORKTREES: join(dir, 'wt'),
     WEFT_FLOWS_BOARD_SCRIPT: join(FLOWS_DIR, 'test/fixtures/stub-board.mjs'),
     WEFT_FLOWS_DAEMON_SOCKET: daemon.socket,
+    WEFT_FLOWS_PROJECT_ID: PROJECT_ID,
     WORKFLOW_RVF_BINARY: rvfBinary(),
     ...env,
   };
