@@ -964,18 +964,34 @@ mod tests {
 
     #[test]
     fn cli_cron_add_parses() {
-        let result = Cli::try_parse_from([
+        let cli = Cli::try_parse_from([
             "weft",
             "cron",
             "add",
             "--name",
-            "daily report",
-            "--schedule",
-            "0 9 * * *",
-            "--prompt",
-            "Generate report",
-        ]);
-        assert!(result.is_ok());
+            "health",
+            "--interval",
+            "30",
+            "--command",
+            "ping",
+        ])
+        .expect("cron add should parse");
+        match cli.command {
+            Commands::Cron {
+                action:
+                    CronAction::Add {
+                        interval,
+                        command,
+                        target,
+                        ..
+                    },
+            } => {
+                assert_eq!(interval, 30);
+                assert_eq!(command, "ping");
+                assert!(target.is_none());
+            }
+            _ => panic!("expected cron add"),
+        }
     }
 
     #[test]
@@ -1077,30 +1093,6 @@ mod tests {
         let result =
             Cli::try_parse_from(["weft", "mcp", "add", "trail", "--", "uvx", "my-mcp"]);
         assert!(result.is_ok(), "parse error: {}", result.err().unwrap());
-    }
-
-    #[test]
-    fn cli_cron_add_parses() {
-        let cli = Cli::try_parse_from([
-            "weft", "cron", "add", "--name", "health", "--interval", "30", "--command", "ping",
-        ])
-        .expect("cron add should parse");
-        match cli.command {
-            Commands::Cron {
-                action:
-                    CronAction::Add {
-                        interval,
-                        command,
-                        target,
-                        ..
-                    },
-            } => {
-                assert_eq!(interval, 30);
-                assert_eq!(command, "ping");
-                assert!(target.is_none());
-            }
-            _ => panic!("expected cron add"),
-        }
     }
 
     #[test]
