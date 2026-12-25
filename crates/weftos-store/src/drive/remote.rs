@@ -2,9 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::cas::{Cas, hash_of, valid_hash};
-use super::{DriveError, Result, SkipWhy, Skipped, TOMBSTONE_DIR, check_rel, now_ms};
-use crate::backend::{BackendError, ObjectBackend, ObjectMeta};
+use super::cas::{Cas, valid_hash};
+use super::{Result, Rules, SkipWhy, Skipped, TOMBSTONE_DIR, now_ms};
+use crate::backend::{ObjectAttrs, BackendError, ObjectBackend, ObjectMeta};
 use crate::share::Limits;
 
 pub(crate) struct Listing {
@@ -15,6 +15,9 @@ pub(crate) struct Listing {
     /// Every relative path the store has, accepted or not. A path missing here is deleted.
     pub seen: BTreeSet<String>,
     pub skipped: Vec<Skipped>,
+    /// Looked up key by key ([`super::bykey`]): there are no stamps, and every object here may have
+    /// new attributes.
+    pub looked_up: bool,
 }
 
 /// The daemon's control area of a bucket: never part of a drive (writes there are denied by the
@@ -23,54 +26,81 @@ fn control_area(bucket: &str, rel: &str) -> bool {
     bucket.starts_with("p-") && rel.starts_with("worktrees/")
 }
 
-pub(crate) fn list<B: ObjectBackend + ?Sized>(b: &B, bucket: &str, prefix: &str, limits: &Limits) -> Result<Listing> {
+pub(crate) fn list<B: ObjectBackend + ?Sized>(b: &B, bucket: &str, prefix: &str, limits: &Limits, rules: &Rules) -> Result<Listing> {
     let mut metas = b.list_stamped(bucket, prefix)?;
     metas.sort_by(|x, y| x.0.key.cmp(&y.0.key));
-    let mut out = Listing { objects: BTreeMap::new(), stamps: BTreeMap::new(), seen: BTreeSet::new(), skipped: Vec::new() };
-    let mut lower: BTreeSet<String> = BTreeSet::new();
-    let mut total = 0u64;
+    let mut out = Accepting::new(bucket, limits, rules);
     for (m, stamp) in metas {
         let Some(rel) = m.key.strip_prefix(prefix).filter(|r| !r.is_empty()) else { continue };
-        if rel.split('/').next() == Some(TOMBSTONE_DIR) {
-            continue;
+        let rel = rel.to_owned();
+        out.offer(&rel, m, stamp);
+    }
+    Ok(out.listing)
+}
+
+/// Builds a [`Listing`] from objects offered in key order, whether they came from a list of the
+/// prefix or were looked up one by one.
+pub(crate) struct Accepting<'a> {
+    bucket: &'a str,
+    limits: &'a Limits,
+    rules: &'a Rules,
+    lower: BTreeSet<String>,
+    total: u64,
+    pub listing: Listing,
+}
+
+impl<'a> Accepting<'a> {
+    pub(crate) fn new(bucket: &'a str, limits: &'a Limits, rules: &'a Rules) -> Self {
+        let listing = Listing { objects: BTreeMap::new(), stamps: BTreeMap::new(), seen: BTreeSet::new(), skipped: Vec::new(), looked_up: false };
+        Self { bucket, limits, rules, lower: BTreeSet::new(), total: 0, listing }
+    }
+
+    pub(crate) fn offer(&mut self, rel: &str, m: ObjectMeta, stamp: String) {
+        let out = &mut self.listing;
+        if matches!(rel.split('/').next(), Some(TOMBSTONE_DIR)) {
+            return;
         }
         out.seen.insert(rel.to_owned());
-        if control_area(bucket, rel) {
+        if control_area(self.bucket, rel) {
             out.skipped.push(Skipped::new(rel, SkipWhy::Reserved));
-            continue;
+            return;
         }
-        if let Err(why) = check_rel(rel) {
+        // Some S3 clients write an empty `dir/` object to stand for a folder. It is not a file.
+        if m.size == 0 && rel.ends_with('/') {
+            out.skipped.push(Skipped::new(rel, SkipWhy::NotAFile));
+            return;
+        }
+        if let Err(why) = self.rules.check(rel) {
             out.skipped.push(Skipped::new(rel, why));
-            continue;
+            return;
         }
-        if m.size > limits.max_file {
+        if m.size > self.limits.max_file {
             out.skipped.push(Skipped::new(rel, SkipWhy::TooLarge));
-            continue;
+            return;
         }
         // APFS and NTFS are case-insensitive by default: two keys that differ only by case would
         // be one file. Keep the first, report the rest.
-        if !lower.insert(rel.to_lowercase()) {
+        if !self.lower.insert(rel.to_lowercase()) {
             out.skipped.push(Skipped::new(rel, SkipWhy::CaseCollision));
-            continue;
+            return;
         }
-        if out.objects.len() >= limits.max_files || total + m.size > limits.max_total {
-            lower.remove(&rel.to_lowercase());
+        if out.objects.len() >= self.limits.max_files || self.total.saturating_add(m.size) > self.limits.max_total {
+            self.lower.remove(&rel.to_lowercase());
             out.skipped.push(Skipped::new(rel, SkipWhy::OverBudget));
-            continue;
+            return;
         }
-        total += m.size;
+        self.total = self.total.saturating_add(m.size);
         out.stamps.insert(rel.to_owned(), stamp);
         out.objects.insert(rel.to_owned(), m);
     }
-    Ok(out)
 }
 
 /// Whether the object is executable (its attribute); a key that is gone reads as not executable.
 /// One HEAD: callers use it only where the answer is needed (placing, a conflict, a stamp that moved).
-pub(crate) fn attr_exec<B: ObjectBackend + ?Sized>(b: &B, bucket: &str, key: &str) -> Result<bool> {
+pub(crate) fn attrs_of<B: ObjectBackend + ?Sized>(b: &B, bucket: &str, key: &str) -> Result<ObjectAttrs> {
     match b.attrs(bucket, key) {
-        Ok(a) => Ok(a.executable),
-        Err(BackendError::NoObject(_)) => Ok(false),
+        Ok(a) => Ok(a),
+        Err(BackendError::NoObject(_)) => Ok(ObjectAttrs::default()),
         Err(e) => Err(e.into()),
     }
 }
@@ -94,7 +124,18 @@ pub(crate) fn write_tombstone<B: ObjectBackend + ?Sized>(
     match b.put(bucket, &key, body.as_bytes(), true) {
         Ok(_) => return Ok(()),
         Err(BackendError::Exists(_)) => {}
-        Err(e) => return Err(e.into()),
+        // A store made of files cannot hold the marker of `x/y` while an older one of `x` stands:
+        // the older one goes, and the put is tried once more.
+        Err(e) => {
+            let mut cleared = false;
+            for (end, _) in rel.match_indices('/') {
+                cleared |= b.delete(bucket, &tombstone_key(prefix, &rel[..end])).is_ok();
+            }
+            return match cleared {
+                true => b.put(bucket, &key, body.as_bytes(), true).map(drop).map_err(Into::into),
+                false => Err(e.into()),
+            };
+        }
     }
     // One is there. A newer one (this writer is stale, e.g. a skewed clock) or one for the same
     // deleted version stays. An older one is replaced only if still the version we looked at.
@@ -128,24 +169,25 @@ pub(crate) fn read_tombstone<B: ObjectBackend + ?Sized>(b: &B, bucket: &str, pre
 pub(crate) fn fetch_to_cas<B: ObjectBackend + ?Sized>(
     b: &B,
     bucket: &str,
-    key: &str,
     meta: &ObjectMeta,
     cas: &Cas,
     known: &HashMap<String, String>,
 ) -> Result<(String, u64)> {
+    let key = meta.key.as_str();
     if let Some(h) = known.get(&meta.etag).filter(|h| cas.has(h)) {
         return Ok((h.clone(), 0));
     }
-    let data = b.get(bucket, key)?;
-    if data.len() as u64 != meta.size {
-        return Err(DriveError::Io(format!("{key}: listing said {} bytes, got {}", meta.size, data.len())));
+    if valid_hash(&meta.etag) && cas.has(&meta.etag) {
+        return Ok((meta.etag.clone(), 0));
     }
-    let hash = hash_of(&data);
-    // The built-in backends use the BLAKE3 as the etag, so a mismatch is corruption in transit or
-    // at rest. Other stores use their own etags, which cannot be checked here.
-    if valid_hash(&meta.etag) && meta.etag != hash {
-        return Err(DriveError::Invalid(format!("{key}: etag {} does not match content {hash}", meta.etag)));
+    if let Some(h) = cas.recall(bucket, key, &meta.etag, meta.size) {
+        return Ok((h, 0));
     }
-    cas.put(&hash, &data)?;
-    Ok((hash, data.len() as u64))
+    let (hash, len) = cas.fetch(b, bucket, meta)?;
+    // Record the pair only if the store still reports that etag: the object may have been
+    // rewritten between the listing and the GET.
+    if cas.is_shared() && b.head(bucket, key).is_ok_and(|now| now.etag == meta.etag) {
+        cas.remember(bucket, key, &meta.etag, meta.size, &hash)?;
+    }
+    Ok((hash, len))
 }

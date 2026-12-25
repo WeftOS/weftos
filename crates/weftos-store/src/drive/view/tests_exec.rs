@@ -10,7 +10,7 @@ use super::*;
 use crate::backend::{ObjectAttrs, ObjectBackend};
 use crate::drive::ChangeKind;
 
-const EXEC: ObjectAttrs = ObjectAttrs { executable: true };
+const EXEC: ObjectAttrs = ObjectAttrs { executable: true, symlink: false };
 
 fn mode(p: &Path) -> u32 {
     std::fs::symlink_metadata(p).unwrap().permissions().mode() & 0o777

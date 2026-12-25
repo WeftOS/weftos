@@ -15,7 +15,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use reqwest::blocking::Client;
 use serde_json::{Value, json};
 
-use crate::backend::{AccessKey, AdminBackend, BackendError, BucketTags, DefaultRetention, LockConfig, LockMode, LifecycleRule, LockedPut, ObjectAttrs, ObjectBackend, ObjectMeta, ObjectVersion, Part, PutOpts, Retention, check_bucket, check_key};
+use crate::backend::{AccessKey, AdminBackend, BackendError, BucketTags, DefaultRetention, LockConfig, LockMode, LifecycleRule, LockedPut, ObjectAttrs, ObjectBackend, ObjectMeta, ObjectVersion, Part, PutCond, PutOpts, Retention, check_bucket, check_key};
+
+#[path = "rustfs_stream.rs"]
+mod stream;
 use crate::integrity;
 use crate::sigv4::{self, Req};
 
@@ -255,6 +258,17 @@ fn should_retry(method: &str, query: &[(String, String)], r: &Result<u16, &Xport
 
 /// The S3 user-metadata header that carries [`ObjectAttrs::executable`]; present (as `1`) only when set.
 const EXEC_HEADER: &str = "x-amz-meta-weft-exec";
+/// The same for [`ObjectAttrs::symlink`].
+const LINK_HEADER: &str = "x-amz-meta-weft-link";
+
+fn push_attrs(headers: &mut Vec<(&str, String)>, attrs: ObjectAttrs) {
+    if attrs.executable {
+        headers.push((EXEC_HEADER, "1".into()));
+    }
+    if attrs.symlink {
+        headers.push((LINK_HEADER, "1".into()));
+    }
+}
 
 #[derive(Debug)]
 struct Resp {
@@ -267,6 +281,10 @@ struct Resp {
     sha256: Option<String>,
     /// `x-amz-meta-weft-exec` was `1`.
     exec: bool,
+    /// `x-amz-meta-weft-link` was `1`.
+    link: bool,
+    /// `x-amz-meta-weft-part`: the part size of an object uploaded in parts by this code.
+    part: Option<u64>,
     body: Vec<u8>,
 }
 
@@ -410,7 +428,45 @@ fn xml_blocks_in_order<'a>(s: &'a str, tags: &[&'a str]) -> Vec<(&'a str, &'a st
 }
 
 fn unescape(s: &str) -> String {
-    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        match entity(rest) {
+            Some((c, len)) => {
+                out.push(c);
+                rest = &rest[len..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The character `s` starts with an XML reference to, and the reference's length.
+fn entity(s: &str) -> Option<(char, usize)> {
+    let end = s.find(';').filter(|e| *e <= 10)?;
+    let c = match &s[1..end] {
+        "lt" => '<',
+        "gt" => '>',
+        "amp" => '&',
+        "quot" => '"',
+        "apos" => '\'',
+        n => {
+            let n = n.strip_prefix('#')?;
+            let code = match n.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                None => n.parse().ok()?,
+            };
+            char::from_u32(code)?
+        }
+    };
+    Some((c, end + 1))
 }
 
 fn escape(s: &str) -> String {
@@ -551,11 +607,47 @@ impl RustfsBackend {
         let version = r.headers().get("x-amz-version-id").and_then(|v| v.to_str().ok()).map(str::to_owned);
         let sha256 = r.headers().get("x-amz-checksum-sha256").and_then(|v| v.to_str().ok()).map(str::to_owned);
         let exec = r.headers().get(EXEC_HEADER).and_then(|v| v.to_str().ok()).is_some_and(|v| v == "1");
+        let link = r.headers().get(LINK_HEADER).and_then(|v| v.to_str().ok()).is_some_and(|v| v == "1");
+        let part = r.headers().get(stream::PART_HEADER).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
         let body = match r.bytes() {
             Ok(b) => b.to_vec(),
             Err(e) => return Ok(Err(Xport { msg: format!("reading the response: {e}"), never_sent: false, timed_out: e.is_timeout() })),
         };
-        Ok(Ok(Resp { status, etag, len, version, sha256, exec, body }))
+        Ok(Ok(Resp { status, etag, len, version, sha256, exec, link, part, body }))
+    }
+
+    /// CreateMultipartUpload with the headers in `more`, the only request that sets user metadata.
+    fn create_with(&self, bucket: &str, key: &str, opts: &PutOpts, more: &[(&str, String)]) -> Result<String, BackendError> {
+        check_bucket(bucket)?;
+        check_key(key)?;
+        let mut extra = self.lock_headers(opts)?;
+        push_attrs(&mut extra, opts.attrs);
+        extra.extend_from_slice(more);
+        let r = self.send("POST", &format!("/{bucket}/{key}"), &Self::q(&[("uploads", "")]), &[], &extra)?;
+        let r = self.check(r, Ctx::Object(bucket, key))?;
+        xml_tag(&String::from_utf8_lossy(&r.body), "UploadId").filter(|u| !u.is_empty()).ok_or_else(|| BackendError::Io("multipart: no UploadId in the answer".into()))
+    }
+
+    /// CompleteMultipartUpload with the conditional headers in `extra`.
+    fn complete_with(&self, bucket: &str, key: &str, upload_id: &str, parts: &[Part], extra: &[(&str, String)]) -> Result<LockedPut, BackendError> {
+        check_bucket(bucket)?;
+        check_key(key)?;
+        if parts.is_empty() || parts.windows(2).any(|w| w[0].number >= w[1].number) {
+            return Err(BackendError::BadKey("multipart: parts must be given in increasing order, at least one".into()));
+        }
+        let body = format!(
+            "<CompleteMultipartUpload>{}</CompleteMultipartUpload>",
+            parts.iter().map(|p| format!("<Part><PartNumber>{}</PartNumber><ETag>\"{}\"</ETag></Part>", p.number, p.etag)).collect::<String>()
+        );
+        let r = self.send("POST", &format!("/{bucket}/{key}"), &Self::q(&[("uploadId", upload_id)]), body.as_bytes(), extra)?;
+        let r = self.check(r, Ctx::Object(bucket, key))?;
+        // S3 may answer 200 and put the failure in the body.
+        let text = String::from_utf8_lossy(&r.body).into_owned();
+        if text.contains("<Error>") {
+            return Err(BackendError::Io(format!("multipart complete: {} {}", xml_tag(&text, "Code").unwrap_or_default(), xml_tag(&text, "Message").unwrap_or_default())));
+        }
+        let etag = xml_tag(&text, "ETag").map(|e| e.trim_matches('"').to_owned()).or(r.etag).unwrap_or_default();
+        Ok(LockedPut { meta: ObjectMeta { key: key.to_owned(), size: 0, etag }, version_id: r.version })
     }
 
     /// Turn a non-2xx response into the matching [`BackendError`].
@@ -731,9 +823,7 @@ impl ObjectBackend for RustfsBackend {
         if if_none_match {
             extra.push(("if-none-match", "*".into()));
         }
-        if attrs.executable {
-            extra.push((EXEC_HEADER, "1".into()));
-        }
+        push_attrs(&mut extra, attrs);
         let r = self.send("PUT", &format!("/{bucket}/{key}"), &[], data, &extra)?;
         let r = self.check(r, Ctx::Object(bucket, key))?;
         Ok(ObjectMeta { key: key.to_owned(), size: data.len() as u64, etag: r.etag.unwrap_or_default() })
@@ -749,9 +839,7 @@ impl ObjectBackend for RustfsBackend {
         // An ETag header value is quoted; accept the bare value the caller got from `ObjectMeta`.
         let q = if etag.starts_with('"') { etag.to_owned() } else { format!("\"{etag}\"") };
         let mut extra = vec![("if-match", q), ("x-amz-checksum-sha256", integrity::checksum_sha256(data))];
-        if attrs.executable {
-            extra.push((EXEC_HEADER, "1".into()));
-        }
+        push_attrs(&mut extra, attrs);
         let r = self.send("PUT", &format!("/{bucket}/{key}"), &[], data, &extra)?;
         let r = self.check(r, Ctx::Object(bucket, key)).map_err(|e| match e {
             BackendError::Exists(k) => BackendError::Stale(k),
@@ -765,9 +853,7 @@ impl ObjectBackend for RustfsBackend {
         check_key(key)?;
         let mut extra = self.lock_headers(opts)?;
         extra.push(("x-amz-checksum-sha256", integrity::checksum_sha256(data)));
-        if opts.attrs.executable {
-            extra.push((EXEC_HEADER, "1".into()));
-        }
+        push_attrs(&mut extra, opts.attrs);
         if opts.if_none_match {
             extra.push(("if-none-match", "*".into()));
         }
@@ -777,16 +863,7 @@ impl ObjectBackend for RustfsBackend {
     }
 
     fn create_multipart(&self, bucket: &str, key: &str, opts: &PutOpts) -> Result<String, BackendError> {
-        check_bucket(bucket)?;
-        check_key(key)?;
-        let mut extra = self.lock_headers(opts)?;
-        // User metadata is set when the upload is created; Complete carries none.
-        if opts.attrs.executable {
-            extra.push((EXEC_HEADER, "1".into()));
-        }
-        let r = self.send("POST", &format!("/{bucket}/{key}"), &Self::q(&[("uploads", "")]), &[], &extra)?;
-        let r = self.check(r, Ctx::Object(bucket, key))?;
-        xml_tag(&String::from_utf8_lossy(&r.body), "UploadId").filter(|u| !u.is_empty()).ok_or_else(|| BackendError::Io("multipart: no UploadId in the answer".into()))
+        self.create_with(bucket, key, opts, &[])
     }
 
     fn upload_part(&self, bucket: &str, key: &str, upload_id: &str, number: u32, data: &[u8]) -> Result<String, BackendError> {
@@ -802,25 +879,18 @@ impl ObjectBackend for RustfsBackend {
     }
 
     fn complete_multipart(&self, bucket: &str, key: &str, upload_id: &str, parts: &[Part], opts: &PutOpts) -> Result<LockedPut, BackendError> {
+        let extra: Vec<(&str, String)> = if opts.if_none_match { vec![("if-none-match", "*".into())] } else { Vec::new() };
+        self.complete_with(bucket, key, upload_id, parts, &extra)
+    }
+
+    fn get_to(&self, bucket: &str, meta: &ObjectMeta, out: &mut dyn std::io::Write) -> Result<u64, BackendError> {
+        stream::get_to(self, bucket, meta, out)
+    }
+
+    fn put_file(&self, bucket: &str, key: &str, src: &mut dyn std::io::Read, len: u64, cond: PutCond<'_>, attrs: ObjectAttrs) -> Result<ObjectMeta, BackendError> {
         check_bucket(bucket)?;
         check_key(key)?;
-        if parts.is_empty() || parts.windows(2).any(|w| w[0].number >= w[1].number) {
-            return Err(BackendError::BadKey("multipart: parts must be given in increasing order, at least one".into()));
-        }
-        let body = format!(
-            "<CompleteMultipartUpload>{}</CompleteMultipartUpload>",
-            parts.iter().map(|p| format!("<Part><PartNumber>{}</PartNumber><ETag>\"{}\"</ETag></Part>", p.number, p.etag)).collect::<String>()
-        );
-        let extra: Vec<(&str, String)> = if opts.if_none_match { vec![("if-none-match", "*".into())] } else { Vec::new() };
-        let r = self.send("POST", &format!("/{bucket}/{key}"), &Self::q(&[("uploadId", upload_id)]), body.as_bytes(), &extra)?;
-        let r = self.check(r, Ctx::Object(bucket, key))?;
-        // S3 may answer 200 and put the failure in the body.
-        let text = String::from_utf8_lossy(&r.body).into_owned();
-        if text.contains("<Error>") {
-            return Err(BackendError::Io(format!("multipart complete: {} {}", xml_tag(&text, "Code").unwrap_or_default(), xml_tag(&text, "Message").unwrap_or_default())));
-        }
-        let etag = xml_tag(&text, "ETag").map(|e| e.trim_matches('"').to_owned()).or(r.etag).unwrap_or_default();
-        Ok(LockedPut { meta: ObjectMeta { key: key.to_owned(), size: 0, etag }, version_id: r.version })
+        stream::put_file(self, bucket, key, src, len, cond, attrs)
     }
 
     fn abort_multipart(&self, bucket: &str, key: &str, upload_id: &str) -> Result<(), BackendError> {
@@ -928,7 +998,7 @@ impl ObjectBackend for RustfsBackend {
         check_key(key)?;
         let r = self.send("HEAD", &format!("/{bucket}/{key}"), &[], &[], &[])?;
         let r = self.check(r, Ctx::Object(bucket, key))?;
-        Ok(ObjectAttrs { executable: r.exec })
+        Ok(ObjectAttrs { executable: r.exec, symlink: r.link })
     }
 
     fn delete_if_match(&self, bucket: &str, key: &str, etag: &str) -> Result<(), BackendError> {

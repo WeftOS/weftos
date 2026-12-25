@@ -87,7 +87,7 @@ fn an_unreachable_backend_is_retried_then_reported_as_unavailable() {
 #[test]
 fn http_statuses_map_to_the_error_that_says_what_to_do() {
     let be = RustfsBackend::new(RustfsConfig { endpoint: "http://127.0.0.1:1".into(), region: "r".into(), root_access_key: "a".into(), root_secret_key: "b".into(), secrets_dir: tempfile::tempdir().unwrap().keep(), timeout: Duration::from_secs(1) }).unwrap();
-    let resp = |status, code: &str| Resp { status, etag: None, len: None, version: None, sha256: None, exec: false, body: format!("<Error><Code>{code}</Code><Message>m</Message></Error>").into_bytes() };
+    let resp = |status, code: &str| Resp { status, etag: None, len: None, version: None, sha256: None, exec: false, link: false, part: None, body: format!("<Error><Code>{code}</Code><Message>m</Message></Error>").into_bytes() };
     let ob = Ctx::Object("b", "k");
     assert!(matches!(be.check(resp(401, "InvalidAccessKeyId"), ob), Err(BackendError::Forbidden(_))));
     assert!(matches!(be.check(resp(403, "AccessDenied"), ob), Err(BackendError::Forbidden(_))));
@@ -1206,7 +1206,7 @@ fn live_reads_are_checked_against_the_stored_checksum_and_a_copy_is_a_copy_resul
 #[ignore = "needs a throwaway RustFS: WEFTOS_STORE_TEST_RUSTFS_ENV"]
 fn live_exec_attribute_round_trips_through_every_put_path_and_copy() {
     use crate::backend::{LockMode, MIN_PART, PutOpts, Retention};
-    let x = ObjectAttrs { executable: true };
+    let x = ObjectAttrs { executable: true, symlink: false };
     let (cfg, _d) = live().expect("WEFTOS_STORE_TEST_RUSTFS_ENV");
     let be = RustfsBackend::new(cfg).unwrap();
     let b = uniq("t-exec");
@@ -1355,7 +1355,7 @@ mod attrs_wire {
         http(&[("ETag", "\"abc\""), ("x-amz-version-id", "v1")], "")
     }
 
-    const EXEC: ObjectAttrs = ObjectAttrs { executable: true };
+    const EXEC: ObjectAttrs = ObjectAttrs { executable: true, symlink: false };
 
     #[test]
     fn a_locked_put_carries_the_execute_attribute_only_when_set() {

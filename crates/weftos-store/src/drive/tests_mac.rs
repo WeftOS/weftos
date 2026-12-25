@@ -13,7 +13,7 @@ fn be() -> MemBackend {
 }
 
 #[test]
-fn finder_junk_is_not_uploaded() {
+fn finder_junk_is_left_out_when_the_ignore_file_lists_it() {
     let b = be();
     let rig = Rig::new(&b, BK, "p");
     rig.seed("a.txt", "a");
@@ -22,8 +22,9 @@ fn finder_junk_is_not_uploaded() {
         wr(&d, n, "junk");
     }
     wr(&d, "real.txt", "r");
+    wr(&d, IGNORE_FILE, ".DS_Store\n._*\n.Spotlight-V100/\n.fseventsd/\n.Trashes/\n.TemporaryItems/\n");
     let ch: Vec<String> = quiet_batch(&d).into_iter().map(|c| c.path).collect();
-    assert_eq!(ch, vec!["real.txt".to_string()], "junk leaked: {ch:?}");
+    assert_eq!(ch, [IGNORE_FILE, "real.txt"], "junk leaked: {ch:?}");
 }
 
 #[test]
@@ -135,13 +136,30 @@ fn remote_case_twin_of_an_untracked_local_file_is_not_overwritten() {
 }
 
 #[test]
-fn remote_junk_key_is_not_materialised() {
+fn remote_junk_is_materialised_unless_the_ignore_file_lists_it() {
     let b = be();
     let rig = Rig::new(&b, BK, "p");
     rig.seed("a.txt", "a");
+    let d = rig.join("d");
+    wr(&d, IGNORE_FILE, "._*\n");
     rig.seed(".DS_Store", "junk");
     rig.seed("sub/._b", "junk");
-    let d = rig.join("d");
-    assert!(d.join("a.txt").is_file());
-    assert!(!d.join(".DS_Store").exists() && !d.join("sub/._b").exists());
+    sync_down(&b, &d).unwrap();
+    assert!(d.join(".DS_Store").is_file());
+    assert!(!d.join("sub/._b").exists());
+}
+
+#[test]
+fn a_case_only_rename_on_the_store_keeps_the_file() {
+    let root = tempfile::tempdir().unwrap();
+    let b = fs_be(root.path());
+    b.put(BK, "p/readme.md", b"hello", false).unwrap();
+    let d = root.path().join("d");
+    materialise(&b, BK, "p", &d).unwrap();
+    b.delete(BK, "p/readme.md").unwrap();
+    b.put(BK, "p/Readme.md", b"hello", false).unwrap();
+    sync_down(&b, &d).unwrap();
+    assert_eq!(std::fs::read_to_string(d.join("Readme.md")).unwrap(), "hello");
+    sync_up(&b, &d).unwrap();
+    assert_eq!(live_keys(&b), vec!["p/Readme.md".to_string()], "the echo deleted the file");
 }

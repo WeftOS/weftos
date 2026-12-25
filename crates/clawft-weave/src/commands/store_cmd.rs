@@ -135,11 +135,15 @@ pub enum StoreAction {
         rest: Vec<String>,
     },
     /// Materialise a store prefix as a local tree and keep it in sync (ADR-131 prototype):
-    /// materialise, sync-down, sync-up, resolve, watch. `watch` is one scan per call.
+    /// materialise, sparse, sync-down, sync-up, resolve, watch, hydrate, evict, pool-gc.
+    /// `watch` is one scan per call.
     Drive {
         verb: String,
-        /// `--key value` pairs (and the flags `--json`, `--read-only`). `materialise` takes
-        /// `--name --dest [--prefix]`; the others take `--root`, and `--name` for sync-up and resolve.
+        /// `--key value` pairs and the flags `--json --read-only --shared-cas --pin`.
+        /// `materialise` takes `--name --dest [--prefix]`, `sparse` also `--select a/**,b`;
+        /// `hydrate --path a,b`, `evict --path a,b` or `--budget-bytes N`, `pool-gc --name
+        /// --budget-bytes N`. The rest take `--root`, with `--name` for sync-up and resolve.
+        /// `sync-up --path a,b` sends only those paths.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         rest: Vec<String>,
     },
@@ -242,7 +246,7 @@ pub fn error_payload_line(resp: &protocol::Response) -> Option<String> {
     (d.len() == 2 && well_formed).then(|| json!({"code": code, "message": message}).to_string())
 }
 
-const WT_FLAGS: &[&str] = &["json", "force", "confirmed", "full", "read_only", "dry_run", "fresh"];
+const WT_FLAGS: &[&str] = &["json", "force", "confirmed", "full", "read_only", "dry_run", "fresh", "shared_cas", "pin"];
 
 /// `--key value` pairs to the daemon's params: hyphens become underscores, `--json`, `--force` and
 /// `--confirmed` are flags. The acting agent and host come from the environment.
@@ -258,7 +262,7 @@ pub fn worktree_params(rest: &[String], agent: &str, host: &str) -> anyhow::Resu
             m.insert(k, Value::Bool(true));
         } else {
             let v = it.next().ok_or_else(|| anyhow::anyhow!("--{k} needs a value"))?;
-            if matches!(k.as_str(), "epoch" | "max_bytes" | "quota_bytes" | "keep_days" | "archive_keep_days" | "since") {
+            if matches!(k.as_str(), "epoch" | "max_bytes" | "quota_bytes" | "keep_days" | "archive_keep_days" | "since" | "budget_bytes") {
                 let n: u64 = v.parse().map_err(|_| anyhow::anyhow!("--{} needs a whole number", k.replace('_', "-")))?;
                 m.insert(k, Value::from(n));
             } else {
@@ -449,6 +453,10 @@ pub async fn run(args: StoreArgs) -> anyhow::Result<()> {
             let params = worktree_params(&rest, &agent, &host)?;
             let v = call(&format!("store.drive.{verb}"), params).await?;
             println!("{}", serde_json::to_string_pretty(&v)?);
+            // The report is printed first; a sync that left files behind must not look like success.
+            if let Some(why) = super::store_drive_reply::failure(&v) {
+                anyhow::bail!("{why}");
+            }
         }
         StoreAction::View { verb, rest } => {
             let (agent, host) = agent_and_host(&rest)?;

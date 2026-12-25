@@ -172,17 +172,20 @@ fn a_read_only_call_refuses_sync_up_and_touches_nothing() {
 }
 
 #[test]
-fn secrets_are_not_uploaded_and_the_report_says_so() {
+fn only_the_ignore_file_holds_a_file_back_and_the_report_says_so() {
     let r = rig();
     r.seed("proj/a.txt", "alpha");
     let t = tempfile::tempdir().unwrap();
     let root = path(&t.path().join("tree"));
     r.call("materialise", json!({"name": r.name, "prefix": "proj", "dest": root})).unwrap();
     std::fs::write(t.path().join("tree/.env"), "TOKEN=1").unwrap();
+    std::fs::write(t.path().join("tree/local.env"), "TOKEN=2").unwrap();
+    std::fs::write(t.path().join("tree/.weftignore"), "local.env\n").unwrap();
     let u = r.call("sync-up", json!({"name": r.name, "root": root})).unwrap();
-    assert!(u["put"].as_array().unwrap().is_empty());
-    assert_eq!(u["skipped"][0]["why"], "secret", "{u}");
-    assert!(r.text("proj/.env").is_none());
+    assert_eq!(u["put"], json!([".env", ".weftignore"]), "{u}");
+    assert_eq!((u["skipped"][0]["path"].as_str(), u["skipped"][0]["why"].as_str()), (Some("local.env"), Some("ignored")), "{u}");
+    assert_eq!(u["unsynced"], 0, "{u}");
+    assert!(r.text("proj/local.env").is_none());
 }
 
 #[test]
@@ -271,4 +274,64 @@ fn drive_refusals_carry_stable_codes_and_unchanged_messages() {
     assert_eq!(resp.error_kind.as_deref(), Some("path_refused"));
     assert_eq!(resp.data.as_ref().map(|d| d["code"].clone()), Some(json!("path_refused")));
     assert_eq!(resp.data.as_ref().map(|d| d["message"].clone()), resp.error.map(|m| json!(m)));
+}
+
+#[test]
+fn sparse_hydrate_evict_and_the_pool_work_through_the_verbs() {
+    let r = rig();
+    r.seed("proj/in/a.txt", "alpha");
+    r.seed("proj/out/b.txt", "beta!!");
+    let t = tempfile::tempdir().unwrap();
+    let pools = t.path().join("pools");
+    let call = |verb: &str, mut p: Value| {
+        p["agent"] = json!("bob");
+        p["host"] = json!("m2");
+        run_pooled(&r.svc, &format!("store.drive.{verb}"), p, &Guard::none(), Some(&pools)).map_err(|f| f.msg)
+    };
+    let root = path(&t.path().join("tree"));
+
+    let e = call("sparse", json!({"name": r.name, "prefix": "proj", "dest": root})).unwrap_err();
+    assert_eq!(e, "missing --select");
+    let s = call("sparse", json!({"name": r.name, "prefix": "proj", "dest": root, "select": "in/**", "shared_cas": true})).unwrap();
+    assert_eq!((s["hydrated"].clone(), s["virtualised"].clone()), (json!(["in/a.txt"]), json!(["out/b.txt"])), "{s}");
+    assert!(pools.join(&r.bucket).is_dir(), "the daemon names the pool");
+
+    let h = call("hydrate", json!({"root": root, "path": "out/b.txt", "pin": true})).unwrap();
+    assert_eq!(h["hydrated"], json!(["out/b.txt"]), "{h}");
+    let ev = call("evict", json!({"root": root, "path": "in/a.txt,out/b.txt"})).unwrap();
+    assert_eq!((ev["evicted"].clone(), ev["refused"].as_array().unwrap().len()), (json!(["in/a.txt"]), 1), "{ev}");
+    assert_eq!(ev["bytes_still_cached"], 5, "the pool keeps the blob");
+    assert!(call("evict", json!({"root": root})).is_err());
+
+    // A second tree on the pool asks for nothing the first already fetched.
+    let two = path(&t.path().join("two"));
+    let m = call("materialise", json!({"name": r.name, "prefix": "proj", "dest": two, "shared_cas": true})).unwrap();
+    assert_eq!(m["created"].as_array().unwrap().len(), 2);
+    let gc = call("pool-gc", json!({"name": r.name, "budget_bytes": 0})).unwrap();
+    assert_eq!(gc["blobs_kept"], 2, "young blobs stay: {gc}");
+
+    // Without a pool directory the request is refused, not placed somewhere of the caller's choosing.
+    let e = r.call("materialise", json!({"name": r.name, "dest": path(&t.path().join("three")), "shared_cas": true})).unwrap_err();
+    assert!(e.contains("shared pool"), "{e}");
+    assert_eq!(r.kinds().iter().filter(|k| *k == "store.drive.sparse").count(), 2, "the refused call is recorded too");
+}
+
+#[test]
+fn a_named_path_holding_a_comma_goes_up_and_a_sync_down_applies_it() {
+    let r = rig();
+    r.seed("proj/a.txt", "alpha");
+    r.seed("proj/b,c.txt", "beta");
+    let t = tempfile::tempdir().unwrap();
+    let (one, two) = (path(&t.path().join("one")), path(&t.path().join("two")));
+    for dest in [&one, &two] {
+        r.call("materialise", json!({"name": r.name, "prefix": "proj", "dest": dest})).unwrap();
+    }
+    std::fs::write(t.path().join("one/a.txt"), "alpha v2").unwrap();
+    std::fs::write(t.path().join("one/b,c.txt"), "beta v2").unwrap();
+    // A name holding a comma is still one path.
+    let u = r.call("sync-up", json!({"name": r.name, "root": one, "path": "b,c.txt"})).unwrap();
+    assert_eq!(u["put"], json!(["b,c.txt"]), "{u}");
+
+    let d = r.call("sync-down", json!({"root": two})).unwrap();
+    assert_eq!(d["updated"], json!(["b,c.txt"]), "{d}");
 }

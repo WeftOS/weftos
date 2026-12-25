@@ -11,8 +11,8 @@ use crate::backend::{AdminBackend, BackendError, ObjectAttrs, ObjectBackend, Obj
 use crate::mem::MemBackend;
 
 const B: &str = "b-attrs";
-const EXEC: ObjectAttrs = ObjectAttrs { executable: true };
-const PLAIN: ObjectAttrs = ObjectAttrs { executable: false };
+const EXEC: ObjectAttrs = ObjectAttrs { executable: true, symlink: false };
+const PLAIN: ObjectAttrs = ObjectAttrs { executable: false, symlink: false };
 
 /// The memory backend, counting `attrs` calls (the HEADs a refresh makes).
 struct Counting {

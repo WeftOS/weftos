@@ -8,12 +8,75 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `weaver store drive sync-up --path a,b` sends only those paths and what is under them.
+- **`crates/weftos-workflow-rvf`** (PR #43): a standalone crate, outside the workspace, with two npm
+  packages that run a workflow world on a live `.rvf` file, with an optional Postgres bridge. The local
+  server takes loopback connections with a bearer token only, and verification recomputes event hashes,
+  the state digest and the signature. `scripts/build.sh` does not build or test it yet.
+- **Drive verbs for sparse trees.** `weaver store drive sparse|hydrate|evict|pool-gc`, and
+  `--shared-cas` on `materialise` and `sparse`. The daemon names the pool; a caller only asks for it.
 - **Proof attestations on the chain** (ADR-136). `formal/tools/attest.mjs` records which
   source hashes a Lean proof run covered, and `weaver chain attest <file>` (`chain.attest`, Admin)
   appends it under the reserved `formal` source. It is evidence only: nothing reads it to allow or
   refuse anything.
 
+### Changed
+- **Drive sync has no size or file-count limit.** `weaver store drive` used to leave out any file over
+  16 MiB and everything past 100,000 files or 4 GiB, and still report success. Those limits are gone:
+  the disk and the store are the limits. Files are streamed in both directions (ranged GETs down,
+  multipart upload up, so a file over 5 GiB works on RustFS), up to 8 transfers run at once, and a
+  large sync saves its progress as it goes. A file that should have synced and did not is counted in
+  `unsynced` and the command exits non-zero. Lists in a reply are cut at 1,000 entries, with the full
+  count in `<key>_total`. Worktree publish and scoped views keep their own limits. Without reflinks
+  (ext4, NTFS) a file takes disk twice: the drive's blob cache and the tree.
+- **Drive sync carries symlinks.** On macOS and Linux a symlink syncs as a symlink, with its target
+  stored as written and never followed: relative links keep working, an absolute or broken one stays
+  as it was. A link that replaced a folder already in sync is held back and reported (remove it, sync,
+  then make it again), so syncing it cannot delete that folder's files elsewhere. Scoped views and
+  Windows leave links out and report them. An older `weaver` reading such a folder writes a small
+  file holding the target.
+- **Drive sync leaves nothing out on its own.** It used to skip files by name or content (secrets and
+  private keys, `.git`, `.envrc`, editor and agent folders, `.DS_Store` and other OS files, names with
+  `:` or a trailing dot). All of these now sync. To leave something out, list it in `.weftignore` at
+  the root of the folder (`.gitignore`-style globs); it syncs with the folder, ignoring a file never
+  deletes it anywhere, and an unreadable `.weftignore` stops the run. **Check this before your first
+  sync:** without rules, `.env` files and keys are uploaded to the store, and a pull can write git
+  hooks and editor settings that run code. Scoped views are unchanged.
+- `weftos-exo-dag`: mountain-range roots and DAG content ids are computed differently, and
+  `K6_CHAIN_SEAM_VERSION` is 2. Values computed by an earlier version do not match.
+  `MmrProof` and `SmtProof` are now exported.
+- `exo-resource-tree`: certificates signed by an earlier version no longer verify. Only a certificate made
+  with `grant_delegable` can be extended. `CapabilityChecker` honours a stored certificate only if a key
+  given to `with_trust_anchor` signed it. `EffectiveAclCache::get` and `put` take the role, and
+  delegations are checked on every call instead of cached.
+
 ### Fixed
+- A drive pull now lists the files it recorded but did not write because of the folder's selection
+  (`not_placed`). They were counted as `unchanged`.
+- A file renamed by case only on the store (`readme.md` to `Readme.md`) was deleted from a drive on a
+  case-insensitive volume by `sync-down`, and the next `sync-up` then deleted it from the store.
+- A store key under a differently cased `.drive` folder (`.Drive/index.json`) is refused, so it cannot
+  write into a drive's own state on a case-insensitive volume.
+- Resolving a drive conflict to the local side recorded the same conflict again if a pull came before
+  the next push.
+- A folder made where a file not placed on this drive is stored (evicted, or outside a sparse
+  selection), or a file made where such a folder is, is no longer uploaded beside it: it is listed as
+  skipped, naming the stored file.
+- A file-system store refused a drive push that swapped a file for a folder or back, over the delete
+  markers left by the earlier shape.
+- Keeping the local side of a conflict on an unplaced file with no local copy left the old content
+  hash beside the new version, so the old bytes could be placed as that version and then pushed over
+  the store's.
+- A folder over a file in conflict (or a file over a folder holding one) is held back until the
+  conflict is resolved. Keeping the store's side moves what is in the way to `<name>.local` and
+  says so; a conflict on a file whose folder had become a file made every `sync-up` fail.
+- A second drive on a shared pool no longer downloads again from RustFS, whose ETag is not the
+  content hash.
+- Eviction frees the drive's own cache, and says how much a shared pool still holds instead of
+  counting it as reclaimed. Without a pool, hydrating an evicted file downloads it again.
+- The `a/**/b` selector matches `a/b`.
+- `sync-up` lists the virtual files left in the store under a directory that was renamed or removed
+  locally. It does not move them.
 - **A damaged host ban list no longer lifts every ban.** A `revoked.json` (or `revoked_hosts.json`)
   that could not be read or parsed loaded as empty, and the list was rewritten in place, so an
   interrupted write un-revoked every host. It is now replaced atomically, and an unreadable one
@@ -26,15 +89,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   certificate was honoured. No code outside the crate calls this API.
 - `exo-resource-tree` permission cache: an answer for one role was returned for another, a deny added on
   a parent did not reach a child already answered, and an expired delegation stayed allowed.
-
-### Changed
-- `weftos-exo-dag`: mountain-range roots and DAG content ids are computed differently, and
-  `K6_CHAIN_SEAM_VERSION` is 2. Values computed by an earlier version do not match.
-  `MmrProof` and `SmtProof` are now exported.
-- `exo-resource-tree`: certificates signed by an earlier version no longer verify. Only a certificate made
-  with `grant_delegable` can be extended. `CapabilityChecker` honours a stored certificate only if a key
-  given to `with_trust_anchor` signed it. `EffectiveAclCache::get` and `put` take the role, and
-  delegations are checked on every call instead of cached.
 
 ## [0.8.7-rc.1] - 2026-12-24
 

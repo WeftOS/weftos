@@ -280,6 +280,7 @@ fn view_drive_access(method: &str, params: &Value) -> Option<Access> {
         "store.view.open" | "store.view.publish" | "store.view.resolve" | "store.view.renew" | "store.view.close" => Access::Write,
         "store.view.status" | "store.view.refresh" => Access::Read,
         "store.drive.materialise" | "store.drive.sync-down" | "store.drive.watch" => Access::Read,
+        "store.drive.sparse" | "store.drive.hydrate" | "store.drive.evict" => Access::Read,
         "store.drive.sync-up" | "store.drive.resolve" => Access::Write,
         _ => return None,
     })

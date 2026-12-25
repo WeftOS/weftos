@@ -8,6 +8,10 @@
 //! - `conflicts.jsonl`: append-only record of every conflict (never resolved silently);
 //! - `events.jsonl`: append-only record of what each sync placed, removed, put or deleted.
 //!
+//! A drive carries every file in the tree. The one way to leave something behind is to list it in
+//! [`IGNORE_FILE`] at the root; nothing is left out by its name or what it holds. Scoped views
+//! ([`view`]) are the exception and keep fixed rules.
+//!
 //! Entry points: [`materialise`] (first fill, and refresh), [`Watcher`] / [`watch_once`]
 //! (detect local changes after a quiet period), [`sync_up`], [`sync_down`], [`resolve`].
 //!
@@ -22,16 +26,26 @@
 
 mod cas;
 mod conflict;
+mod down;
+mod evict;
+mod files;
 mod gc;
+mod ignore;
+mod links;
 /// Root-image layer attribute profile (ADR-131 §4, image kind). Unix only.
 #[cfg(unix)]
 pub mod image;
 mod index;
 mod materialise;
+mod pool;
+mod push;
 mod remote;
 mod scan;
+mod scan_paths;
+mod sparse;
 mod sync_up;
 mod tmp;
+mod xfer;
 /// The scoped view a sandboxed session is given (Tapestry R9). Unix only: it sets modes and reads
 /// device numbers.
 #[cfg(unix)]
@@ -40,12 +54,24 @@ mod watch;
 
 #[cfg(all(test, feature = "rustfs"))]
 mod live_tests;
+#[cfg(all(test, feature = "rustfs"))]
+mod live_unlimited;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_unlimited;
+#[cfg(test)]
+mod tests_ignore;
+#[cfg(all(test, unix))]
+mod tests_links;
 #[cfg(test)]
 mod tests_crash;
 #[cfg(all(test, unix))]
 mod tests_crash_kill;
+#[cfg(test)]
+mod tests_wiring;
+#[cfg(test)]
+mod tests_sparse_safety;
 #[cfg(test)]
 mod tests_durable;
 #[cfg(all(test, unix))]
@@ -60,6 +86,14 @@ mod tests_gc;
 mod tests_hardening;
 #[cfg(test)]
 mod tests_mac;
+#[cfg(test)]
+mod tests_bypath;
+#[cfg(test)]
+mod tests_rig;
+#[cfg(test)]
+mod tests_clash;
+#[cfg(test)]
+mod tests_resolve;
 #[cfg(all(test, feature = "rustfs"))]
 mod live_hardening;
 
@@ -72,13 +106,21 @@ use crate::backend::BackendError;
 use crate::share::Limits;
 
 pub use conflict::{ConflictKind, Keep, resolve};
+pub use ignore::IGNORE_FILE;
+pub(crate) use ignore::Rules;
 pub use gc::{DEFAULT_GC_CAP, GcReport, PLACEHOLDER_RETENTION, collect_tombstones};
-pub use index::{Entry, Index, OpenConflict};
+pub use index::{Entry, Index, OpenConflict, Placement};
 pub use materialise::{DownReport, materialise, materialise_with, sync_down, sync_down_with};
+pub use pool::{PoolReport, gc_pool};
 pub use scan::{Change, ChangeKind, Scan, scan};
-pub use sync_up::{UpReport, sync_up, sync_up_with};
+pub(crate) use scan::scan_guarded;
+pub use evict::{EvictReport, evict, evict_lru_to_budget};
+pub use sparse::{HydrateReport, SparseReport, hydrate, materialise_sparse, path_matches_selectors};
+pub use scan_paths::Dirty;
+pub use sync_up::{UpReport, sync_up, sync_up_paths, sync_up_with};
 pub use tmp::DEFAULT_STALE_TMP_AGE;
 pub use watch::{WatchConfig, Watcher, watch_once};
+pub use xfer::DEFAULT_JOBS;
 #[cfg(feature = "drive-notify")]
 pub use watch::watch_once_events;
 
@@ -123,6 +165,9 @@ impl From<serde_json::Error> for DriveError {
 pub type Result<T> = std::result::Result<T, DriveError>;
 
 /// Why a path was left out. Always reported, never silent (except the drive's own files).
+///
+/// A drive leaves out only what its ignore file lists ([`IGNORE_FILE`]) and its own state. The
+/// name-based reasons (`Secret`, `Dangerous`, `OsMetadata`) arise in scoped views only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SkipWhy {
@@ -130,8 +175,12 @@ pub enum SkipWhy {
     Secret,
     /// Not a usable relative path (traversal, empty segment, NUL, backslash, directory marker).
     BadPath,
-    /// VCS control files and Windows-hostile names (`share::is_dangerous_path`).
+    /// VCS, editor and agent control files (`share::is_control_path`).
     Dangerous,
+    /// Listed in the drive's ignore file.
+    Ignored,
+    /// A name that cannot be carried to every system (`:`, `?`, a trailing dot, over 200 bytes).
+    UnusableName,
     /// The drive's own state area or the daemon's control area of the bucket.
     Reserved,
     /// Over `Limits::max_file`.
@@ -142,7 +191,8 @@ pub enum SkipWhy {
     OsMetadata,
     /// Two remote keys differ only by case; the first (in key order) wins.
     CaseCollision,
-    /// A symlink; never followed, never uploaded.
+    /// A symlink this drive does not carry: a scoped view never does, nor does a platform without
+    /// unix links. Elsewhere a link syncs as a link (see `links`) and is never followed.
     Symlink,
     /// Not a regular file or directory.
     NotAFile,
@@ -152,6 +202,15 @@ pub enum SkipWhy {
     Io,
     /// A scoped view's deny pattern (`view::ViewSpec::deny`).
     Denied,
+}
+
+impl SkipWhy {
+    /// A path left out on purpose: listed in the ignore file, the drive's own state, something that
+    /// is not a file, or refused by a scoped view's rules. Anything else is a file that should
+    /// have been synced and was not.
+    pub fn excluded_by_design(self) -> bool {
+        matches!(self, Self::Ignored | Self::Secret | Self::Dangerous | Self::Reserved | Self::OsMetadata | Self::NotAFile | Self::Denied)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,11 +229,28 @@ impl Skipped {
     }
 }
 
+/// Which files a sync carries.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Filter {
+    /// Every file but those the tree's ignore file lists ([`IGNORE_FILE`]).
+    #[default]
+    IgnoreFile,
+    /// The fixed rules of a scoped view: secrets, VCS and editor control files and OS metadata
+    /// never cross it, and no file in the tree can change that.
+    Guarded,
+}
+
 /// Knobs shared by the sync functions.
 #[derive(Debug, Clone)]
 pub struct Options {
-    /// The existing S2 ceilings (16 MiB per file, 100,000 files, 4 GiB; `Limits::default()`).
+    /// Ceilings on file size, file count and total bytes. A drive has none by default
+    /// (`Limits::unlimited()`): the disk and the store are the limits. A caller that sets some gets
+    /// every path over them reported in `skipped`, and the run counts as incomplete.
     pub limits: Limits,
+    /// Which files are carried. Default [`Filter::IgnoreFile`].
+    pub filter: Filter,
+    /// Transfers in flight at once. Default [`DEFAULT_JOBS`].
+    pub jobs: usize,
     /// Written into conflict records and tombstones. Default: the id stored in the index.
     pub device: Option<String>,
     /// Refuse `sync_up` ([`DriveError::ReadOnly`]). `materialise` and `sync_down` are unaffected.
@@ -195,12 +271,18 @@ pub struct Options {
     pub tombstone_retention: Duration,
     /// Markers examined per pass at most (one read each), so a backlog never stalls a sync.
     pub tombstone_gc_cap: usize,
+    /// Optional host-wide content-addressed blob pool shared across multiple ephemeral worktrees.
+    /// `None` uses the drive-local `<dest>/.drive/cas/` directory. A shared pool is for one user:
+    /// blobs take the creator's umask. Contents are verified on every hit. [`gc_pool`] collects it.
+    pub shared_cas: Option<std::path::PathBuf>,
 }
 
 impl Default for Options {
     fn default() -> Self {
         Self {
-            limits: Limits::default(),
+            limits: Limits::unlimited(),
+            filter: Filter::default(),
+            jobs: DEFAULT_JOBS,
             device: None,
             read_only: false,
             stale_tmp_age: DEFAULT_STALE_TMP_AGE,
@@ -208,6 +290,7 @@ impl Default for Options {
             collect_tombstones: false,
             tombstone_retention: PLACEHOLDER_RETENTION,
             tombstone_gc_cap: DEFAULT_GC_CAP,
+            shared_cas: None,
         }
     }
 }
@@ -218,31 +301,20 @@ pub(crate) fn norm_prefix(p: &str) -> String {
     if t.is_empty() { String::new() } else { format!("{t}/") }
 }
 
-/// Is `rel` a path the drive may place or upload? Used for remote keys and local files alike.
-pub(crate) fn check_rel(rel: &str) -> std::result::Result<(), SkipWhy> {
-    if crate::overlay::validate_key(rel).is_err() {
-        return Err(SkipWhy::BadPath);
+impl Options {
+    /// The rules this run goes by for the tree at `dest`.
+    pub(crate) fn rules(&self, dest: &std::path::Path) -> Result<Rules> {
+        match self.filter {
+            Filter::IgnoreFile => Rules::load(dest),
+            Filter::Guarded => Ok(Rules::guarded()),
+        }
     }
-    let first = rel.split('/').next().unwrap_or("");
-    if first == DRIVE_DIR || first == TOMBSTONE_DIR || rel.split('/').any(|s| s.starts_with(TMP_PREFIX)) {
-        return Err(SkipWhy::Reserved);
-    }
-    if rel.split('/').any(is_os_metadata) {
-        return Err(SkipWhy::OsMetadata);
-    }
-    if crate::share::is_dangerous_path(rel) {
-        return Err(SkipWhy::Dangerous);
-    }
-    if crate::share::is_secret_path(rel) {
-        return Err(SkipWhy::Secret);
-    }
-    Ok(())
 }
 
 /// A path segment macOS writes on its own: Finder's `.DS_Store` and custom-icon file, the AppleDouble
 /// `._<name>` companion a non-HFS volume or archive gets for extended attributes, and the volume
-/// service directories. They differ per machine and per user, so they are never uploaded, and a key
-/// with one is never materialised. APFS compares names without case, so the match ignores case.
+/// service directories. They differ per machine and per user, so a scoped view never carries them.
+/// A drive does unless its ignore file says otherwise. APFS compares names without case, so the match ignores case.
 pub(crate) fn is_os_metadata(seg: &str) -> bool {
     let s = seg.to_ascii_lowercase();
     s.starts_with("._")

@@ -32,13 +32,17 @@ mod write;
 mod hashcache;
 #[path = "share_older.rs"]
 mod older;
+#[path = "share_paths.rs"]
+mod paths;
+pub(crate) use paths::join_under;
+pub use paths::safe_join;
 
 pub use handoff::{
     claim_merge, claim_merge_checked, claim_merge_with, fence_claim, mark_landed_checked, mark_handoff, mark_landed, mark_landed_at, mark_merged, mark_merged_at, read_handoff,
 };
 use handoff::{HANDOFF_RETRIES, contended, guard_live_claim, read_handoff_versioned, write_handoff_if};
 use intent::{Settled, announce, refuse_pending, restore_base, settle, withdraw};
-pub(crate) use publish::{is_doc_path, looks_like_private_key, parse_manifest, read_manifest_bytes, read_manifest_versioned, read_regular};
+pub(crate) use publish::{check_open_regular, is_doc_path, looks_like_private_key, parse_manifest, read_manifest_bytes, read_manifest_versioned, read_regular};
 use publish::{check_manifest_len, md_title};
 pub use gc::{DEFAULT_BUNDLE_GRACE_MS, DEFAULT_GRACE_MS, KEPT_BUNDLES, PublishOptions};
 pub use hashcache::{CACHE_FORMAT, DEFAULT_FULL_REHASH_MS, HashCacheConfig, HashCacheReport, RACY_MARGIN_MS};
@@ -283,6 +287,12 @@ impl Limits {
     pub const DEFAULT_MAX_TOTAL: u64 = 4 << 30;
     /// Largest git bundle a publish takes.
     pub const DEFAULT_MAX_BUNDLE: u64 = 256 << 20;
+
+    /// No ceiling on file size, file count or total bytes: what a drive uses, where the disk and
+    /// the object store are the limits.
+    pub const fn unlimited() -> Self {
+        Self { max_file: u64::MAX, max_files: usize::MAX, max_total: u64::MAX, max_bundle: Self::DEFAULT_MAX_BUNDLE }
+    }
 }
 impl Default for Limits {
     fn default() -> Self {
@@ -407,6 +417,12 @@ pub const EDITOR_AGENT_DIRS: &[&str] = &[".claude", ".cursor", ".grok", ".idea",
 /// trees ([`EDITOR_AGENT_DIRS`]) and files that make a later git/shell command, editor or agent
 /// in the destination run attacker-chosen code.
 pub fn is_dangerous_path(rel: &str) -> bool {
+    is_control_path(rel) || rel.split('/').any(|seg| seg.contains(':') || seg.len() > 200 || is_windows_hostile(seg))
+}
+
+/// The part of [`is_dangerous_path`] that names VCS, editor and agent control files. The rest of it
+/// is names that are only risky to carry between systems.
+pub(crate) fn is_control_path(rel: &str) -> bool {
     rel.split('/').any(|seg| {
         let s = seg.to_ascii_lowercase();
         matches!(
@@ -414,9 +430,6 @@ pub fn is_dangerous_path(rel: &str) -> bool {
             ".git" | ".gitattributes" | ".gitmodules" | ".hg" | ".svn" | ".envrc" | ".wt"
         ) || EDITOR_AGENT_DIRS.contains(&s.as_str())
             || seg.starts_with(".wt-") // the follower's own control files (`.wt-index.json`, temp files)
-            || seg.contains(':')
-            || seg.len() > 200
-            || is_windows_hostile(seg)
     })
 }
 
@@ -448,24 +461,6 @@ fn is_windows_hostile(seg: &str) -> bool {
             let stem: String = dir.trim_start_matches('.').chars().take(6).collect();
             lower.starts_with(&format!("{stem}~"))
         })
-}
-
-/// Where a path lands under `dest`, refusing traversal and symlinked parents.
-pub fn safe_join(dest: &Path, rel: &str) -> Result<PathBuf> {
-    validate_key(rel)?;
-    if is_dangerous_path(rel) {
-        return Err(S2Error::BadKey(rel.to_string()));
-    }
-    let mut cur = dest.to_path_buf();
-    for seg in rel.split('/') {
-        cur.push(seg);
-        if let Ok(md) = std::fs::symlink_metadata(&cur)
-            && md.file_type().is_symlink()
-        {
-            return Err(S2Error::BadKey(rel.to_string()));
-        }
-    }
-    Ok(cur)
 }
 
 #[cfg(test)]

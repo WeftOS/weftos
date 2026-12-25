@@ -2,6 +2,10 @@
 
 use serde_json::Value;
 
+#[path = "backend_lock.rs"]
+mod lock;
+pub use lock::{DefaultRetention, LifecycleRule, LockConfig, LockMode, LockedPut, PutOpts, Retention};
+
 /// Backend failures.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BackendError {
@@ -49,6 +53,16 @@ fn read_up_to(src: &mut dyn std::io::Read, n: usize) -> Result<Vec<u8>, BackendE
     Ok(buf)
 }
 
+/// The next `n` bytes of `src`, all of them: a source that ends early is an error.
+pub(crate) fn read_exactly(src: &mut dyn std::io::Read, n: u64) -> Result<Vec<u8>, BackendError> {
+    let n_usize = usize::try_from(n).map_err(|_| BackendError::Io(format!("{n} bytes do not fit in memory")))?;
+    let buf = read_up_to(src, n_usize)?;
+    if buf.len() != n_usize {
+        return Err(BackendError::Io(format!("source ended after {} of {n} bytes", buf.len())));
+    }
+    Ok(buf)
+}
+
 /// Size and identity of one object.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObjectMeta {
@@ -69,6 +83,9 @@ pub struct ObjectMeta {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ObjectAttrs {
     pub executable: bool,
+    /// The object is a symbolic link and its bytes are the link's target. Written only by a drive
+    /// sync; a reader that does not know the attribute sees a small file holding the target.
+    pub symlink: bool,
 }
 
 /// One stored version of a key in a versioned (locked) bucket, or a delete marker.
@@ -86,107 +103,6 @@ pub struct ObjectVersion {
     pub etag: String,
     /// When RustFS stored it, as the ISO-8601 text it sent.
     pub last_modified: String,
-}
-
-/// S3 Object Lock retention mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LockMode {
-    /// Cannot be shortened or removed before the date, except by a caller who asks to bypass it
-    /// (`s3:BypassGovernanceRetention`).
-    Governance,
-    /// Cannot be shortened or removed by anyone, root included, until the date.
-    Compliance,
-}
-
-impl LockMode {
-    /// The header value.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Governance => "GOVERNANCE",
-            Self::Compliance => "COMPLIANCE",
-        }
-    }
-}
-
-/// Keep this version until `until_unix_s`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Retention {
-    pub mode: LockMode,
-    /// Seconds since the Unix epoch; must be in the future when the object is put.
-    pub until_unix_s: u64,
-}
-
-/// What a locked put asks for.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct PutOpts {
-    /// Refuse an existing key (`If-None-Match: *`).
-    pub if_none_match: bool,
-    pub retention: Option<Retention>,
-    /// Put a legal hold on the version (no end date; lifted by `put_legal_hold(false)`).
-    pub legal_hold: bool,
-    /// The attributes recorded with the object, as for [`ObjectBackend::put_attrs`]: on a locked
-    /// put, and on a multipart upload (sent when the upload is created).
-    pub attrs: ObjectAttrs,
-}
-
-/// A put into a versioned (locked) bucket: the object and the version that was written.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LockedPut {
-    pub meta: ObjectMeta,
-    pub version_id: Option<String>,
-}
-
-/// A bucket's default retention (applied to a put that carries no retention headers).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DefaultRetention {
-    pub mode: LockMode,
-    /// Exactly one of `days` and `years` is set.
-    pub days: Option<u32>,
-    pub years: Option<u32>,
-}
-
-/// A bucket's Object Lock configuration, as read back.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LockConfig {
-    /// The bucket was made with Object Lock.
-    pub enabled: bool,
-    pub default: Option<DefaultRetention>,
-}
-
-/// One bucket lifecycle rule: what the backend does to objects by age, so nobody has to sweep.
-/// At least one action is required. Object Lock still wins: an expiry never removes a version
-/// whose retention or legal hold has not ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LifecycleRule {
-    /// Unique within the bucket, 1..=255 characters.
-    pub id: String,
-    /// Keys starting with this (empty: the whole bucket).
-    pub prefix: String,
-    pub enabled: bool,
-    /// Expire the current version this many days after it was written (in a versioned bucket this
-    /// adds a delete marker).
-    pub expire_days: Option<u32>,
-    /// Remove a version this many days after a newer one replaced it.
-    pub noncurrent_days: Option<u32>,
-    /// Abort a multipart upload not completed this many days after it started.
-    pub abort_multipart_days: Option<u32>,
-}
-
-impl LifecycleRule {
-    /// Check the rule before it is sent.
-    pub fn validate(&self) -> Result<(), BackendError> {
-        let bad = |m: &str| Err(BackendError::BadKey(format!("lifecycle rule {:?}: {m}", self.id)));
-        if self.id.is_empty() || self.id.len() > 255 {
-            return bad("id must be 1..=255 characters");
-        }
-        if self.expire_days.is_none() && self.noncurrent_days.is_none() && self.abort_multipart_days.is_none() {
-            return bad("needs at least one action");
-        }
-        if [self.expire_days, self.noncurrent_days, self.abort_multipart_days].into_iter().flatten().any(|d| d == 0) {
-            return bad("days must be at least 1");
-        }
-        Ok(())
-    }
 }
 
 /// One uploaded part of a multipart upload.
@@ -214,6 +130,17 @@ pub struct AccessKey {
 
 /// A bucket name and its tags.
 pub type BucketTags = (String, Vec<(String, String)>);
+
+/// What must be true of the key for [`ObjectBackend::put_file`] to write it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PutCond<'a> {
+    /// Overwrite whatever is there.
+    Any,
+    /// Only if the key does not exist ([`BackendError::Exists`] otherwise).
+    Absent,
+    /// Only if the current etag is this one ([`BackendError::Stale`] otherwise).
+    Match(&'a str),
+}
 
 /// Object operations on a bucket.
 pub trait ObjectBackend: Send + Sync {
@@ -393,6 +320,28 @@ pub trait ObjectBackend: Send + Sync {
         Err(BackendError::Unsupported("object versions".into()))
     }
     fn get(&self, bucket: &str, key: &str) -> Result<Vec<u8>, BackendError>;
+    /// Write the object `meta.key` (as listed: `meta.size` bytes, `meta.etag`) to `out` without
+    /// holding it all in memory, and return the bytes written. The real backends override this;
+    /// the default reads the whole object, which suits only the in-memory test backend.
+    fn get_to(&self, bucket: &str, meta: &ObjectMeta, out: &mut dyn std::io::Write) -> Result<u64, BackendError> {
+        let data = self.get(bucket, &meta.key)?;
+        out.write_all(&data).map_err(|e| BackendError::Io(e.to_string()))?;
+        Ok(data.len() as u64)
+    }
+    /// Store the `len` bytes of `src` under `cond` without holding them all in memory. An error
+    /// from `src` stores nothing. The real backends override this; the default reads it all.
+    fn put_file(&self, bucket: &str, key: &str, src: &mut dyn std::io::Read, len: u64, cond: PutCond<'_>, attrs: ObjectAttrs) -> Result<ObjectMeta, BackendError> {
+        let data = read_exactly(src, len)?;
+        self.put_bytes(bucket, key, &data, cond, attrs)
+    }
+    /// One-request put of `data` under `cond`.
+    fn put_bytes(&self, bucket: &str, key: &str, data: &[u8], cond: PutCond<'_>, attrs: ObjectAttrs) -> Result<ObjectMeta, BackendError> {
+        match cond {
+            PutCond::Any => self.put_attrs(bucket, key, data, false, attrs),
+            PutCond::Absent => self.put_attrs(bucket, key, data, true, attrs),
+            PutCond::Match(etag) => self.put_if_match_attrs(bucket, key, data, etag, attrs),
+        }
+    }
     fn head(&self, bucket: &str, key: &str) -> Result<ObjectMeta, BackendError>;
     /// Delete an object only if its current etag is `etag` (HTTP `If-Match`). Same errors as
     /// [`Self::put_if_match`]. The default says [`BackendError::Unsupported`]; the drive falls back

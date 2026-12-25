@@ -143,6 +143,7 @@ pub(super) fn spec(base: Vec<Include>, work: Option<WorkSpec>) -> ViewSpec {
         mount_points: vec![],
         device: Some("test-host".into()),
         form: ViewForm::default(),
+        shared_cas: None,
     }
 }
 
@@ -226,8 +227,8 @@ fn open_places_only_the_included_prefixes_and_no_control_state() {
 fn base_is_read_only_after_open() {
     let s = probe();
     // One executable in each tree: its execute bit survives, its write bits do not (base) or do (work).
-    s.inner.put_attrs(B, "docs/bin/run.sh", b"#!/bin/sh\n", false, ObjectAttrs { executable: true }).unwrap();
-    s.inner.put_attrs(B, "proj/tool.sh", b"#!/bin/sh\n", false, ObjectAttrs { executable: true }).unwrap();
+    s.inner.put_attrs(B, "docs/bin/run.sh", b"#!/bin/sh\n", false, ObjectAttrs { executable: true, symlink: false }).unwrap();
+    s.inner.put_attrs(B, "proj/tool.sh", b"#!/bin/sh\n", false, ObjectAttrs { executable: true, symlink: false }).unwrap();
     let (_d, t) = tmp();
     let root = t.join("v");
     ScopedView::open(&s, &rw(WorkStart::Clone), &root).unwrap();

@@ -1,16 +1,19 @@
 //! Detect local creates, modifies and deletes, and report them once the tree has been quiet.
 //!
-//! The baseline is a scan against the index (no new dependency). A change is reported only after
+//! The baseline is a scan against the index (no new dependency): of the whole tree, or, when the
+//! caller is told what changed ([`Watcher::expect_events`]), of the named paths and the ones still
+//! pending. A change is reported only after
 //! the scan result has stopped changing for `quiet` (ADR-131 section 3.3: seal after 2 s of quiet),
 //! and reported once: until the index is updated by a sync, the same batch is not reported again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use super::index::Index;
 use super::scan::{Change, ChangeKind, scan};
-use super::{DEFAULT_QUIET, DRIVE_DIR, DriveError, Result};
+use super::scan_paths::{Dirty, scan_dirty};
+use super::{DEFAULT_QUIET, DRIVE_DIR, DriveError, Result, Rules};
 use crate::share::Limits;
 
 #[derive(Debug, Clone)]
@@ -24,7 +27,7 @@ pub struct WatchConfig {
 
 impl Default for WatchConfig {
     fn default() -> Self {
-        Self { quiet: DEFAULT_QUIET, poll: Duration::from_millis(200), limits: Limits::default() }
+        Self { quiet: DEFAULT_QUIET, poll: Duration::from_millis(200), limits: Limits::unlimited() }
     }
 }
 
@@ -38,6 +41,8 @@ pub struct Watcher {
     last_sig: Sig,
     last_activity: Option<Instant>,
     reported: Option<Sig>,
+    /// What the next poll looks at; `None` walks the tree on every poll.
+    dirty: Option<Dirty>,
 }
 
 fn stamp(dest: &Path) -> Option<(u64, SystemTime)> {
@@ -56,7 +61,22 @@ impl Watcher {
             last_sig: Sig::new(),
             last_activity: None,
             reported: None,
+            dirty: None,
         })
+    }
+
+    /// From now on the caller says what changed ([`Self::note`]): the next poll scans the tree and
+    /// later ones only what was named or is still pending.
+    pub fn expect_events(&mut self) {
+        self.dirty = Some(Dirty::Tree);
+    }
+
+    /// Paths an event source says may have changed. Without [`Self::expect_events`] every poll
+    /// walks the tree and this does nothing.
+    pub fn note(&mut self, changed: Dirty) {
+        if let Some(dirty) = &mut self.dirty {
+            dirty.merge(changed);
+        }
     }
 
     /// One scan at time `now`. Returns the pending changes once they have been quiet for
@@ -66,10 +86,22 @@ impl Watcher {
         let st = stamp(&self.dest);
         if st != self.index_stamp {
             // A sync rewrote the index: start from what it says.
-            self.index = Index::load(&self.dest)?.ok_or_else(|| DriveError::Invalid("index vanished".into()))?;
+            let next = Index::load(&self.dest)?.ok_or_else(|| DriveError::Invalid("index vanished".into()))?;
+            // A closed conflict may leave a local change behind with no event of its own.
+            let closed: BTreeSet<String> = self.index.conflicts.keys().filter(|k| !next.conflicts.contains_key(*k)).cloned().collect();
+            self.index = next;
             self.index_stamp = st;
+            self.note(Dirty::Paths(closed));
         }
-        let s = scan(&self.dest, &self.index, &self.cfg.limits)?;
+        let s = match &self.dirty {
+            None => scan(&self.dest, &self.index, &self.cfg.limits)?,
+            Some(dirty) => scan_dirty(&self.dest, &self.index, &self.cfg.limits, &Rules::load(&self.dest)?, &dirty.clone().widened())?,
+        };
+        if let Some(dirty) = &mut self.dirty {
+            // Kept until a sync settles them: what changed, and what should sync and cannot yet.
+            let failed = s.skipped.iter().filter(|k| !k.why.excluded_by_design()).map(|k| k.path.as_str());
+            *dirty = Dirty::paths(s.changes.iter().map(|c| c.path.as_str()).chain(failed));
+        }
         for (p, size, mt) in &s.touched {
             self.index.touch(p, *size, *mt);
         }
@@ -119,20 +151,24 @@ pub fn watch_once(dest: &Path, cfg: &WatchConfig, timeout: Duration) -> Result<O
     }
 }
 
-/// Like [`watch_once`], but wakes on file-system events (FSEvents, inotify) instead of sleeping the
-/// whole poll interval, so a change is noticed at once and the quiet period starts at the event.
-/// The scan is still what decides; events only say "look now". `cfg.poll` stays the fallback wake
-/// for a dropped or coalesced event.
+/// Like [`watch_once`], but told what changed by file-system events (FSEvents, inotify): after one
+/// scan of the tree, only the named paths are looked at, and a change is noticed at once, with the
+/// quiet period starting at the event. A lost or merged event that the source reports rescans the
+/// folder it names, or the tree. `cfg.poll` still wakes the loop for pending paths.
 #[cfg(feature = "drive-notify")]
 pub fn watch_once_events(dest: &Path, cfg: &WatchConfig, timeout: Duration) -> Result<Option<Vec<Change>>> {
     use notify::{RecursiveMode, Watcher as _};
+    // Events name resolved paths.
+    let root = std::fs::canonicalize(dest)?;
     let (tx, rx) = std::sync::mpsc::channel();
-    let mut nw = notify::recommended_watcher(move |_ev: notify::Result<notify::Event>| {
-        let _ = tx.send(());
+    let seen_from = root.clone();
+    let mut nw = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
+        let _ = tx.send(named(&seen_from, ev));
     })
     .map_err(|e| DriveError::Io(format!("file watcher: {e}")))?;
-    nw.watch(dest, RecursiveMode::Recursive).map_err(|e| DriveError::Io(format!("file watcher: {e}")))?;
+    nw.watch(&root, RecursiveMode::Recursive).map_err(|e| DriveError::Io(format!("file watcher: {e}")))?;
     let mut w = Watcher::new(dest, cfg.clone())?;
+    w.expect_events();
     let start = Instant::now();
     loop {
         let now = Instant::now();
@@ -142,8 +178,44 @@ pub fn watch_once_events(dest: &Path, cfg: &WatchConfig, timeout: Duration) -> R
         if now.saturating_duration_since(start) >= timeout {
             return Ok(None);
         }
-        // Event or timer, whichever first; then drain the burst.
-        let _ = rx.recv_timeout(w.next_wake(now));
-        while rx.try_recv().is_ok() {}
+        // Event or timer, whichever first; then take in the burst.
+        if let Ok(changed) = rx.recv_timeout(w.next_wake(now).min(timeout.saturating_sub(now.saturating_duration_since(start)))) {
+            w.note(changed);
+        }
+        while let Ok(changed) = rx.try_recv() {
+            w.note(changed);
+        }
     }
+}
+
+/// The part of the tree an event is about. Anything not understood is the whole tree.
+#[cfg(feature = "drive-notify")]
+pub(crate) fn named(root: &Path, event: notify::Result<notify::Event>) -> Dirty {
+    use notify::EventKind;
+    use notify::event::ModifyKind;
+    let Ok(event) = event else { return Dirty::Tree };
+    let lost = event.need_rescan();
+    if !lost && event.kind.is_access() {
+        return Dirty::default();
+    }
+    if event.paths.is_empty() {
+        return Dirty::Tree;
+    }
+    let attributes_only = !lost && matches!(event.kind, EventKind::Modify(ModifyKind::Metadata(_)));
+    let mut out = BTreeSet::new();
+    for path in &event.paths {
+        let Some(rel) = path.strip_prefix(root).ok().and_then(Path::to_str) else { return Dirty::Tree };
+        // A folder's own attributes change no file under it.
+        if attributes_only && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
+            continue;
+        }
+        if rel.is_empty() {
+            return Dirty::Tree;
+        }
+        let rel = rel.replace(std::path::MAIN_SEPARATOR, "/");
+        if rel != DRIVE_DIR && !rel.strip_prefix(DRIVE_DIR).is_some_and(|r| r.starts_with('/')) {
+            out.insert(rel);
+        }
+    }
+    Dirty::Paths(out)
 }

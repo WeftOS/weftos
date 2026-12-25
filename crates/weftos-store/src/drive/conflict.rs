@@ -8,9 +8,12 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::cas::{hash_of, prune_empty_parents, write_atomic};
-use super::index::{Entry, Index, OpenConflict, mtime_ns};
-use super::{DriveError, Result, append_jsonl, log_event, now_ms};
+use crate::backend::ObjectAttrs;
+use super::links;
+use super::cas::prune_empty_parents;
+use super::tmp::Live;
+use super::index::{Entry, Index, OpenConflict, Placement, lock_drive, mtime_ns};
+use super::{DriveError, Result, TMP_PREFIX, append_jsonl, log_event, now_ms};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -44,26 +47,95 @@ fn set_exec(target: &Path, exec: bool) -> Result<()> {
     Ok(())
 }
 
+/// The remote version of a path in conflict: its bytes sit in a local file.
+pub(crate) struct RemoteBytes<'a> {
+    pub etag: &'a str,
+    pub file: &'a Path,
+    pub hash: &'a str,
+    pub attrs: ObjectAttrs,
+}
+
+/// Copy `from` to `to` through a temp file in `to`'s directory.
+fn copy_atomic(from: &Path, to: &Path) -> Result<()> {
+    let dir = to.parent().ok_or_else(|| DriveError::Io(format!("{} has no parent", to.display())))?;
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!("{TMP_PREFIX}{}", ulid::Ulid::new()));
+    let _live = Live::new(&tmp);
+    let res = std::fs::copy(from, &tmp).and_then(|_| std::fs::rename(&tmp, to));
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res.map_err(Into::into)
+}
+
+/// Where the remote version of `path` is written: beside it, or, where a folder above it is now a
+/// file, beside that file.
+fn copy_name(dest: &Path, path: &str, hash: &str) -> String {
+    match file_above(dest, path) {
+        Some(above) => format!("{above}~{}.remote-{hash}", path[above.len() + 1..].replace('/', "~")),
+        None => format!("{path}.remote-{hash}"),
+    }
+}
+
+/// The part of `path` that should be a folder here and is not.
+fn file_above<'p>(dest: &Path, path: &'p str) -> Option<&'p str> {
+    path.match_indices('/')
+        .map(|(i, _)| &path[..i])
+        .find(|above| std::fs::symlink_metadata(dest.join(above)).is_ok_and(|m| !m.is_dir()))
+}
+
+/// Clear the way to write a file at `path`: move aside the folder that is there, or the file where
+/// a folder above it must be. Nothing is lost: it takes a free name beside, returned, which the
+/// next whole `sync_up` sends.
+fn make_way(dest: &Path, index: &Index, path: &str) -> Result<Option<String>> {
+    let folder = std::fs::symlink_metadata(dest.join(path)).is_ok_and(|m| m.is_dir());
+    let Some(blocking) = file_above(dest, path).or_else(|| folder.then_some(path)) else { return Ok(None) };
+    // An empty folder is simply removed.
+    if std::fs::remove_dir(dest.join(blocking)).is_ok() {
+        return Ok(None);
+    }
+    let taken = |name: &String| {
+        let below = format!("{name}/");
+        std::fs::symlink_metadata(dest.join(name)).is_ok()
+            || index.entries.contains_key(name)
+            || index.entries.range(below.clone()..).next().is_some_and(|(k, _)| k.starts_with(&below))
+    };
+    let mut aside = format!("{blocking}.local");
+    let mut n = 1;
+    while taken(&aside) {
+        n += 1;
+        aside = format!("{blocking}.local-{n}");
+    }
+    std::fs::rename(dest.join(blocking), dest.join(&aside))?;
+    log_event(dest, "moved-aside", &aside);
+    Ok(Some(aside))
+}
+
 /// Record a conflict on `path`: write the remote copy (if any), log it, hold it open. The caller
-/// has checked that `path` has no open conflict yet and that `path` passed `check_rel`.
+/// has checked that `path` has no open conflict yet and that `path` passed `Rules::check`.
 pub(crate) fn record(
     dest: &Path,
     index: &mut Index,
     path: &str,
     kind: ConflictKind,
-    remote: Option<(&str, &[u8], bool)>,
+    remote: Option<RemoteBytes<'_>>,
     local_hash: Option<&str>,
     detail: &str,
 ) -> Result<()> {
     let mut copy_rel = None;
     let mut remote_hash = None;
-    if let Some((_, bytes, exec)) = remote {
-        let h = hash_of(bytes);
-        let rel = format!("{path}.remote-{}", &h[..8]);
-        let target = crate::share::safe_join(dest, &rel).map_err(|e| DriveError::Invalid(e.to_string()))?;
-        write_atomic(&target, bytes)?;
-        set_exec(&target, exec)?;
-        remote_hash = Some(h);
+    let mut remote_size = None;
+    if let Some(r) = &remote {
+        let rel = copy_name(dest, path, &r.hash[..8]);
+        let target = crate::share::join_under(dest, &rel).map_err(|e| DriveError::Invalid(e.to_string()))?;
+        if r.attrs.symlink && links::SUPPORTED {
+            links::place_link(&target, &std::fs::read(r.file)?)?;
+        } else {
+            copy_atomic(r.file, &target)?;
+            set_exec(&target, r.attrs.executable)?;
+        }
+        remote_hash = Some(r.hash.to_owned());
+        remote_size = Some(std::fs::metadata(r.file)?.len());
         copy_rel = Some(rel);
     }
     let at_ms = now_ms();
@@ -72,14 +144,14 @@ pub(crate) fn record(
         "conflicts.jsonl",
         &serde_json::json!({
             "ts_ms": at_ms, "device": index.device, "path": path, "kind": kind,
-            "local_hash": local_hash, "remote_etag": remote.map(|r| r.0), "remote_hash": remote_hash, "remote_exec": remote.is_some_and(|r| r.2),
+            "local_hash": local_hash, "remote_etag": remote.as_ref().map(|r| r.etag), "remote_hash": remote_hash, "remote_exec": remote.as_ref().is_some_and(|r| r.attrs.executable), "remote_link": remote.as_ref().is_some_and(|r| r.attrs.symlink && links::SUPPORTED),
             "remote_copy": copy_rel, "detail": detail,
         }),
     )?;
     log_event(dest, "conflict", path);
     index.conflicts.insert(
         path.to_owned(),
-        OpenConflict { kind, remote_copy: copy_rel, remote_etag: remote.map(|r| r.0.to_owned()), at_ms, remote_exec: remote.is_some_and(|r| r.2) },
+        OpenConflict { kind, remote_copy: copy_rel, remote_etag: remote.as_ref().map(|r| r.etag.to_owned()), at_ms, remote_size, remote_exec: remote.as_ref().is_some_and(|r| r.attrs.executable), remote_link: remote.as_ref().is_some_and(|r| r.attrs.symlink && links::SUPPORTED) },
     );
     Ok(())
 }
@@ -87,18 +159,45 @@ pub(crate) fn record(
 /// Close an open conflict by choosing a side. Needs no backend: the remote copy already holds the
 /// remote bytes. After `Keep::Local` run `sync_up`; if the remote moved again meanwhile that is a
 /// new conflict, not an overwrite.
-pub fn resolve(dest: &Path, path: &str, keep: Keep) -> Result<()> {
+///
+/// `Keep::Remote` returns the name it moved local content to, when a folder (or a file where a
+/// folder had to be) stood where the remote file goes.
+pub fn resolve(dest: &Path, path: &str, keep: Keep) -> Result<Option<String>> {
+    let _lock = lock_drive(dest)?;
     let mut index = Index::load(dest)?.ok_or_else(|| DriveError::Invalid(format!("{} is not a drive", dest.display())))?;
     let c = index.conflicts.get(path).cloned().ok_or_else(|| DriveError::Invalid(format!("no open conflict on {path:?}")))?;
-    let target = crate::share::safe_join(dest, path).map_err(|e| DriveError::Invalid(e.to_string()))?;
+    let target = crate::share::join_under(dest, path).map_err(|e| DriveError::Invalid(e.to_string()))?;
+    let mut moved = None;
     match (keep, c.remote_etag.as_deref()) {
         (Keep::Local, Some(etag)) => {
-            // Pretend the local side last synced against the remote version it is about to replace.
-            index
-                .entries
-                .entry(path.to_owned())
-                .and_modify(|e| e.etag = etag.to_owned())
-                .or_insert_with(|| Entry { size: 0, mtime_ns: 0, hash: String::new(), etag: etag.to_owned(), exec: false, stamp: String::new() });
+            // Pretend the local side last synced against the remote version it is about to replace:
+            // its etag and size, so a pull before the push finds nothing new. No hash and no
+            // mtime, so the next push sends the local file whatever it holds.
+            let size = match (c.remote_size, c.remote_copy.as_deref()) {
+                (Some(n), _) => n,
+                (None, Some(copy)) => std::fs::symlink_metadata(dest.join(copy))?.len(),
+                (None, None) => 0,
+            };
+            let e = index.entries.entry(path.to_owned()).or_insert_with(|| Entry {
+                size,
+                mtime_ns: 0,
+                hash: String::new(),
+                etag: etag.to_owned(),
+                exec: false,
+                link: false,
+                stamp: String::new(),
+                placement: Placement::Hydrated,
+                last_accessed_ms: 0,
+            });
+            e.hash = String::new();
+            e.mtime_ns = 0;
+            // A sparse drive's `Virtual` entry with a file written over it is one to send; with
+            // none it stays unplaced. A pin stays a pin.
+            if e.placement == Placement::Virtual && std::fs::symlink_metadata(&target).is_ok_and(|m| !m.is_dir()) {
+                e.placement = Placement::Hydrated;
+            }
+            e.etag = etag.to_owned();
+            e.size = size;
         }
         (Keep::Local, None) => {
             // The remote object is gone: the local file is a new file again.
@@ -106,19 +205,36 @@ pub fn resolve(dest: &Path, path: &str, keep: Keep) -> Result<()> {
         }
         (Keep::Remote, Some(etag)) => {
             let copy = c.remote_copy.as_deref().ok_or_else(|| DriveError::Invalid("conflict has no remote copy".into()))?;
-            let bytes = std::fs::read(dest.join(copy))?;
-            write_atomic(&target, &bytes)?;
-            set_exec(&target, c.remote_exec)?;
-            let md = std::fs::metadata(&target)?;
+            moved = make_way(dest, &index, path)?;
+            if c.remote_link {
+                links::place_link(&target, &links::target_of(&dest.join(copy))?)?;
+            } else {
+                copy_atomic(&dest.join(copy), &target)?;
+                set_exec(&target, c.remote_exec)?;
+            }
+            let md = std::fs::symlink_metadata(&target)?;
+            let hash = links::digest_of(&target, c.remote_link, u64::MAX).map_err(|_| DriveError::Io(format!("cannot read {path}")))?.hash;
+            let placement = index.placement_after_write(path);
             index.entries.insert(
                 path.to_owned(),
-                Entry { size: md.len(), mtime_ns: mtime_ns(&md), hash: hash_of(&bytes), etag: etag.to_owned(), exec: c.remote_exec, stamp: String::new() },
+                Entry {
+                    size: md.len(),
+                    mtime_ns: mtime_ns(&md),
+                    hash,
+                    etag: etag.to_owned(),
+                    exec: c.remote_exec && !c.remote_link,
+                    link: c.remote_link,
+                    stamp: String::new(),
+                    placement,
+                    last_accessed_ms: 0,
+                },
             );
         }
         (Keep::Remote, None) => {
             match std::fs::remove_file(&target) {
                 Ok(()) => prune_empty_parents(dest, path),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                // Gone, or what is there now is not the file the store deleted.
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) || target.is_dir() => {}
                 Err(e) => return Err(e.into()),
             }
             index.entries.remove(path);
@@ -131,5 +247,5 @@ pub fn resolve(dest: &Path, path: &str, keep: Keep) -> Result<()> {
     index.conflicts.remove(path);
     index.save(dest)?;
     log_event(dest, if keep == Keep::Local { "resolve-local" } else { "resolve-remote" }, path);
-    Ok(())
+    Ok(moved)
 }

@@ -10,25 +10,30 @@
 //! A backend that answers `Unsupported`, or ignores `If-Match`, gets the older head-then-write,
 //! which is not atomic: a writer that lands inside that window wins silently. The report counts
 //! which path each write took. The create path has no window either way.
+//!
+//! [`Options::jobs`](super::Options) changes are in flight at once; the calling thread records
+//! each result. A file is never held whole in memory.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::cas::hash_of;
 use super::gc::{GcReport, collect_tombstones};
-use super::conflict::{ConflictKind, record};
-use super::index::{Entry, Index};
-use super::remote::{attr_exec, clear_tombstone, read_tombstone, write_tombstone};
-use super::scan::{Change, ChangeKind, scan};
-use super::{DriveError, Options, Result, SkipWhy, Skipped, log_event};
-use crate::backend::{BackendError, ObjectAttrs, ObjectBackend};
-use crate::share::{Skip, looks_like_private_key, read_regular};
+use super::index::{Index, Placement, lock_drive};
+use super::push::{Job, apply, work};
+use super::scan::{Change, ChangeKind, held_by_store_file};
+use super::scan_paths::{Dirty, scan_dirty};
+use super::xfer::{Checkpoint, run_jobs};
+use super::{DriveError, Filter, Options, Result, SkipWhy, Skipped};
+use crate::backend::ObjectBackend;
 
 #[derive(Debug, Default, Clone)]
 pub struct UpReport {
     pub put: Vec<String>,
     /// Remote objects deleted for local deletes.
     pub deleted: Vec<String>,
+    /// Store objects left where they were because their files were never hydrated, under a
+    /// directory that no longer exists locally (renamed or removed). Nothing moved or deleted them.
+    pub virtual_left: Vec<String>,
     /// Conflicts recorded by this run.
     pub conflicts: Vec<String>,
     /// Paths already in conflict, left alone.
@@ -45,181 +50,134 @@ pub struct UpReport {
     pub gc_error: Option<String>,
 }
 
+impl UpReport {
+    /// Transfers finish in any order: report every list in path order.
+    fn sort(&mut self) {
+        for list in [&mut self.put, &mut self.deleted, &mut self.virtual_left, &mut self.conflicts] {
+            list.sort_unstable();
+        }
+        self.skipped.sort_by(|a, b| a.path.cmp(&b.path));
+    }
+}
+
 pub fn sync_up<B: ObjectBackend + ?Sized>(backend: &B, dest: &Path) -> Result<UpReport> {
     sync_up_with(backend, dest, &Options::default())
 }
 
 pub fn sync_up_with<B: ObjectBackend + ?Sized>(backend: &B, dest: &Path, opts: &Options) -> Result<UpReport> {
+    run_planned(backend, dest, opts, &Dirty::Tree, &mut |_, _| Ok(()))?.0
+}
+
+/// [`sync_up_with`] that looks only at `dirty`: the paths a watcher named, and what is under them.
+/// The tree is not scanned, so a change that is not named stays unsent until a whole scan.
+pub fn sync_up_paths<B: ObjectBackend + ?Sized>(backend: &B, dest: &Path, dirty: &Dirty, opts: &Options) -> Result<UpReport> {
+    run_planned(backend, dest, opts, dirty, &mut |_, _| Ok(()))?.0
+}
+
+/// Told of the changes a run found, with the index as it was, before anything is sent.
+pub(crate) type Planned<'a> = dyn FnMut(&Index, &[Change]) -> Result<()> + 'a;
+
+/// A push, and the index it left. The outer error means nothing was tried; the inner one is a run
+/// that failed part way, with what it did send recorded in the index.
+pub(crate) fn run_planned<B: ObjectBackend + ?Sized>(backend: &B, dest: &Path, opts: &Options, dirty: &Dirty, planned: &mut Planned<'_>) -> Result<(Result<UpReport>, Index)> {
     if opts.read_only {
         return Err(DriveError::ReadOnly(dest.display().to_string()));
     }
+    let _lock = lock_drive(dest)?;
     let mut index = Index::load(dest)?.ok_or_else(|| DriveError::Invalid(format!("{} is not a drive", dest.display())))?;
     let mut rep = UpReport::default();
-    let r = up(backend, dest, &mut index, opts, &mut rep);
+    let dirty = dirty.clone().widened();
+    // A look at named paths that found nothing leaves the index alone: writing it costs the tree.
+    let mut idle = false;
+    let r = up(backend, dest, &mut index, opts, &dirty, planned, &mut idle, &mut rep);
+    rep.sort();
     if r.is_ok() && opts.collect_tombstones {
         match collect_tombstones(backend, &index.bucket, &index.prefix, opts, super::now_ms()) {
             Ok(g) => rep.gc = Some(g),
             Err(e) => rep.gc_error = Some(e.to_string()),
         }
     }
-    let saved = index.save(dest);
-    r?;
-    saved?;
-    Ok(rep)
+    let saved = if idle { Ok(()) } else { index.save(dest) };
+    Ok((r.and(saved).map(|()| rep), index))
 }
 
-/// The bytes to upload, or a recorded reason not to.
-fn read_for_upload(dest: &Path, ch: &Change, max: u64, rep: &mut UpReport) -> Option<Vec<u8>> {
-    let why = match read_regular(&dest.join(&ch.path), max) {
-        Ok(d) if looks_like_private_key(&d) => SkipWhy::Secret,
-        Ok(d) => return Some(d),
-        Err(Some(Skip::TooLarge)) => SkipWhy::TooLarge,
-        Err(Some(Skip::Symlink)) => SkipWhy::Symlink,
-        Err(Some(_)) => SkipWhy::Changed,
-        Err(None) => SkipWhy::Io,
+/// The virtual entries under a directory that held a deleted file and is now gone.
+fn virtual_left(dest: &Path, index: &Index, changes: &[Change]) -> Vec<String> {
+    let gone: BTreeSet<&str> = changes
+        .iter()
+        .filter(|c| c.kind == ChangeKind::Delete)
+        .flat_map(|c| c.path.match_indices('/').map(|(i, _)| &c.path[..=i]))
+        .filter(|dir| std::fs::symlink_metadata(dest.join(dir)).is_err())
+        .collect();
+    if gone.is_empty() {
+        return Vec::new();
+    }
+    index
+        .entries
+        .iter()
+        .filter(|(rel, e)| e.placement == Placement::Virtual && rel.match_indices('/').any(|(i, _)| gone.contains(&rel[..=i])))
+        .map(|(rel, _)| rel.clone())
+        .collect()
+}
+
+/// Split off the creates that must wait for the deletes: the same path apart from case (a
+/// case-only rename on a case-insensitive volume, `readme.md` to `Readme.md`, which the file-system
+/// store would refuse while the old key stands), or a file that replaces a directory or the other
+/// way round.
+fn order(changes: Vec<Change>) -> (Vec<Change>, Vec<Change>) {
+    let deleted: BTreeSet<String> = changes.iter().filter(|c| c.kind == ChangeKind::Delete).map(|c| c.path.to_lowercase()).collect();
+    let collides = |path: &str| {
+        let p = path.to_lowercase();
+        let below = format!("{p}/");
+        deleted.contains(&p)
+            || p.match_indices('/').any(|(i, _)| deleted.contains(&p[..i]))
+            || deleted.range(below.clone()..).next().is_some_and(|d| d.starts_with(&below))
     };
-    rep.skipped.push(Skipped::new(&ch.path, why));
-    None
+    let (late, first) = changes.into_iter().partition(|c| c.kind == ChangeKind::Create && collides(&c.path));
+    (first, late)
 }
 
-fn up<B: ObjectBackend + ?Sized>(b: &B, dest: &Path, index: &mut Index, opts: &Options, rep: &mut UpReport) -> Result<()> {
-    let s = scan(dest, index, &opts.limits)?;
+#[allow(clippy::too_many_arguments)]
+fn up<B: ObjectBackend + ?Sized>(b: &B, dest: &Path, index: &mut Index, opts: &Options, dirty: &Dirty, planned: &mut Planned<'_>, idle: &mut bool, rep: &mut UpReport) -> Result<()> {
+    let s = scan_dirty(dest, index, &opts.limits, &opts.rules(dest)?, dirty)?;
+    planned(index, &s.changes)?;
+    *idle = matches!(dirty, Dirty::Paths(_)) && s.changes.is_empty() && s.touched.is_empty();
     for (p, size, mt) in &s.touched {
         index.touch(p, *size, *mt);
     }
     rep.skipped.extend(s.skipped);
     rep.open_conflicts = index.conflicts.len();
+    rep.virtual_left = virtual_left(dest, index, &s.changes);
     let (bucket, prefix, device) = (index.bucket.clone(), index.prefix.clone(), index.device.clone());
-    // A case-only rename on a case-insensitive volume (`readme.md` to `Readme.md`) is a delete plus
-    // a create, and path order puts the upper-case create first. A store that refuses a key
-    // differing only by case (the file-system backend) would reject that put while the old key
-    // still stands, and the whole push would stop. So a create whose path matches a pending delete
-    // apart from case runs after every other change; everything else keeps path order.
-    let deleted: BTreeSet<String> = s.changes.iter().filter(|c| c.kind == ChangeKind::Delete).map(|c| c.path.to_lowercase()).collect();
-    let (late, mut changes): (Vec<_>, Vec<_>) =
-        s.changes.into_iter().partition(|c| c.kind == ChangeKind::Create && deleted.contains(&c.path.to_lowercase()));
-    changes.extend(late);
-    for ch in changes {
-        let key = index.key(&ch.path);
-        if ch.kind != ChangeKind::Delete && rep.put.len() >= opts.limits.max_files {
-            rep.skipped.push(Skipped::new(&ch.path, SkipWhy::OverBudget));
-            continue;
+    let (first, late) = order(s.changes);
+    let mut puts = 0usize;
+    let mut checkpoint = Checkpoint::new();
+    for batch in [first, late] {
+        let mut jobs = Vec::with_capacity(batch.len());
+        for change in batch {
+            // The deletes have run by the time the colliding creates are reached: one may have
+            // found a conflict, which leaves the store's file where it is.
+            if change.kind == ChangeKind::Create
+                && let Some(why) = held_by_store_file(index, &change.path)
+            {
+                rep.skipped.push(Skipped::io(&change.path, why));
+                continue;
+            }
+            if change.kind != ChangeKind::Delete {
+                if puts >= opts.limits.max_files {
+                    rep.skipped.push(Skipped::new(&change.path, SkipWhy::OverBudget));
+                    continue;
+                }
+                puts += 1;
+            }
+            let entry = index.entries.get(&change.path).cloned();
+            jobs.push(Job { change, entry });
         }
-        match ch.kind {
-            ChangeKind::Create => {
-                let Some(data) = read_for_upload(dest, &ch, opts.limits.max_file, rep) else { continue };
-                let hash = hash_of(&data);
-                match b.put_attrs(&bucket, &key, &data, true, ObjectAttrs { executable: ch.exec }) {
-                    Ok(m) => {
-                        uploaded(dest, index, &ch, &data, hash, m.etag, rep);
-                        clear_tombstone(b, &bucket, &prefix, &ch.path)?;
-                    }
-                    Err(BackendError::Exists(_)) => {
-                        // Someone created it first. Same bytes: adopt. Different: conflict.
-                        let m = b.head(&bucket, &key)?;
-                        let rb = b.get(&bucket, &key)?;
-                        if hash_of(&rb) == hash {
-                            index.entries.insert(ch.path.clone(), Entry { size: data.len() as u64, mtime_ns: ch.mtime_ns, hash, etag: m.etag, exec: ch.exec, stamp: String::new() });
-                        } else {
-                            let rexec = attr_exec(b, &bucket, &key)?;
-                            record(dest, index, &ch.path, ConflictKind::BothCreated, Some((&m.etag, &rb, rexec)), Some(&hash), "")?;
-                            rep.conflicts.push(ch.path.clone());
-                        }
-                    }
-                    Err(e) => return Err(e.into()),
-                }
-            }
-            ChangeKind::Modify => {
-                let Some(entry) = index.entries.get(&ch.path).cloned() else { continue };
-                let Some(data) = read_for_upload(dest, &ch, opts.limits.max_file, rep) else { continue };
-                let hash = hash_of(&data);
-                // Conditional first: the store checks the etag as part of the write.
-                match b.put_if_match_attrs(&bucket, &key, &data, &entry.etag, ObjectAttrs { executable: ch.exec }) {
-                    Ok(m) => {
-                        rep.conditional += 1;
-                        uploaded(dest, index, &ch, &data, hash, m.etag, rep);
-                        continue;
-                    }
-                    Err(BackendError::Unsupported(_)) => {}
-                    Err(BackendError::Stale(_) | BackendError::NoObject(_)) => {}
-                    Err(e) => return Err(e.into()),
-                }
-                match b.head(&bucket, &key) {
-                    Err(BackendError::NoObject(_)) => {
-                        let who = read_tombstone(b, &bucket, &prefix, &ch.path)
-                            .and_then(|t| t["device"].as_str().map(|d| format!("remote deleted by {d}")))
-                            .unwrap_or_default();
-                        record(dest, index, &ch.path, ConflictKind::RemoteDeletedLocalModified, None, Some(&hash), &who)?;
-                        rep.conflicts.push(ch.path.clone());
-                    }
-                    Err(e) => return Err(e.into()),
-                    Ok(m) if m.etag != entry.etag => {
-                        let rb = b.get(&bucket, &key)?;
-                        if hash_of(&rb) == hash {
-                            index.entries.insert(ch.path.clone(), Entry { size: data.len() as u64, mtime_ns: ch.mtime_ns, hash, etag: m.etag, exec: ch.exec, stamp: String::new() });
-                        } else {
-                            let rexec = attr_exec(b, &bucket, &key)?;
-                            record(dest, index, &ch.path, ConflictKind::BothModified, Some((&m.etag, &rb, rexec)), Some(&hash), "")?;
-                            rep.conflicts.push(ch.path.clone());
-                        }
-                    }
-                    Ok(_) => {
-                        // Unsupported backend, or a refusal whose etag now matches (a backend whose
-                        // etag form differs between put and head): the older unconditional write.
-                        let m = b.put_attrs(&bucket, &key, &data, false, ObjectAttrs { executable: ch.exec })?;
-                        rep.head_then_write += 1;
-                        uploaded(dest, index, &ch, &data, hash, m.etag, rep);
-                    }
-                }
-            }
-            ChangeKind::Delete => {
-                let Some(entry) = index.entries.get(&ch.path).cloned() else { continue };
-                match b.delete_if_match(&bucket, &key, &entry.etag) {
-                    Ok(()) => {
-                        rep.conditional += 1;
-                        write_tombstone(b, &bucket, &prefix, &ch.path, &device, &entry.etag)?;
-                        index.entries.remove(&ch.path);
-                        rep.deleted.push(ch.path.clone());
-                        log_event(dest, "delete", &ch.path);
-                        continue;
-                    }
-                    Err(BackendError::Unsupported(_)) => {}
-                    Err(BackendError::Stale(_) | BackendError::NoObject(_)) => {}
-                    Err(e) => return Err(e.into()),
-                }
-                match b.head(&bucket, &key) {
-                    Err(BackendError::NoObject(_)) => {
-                        index.entries.remove(&ch.path);
-                        log_event(dest, "forget", &ch.path);
-                    }
-                    Err(e) => return Err(e.into()),
-                    Ok(m) if m.etag != entry.etag => {
-                        let rb = b.get(&bucket, &key)?;
-                        let rexec = attr_exec(b, &bucket, &key)?;
-                        record(dest, index, &ch.path, ConflictKind::RemoteModifiedLocalDeleted, Some((&m.etag, &rb, rexec)), None, "")?;
-                        rep.conflicts.push(ch.path.clone());
-                    }
-                    Ok(_) => {
-                        match b.delete(&bucket, &key) {
-                            Ok(()) | Err(BackendError::NoObject(_)) => {}
-                            Err(e) => return Err(e.into()),
-                        }
-                        rep.head_then_write += 1;
-                        write_tombstone(b, &bucket, &prefix, &ch.path, &device, &entry.etag)?;
-                        index.entries.remove(&ch.path);
-                        rep.deleted.push(ch.path.clone());
-                        log_event(dest, "delete", &ch.path);
-                    }
-                }
-            }
-        }
+        let store = super::push::Store { backend: b, dest, bucket: &bucket, prefix: &prefix, device: &device, max_file: opts.limits.max_file, guarded: opts.filter == Filter::Guarded };
+        run_jobs(jobs, opts.jobs, |job| work(&store, job), |job, out| {
+            apply(dest, index, &job.change, out?, rep)?;
+            checkpoint.tick(|| index.save(dest))
+        })?;
     }
     Ok(())
-}
-
-fn uploaded(dest: &Path, index: &mut Index, ch: &Change, data: &[u8], hash: String, etag: String, rep: &mut UpReport) {
-    index.entries.insert(ch.path.clone(), Entry { size: data.len() as u64, mtime_ns: ch.mtime_ns, hash, etag, exec: ch.exec, stamp: String::new() });
-    rep.put.push(ch.path.clone());
-    rep.bytes_put += data.len() as u64;
-    log_event(dest, "put", &ch.path);
 }

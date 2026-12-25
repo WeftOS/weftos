@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
+use super::tests_crash::one_at_a_time;
 use super::tests_hardening::*;
 use super::*;
 use crate::backend::{AdminBackend, ObjectBackend, ObjectMeta};
@@ -115,9 +116,9 @@ fn kill_child_entry() {
     if kind == "up" {
         let cfg = WatchConfig { quiet: Duration::from_millis(100), poll: Duration::from_millis(20), ..Default::default() };
         watch_once(&dest, &cfg, Duration::from_secs(30)).unwrap().expect("a batch");
-        sync_up(&park, &dest).unwrap();
+        sync_up_with(&park, &dest, &one_at_a_time()).unwrap();
     } else {
-        sync_down(&park, &dest).unwrap();
+        sync_down_with(&park, &dest, &one_at_a_time()).unwrap();
     }
     println!("\nCOMPLETED");
 }
@@ -183,15 +184,16 @@ fn assert_no_torn_files(d: &Path, allowed: &[(&str, &[&str])]) {
 }
 
 /// After a kill and the restart, the stale-temp rules: fresh debris survives a real-clock open,
-/// survives a clock 9 minutes on, and is reclaimed by a clock 11 minutes on.
-fn assert_debris_reclaimed_by_age(be: &crate::fs::FsBackend, a: &Path) {
+/// survives a clock 9 minutes on, and is reclaimed by a clock 11 minutes on. `in_flight` counts the
+/// temps the killed run itself left: a download cut off part way has one.
+fn assert_debris_reclaimed_by_age(be: &crate::fs::FsBackend, a: &Path, in_flight: usize) {
     for rel in DEBRIS {
         assert!(a.join(rel).exists(), "{rel}: the kill left it");
     }
     let t0 = SystemTime::now();
     assert_eq!(sync_down(be, a).unwrap().stale_tmp_removed, 0, "fresh debris is kept");
     assert_eq!(sync_down_with(be, a, &opts_at(t0, 9 * 60)).unwrap().stale_tmp_removed, 0, "9 min < the 10 min age");
-    assert_eq!(sync_down_with(be, a, &opts_at(t0, 11 * 60)).unwrap().stale_tmp_removed, 3, "11 min > the 10 min age");
+    assert_eq!(sync_down_with(be, a, &opts_at(t0, 11 * 60)).unwrap().stale_tmp_removed, 3 + in_flight, "11 min > the 10 min age");
     for rel in DEBRIS {
         assert!(!a.join(rel).exists(), "{rel} should be reclaimed");
     }
@@ -256,7 +258,7 @@ fn kill_sync_up(n: usize, pre: &str) {
     assert_eq!((rd(&b, "f0.txt"), rd(&b, "n1.txt")), ("f0 edited".to_owned(), "new 1".to_owned()));
     assert!(!b.join("f2.txt").exists() && !b.join("f3.txt").exists());
 
-    assert_debris_reclaimed_by_age(&be, &a);
+    assert_debris_reclaimed_by_age(&be, &a, 0);
 }
 
 #[test]
@@ -305,5 +307,5 @@ fn sigkill_sync_down_midway_recovers() {
     }
     assert!(ix.conflicts.is_empty() && scan(&a, &ix, &Default::default()).unwrap().changes.is_empty());
     // sync_down already ran once above, so the debris was seen then (fresh, kept): check it now.
-    assert_debris_reclaimed_by_age(&be, &a);
+    assert_debris_reclaimed_by_age(&be, &a, 1);
 }

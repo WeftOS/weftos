@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{DEFAULT_LEASE_TTL_MS, MAX_LEASE_TTL_MS, PROJECT_ONLY_SCHEMA, Result, VIEW_SCHEMA, ViewError, WORK_MOUNT};
 use crate::drive::cas::hash_of;
-use crate::drive::{DRIVE_DIR, TMP_PREFIX, TOMBSTONE_DIR, check_rel, norm_prefix};
+use crate::drive::{DRIVE_DIR, TMP_PREFIX, TOMBSTONE_DIR, Rules, norm_prefix};
 use crate::share::Limits;
 
 /// Size ceilings, per include. Defaults are the S2 ones (16 MiB a file, 100,000 files, 4 GiB; `Limits::default()`).
@@ -122,6 +122,9 @@ pub struct ViewSpec {
     /// [`ViewForm::BasePlusWork`]. `project_only` is strict: see [`ViewSpec::validate`].
     #[serde(default, skip_serializing_if = "ViewForm::is_legacy")]
     pub form: ViewForm,
+    /// Optional host-wide shared CAS pool reused across ephemeral worktree views.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_cas: Option<PathBuf>,
 }
 
 fn default_ttl() -> u64 {
@@ -279,14 +282,14 @@ impl ViewSpec {
         }
         let mounts = self.mounts();
         for (i, m) in mounts.iter().enumerate() {
-            if m.contains('/') || check_rel(m).is_err() || mounts[..i].contains(m) {
+            if m.contains('/') || Rules::guarded().check(m).is_err() || mounts[..i].contains(m) {
                 return Err(bad(format!("mount point {m:?} must be one unique, plain path segment")));
             }
         }
         for (i, inc) in self.base.iter().enumerate() {
             check_prefix(&inc.prefix)?;
             if !inc.at.is_empty() {
-                check_rel(&inc.at).map_err(|why| bad(format!("include at {:?}: {why:?}", inc.at)))?;
+                Rules::guarded().check(&inc.at).map_err(|why| bad(format!("include at {:?}: {why:?}", inc.at)))?;
                 let first = inc.at.split('/').next().unwrap_or("");
                 if mounts.iter().any(|m| m == first) {
                     return Err(bad(format!("include at {:?} lands on a mount point", inc.at)));

@@ -30,7 +30,7 @@
 use std::path::{Path, PathBuf};
 
 use super::index::Entry;
-use super::{ChangeKind, DriveError, Index, Options, Skipped, materialise_with, norm_prefix, now_ms, scan};
+use super::{ChangeKind, DriveError, Filter, Index, Options, Skipped, materialise_with, norm_prefix, now_ms, scan_guarded};
 use crate::backend::{BackendError, ObjectBackend};
 
 mod lease;
@@ -265,7 +265,15 @@ impl ScopedView {
     }
 
     fn opts(&self, read_only: bool) -> Options {
-        Options { limits: self.spec.limits.limits(), device: Some(self.device()), read_only, ..Options::default() }
+        Options {
+            limits: self.spec.limits.limits(),
+            // What an agent can write never gets to choose what is carried.
+            filter: Filter::Guarded,
+            device: Some(self.device()),
+            read_only,
+            shared_cas: self.spec.shared_cas.clone(),
+            ..Options::default()
+        }
     }
 
     fn device(&self) -> String {
@@ -326,7 +334,14 @@ impl ScopedView {
             rep.took_over = prev.map(|p| p.holder);
             self.lease = Some(l);
         }
-        let opts = Options { limits: spec.limits.limits(), device: Some(holder.to_owned()), read_only: true, ..Options::default() };
+        let opts = Options {
+            limits: spec.limits.limits(),
+            filter: Filter::Guarded,
+            device: Some(holder.to_owned()),
+            read_only: true,
+            shared_cas: spec.shared_cas.clone(),
+            ..Options::default()
+        };
         let mut total = 0u64;
         let mut fill = |dest: &Path, prefix: &str, read_only: bool, rep: &mut OpenReport| -> Result<()> {
             let d = materialise_with(b, &spec.bucket, prefix, dest, &Options { read_only, ..opts.clone() })?;
@@ -422,7 +437,7 @@ impl ScopedView {
         let mut tampered = Vec::new();
         let mut inc_status = |dest: &Path, prefix: &str, at: Option<String>| -> Result<IncludeStatus> {
             let ix = Index::load(dest)?.ok_or_else(|| ViewError::NotAView(dest.display().to_string()))?;
-            tampered.extend(scan(dest, &ix, &limits)?.changes.into_iter().map(|c| format!("{prefix}{}", c.path)));
+            tampered.extend(scan_guarded(dest, &ix, &limits)?.changes.into_iter().map(|c| format!("{prefix}{}", c.path)));
             Ok(IncludeStatus {
                 prefix: prefix.to_owned(),
                 at,

@@ -137,7 +137,7 @@ fn materialise_places_files_and_writes_the_index() {
     assert!(rep.skipped.is_empty());
     // Editing a placed file never reaches the cache.
     wr(&dest, "a.txt", "edited");
-    assert_eq!(Cas::new(&dest).read(&e.hash).unwrap(), b"alpha");
+    assert_eq!(std::fs::read(Cas::new(&dest).blob(&e.hash).unwrap()).unwrap(), b"alpha");
 }
 
 use super::cas::Cas;
@@ -371,50 +371,43 @@ fn two_devices_creating_the_same_path_conflict_instead_of_overwriting() {
 }
 
 #[test]
-fn secret_names_are_refused_both_ways() {
+fn secret_looking_names_are_carried_like_any_file() {
     let s = project();
     s.seed("proj/.env", "TOKEN=1");
     s.seed("proj/cfg/prod.tfvars", "x=1");
-    s.seed("proj/ok.txt", "fine");
     let d = tempfile::tempdir().unwrap();
     let dest = d.path().join("tree");
     let r = materialise(&s, B, "proj", &dest).unwrap();
-    let mut why: Vec<_> = r.skipped.iter().map(|k| (k.path.as_str(), k.why)).collect();
-    why.sort();
-    assert_eq!(why, [(".env", SkipWhy::Secret), ("cfg/prod.tfvars", SkipWhy::Secret)]);
-    assert!(!dest.join(".env").exists() && !dest.join("cfg").exists() && dest.join("ok.txt").exists());
+    assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+    assert!(dest.join(".env").exists() && dest.join("cfg/prod.tfvars").exists());
 
     wr(&dest, ".env.local", "local token");
-    wr(&dest, "id_ed25519", "k");
     wr(&dest, "innocent.txt", "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n");
-    wr(&dest, "notes.txt", "notes");
     s.reset();
     let up = sync_up(&s, &dest).unwrap();
-    assert_eq!(up.put, ["notes.txt"]);
-    assert_eq!(s.put_keys(), ["proj/notes.txt"]);
-    assert_eq!(up.skipped.iter().filter(|k| k.why == SkipWhy::Secret).count(), 3);
+    assert_eq!(up.put, [".env.local", "innocent.txt"]);
+    assert!(up.skipped.is_empty(), "{:?}", up.skipped);
 }
 
 #[test]
 fn hostile_listings_cannot_escape_the_tree_or_overwrite_drive_state() {
     let mut s = project();
-    s.ghosts = ["proj/../../escape.txt", "proj/a/../../escape2.txt", "proj//double", "proj/.git/config", "proj/.drive/index.json", "proj/back\\slash", "proj/dir/"]
+    s.ghosts = ["proj/../../escape.txt", "proj/a/../../escape2.txt", "proj//double", "proj/.drive/index.json", "proj/back\\slash", "proj/dir/"]
         .map(String::from)
         .to_vec();
     let d = tempfile::tempdir().unwrap();
     let dest = d.path().join("tree");
     let r = materialise(&s, B, "proj", &dest).unwrap();
-    assert_eq!(r.skipped.len(), 7, "{:?}", r.skipped);
-    assert!(r.skipped.iter().all(|k| matches!(k.why, SkipWhy::BadPath | SkipWhy::Dangerous | SkipWhy::Reserved)));
+    assert_eq!(r.skipped.len(), 6, "{:?}", r.skipped);
+    assert!(r.skipped.iter().all(|k| matches!(k.why, SkipWhy::BadPath | SkipWhy::Reserved | SkipWhy::NotAFile)));
     assert!(!d.path().join("escape.txt").exists() && !d.path().join("escape2.txt").exists());
-    assert!(!dest.join(".git").exists());
     assert!(Index::load(&dest).unwrap().is_some(), "index.json is still the drive's own");
     assert_eq!(r.created.len(), 3);
 }
 
 #[cfg(unix)]
 #[test]
-fn a_symlinked_parent_is_not_followed_and_symlinks_are_not_uploaded() {
+fn a_symlinked_parent_is_not_followed_and_links_go_up_as_links() {
     let s = project();
     s.seed("proj/link/x.txt", "through the link");
     let d = tempfile::tempdir().unwrap();
@@ -429,8 +422,8 @@ fn a_symlinked_parent_is_not_followed_and_symlinks_are_not_uploaded() {
     std::os::unix::fs::symlink(dest.join("a.txt"), dest.join("ln")).unwrap();
     s.reset();
     let up = sync_up(&s, &dest).unwrap();
-    assert!(up.put.is_empty());
-    assert!(up.skipped.iter().any(|k| k.path == "ln" && k.why == SkipWhy::Symlink));
+    assert_eq!(up.put, ["link", "ln"]);
+    assert!(!outside.join("x.txt").exists());
 }
 
 #[test]

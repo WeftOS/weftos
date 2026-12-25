@@ -1,5 +1,5 @@
 //! The single-writer lease on a view's work prefix: one small JSON object per `(bucket, prefix)`
-//! under `.drive/leases/`, a name the drive never places or uploads (`check_rel` refuses a first
+//! under `.drive/leases/`, a name the drive never places or uploads (`Rules::check` refuses a first
 //! segment of `.drive`). Taken create-only; a stale one is taken over with a conditional put
 //! against the etag just read; renewed and released the same way. Same skew rule as the S2 merge
 //! claims: a lease stamped more than [`LEASE_SKEW_MS`] ahead of this host's clock is not live.

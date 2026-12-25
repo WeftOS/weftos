@@ -56,24 +56,30 @@ pub(crate) fn remove_stale(root: &Path, age: Duration, now: SystemTime) -> usize
     let mut removed = 0;
     let mut stack = vec![root.to_owned()];
     while let Some(dir) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for ent in rd.flatten() {
-            let Ok(ft) = ent.file_type() else { continue };
-            let path = ent.path();
-            if ft.is_dir() {
-                stack.push(path);
-            } else if ft.is_file() && ent.file_name().to_string_lossy().starts_with(TMP_PREFIX) {
-                let old = ent
-                    .metadata()
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .and_then(|t| now.duration_since(t).ok())
-                    .is_some_and(|d| d >= age);
-                if old && !is_live(&path) && std::fs::remove_file(&path).is_ok() {
-                    removed += 1;
-                }
+        removed += sweep(&dir, age, now, |sub| stack.push(sub));
+    }
+    removed
+}
+
+fn sweep(dir: &Path, age: Duration, now: SystemTime, mut folder: impl FnMut(PathBuf)) -> usize {
+    let mut removed = 0;
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    for ent in rd.flatten() {
+        let Ok(ft) = ent.file_type() else { continue };
+        let path = ent.path();
+        if ft.is_dir() {
+            folder(path);
+        } else if ft.is_file() && ent.file_name().to_string_lossy().starts_with(TMP_PREFIX) {
+            let old = ent
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| now.duration_since(t).ok())
+                .is_some_and(|d| d >= age);
+            if old && !is_live(&path) && std::fs::remove_file(&path).is_ok() {
+                removed += 1;
             }
         }
     }

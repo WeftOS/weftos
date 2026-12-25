@@ -42,7 +42,8 @@ impl<'a, B: ObjectBackend + ?Sized> Probe<'a, B> {
             l.push(format!("{what}:{key}"));
             l.iter().filter(|e| !e.contains(TOMBSTONE_DIR)).count()
         };
-        if self.die_after == Some(n) && !key.contains(TOMBSTONE_DIR) {
+        // From the Nth on, so that with several transfers in flight every worker stops.
+        if self.die_after.is_some_and(|d| n >= d) && !key.contains(TOMBSTONE_DIR) {
             panic!("simulated death after data write {n}: {what} {key}");
         }
     }
@@ -83,6 +84,12 @@ impl<B: ObjectBackend + ?Sized> ObjectBackend for Probe<'_, B> {
     }
 }
 
+/// One transfer at a time: these scenarios name exactly which writes landed before the death.
+/// `tests_unlimited` kills with transfers in parallel.
+pub(super) fn one_at_a_time() -> Options {
+    Options { jobs: 1, ..Options::default() }
+}
+
 /// 3: the watch loop dies in the middle of a batch. The batch, in path order, is: modify f0, modify
 /// f1, delete f2, delete f3, create n0, create n1. `die_after` is how many data writes the loop
 /// completes before it dies: 3 stops after f2's delete (before its tombstone), 5 stops after the
@@ -110,7 +117,7 @@ pub(super) fn crash_mid_batch<B: ObjectBackend + ?Sized>(be: &B, bk: &str, die_a
         sc.spawn(|| {
             let batch = watch_once(&a, &cfg, Duration::from_secs(30)).unwrap().expect("a batch");
             assert_eq!(batch.len(), 6);
-            sync_up(&Probe::new(be, Some(die_after)), &a)
+            sync_up_with(&Probe::new(be, Some(die_after)), &a, &one_at_a_time())
         })
         .join()
     });

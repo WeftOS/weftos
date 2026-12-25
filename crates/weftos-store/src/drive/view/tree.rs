@@ -11,8 +11,8 @@ use super::{Bind, Layout, Lease, RefreshEndpoint, Result, ViewError, ViewManifes
 use super::{LOWER_DIR, REFRESH_RPC, WORK_MOUNT, is_control_key, lease};
 use crate::backend::ObjectBackend;
 use crate::drive::cas::Cas;
-use crate::drive::index::{Index, mtime_ns};
-use crate::drive::{DriveError, SkipWhy, Skipped, TMP_PREFIX, norm_prefix, now_ms, scan};
+use crate::drive::index::{Index, lock_drive, mtime_ns};
+use crate::drive::{DriveError, SkipWhy, Skipped, TMP_PREFIX, norm_prefix, now_ms, scan_guarded};
 use crate::share::{Limits, safe_join};
 
 const RO_DIR: u32 = 0o555;
@@ -329,7 +329,7 @@ pub(crate) fn lower_drift(stamp: &Path, lower: &Path, spec: &ViewSpec, prefix: &
 pub(crate) fn repair_lower(lay: &Layout, spec: &ViewSpec, prefix: &str, limits: &Limits) -> Result<Vec<String>> {
     let lower = lay.lower();
     let ix = load_lower_index(&lay.lower_index())?;
-    let cas = Cas::new(&lay.work_drive());
+    let cas = Cas::for_drive(&lay.work_drive(), spec.shared_cas.as_deref());
     let mut fixed = Vec::new();
     for rel in lower_drift(&lay.lower_index(), &lower, spec, prefix, limits)? {
         let path = safe_join(&lower, &rel).map_err(|e| ViewError::Spec(e.to_string()))?;
@@ -362,10 +362,14 @@ pub(crate) fn repair_lower(lay: &Layout, spec: &ViewSpec, prefix: &str, limits: 
 /// Put a drive tree back to its index from the CAS: a file changed under the view (a base file
 /// written through its hard link on a host with no bwrap) is replaced by a fresh copy, an extra
 /// file is removed. Returns the repaired paths.
-pub(crate) fn repair(drive: &Path, limits: &Limits) -> Result<Vec<String>> {
+pub(crate) fn repair(drive: &Path, limits: &Limits, shared_cas: Option<&Path>) -> Result<Vec<String>> {
+    if Index::load(drive)?.is_none() {
+        return Ok(Vec::new());
+    }
+    let _lock = lock_drive(drive)?;
     let Some(mut ix) = Index::load(drive)? else { return Ok(Vec::new()) };
-    let s = scan(drive, &ix, limits)?;
-    let cas = Cas::new(drive);
+    let s = scan_guarded(drive, &ix, limits)?;
+    let cas = Cas::for_drive(drive, shared_cas);
     let mut fixed = Vec::new();
     for (p, size, mt) in &s.touched {
         ix.touch(p, *size, *mt);

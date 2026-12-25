@@ -25,7 +25,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::StoreError;
-use crate::backend::{AccessKey, AdminBackend, BackendError, ObjectAttrs, ObjectBackend, ObjectMeta, check_bucket, check_key, etag_of};
+use crate::backend::{AccessKey, AdminBackend, BackendError, ObjectAttrs, ObjectBackend, ObjectMeta, PutCond, check_bucket, check_key};
+
+#[path = "fs_stream.rs"]
+mod stream;
 
 static TMP: AtomicU64 = AtomicU64::new(0);
 /// Set after the first "durability not confirmed" warning.
@@ -283,8 +286,8 @@ fn walk(dir: &Path, rel: &str, out: &mut Vec<ObjectMeta>) -> Result<(), BackendE
         if ft.is_dir() {
             walk(&ent.path(), &key, out)?;
         } else if ft.is_file() {
-            let data = std::fs::read(ent.path()).map_err(io)?;
-            out.push(ObjectMeta { key, size: data.len() as u64, etag: etag_of(&data) });
+            let (size, etag) = stream::measure(&ent.path()).map_err(io)?;
+            out.push(ObjectMeta { key, size, etag });
         }
     }
     Ok(())
@@ -298,40 +301,15 @@ impl FsBackend {
     /// The executable attribute is the data file's own execute bits (0755 when set; otherwise the
     /// default mode, as before attributes existed). A put makes a new file, so it replaces the old attribute.
     fn put_unlocked(&self, bucket: &str, key: &str, data: &[u8], if_none_match: bool, attrs: ObjectAttrs) -> Result<ObjectMeta, BackendError> {
-        let Some(dst) = self.path_unless_case_twin(bucket, key)? else {
-            return Err(BackendError::BadKey(format!("{key:?}: differs only by case from an existing key in {bucket}")));
-        };
-        let tmpdir = self.bdir(bucket)?.join("tmp");
-        std::fs::create_dir_all(&tmpdir).map_err(io)?;
-        if let Some(p) = dst.parent() {
-            std::fs::create_dir_all(p).map_err(io)?;
-        }
-        let tmp = tmpdir.join(format!("{}-{}", std::process::id(), TMP.fetch_add(1, Ordering::Relaxed)));
-        let mut f = std::fs::File::create(&tmp).map_err(io)?;
-        f.write_all(data).and_then(|()| f.sync_all()).map_err(io)?;
-        // Windows has no execute bit, so the attribute is not stored there and `attrs` reports
-        // none (this backend keeps it only as the data file's mode).
-        if attrs.executable && crate::fsmode::EXEC_BIT_SUPPORTED {
-            crate::fsmode::make_executable(&tmp).map_err(io)?;
-        }
-        let res = if if_none_match {
-            // A hard link fails if the target exists: an atomic create-if-absent.
-            let r = std::fs::hard_link(&tmp, &dst);
-            let _ = std::fs::remove_file(&tmp);
-            r.map_err(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { BackendError::Exists(key.into()) } else { io(e) })
-        } else {
-            std::fs::rename(&tmp, &dst).map_err(io)
-        };
-        if res.is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-        res?;
-        Ok(ObjectMeta { key: key.to_owned(), size: data.len() as u64, etag: etag_of(data) })
+        let staged = self.stage(bucket, &mut &data[..], None, attrs)?;
+        self.commit(bucket, key, staged, if_none_match)
     }
 
     fn delete_unlocked(&self, bucket: &str, key: &str) -> Result<(), BackendError> {
         let Some(p) = self.path_unless_case_twin(bucket, key)? else { return Err(BackendError::NoObject(key.into())) };
-        std::fs::remove_file(&p).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { BackendError::NoObject(key.into()) } else { io(e) })?;
+        // Under an object, or a folder of objects: there is no object of this name.
+        std::fs::remove_file(&p).map_err(|e| if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) || p.is_dir() { BackendError::NoObject(key.into()) } else { io(e) })?;
+        self.set_link_mark(bucket, key, false)?;
         // Prune now-empty parent directories up to the bucket's data dir.
         let stop = self.bdir(bucket)?.join("data");
         let mut d = p.parent().map(Path::to_path_buf);
@@ -372,7 +350,7 @@ impl ObjectBackend for FsBackend {
     fn attrs(&self, bucket: &str, key: &str) -> Result<ObjectAttrs, BackendError> {
         let Some(p) = self.path_unless_case_twin(bucket, key)? else { return Err(BackendError::NoObject(key.into())) };
         match std::fs::metadata(&p) {
-            Ok(m) if m.is_file() => Ok(ObjectAttrs { executable: crate::fsmode::has_exec_bit(&m) }),
+            Ok(m) if m.is_file() => Ok(ObjectAttrs { executable: crate::fsmode::has_exec_bit(&m), symlink: self.link_mark(bucket, key)?.is_file() }),
             Ok(_) => Err(BackendError::NoObject(key.into())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(BackendError::NoObject(key.into())),
             Err(e) => Err(io(e)),
@@ -391,7 +369,15 @@ impl ObjectBackend for FsBackend {
     }
 
     fn head(&self, bucket: &str, key: &str) -> Result<ObjectMeta, BackendError> {
-        self.get(bucket, key).map(|d| ObjectMeta { key: key.to_owned(), size: d.len() as u64, etag: etag_of(&d) })
+        self.head_streamed(bucket, key)
+    }
+
+    fn get_to(&self, bucket: &str, meta: &ObjectMeta, out: &mut dyn Write) -> Result<u64, BackendError> {
+        self.read_to(bucket, &meta.key, out)
+    }
+
+    fn put_file(&self, bucket: &str, key: &str, src: &mut dyn std::io::Read, len: u64, cond: PutCond<'_>, attrs: ObjectAttrs) -> Result<ObjectMeta, BackendError> {
+        self.put_streamed(bucket, key, src, len, cond, attrs)
     }
 
     fn delete(&self, bucket: &str, key: &str) -> Result<(), BackendError> {
@@ -400,9 +386,7 @@ impl ObjectBackend for FsBackend {
     }
 
     fn copy(&self, sb: &str, sk: &str, db: &str, dk: &str) -> Result<ObjectMeta, BackendError> {
-        let data = self.get(sb, sk)?;
-        let attrs = self.attrs(sb, sk)?;
-        self.put_attrs(db, dk, &data, false, attrs)
+        self.copy_streamed(sb, sk, db, dk)
     }
 
     fn list(&self, bucket: &str, prefix: &str) -> Result<Vec<ObjectMeta>, BackendError> {
@@ -425,7 +409,7 @@ impl ObjectBackend for FsBackend {
             let stamp = match std::fs::metadata(&p) {
                 Ok(md) => {
                     let ns = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
-                    format!("{ns}:{}", crate::fsmode::has_exec_bit(&md))
+                    format!("{ns}:{}:{}", crate::fsmode::has_exec_bit(&md), self.link_mark(bucket, &m.key)?.is_file())
                 }
                 Err(_) => String::new(),
             };
@@ -546,7 +530,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let (d, b) = be();
         b.create_bucket("n-one", &[]).unwrap();
-        let x = ObjectAttrs { executable: true };
+        let x = ObjectAttrs { executable: true, symlink: false };
         b.put("n-one", "plain", b"p", false).unwrap();
         assert_eq!(b.attrs("n-one", "plain").unwrap(), ObjectAttrs::default(), "a plain put has no attribute");
         let v1 = b.put_attrs("n-one", "bin/run", b"#!/bin/sh\n", true, x).unwrap();
@@ -572,7 +556,7 @@ mod tests {
         use crate::backend::{MIN_PART, PutOpts};
         let (_d, b) = be();
         b.create_bucket("n-one", &[]).unwrap();
-        let x = PutOpts { attrs: ObjectAttrs { executable: true }, ..Default::default() };
+        let x = PutOpts { attrs: ObjectAttrs { executable: true, symlink: false }, ..Default::default() };
         b.put_stream("n-one", "small", &mut std::io::Cursor::new(b"s".to_vec()), MIN_PART, &x).unwrap();
         assert!(b.attrs("n-one", "small").unwrap().executable, "single-part stream");
         b.put_stream("n-one", "big", &mut std::io::Cursor::new(vec![7u8; MIN_PART + 1]), MIN_PART, &x).unwrap();

@@ -16,7 +16,7 @@ use crate::backend::ObjectBackend;
 use crate::drive::cas::{hash_of, prune_empty_parents};
 use crate::drive::index::{Entry, Index, Local, is_exec, local_state, mtime_ns};
 use crate::drive::{
-    ChangeKind, DownReport, Keep, SkipWhy, Skipped, UpReport, check_rel, now_ms, resolve, scan, sync_down_with, sync_up_with,
+    ChangeKind, DownReport, Keep, SkipWhy, Skipped, UpReport, Rules, now_ms, resolve, scan_guarded, sync_down_with, sync_up_with,
 };
 use crate::share::{Skip, read_regular};
 
@@ -122,7 +122,7 @@ fn skip_of(s: Option<Skip>) -> SkipWhy {
 fn clone_changes(v: &ScopedView, skipped: &mut Vec<Skipped>) -> Result<Vec<WorkChange>> {
     let lay = &v.lay;
     let mut wi = load_wi(lay)?;
-    let s = scan(&lay.work(), &wi, &v.spec.limits.limits())?;
+    let s = scan_guarded(&lay.work(), &wi, &v.spec.limits.limits())?;
     if !s.touched.is_empty() {
         for (p, size, mt) in &s.touched {
             wi.touch(p, *size, *mt);
@@ -160,7 +160,7 @@ fn upper_changes(v: &ScopedView, ix: &Index, skipped: &mut Vec<Skipped>) -> Resu
                 skipped.push(Skipped::new(&r, SkipWhy::Symlink));
             } else if !ft.is_file() {
                 skipped.push(Skipped::new(&r, SkipWhy::NotAFile));
-            } else if let Err(why) = check_rel(&r) {
+            } else if let Err(why) = Rules::guarded().check(&r) {
                 skipped.push(Skipped::new(&r, why));
             } else {
                 let data = match read_regular(&e.path(), max) {
@@ -204,7 +204,7 @@ impl ScopedView {
         let (sd, limits) = (lay.work_drive(), self.spec.limits.limits());
         let mut ix = work_drive_index(&lay)?;
         let mut staged = load_staged(&lay)?;
-        let foreign: Vec<String> = scan(&sd, &ix, &limits)?.changes.into_iter().map(|c| c.path).filter(|p| !staged.contains(p)).collect();
+        let foreign: Vec<String> = scan_guarded(&sd, &ix, &limits)?.changes.into_iter().map(|c| c.path).filter(|p| !staged.contains(p)).collect();
         let mut foreign = foreign;
         if w.start == WorkStart::Empty {
             foreign.extend(tree::lower_drift(&lay.lower_index(), &lay.lower(), &self.spec, &w.prefix, &limits)?.into_iter().map(|p| format!("{LOWER_DIR}/{p}")));
@@ -269,7 +269,7 @@ impl ScopedView {
         save_staged(&lay, &staged)?;
         let up = sync_up_with(b, &sd, &self.opts(false));
         let after = work_drive_index(&lay)?;
-        let left: BTreeSet<String> = scan(&sd, &after, &limits)?.changes.into_iter().map(|c| c.path).collect();
+        let left: BTreeSet<String> = scan_guarded(&sd, &after, &limits)?.changes.into_iter().map(|c| c.path).collect();
         staged.retain(|p| left.contains(p) || after.conflicts.contains_key(p));
         save_staged(&lay, &staged)?;
         if w.start == WorkStart::Clone {
@@ -296,7 +296,7 @@ impl ScopedView {
         tree::set_tree_mode(&inc_root, false)?;
         let r = (|| -> Result<()> {
             for (i, inc) in self.spec.base.iter().enumerate() {
-                rep.repaired.extend(tree::repair(&lay.drive(i), &limits)?);
+                rep.repaired.extend(tree::repair(&lay.drive(i), &limits, self.spec.shared_cas.as_deref())?);
                 let d = sync_down_with(b, &lay.drive(i), &self.opts(true))?;
                 tree::mirror(&lay.drive(i), &inc_root, &inc.at, &inc.prefix, &self.spec, &mounts, &mut rep.skipped)?;
                 rep.base.push(d);
@@ -318,7 +318,7 @@ impl ScopedView {
                 // restored from the CAS.
                 let prefix = self.spec.work.as_ref().map(|w| w.prefix.clone()).unwrap_or_default();
                 if load_staged(&lay)?.is_empty() {
-                    rep.repaired.extend(tree::repair(&lay.work_drive(), &limits)?);
+                    rep.repaired.extend(tree::repair(&lay.work_drive(), &limits, self.spec.shared_cas.as_deref())?);
                 }
                 rep.repaired.extend(tree::repair_lower(&lay, &self.spec, &prefix, &limits)?);
                 rep.work_not_refreshed = true;
@@ -345,7 +345,7 @@ impl ScopedView {
             // the store over it is a conflict.
             let work_exec = std::fs::symlink_metadata(lay.work().join(p)).ok().filter(|m| m.is_file()).map(|m| is_exec(&m));
             let mode_edited = matches!((&prev, work_exec), (Some(pe), Some(w)) if w != pe.exec);
-            match (prev.is_some(), local_state(&lay.work(), p, prev.as_ref(), max)) {
+            match (prev.is_some(), local_state(&lay.work(), p, prev.as_ref(), max, false)) {
                 (true, Ok(Local::Unchanged)) if mode_edited => {
                     if work_exec == Some(e.exec) {
                         let md = std::fs::symlink_metadata(lay.work().join(p))?;
@@ -364,7 +364,7 @@ impl ScopedView {
         }
         for p in &d.removed {
             let prev = wi.entries.get(p).cloned();
-            match local_state(&lay.work(), p, prev.as_ref(), max) {
+            match local_state(&lay.work(), p, prev.as_ref(), max, false) {
                 Ok(Local::Unchanged) if prev.is_some() => {
                     std::fs::remove_file(lay.work().join(p))?;
                     prune_empty_parents(&lay.work(), p);
@@ -399,7 +399,20 @@ impl ScopedView {
         match (keep, after.entries.get(path)) {
             // Force the next publish to see a modify against the remote version.
             (Keep::Local, Some(e)) => {
-                wi.entries.insert(path.to_owned(), Entry { size: 0, mtime_ns: 0, hash: String::new(), etag: e.etag.clone(), exec: e.exec, stamp: String::new() });
+                wi.entries.insert(
+                    path.to_owned(),
+                    Entry {
+                        size: 0,
+                        mtime_ns: 0,
+                        hash: String::new(),
+                        etag: e.etag.clone(),
+                        exec: e.exec,
+                        link: e.link,
+                        stamp: String::new(),
+                        placement: super::super::Placement::Hydrated,
+                        last_accessed_ms: 0,
+                    },
+                );
             }
             (Keep::Local, None) => {
                 wi.entries.remove(path);

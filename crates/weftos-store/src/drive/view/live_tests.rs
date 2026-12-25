@@ -51,6 +51,7 @@ fn live_view_open_refresh_publish_close() {
         mount_points: vec!["tmp".into()],
         device: Some("live-test".into()),
         form: ViewForm::default(),
+        shared_cas: None,
     };
     let root = dir.join("view");
 

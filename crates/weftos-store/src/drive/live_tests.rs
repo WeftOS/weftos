@@ -149,7 +149,7 @@ fn live_if_match_is_honoured_or_not() {
 fn live_a_mode_only_change_reaches_a_refreshed_drive_and_conflicts_carry_it() {
     use crate::backend::ObjectAttrs;
     use std::os::unix::fs::PermissionsExt;
-    let x = ObjectAttrs { executable: true };
+    let x = ObjectAttrs { executable: true, symlink: false };
     let envf = std::env::var("WEFTOS_STORE_TEST_RUSTFS_ENV").expect("WEFTOS_STORE_TEST_RUSTFS_ENV");
     let scratch = tempfile::tempdir().unwrap();
     let be = RustfsBackend::new(RustfsConfig::from_env_file(Path::new(&envf), scratch.path().join("secrets")).unwrap()).unwrap();
@@ -190,4 +190,62 @@ fn live_a_mode_only_change_reaches_a_refreshed_drive_and_conflicts_carry_it() {
         be.delete(&bucket, &m.key).unwrap();
     }
     be.delete_bucket(&bucket).unwrap();
+}
+
+#[test]
+#[ignore = "needs a throwaway RustFS: WEFTOS_STORE_TEST_RUSTFS_ENV"]
+fn live_sparse_hydrate_evict_publish() {
+    let envf = std::env::var("WEFTOS_STORE_TEST_RUSTFS_ENV").expect("WEFTOS_STORE_TEST_RUSTFS_ENV");
+    let scratch = tempfile::tempdir().unwrap();
+    let be = RustfsBackend::new(RustfsConfig::from_env_file(Path::new(&envf), scratch.path().join("secrets")).unwrap()).unwrap();
+    let bucket = format!("t-sparse-{}", &ulid::Ulid::new().to_string().to_lowercase()[10..]);
+    be.create_bucket(&bucket, &[]).unwrap();
+    const N: usize = 200;
+    const DIRS: usize = 10;
+    let rel = |i: usize| format!("d{:02}/f{i:03}.txt", i % DIRS);
+    for i in 0..N {
+        be.put(&bucket, &format!("proj/{}", rel(i)), &body(i), false).unwrap();
+    }
+    let opts = Options { shared_cas: Some(scratch.path().join("pool")), ..Options::default() };
+    let sel = ["d00/**".to_owned()];
+    let (a, b) = (scratch.path().join("a"), scratch.path().join("b"));
+
+    let t = Instant::now();
+    let ra = materialise_sparse(&be, &bucket, "proj", &a, &sel, &opts).unwrap();
+    let sparse_ms = ms(t);
+    assert_eq!((ra.hydrated.len(), ra.virtualised.len()), (N / DIRS, N - N / DIRS), "{:?}", ra.skipped);
+    assert!(a.join(rel(0)).is_file() && !a.join(rel(1)).exists());
+    // A second worktree on the same pool: RustFS ETags are not the content hash, so the pool's
+    // etag map is what saves the GETs.
+    let rb = materialise_sparse(&be, &bucket, "proj", &b, &sel, &opts).unwrap();
+    assert_eq!((rb.hydrated.len(), rb.fetched), (N / DIRS, 0), "{rb:?}");
+
+    let h = hydrate(&be, &a, &[rel(1)], true, &opts).unwrap();
+    assert_eq!(h.hydrated, [rel(1)], "{h:?}");
+    assert_eq!(std::fs::read(a.join(rel(1))).unwrap(), body(1));
+
+    let t = Instant::now();
+    let e = evict(&a, &[rel(0), rel(1)], &opts).unwrap();
+    let evict_ms = ms(t);
+    assert_eq!((e.evicted.as_slice(), e.refused.len()), ([rel(0)].as_slice(), 1), "{e:?}");
+
+    // Neither a virtual nor an evicted path reads as a delete.
+    let up = sync_up_with(&be, &a, &opts).unwrap();
+    assert_eq!((up.put.len(), up.deleted.len(), up.conflicts.len()), (0, 0, 0), "{up:?}");
+    be.head(&bucket, &format!("proj/{}", rel(0))).unwrap();
+
+    std::fs::write(a.join(rel(10)), b"edited here\n").unwrap();
+    let up = sync_up_with(&be, &a, &opts).unwrap();
+    assert_eq!((up.put.len(), up.deleted.len(), up.head_then_write), (1, 0, 0), "{up:?}");
+
+    be.put(&bucket, &format!("proj/{}", rel(2)), b"changed remotely\n", false).unwrap();
+    let down = sync_down_with(&be, &a, &opts).unwrap();
+    assert!(down.updated.contains(&rel(2)) && !a.join(rel(2)).exists(), "{down:?}");
+    hydrate(&be, &a, &[rel(2)], false, &opts).unwrap();
+    assert_eq!(std::fs::read(a.join(rel(2))).unwrap(), b"changed remotely\n");
+
+    eprintln!(
+        "live sparse: {N} files, first worktree {} GETs in {sparse_ms} ms, second worktree {} GETs, evict {evict_ms} ms",
+        ra.fetched, rb.fetched
+    );
 }

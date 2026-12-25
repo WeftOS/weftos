@@ -37,6 +37,12 @@ pub fn protected_paths() -> Vec<std::path::PathBuf> {
     PROTECTED.get().cloned().unwrap_or_default()
 }
 
+/// Where the drive verbs keep their shared CAS pools: inside the store's own directory, which
+/// [`protected_paths`] keeps callers out of. `None` before the store has started.
+pub fn drive_pool_root() -> Option<std::path::PathBuf> {
+    PROTECTED.get().and_then(|p| p.first()).map(|dir| dir.join("drive-pool"))
+}
+
 /// ADR-120 exposure for each store.
 pub struct RegistryGate(pub Arc<ExposureRegistry>);
 

@@ -299,6 +299,12 @@ fn every_view_refusal_carries_its_code_and_keeps_its_message() {
     bad["bucket"] = json!("someone-elses-bucket");
     let e = run("open", json!({"name": r.name, "root": r.root("y"), "spec": bad}));
     assert_eq!((e.code, e.msg.contains("is not the bucket of")), (Some(ErrorCode::Spec), true));
+
+    // The daemon reads and writes a shared blob pool as its own user, so a caller cannot name one.
+    let mut pool = spec();
+    pool["shared_cas"] = json!("/etc");
+    let e = run("open", json!({"name": r.name, "root": r.root("z"), "spec": pool}));
+    assert_eq!((e.code, e.msg.contains("shared_cas")), (Some(ErrorCode::Spec), true), "{}", e.msg);
     assert_eq!(run("open", json!({"name": r.name, "root": r.root("y")})).code, Some(ErrorCode::MissingFlag));
     assert_eq!(run("open", json!({"name": r.name, "root": r.root("y"), "spec": [1]})).code, Some(ErrorCode::InvalidParams));
     assert_eq!(run("close", json!({"name": r.name, "root": root})).code, Some(ErrorCode::InvalidParams), "neither --publish nor --discard");

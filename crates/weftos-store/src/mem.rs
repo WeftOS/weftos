@@ -15,6 +15,7 @@ struct Bucket {
     objects: BTreeMap<String, Vec<u8>>,
     /// Keys whose current version was put executable.
     exec: BTreeSet<String>,
+    links: BTreeSet<String>,
 }
 
 struct KeyState {
@@ -90,6 +91,11 @@ fn set_exec(b: &mut Bucket, key: &str, attrs: ObjectAttrs) {
     } else {
         b.exec.remove(key);
     }
+    if attrs.symlink {
+        b.links.insert(key.to_owned());
+    } else {
+        b.links.remove(key);
+    }
 }
 
 fn meta(key: &str, data: &[u8]) -> ObjectMeta {
@@ -123,7 +129,7 @@ impl ObjectBackend for MemBackend {
         if !b.objects.contains_key(key) {
             return Err(BackendError::NoObject(key.into()));
         }
-        Ok(ObjectAttrs { executable: b.exec.contains(key) })
+        Ok(ObjectAttrs { executable: b.exec.contains(key), symlink: b.links.contains(key) })
     }
 
     fn put_if_match_attrs(&self, bucket: &str, key: &str, data: &[u8], etag: &str, attrs: ObjectAttrs) -> Result<ObjectMeta, BackendError> {
@@ -150,6 +156,7 @@ impl ObjectBackend for MemBackend {
         }
         b.objects.remove(key);
         b.exec.remove(key);
+        b.links.remove(key);
         Ok(())
     }
 
@@ -167,6 +174,7 @@ impl ObjectBackend for MemBackend {
         let mut g = self.lock();
         let b = g.buckets.get_mut(bucket).ok_or_else(|| BackendError::NoBucket(bucket.into()))?;
         b.exec.remove(key);
+        b.links.remove(key);
         b.objects.remove(key).map(|_| ()).ok_or_else(|| BackendError::NoObject(key.into()))
     }
 
@@ -191,7 +199,7 @@ impl ObjectBackend for MemBackend {
     fn list_stamped(&self, bucket: &str, prefix: &str) -> Result<Vec<(ObjectMeta, String)>, BackendError> {
         let g = self.lock();
         let b = g.buckets.get(bucket).ok_or_else(|| BackendError::NoBucket(bucket.into()))?;
-        Ok(b.objects.iter().filter(|(k, _)| k.starts_with(prefix)).map(|(k, v)| (meta(k, v), if b.exec.contains(k) { "x" } else { "-" }.to_owned())).collect())
+        Ok(b.objects.iter().filter(|(k, _)| k.starts_with(prefix)).map(|(k, v)| (meta(k, v), format!("{}{}", if b.exec.contains(k) { "x" } else { "-" }, if b.links.contains(k) { "l" } else { "" }))).collect())
     }
 }
 
@@ -201,7 +209,7 @@ impl AdminBackend for MemBackend {
         if g.buckets.contains_key(bucket) {
             return Err(BackendError::BucketExists(bucket.into()));
         }
-        g.buckets.insert(bucket.to_owned(), Bucket { tags: tags.to_vec(), objects: BTreeMap::new(), exec: BTreeSet::new() });
+        g.buckets.insert(bucket.to_owned(), Bucket { tags: tags.to_vec(), objects: BTreeMap::new(), exec: BTreeSet::new(), links: BTreeSet::new() });
         Ok(())
     }
 
@@ -260,7 +268,7 @@ mod tests {
     fn the_executable_attribute_follows_the_object() {
         let m = MemBackend::new();
         m.create_bucket("b-mem", &[]).unwrap();
-        let x = ObjectAttrs { executable: true };
+        let x = ObjectAttrs { executable: true, symlink: false };
         m.put("b-mem", "plain", b"p", false).unwrap();
         assert_eq!(m.attrs("b-mem", "plain").unwrap(), ObjectAttrs::default());
         let v1 = m.put_attrs("b-mem", "run", b"r", true, x).unwrap();
@@ -282,7 +290,7 @@ mod tests {
         use crate::backend::{MIN_PART, PutOpts};
         let m = MemBackend::new();
         m.create_bucket("b-mem", &[]).unwrap();
-        let x = PutOpts { attrs: ObjectAttrs { executable: true }, ..Default::default() };
+        let x = PutOpts { attrs: ObjectAttrs { executable: true, symlink: false }, ..Default::default() };
         // One part: put_locked is unsupported here, so the plain put path carries the attribute.
         m.put_stream("b-mem", "small", &mut std::io::Cursor::new(b"s".to_vec()), MIN_PART, &x).unwrap();
         assert!(m.attrs("b-mem", "small").unwrap().executable, "single-part stream");

@@ -238,6 +238,10 @@ fn build_spec(p: &P, name: &StoreName) -> Result<ViewSpec, Fail> {
         Some(_) => return Err(spec_err("the spec's bucket must be a string".into())),
     }
     let mut spec: ViewSpec = serde_json::from_value(Value::Object(m)).map_err(|e| spec_err(format!("bad view spec: {e}")))?;
+    // The daemon reads and writes the pool as its own user, and no path guard covers it.
+    if spec.shared_cas.is_some() {
+        return Err(spec_err("shared_cas cannot be set over RPC".into()));
+    }
     if p.read_only {
         spec = spec.into_read_only();
     }

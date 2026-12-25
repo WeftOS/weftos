@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use weftos_store::backend::{BackendError, ObjectAttrs, ObjectBackend as S1, ObjectMeta};
+use weftos_store::backend::{BackendError, ObjectAttrs, ObjectBackend as S1, ObjectMeta, PutCond};
 use weftos_store::claim_watch::{ClaimWatch, claim_merge_observed_checked};
 use weftos_store::follower::{self, Change, FollowState, LeftoverPolicy, Why};
 use weftos_store::follower_cache_shared::CacheInfo;
@@ -90,6 +90,16 @@ impl S1 for Op {
     }
     fn list_stamped(&self, b: &str, p: &str) -> Result<Vec<(ObjectMeta, String)>, BackendError> {
         self.0.list_stamped(b, p)
+    }
+    // The streaming calls must be forwarded: the trait's defaults hold the whole object in memory.
+    fn get_to(&self, b: &str, m: &ObjectMeta, out: &mut dyn std::io::Write) -> Result<u64, BackendError> {
+        self.0.get_to(b, m, out)
+    }
+    fn put_file(&self, b: &str, k: &str, src: &mut dyn std::io::Read, len: u64, c: PutCond<'_>, a: ObjectAttrs) -> Result<ObjectMeta, BackendError> {
+        self.0.put_file(b, k, src, len, c, a)
+    }
+    fn put_bytes(&self, b: &str, k: &str, d: &[u8], c: PutCond<'_>, a: ObjectAttrs) -> Result<ObjectMeta, BackendError> {
+        self.0.put_bytes(b, k, d, c, a)
     }
 }
 

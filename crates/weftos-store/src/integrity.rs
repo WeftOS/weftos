@@ -13,6 +13,8 @@
 //! - **COPY**: a `200` whose body is an `<Error>` is an error; the body must be a
 //!   `CopyObjectResult`.
 
+use sha2::{Digest, Sha256};
+
 use crate::sigv4::{hex, sha256_hex};
 
 /// What a read was checked against.
@@ -20,7 +22,7 @@ use crate::sigv4::{hex, sha256_hex};
 pub enum Check {
     /// The store's SHA-256 matched.
     Sha256,
-    /// The single-part ETag (MD5 of the content) matched.
+    /// The ETag (the MD5 of the content, or of its parts' MD5s) matched.
     Md5Etag,
     /// Nothing to compare the content with beyond its length.
     Unverified,
@@ -47,20 +49,61 @@ pub fn checksum_sha256(data: &[u8]) -> String {
     base64(&raw)
 }
 
-/// MD5 (RFC 1321). Only for comparing a single-part ETag; never for anything secret or signed.
-pub fn md5_hex(data: &[u8]) -> String {
-    const S: [u32; 64] = [7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21];
-    let k: Vec<u32> = (0..64).map(|i| ((f64::from(i + 1)).sin().abs() * 4_294_967_296.0) as u32).collect();
-    let (mut a0, mut b0, mut c0, mut d0) = (0x6745_2301u32, 0xefcd_ab89u32, 0x98ba_dcfeu32, 0x1032_5476u32);
-    let mut msg = data.to_vec();
-    msg.push(0x80);
-    while msg.len() % 64 != 56 {
-        msg.push(0);
+/// MD5 (RFC 1321), fed in pieces. Only for comparing an ETag; never for anything secret or signed.
+struct Md5 {
+    state: [u32; 4],
+    block: [u8; 64],
+    fill: usize,
+    bytes: u64,
+}
+
+impl Md5 {
+    fn new() -> Self {
+        Self { state: [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476], block: [0; 64], fill: 0, bytes: 0 }
     }
-    msg.extend_from_slice(&((data.len() as u64).wrapping_mul(8)).to_le_bytes());
-    for chunk in msg.chunks(64) {
-        let m: Vec<u32> = chunk.chunks(4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]])).collect();
-        let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
+
+    fn update(&mut self, mut data: &[u8]) {
+        self.bytes = self.bytes.wrapping_add(data.len() as u64);
+        if self.fill > 0 {
+            let n = data.len().min(64 - self.fill);
+            self.block[self.fill..self.fill + n].copy_from_slice(&data[..n]);
+            self.fill += n;
+            data = &data[n..];
+            if self.fill < 64 {
+                return;
+            }
+            let block = self.block;
+            self.compress(&block);
+        }
+        let mut blocks = data.chunks_exact(64);
+        for block in &mut blocks {
+            self.compress(block);
+        }
+        let rest = blocks.remainder();
+        self.block[..rest.len()].copy_from_slice(rest);
+        self.fill = rest.len();
+    }
+
+    fn finish(mut self) -> [u8; 16] {
+        let bits = self.bytes.wrapping_mul(8);
+        // One 0x80, zeros up to 56 mod 64, then the length in bits.
+        let mut pad = [0u8; 72];
+        pad[0] = 0x80;
+        let n = 1 + (119 - self.fill) % 64;
+        pad[n..n + 8].copy_from_slice(&bits.to_le_bytes());
+        self.update(&pad[..n + 8]);
+        let mut out = [0u8; 16];
+        for (chunk, v) in out.chunks_exact_mut(4).zip(self.state) {
+            chunk.copy_from_slice(&v.to_le_bytes());
+        }
+        out
+    }
+
+    fn compress(&mut self, block: &[u8]) {
+        const S: [u32; 64] = [7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21];
+        static K: std::sync::LazyLock<[u32; 64]> = std::sync::LazyLock::new(|| std::array::from_fn(|i| ((i as f64 + 1.0).sin().abs() * 4_294_967_296.0) as u32));
+        let m: [u32; 16] = std::array::from_fn(|i| u32::from_le_bytes([block[4 * i], block[4 * i + 1], block[4 * i + 2], block[4 * i + 3]]));
+        let [mut a, mut b, mut c, mut d] = self.state;
         for i in 0..64 {
             let (f, g) = match i / 16 {
                 0 => ((b & c) | (!b & d), i),
@@ -68,22 +111,96 @@ pub fn md5_hex(data: &[u8]) -> String {
                 2 => (b ^ c ^ d, (3 * i + 5) % 16),
                 _ => (c ^ (b | !d), (7 * i) % 16),
             };
-            let f = f.wrapping_add(a).wrapping_add(k[i]).wrapping_add(m[g]);
+            let f = f.wrapping_add(a).wrapping_add(K[i]).wrapping_add(m[g]);
             a = d;
             d = c;
             c = b;
             b = b.wrapping_add(f.rotate_left(S[i]));
         }
-        a0 = a0.wrapping_add(a);
-        b0 = b0.wrapping_add(b);
-        c0 = c0.wrapping_add(c);
-        d0 = d0.wrapping_add(d);
+        for (s, v) in self.state.iter_mut().zip([a, b, c, d]) {
+            *s = s.wrapping_add(v);
+        }
     }
-    let mut out = Vec::with_capacity(16);
-    for v in [a0, b0, c0, d0] {
-        out.extend_from_slice(&v.to_le_bytes());
+}
+
+/// The MD5 of `data` as lowercase hex.
+pub fn md5_hex(data: &[u8]) -> String {
+    let mut m = Md5::new();
+    m.update(data);
+    hex(&m.finish())
+}
+
+/// The streaming form of [`verify_body`]: a download is fed to it piece by piece and compared at
+/// the end.
+pub(crate) struct Running {
+    want: String,
+    how: How,
+}
+
+enum How {
+    Sha256(Sha256),
+    Md5(Md5),
+    /// A multipart ETag: the MD5 of the parts' MD5s, for parts of `part` bytes.
+    Parts { part: u64, left: u64, one: Md5, all: Md5, count: u64 },
+    Length,
+}
+
+impl Running {
+    /// `checksum` is the store's SHA-256 of the whole object, `part` the part size this code
+    /// recorded when it uploaded the object in parts. A multipart object without that record was
+    /// cut up by someone else, and its ETag cannot be recomputed: only its length is checked.
+    pub(crate) fn new(checksum: Option<&str>, etag: &str, part: Option<u64>) -> Self {
+        // A checksum ending in `-<n>` is of the parts, not of the content.
+        if let Some(want) = checksum.filter(|c| !c.contains('-')) {
+            return Self { want: want.to_owned(), how: How::Sha256(Sha256::new()) };
+        }
+        let want = etag.trim_matches('"').to_ascii_lowercase();
+        let is_md5 = |h: &str| h.len() == 32 && h.bytes().all(|c| c.is_ascii_hexdigit());
+        let how = match (want.split_once('-'), part) {
+            (None, _) if is_md5(&want) => How::Md5(Md5::new()),
+            (Some((h, n)), Some(part)) if is_md5(h) && n.parse::<u64>().is_ok() && part > 0 => {
+                How::Parts { part, left: part, one: Md5::new(), all: Md5::new(), count: 0 }
+            }
+            _ => How::Length,
+        };
+        Self { want, how }
     }
-    hex(&out)
+
+    pub(crate) fn update(&mut self, mut data: &[u8]) {
+        match &mut self.how {
+            How::Sha256(h) => h.update(data),
+            How::Md5(m) => m.update(data),
+            How::Parts { part, left, one, all, count } => {
+                while !data.is_empty() {
+                    let n = data.len().min(usize::try_from(*left).unwrap_or(usize::MAX));
+                    one.update(&data[..n]);
+                    data = &data[n..];
+                    *left -= n as u64;
+                    if *left == 0 {
+                        all.update(&std::mem::replace(one, Md5::new()).finish());
+                        (*count, *left) = (*count + 1, *part);
+                    }
+                }
+            }
+            How::Length => {}
+        }
+    }
+
+    pub(crate) fn finish(self) -> Result<Check, String> {
+        let (got, ok) = match self.how {
+            How::Sha256(h) => (base64(&h.finalize()), Check::Sha256),
+            How::Md5(m) => (hex(&m.finish()), Check::Md5Etag),
+            How::Parts { part, left, one, mut all, mut count } => {
+                if left < part {
+                    all.update(&one.finish());
+                    count += 1;
+                }
+                (format!("{}-{count}", hex(&all.finish())), Check::Md5Etag)
+            }
+            How::Length => return Ok(Check::Unverified),
+        };
+        if got == self.want { Ok(ok) } else { Err(format!("integrity: the store said {} but the download hashes to {got}", self.want)) }
+    }
 }
 
 /// Check a GET body: against `content_length` (when the response had one), then against the
@@ -132,6 +249,36 @@ mod tests {
             assert_eq!(md5_hex(i.as_bytes()), o, "{i:?}");
         }
         assert_eq!(md5_hex(b"hello"), "5d41402abc4b2a76b9719d911017c592", "the ETag RustFS 1.0.4 gives for these five bytes");
+    }
+
+    #[test]
+    fn a_download_fed_in_any_pieces_is_checked_like_a_whole_body() {
+        let data: Vec<u8> = (0..1000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let whole = md5_hex(&data);
+        // Three parts of 400: the ETag a multipart upload of these bytes gets.
+        let digests: Vec<u8> = data.chunks(400).flat_map(|c| {
+            let mut m = Md5::new();
+            m.update(c);
+            m.finish()
+        }).collect();
+        let parts = format!("{}-3", md5_hex(&digests));
+        let sha = checksum_sha256(&data);
+        for piece in [1, 63, 64, 65, 399, 400, 401, 1000] {
+            let run = |checksum: Option<&str>, etag: &str, part: Option<u64>, data: &[u8]| {
+                let mut r = Running::new(checksum, etag, part);
+                data.chunks(piece).for_each(|c| r.update(c));
+                r.finish()
+            };
+            assert_eq!(run(Some(&sha), "x", None, &data), Ok(Check::Sha256), "{piece}");
+            assert_eq!(run(None, &whole, None, &data), Ok(Check::Md5Etag), "{piece}");
+            assert_eq!(run(None, &parts, Some(400), &data), Ok(Check::Md5Etag), "{piece}");
+            assert_eq!(run(None, &parts, None, &data), Ok(Check::Unverified), "parts cut by someone else");
+            let mut bad = data.clone();
+            bad[500] ^= 1;
+            assert!(run(None, &whole, None, &bad).is_err());
+            assert!(run(None, &parts, Some(400), &bad).is_err());
+            assert!(run(Some(&sha), "x", None, &bad).is_err());
+        }
     }
 
     #[test]

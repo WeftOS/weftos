@@ -23,6 +23,18 @@ pub(crate) fn read_regular(path: &Path, max: u64) -> std::result::Result<Vec<u8>
 
 pub(super) fn read_open_regular(file: std::fs::File, path: &Path, max: u64) -> std::result::Result<Vec<u8>, Option<Skip>> {
     use std::io::Read;
+    let len = check_open_regular(&file, path, max)?;
+    // One byte past the cap tells a file that grew after the stat from one that fits.
+    let mut data = Vec::with_capacity(len.min(max) as usize);
+    file.take(max.saturating_add(1)).read_to_end(&mut data).map_err(|_| None)?;
+    if data.len() as u64 > max {
+        return Err(Some(Skip::TooLarge));
+    }
+    Ok(data)
+}
+
+/// The checks of [`read_regular`] on an opened handle, and its length.
+pub(crate) fn check_open_regular(file: &std::fs::File, path: &Path, max: u64) -> std::result::Result<u64, Option<Skip>> {
     let on_handle = file.metadata().map_err(|_| None)?;
     let on_path = match std::fs::symlink_metadata(path) {
         Ok(m) => m,
@@ -44,13 +56,7 @@ pub(super) fn read_open_regular(file: std::fs::File, path: &Path, max: u64) -> s
     if on_handle.len() > max {
         return Err(Some(Skip::TooLarge));
     }
-    // One byte past the cap tells a file that grew after the stat from one that fits.
-    let mut data = Vec::with_capacity(on_handle.len().min(max) as usize);
-    file.take(max + 1).read_to_end(&mut data).map_err(|_| None)?;
-    if data.len() as u64 > max {
-        return Err(Some(Skip::TooLarge));
-    }
-    Ok(data)
+    Ok(on_handle.len())
 }
 
 /// PEM/OpenSSH private key material, whatever the file is called.
