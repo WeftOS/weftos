@@ -91,6 +91,8 @@ describe('the headless agent', () => {
     expect(allowed.filter((tool) => /push|^Bash$|^Bash\(git:\*\)$|^Bash\(\*/.test(tool))).toEqual([]);
     expect(args.join(' ')).not.toContain('dangerously');
     expect(args).toContain('--restricted');
+    const { sandbox } = JSON.parse(args[args.indexOf('--settings') + 1]!);
+    expect(sandbox).toMatchObject({ enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false });
     expect(args[args.indexOf('--permission-mode') + 1]).toBe('dontAsk');
     expect(args.slice(args.indexOf('--disallowed-tools'))).toContain('Bash(git push:*)');
   });

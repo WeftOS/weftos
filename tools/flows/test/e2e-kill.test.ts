@@ -36,6 +36,7 @@ async function rig(scenario: object, env: Record<string, string> = {}) {
     WEFT_FLOWS_BOARD_SCRIPT: join(FLOWS_DIR, 'test/fixtures/stub-board.mjs'),
     WEFT_FLOWS_DAEMON_SOCKET: daemon.socket,
     WEFT_FLOWS_PROJECT_ID: PROJECT_ID,
+    WEFT_FLOWS_OWNER_PIN: join(dir, 'owner.pub'),
     WORKFLOW_RVF_BINARY: rvfBinary(),
     ...env,
   };
@@ -75,7 +76,7 @@ async function rig(scenario: object, env: Record<string, string> = {}) {
   const approve = () => {
     const record = run()!;
     const sha = record.pending!.sha;
-    const signature = signApproval(privatePem, PASSPHRASE, { runId: record.runId, cardId: CARD_ID, action: 'approve', sha });
+    const signature = signApproval(privatePem, PASSPHRASE, { runId: record.runId, cardId: CARD_ID, action: 'approve', sha, target: TARGET });
     submit(stateDir, { type: 'approval', card: CARD_ID, signal: { action: 'approve', sha, signature } });
   };
   const start = () => submit(stateDir, { type: 'start', card: CARD_ID });

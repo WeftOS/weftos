@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { FatalError, RetryableError } from 'workflow';
 import type { JobKind, JobResult, JobSpec } from '../jobs/types.js';
 import type { ChainEntry } from '../lib/chain.js';
-import { OWNER_PUBLIC_KEY_PATH, verifyApproval, type ApprovalAction, type ApprovalSignal } from '../lib/approval.js';
+import {
+  OWNER_PUBLIC_KEY_PATH, pinnedOwnerKey, verifyApproval, type ApprovalAction, type ApprovalSignal,
+} from '../lib/approval.js';
 import { hasPauseMark } from '../lib/card.js';
 import { fillGates, loadGates } from '../lib/gates.js';
 import {
@@ -12,7 +14,7 @@ import {
   mergeIntoTarget, protectedTouched, readFromBranch, type MergeResult,
 } from '../lib/git.js';
 import { agentPrompt } from '../lib/prompts.js';
-import type { RunSeed } from '../lib/runs.js';
+import type { RunRecord, RunSeed } from '../lib/runs.js';
 import { exec } from '../lib/exec.js';
 import { isRefused, Refused } from '../refuse.js';
 import { removeCiLane } from '../jobs/ci-gates.js';
@@ -227,26 +229,33 @@ export async function requestApproval(runId: string, sha: string, notice: string
   );
 }
 
-/** Verifies the signature against the key committed on the target branch. */
+/** Why this signal does not approve `sha` for this run, or an empty string. */
+async function signatureProblem(run: RunRecord, runId: string, sha: string, signal: ApprovalSignal): Promise<string> {
+  const { config } = getContext();
+  if (signal?.sha !== sha) return `signed for ${String(signal?.sha)}, not ${sha}`;
+  if (run.targetBranch !== config.target) {
+    return `the run names target "${run.targetBranch}", the host serves "${config.target}"`;
+  }
+  try {
+    const committed = await readFromBranch(config.repo, config.target, OWNER_PUBLIC_KEY_PATH);
+    const publicKey = pinnedOwnerKey(committed, config.ownerPin);
+    const subject = { runId, cardId: run.cardId, action: signal.action, sha, target: config.target };
+    return verifyApproval(publicKey, subject, signal.signature) ? '' : 'the signature does not verify';
+  } catch (error) {
+    return String(error);
+  }
+}
+
+/** Verifies the signature against the owner's pinned key. */
 export async function checkApproval(
   runId: string,
   sha: string,
   signal: ApprovalSignal,
 ): Promise<{ ok: true; action: ApprovalAction } | { ok: false; reason: string }> {
   'use step';
-  const { runs, config } = getContext();
+  const { runs } = getContext();
   const run = runs.require(runId);
-  let reason = '';
-  if (signal?.sha !== sha) reason = `signed for ${String(signal?.sha)}, not ${sha}`;
-  else {
-    try {
-      const publicKey = await readFromBranch(config.repo, run.targetBranch, OWNER_PUBLIC_KEY_PATH);
-      const subject = { runId, cardId: run.cardId, action: signal.action, sha };
-      if (!verifyApproval(publicKey, subject, signal.signature)) reason = 'the signature does not verify';
-    } catch (error) {
-      reason = String(error);
-    }
-  }
+  const reason = await signatureProblem(run, runId, sha, signal);
   await record({
     kind: 'flow.approval',
     entries: [
@@ -266,12 +275,15 @@ export async function checkApproval(
 }
 checkApproval.maxRetries = 20;
 
-export async function mergeLane(runId: string, sha: string): Promise<MergeResult> {
+export async function mergeLane(runId: string, sha: string, signal: ApprovalSignal): Promise<MergeResult> {
   'use step';
   const { runs, config } = getContext();
   return fatal(async () => {
     const run = runs.require(runId);
     assertMergeTarget(run.targetBranch);
+    // The recorded result of checkApproval sits in a local store, so it is not proof.
+    const unsigned = signal?.action === 'approve' ? await signatureProblem(run, runId, sha, signal) : 'not an approval';
+    if (unsigned) return { ok: false, reason: unsigned } as const;
     if ((await git(run.worktree!, 'rev-parse', 'HEAD')) !== sha) {
       return { ok: false, reason: 'the lane branch moved after it was approved' } as const;
     }

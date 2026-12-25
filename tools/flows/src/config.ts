@@ -24,6 +24,8 @@ export interface Settings {
   agentModel: string;
   claudeBin: string;
   ownerKey: string;
+  /** The owner's public key, pinned outside the repository. */
+  ownerPin: string;
   rvfBinary?: string;
 }
 
@@ -73,6 +75,7 @@ export async function loadSettings(env: NodeJS.ProcessEnv, repoFlag?: string): P
     agentModel: env.WEFT_FLOWS_MODEL ?? 'sonnet',
     claudeBin: env.WEFT_FLOWS_CLAUDE ?? 'claude',
     ownerKey: resolve(env.WEFT_FLOWS_OWNER_KEY ?? join(homedir(), '.config', 'weftos', 'flow-owner.key')),
+    ownerPin: resolve(env.WEFT_FLOWS_OWNER_PIN ?? join(homedir(), '.config', 'weftos', 'flow-owner.pub')),
     rvfBinary: env.WORKFLOW_RVF_BINARY,
   };
 }

@@ -53,7 +53,7 @@ async function rig(scenario: object = {}, card: StubCard = {}, extra: Partial<Se
       throw new Error(`${error.message}; run=${JSON.stringify(run())}; logs=${logs.join(' | ')}`);
     });
   const signed = (record: RunRecord, action: ApprovalAction, change: Partial<ApprovalSubject> = {}) => {
-    const subject = { runId: record.runId, cardId: CARD_ID, action, sha: record.pending!.sha, ...change };
+    const subject = { runId: record.runId, cardId: CARD_ID, action, sha: record.pending!.sha, target: TARGET, ...change };
     return { type: 'approval' as const, card: CARD_ID, signal: { action, sha: subject.sha, signature: signApproval(privatePem, PASSPHRASE, subject) } };
   };
   const kinds = () => stub.jobs().map((job) => job.kind);

@@ -6,6 +6,9 @@ import type { RunRegistry } from '../lib/runs.js';
 
 export interface StepConfig {
   repo: string;
+  /** The host's `--target`. Run records on disk must agree with it. */
+  target: string;
+  ownerPin: string;
   worktreesDir: string;
   agentLauncher: LauncherName;
   gateLauncher: LauncherName;

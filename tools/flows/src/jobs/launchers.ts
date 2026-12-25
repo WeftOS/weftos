@@ -21,6 +21,14 @@ export const REVIEW_SCHEMA = {
   additionalProperties: false,
 };
 
+/**
+ * The OS sandbox. Permission rules match command text, so `git log --output=…`
+ * would write any file the user can; the sandbox refuses it outside the worktree.
+ */
+const SANDBOX = {
+  sandbox: { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false },
+};
+
 /** The headless agent's argv. The prompt goes in on stdin. */
 export function claudeArgs(spec: JobSpec): string[] {
   const review = spec.kind === 'review';
@@ -30,6 +38,7 @@ export function claudeArgs(spec: JobSpec): string[] {
     '--model', spec.model ?? 'sonnet',
     // Ignores user, project and local settings, so no saved rule widens the list.
     '--restricted',
+    '--settings', JSON.stringify(SANDBOX),
     '--strict-mcp-config',
     '--permission-mode', 'dontAsk',
     '--tools', review ? 'Read,Glob,Grep,Bash' : 'Read,Edit,Write,Glob,Grep,Bash',

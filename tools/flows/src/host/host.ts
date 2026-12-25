@@ -84,6 +84,8 @@ export class FlowHost {
       const jobs = new JobTable(join(settings.stateDir, 'jobs'), join(settings.codeDir, 'dist/jobs/runner.js'));
       const context: FlowContext = {
         config: {
+          target,
+          ownerPin: settings.ownerPin,
           repo: settings.repo,
           worktreesDir: settings.worktreesDir,
           agentLauncher,

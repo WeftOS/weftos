@@ -135,7 +135,7 @@ export async function workItemV1(input: WorkItemInput): Promise<{ outcome: WorkI
         return { outcome: 'rejected' };
       }
       await pauseGate();
-      const merged = await steps.mergeLane(runId, checked.sha);
+      const merged = await steps.mergeLane(runId, checked.sha, signal);
       if (merged.ok) {
         await steps.endRun(runId, 'done', `merged ${checked.sha} as ${merged.commit}`);
         return { outcome: 'done' };

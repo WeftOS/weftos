@@ -3,7 +3,8 @@
 **Date**: 2026-12-25
 **Status**: Accepted (2026-12-25, owner: "ok lets build this thing and try it", "convert to accepted"), with D2 amended to
 allow a card without a goal by override.
-**Updated**: 2026-12-25 (accepted; D2 goal override; D6 signing confirmed by the owner; review fixes noted).
+**Updated**: 2026-12-25 (accepted; D2 goal override; D6 signing confirmed by the owner; review fixes noted;
+D6 hardened after the release signing review).
 **Implementation**: on `feat/dev-flows` (not pushed), on top of PR #43 and its review fixes (`0e4024d38`). `work-item@1` merged
 its first real card (`weft-cron-add-params`, `604d2c54c`) on 2026-12-25 after the owner signed it. `goal@1` and `research@1`
 are not built.
@@ -64,9 +65,18 @@ retries the signal.
 ### D6. Approvals are signed
 
 Resuming a hook is not an approval, because anything on the machine can reach the store's server. An approval is an
-Ed25519 signature over run id, card id, action and commit SHA, checked in a step against the owner's public key on the
-target branch. Signing must need a human action (passphrase, keychain prompt or hardware key), because lanes run as the
-same user.
+Ed25519 signature over run id, card id, action, commit SHA and target branch. It is checked twice: when the signal
+arrives, and again inside the merge step, because a recorded step result sits in a local store and is not proof. The
+target must be the host's `--target`. The public key on the target branch must equal the copy the owner pins outside the
+repository (`~/.config/weftos/flow-owner.pub`, written by `keygen`), so a commit cannot swap it. Signing must need a
+human action (passphrase, keychain prompt or hardware key), because lanes run as the same user.
+
+Lane agents run with Claude Code's OS sandbox on. Permission rules match command text only: `git log --output=<path>`
+passed them and wrote files outside the worktree until the sandbox was added (tested 2026-12-25).
+
+**What approval does not protect against:** any other process running as the owner. It can edit the flow host's built
+code, the pinned key, the run records or the git refs directly. A signature also does not expire: it stays valid for the
+same run, commit and target. Anything on the machine can still resume a hook or give a goal override.
 
 ### D7. What no flow does
 

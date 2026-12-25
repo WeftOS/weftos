@@ -68,6 +68,8 @@ export function makeRepo(dir: string): { repo: string; privatePem: string } {
   );
   commitFile(repo, 'tools/flows/owner-approval.pub', publicPem, 'owner key');
   git(repo, 'checkout', '-q', 'master');
+  // The owner's pin, outside the repository.
+  writeFileSync(join(dir, 'owner.pub'), publicPem);
   return { repo, privatePem };
 }
 
@@ -167,6 +169,7 @@ export function testSettings(dir: string, repo: string, daemonSocket: string, ex
     agentModel: 'sonnet',
     claudeBin: join(dir, 'no-claude'),
     ownerKey: join(dir, 'owner.key'),
+    ownerPin: join(dir, 'owner.pub'),
     // Tests that open no World pass `rvfBinary: undefined`.
     rvfBinary: 'rvfBinary' in extra ? extra.rvfBinary : rvfBinary(),
     ...extra,
