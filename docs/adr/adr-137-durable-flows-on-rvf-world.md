@@ -87,16 +87,18 @@ One flow host process and one store per project. An RVF store takes one writer.
 
 ## Before a flow manages real work
 
-Found by reading PR #43. `0e4024d38` addresses 2 and 3 (not yet verified here); 1 and 4 are open.
+Found by reading PR #43. `0e4024d38` and `272ead174` address all four; tested on Linux (weftos-ci) only, not on macOS
+or with a power loss.
 
-1. **Restart.** `queue.ts` holds timers, retries and idempotency keys in memory, and `start()` re-queues nothing. The
-   restart test only reopens a finished run after a clean close. Re-queue open runs and waits at start.
-2. **Access.** `live_server.rs` routes have no access check, including `/v1/events` and `/v1/shutdown`.
-3. **Writes.** `persist_state` in `live_world.rs` makes four separate synced metadata writes (six when signing), each
-   carrying a whole value. They are not atomic together, and the file should grow about with the square of history.
-   Measure it.
-4. **Build and CI.** The crate is outside the root workspace and `scripts/build.sh`. PR #43's test jobs were skipped
-   after its diff gate failed, so the 20/20 conformance result is the PR's own.
+1. **Restart.** Met. `start()` re-queues open runs, waits and retries, in the process holding the store's host lock.
+   Steps run at least once: the step in flight at a kill runs again, except with `maxRetries = 0`, where the run sees it
+   as failed. Idempotency keys are still in memory only. If only the store server dies, restart the host.
+2. **Access.** Met. Loopback only, bearer token and `Host` check on every route, discovery file 0600. Any process of the
+   same user can read the token, so D6's signed approvals are still needed.
+3. **Writes.** Met. The head record is the single commit point, and the store now compacts (it reached 2.48 GB at 300
+   runs before, 34 MB after). Copy-on-write children are never compacted.
+4. **Build and CI.** `scripts/build.sh workflow-rvf` builds, tests and lints the crate and packages. It is not yet in
+   GitHub CI, and PR #43 still needs the owner's diff-gate approvals.
 
 ## Kill tests
 
