@@ -10,6 +10,7 @@ use super::conflict::{ConflictKind, RemoteBytes, record};
 use super::index::{Entry, Index, Local, Placement, is_exec, local_state, mtime_ns};
 use super::links;
 use super::materialise::place_file;
+use super::mounts::Mounts;
 use super::remote::{self, Listing, attrs_of, fetch_to_cas};
 use super::xfer::{Checkpoint, run_jobs};
 use super::{DownReport, DriveError, Options, Result, Rules, SkipWhy, Skipped, log_event};
@@ -44,6 +45,8 @@ struct Ctx<'a> {
     max: u64,
     /// Links in the store become links here: not in a scoped view, nor where there are none.
     links: bool,
+    /// Folders nothing is done under.
+    mounts: Mounts,
 }
 
 pub(crate) fn apply_remote<B: ObjectBackend + ?Sized>(
@@ -74,18 +77,29 @@ pub(crate) fn apply_listing<B: ObjectBackend + ?Sized>(
     gone: Vec<String>,
     rep: &mut DownReport,
 ) -> Result<()> {
+    rep.skipped.append(&mut listing.skipped);
+    let mounts = Mounts::settle(dest, index);
+    mounts.note_recorded(index);
+    let ctx = Ctx { dest, cas: Cas::for_drive(dest, opts.shared_cas.as_deref()), listing, links: links::SUPPORTED && !rules.is_guarded(), rules, max: opts.limits.max_file, mounts };
+    let applied = apply_to(b, &ctx, index, opts, gone, rep);
+    // Whether or not the run got through: what it came across is remembered and said.
+    ctx.mounts.remember(index);
+    rep.skipped.extend(ctx.mounts.report(&ctx.rules));
+    applied
+}
+
+fn apply_to<B: ObjectBackend + ?Sized>(b: &B, ctx: &Ctx<'_>, index: &mut Index, opts: &Options, gone: Vec<String>, rep: &mut DownReport) -> Result<()> {
+    let dest = ctx.dest;
     let bucket = index.bucket.clone();
     let prefix = index.prefix.clone();
-    rep.skipped.append(&mut listing.skipped);
-    let ctx = Ctx { dest, cas: Cas::for_drive(dest, opts.shared_cas.as_deref()), listing, links: links::SUPPORTED && !rules.is_guarded(), rules, max: opts.limits.max_file };
     let known: HashMap<String, String> =
         index.entries.values().filter(|e| !e.hash.is_empty()).map(|e| (e.etag.clone(), e.hash.clone())).collect();
 
     // A delete whose name is in the way of an arriving one (renamed by case only, or a file that
     // became a folder or the other way round) goes first, or it would take the new file with it.
-    let (first, late) = in_the_way(&ctx, index, gone);
-    apply_deletes(b, &ctx, index, first, rep)?;
-    let jobs = plan(&ctx, index, rep);
+    let (first, late) = in_the_way(ctx, index, gone);
+    apply_deletes(b, ctx, index, first, rep)?;
+    let jobs = plan(ctx, index, rep);
     let mut checkpoint = Checkpoint::new();
     run_jobs(
         jobs,
@@ -119,10 +133,10 @@ pub(crate) fn apply_listing<B: ObjectBackend + ?Sized>(
                         rep.bytes_fetched += bytes;
                     }
                     for (rel, attrs) in rels.iter().zip(attrs) {
-                        fetched(&ctx, index, rel, &hash, attrs, rep)?;
+                        fetched(ctx, index, rel, &hash, attrs, rep)?;
                     }
                 }
-                (Job::Mode(rel), Done::Mode(Some(attrs))) => mode_apply(&ctx, index, &rel, attrs, rep)?,
+                (Job::Mode(rel), Done::Mode(Some(attrs))) => mode_apply(ctx, index, &rel, attrs, rep)?,
                 (Job::Mode(_), Done::Mode(None)) => rep.unchanged += 1,
                 (Job::Fetch(rels), Done::Changed) => rep.skipped.extend(rels.iter().map(|rel| Skipped::new(rel, SkipWhy::Changed))),
                 _ => return Err(DriveError::Invalid("a transfer answered the wrong job".into())),
@@ -130,7 +144,7 @@ pub(crate) fn apply_listing<B: ObjectBackend + ?Sized>(
             checkpoint.tick(|| index.save(dest))
         },
     )?;
-    apply_deletes(b, &ctx, index, late, rep)
+    apply_deletes(b, ctx, index, late, rep)
 }
 
 /// Everything that can be settled from the listing, the index and a `stat`; the rest becomes jobs.
@@ -142,6 +156,9 @@ fn plan(ctx: &Ctx<'_>, index: &mut Index, rep: &mut DownReport) -> Vec<Job> {
     for (rel, meta) in &ctx.listing.objects {
         if index.conflicts.contains_key(rel) {
             rep.open_conflicts += 1;
+            continue;
+        }
+        if ctx.mounts.holding(rel) {
             continue;
         }
         let entry = index.entries.get(rel);
@@ -241,6 +258,9 @@ fn fetched(ctx: &Ctx<'_>, index: &mut Index, rel: &str, hash: &str, attrs: Objec
         rep.skipped.push(Skipped::new(rel, SkipWhy::Symlink));
         return Ok(());
     }
+    if ctx.mounts.holding_now(rel) {
+        return Ok(());
+    }
     // Neither read nor written through a link: what is behind it may not be in this drive.
     if crate::share::join_under(dest, rel).is_err() {
         rep.skipped.push(Skipped::io(rel, UNDER_A_LINK));
@@ -335,6 +355,9 @@ fn mode_apply(ctx: &Ctx<'_>, index: &mut Index, rel: &str, remote: ObjectAttrs, 
     let dest = ctx.dest;
     let stamp = ctx.listing.stamps.get(rel).map_or("", String::as_str);
     let Some(e) = index.entries.get(rel).cloned() else { return Ok(()) };
+    if ctx.mounts.holding_now(rel) {
+        return Ok(());
+    }
     // A look by key has no stamp: the old one stays, and the next listing compares against it.
     let stamp = if stamp.is_empty() { e.stamp.as_str() } else { stamp };
     let mut next = Entry { stamp: stamp.to_owned(), ..e.clone() };

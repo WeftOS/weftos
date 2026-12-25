@@ -22,6 +22,7 @@ use super::index::{Index, Placement, lock_drive};
 use super::push::{Job, apply, work};
 use super::scan::{Change, ChangeKind, held_by_store_file};
 use super::scan_paths::{Dirty, scan_dirty};
+use super::mounts::Mounts;
 use super::xfer::{Checkpoint, run_jobs};
 use super::{DriveError, Filter, Options, Result, SkipWhy, Skipped};
 use crate::backend::ObjectBackend;
@@ -139,9 +140,14 @@ fn order(changes: Vec<Change>) -> (Vec<Change>, Vec<Change>) {
 
 #[allow(clippy::too_many_arguments)]
 fn up<B: ObjectBackend + ?Sized>(b: &B, dest: &Path, index: &mut Index, opts: &Options, dirty: &Dirty, planned: &mut Planned<'_>, idle: &mut bool, rep: &mut UpReport) -> Result<()> {
-    let s = scan_dirty(dest, index, &opts.limits, &opts.rules(dest)?, dirty)?;
+    let rules = opts.rules(dest)?;
+    let held_before = index.mounts.clone();
+    let mounts = Mounts::settle(dest, index);
+    mounts.note_recorded(index);
+    let s = scan_dirty(dest, index, &opts.limits, &rules, dirty, &mounts)?;
+    mounts.remember(index);
     planned(index, &s.changes)?;
-    *idle = matches!(dirty, Dirty::Paths(_)) && s.changes.is_empty() && s.touched.is_empty();
+    *idle = matches!(dirty, Dirty::Paths(_)) && s.changes.is_empty() && s.touched.is_empty() && held_before == index.mounts;
     for (p, size, mt) in &s.touched {
         index.touch(p, *size, *mt);
     }
@@ -173,11 +179,15 @@ fn up<B: ObjectBackend + ?Sized>(b: &B, dest: &Path, index: &mut Index, opts: &O
             let entry = index.entries.get(&change.path).cloned();
             jobs.push(Job { change, entry });
         }
-        let store = super::push::Store { backend: b, dest, bucket: &bucket, prefix: &prefix, device: &device, max_file: opts.limits.max_file, guarded: opts.filter == Filter::Guarded };
+        let store = super::push::Store { backend: b, dest, mounts: &mounts, bucket: &bucket, prefix: &prefix, device: &device, max_file: opts.limits.max_file, guarded: opts.filter == Filter::Guarded };
         run_jobs(jobs, opts.jobs, |job| work(&store, job), |job, out| {
-            apply(dest, index, &job.change, out?, rep)?;
+            apply(dest, &mounts, index, &job.change, out?, rep)?;
             checkpoint.tick(|| index.save(dest))
         })?;
     }
+    // A mount can have appeared while the jobs ran.
+    mounts.remember(index);
+    rep.skipped.retain(|k| k.why != SkipWhy::MountPoint);
+    rep.skipped.extend(mounts.report(&rules));
     Ok(())
 }

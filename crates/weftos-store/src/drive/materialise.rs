@@ -9,6 +9,7 @@ use std::path::Path;
 use super::cas::Cas;
 use super::down::apply_remote;
 use super::index::{Index, lock_drive, mtime_ns};
+use super::mounts::Mounts;
 use super::tmp::{Live, remove_stale};
 use super::{DRIVE_DIR, DriveError, Options, Result, Skipped, TMP_PREFIX, norm_prefix};
 use crate::backend::ObjectAttrs;
@@ -95,7 +96,9 @@ pub fn sync_down_with<B: ObjectBackend + ?Sized>(backend: &B, dest: &Path, opts:
 }
 
 pub(crate) fn run_down<B: ObjectBackend + ?Sized>(backend: &B, dest: &Path, index: &mut Index, opts: &Options) -> Result<DownReport> {
-    let mut rep = DownReport { stale_tmp_removed: remove_stale(dest, opts.stale_tmp_age, opts.now.unwrap_or_else(std::time::SystemTime::now)), ..Default::default() };
+    let mounts = Mounts::of(dest);
+    let now = opts.now.unwrap_or_else(std::time::SystemTime::now);
+    let mut rep = DownReport { stale_tmp_removed: remove_stale(dest, opts.stale_tmp_age, now, |dir| mounts.enters(dir)), ..Default::default() };
     let r = apply_remote(backend, dest, index, opts, &mut rep);
     rep.sort();
     // The index is saved even when a fetch failed halfway: what was placed is recorded.
@@ -109,6 +112,9 @@ pub(crate) fn run_down<B: ObjectBackend + ?Sized>(backend: &B, dest: &Path, inde
 /// says so) as the link whose target the blob holds. `executable` makes the file 0755 (the CAS
 /// blob is shared by every path with these bytes, so the mode is set on the clone).
 pub(crate) fn place_file(dest: &Path, cas: &Cas, rel: &str, hash: &str, attrs: ObjectAttrs) -> Result<(u64, u64)> {
+    if Mounts::of(dest).holding_now(rel) {
+        return Err(DriveError::Invalid(format!("{rel}: under a mount point")));
+    }
     let target = crate::share::join_under(dest, rel).map_err(|e| DriveError::Invalid(e.to_string()))?;
     if attrs.symlink {
         super::links::place_link(&target, &std::fs::read(cas.blob(hash)?)?)?;

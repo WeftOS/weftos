@@ -58,6 +58,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `weft cron add` sends the fields the daemon accepts; the daemon always rejected the old ones.
+- A drive did not notice something mounted on one of its folders: a sync could upload the mounted
+  files, delete the entries synced before, or write into the mounted file system, and unmounting
+  could look like a mass delete. A folder on another device than the drive's root is now held by
+  every drive operation and not walked, and runs report it as not synced (`mount_point`) unless
+  `.weftignore` names it. The index remembers it, so the empty folder an unmount can leave deletes
+  nothing until the synced files are back or the folder is removed. Unix only; a bind mount from
+  the drive's own file system has the same device number and is not noticed.
 - A drive pull now lists the files it recorded but did not write because of the folder's selection
   (`not_placed`). They were counted as `unchanged`.
 - A file renamed by case only on the store (`readme.md` to `Readme.md`) was deleted from a drive on a

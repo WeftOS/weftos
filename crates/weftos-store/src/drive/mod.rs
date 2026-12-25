@@ -37,6 +37,7 @@ mod links;
 pub mod image;
 mod index;
 mod materialise;
+mod mounts;
 mod pool;
 mod push;
 mod remote;
@@ -94,6 +95,8 @@ mod tests_rig;
 mod tests_clash;
 #[cfg(test)]
 mod tests_resolve;
+#[cfg(all(test, unix))]
+mod tests_mounts;
 #[cfg(all(test, feature = "rustfs"))]
 mod live_hardening;
 
@@ -202,6 +205,8 @@ pub enum SkipWhy {
     Io,
     /// A scoped view's deny pattern (`view::ViewSpec::deny`).
     Denied,
+    /// A mount point, or a folder that was one and is now without its files: held, see `mounts`.
+    MountPoint,
 }
 
 impl SkipWhy {

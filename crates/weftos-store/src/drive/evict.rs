@@ -5,6 +5,7 @@ use std::path::Path;
 
 use super::cas::{Cas, prune_empty_parents};
 use super::index::{Entry, Index, Local, Placement, local_state, lock_drive};
+use super::mounts::Mounts;
 use super::{DriveError, Options, Result, Skipped, log_event};
 
 /// Outcome of [`evict`] or [`evict_lru_to_budget`].
@@ -30,13 +31,14 @@ pub fn evict(dest: &Path, paths: &[String], opts: &Options) -> Result<EvictRepor
     let mut index = Index::load(dest)?
         .ok_or_else(|| DriveError::Invalid(format!("{} is not a drive", dest.display())))?;
     let mut rep = EvictReport::default();
+    let mounts = Mounts::settle(dest, &mut index);
     let mut picks: Vec<String> = Vec::new();
     for rel in paths {
-        if !picks.contains(rel) && evictable(dest, &index, rel, opts.limits.max_file, &mut rep) {
+        if !picks.contains(rel) && !mounts.holding_now(rel) && evictable(dest, &index, rel, opts.limits.max_file, &mut rep) {
             picks.push(rel.clone());
         }
     }
-    commit_evict(dest, &mut index, picks, opts, &mut rep)?;
+    commit_evict(dest, &mut index, &mounts, picks, opts, &mut rep)?;
     Ok(rep)
 }
 
@@ -47,21 +49,24 @@ pub fn evict_lru_to_budget(dest: &Path, budget_bytes: u64, opts: &Options) -> Re
     let _lock = lock_drive(dest)?;
     let mut index = Index::load(dest)?
         .ok_or_else(|| DriveError::Invalid(format!("{} is not a drive", dest.display())))?;
+    let mounts = Mounts::settle(dest, &mut index);
+    // What sits under a mount cannot be freed, and is not counted against the budget.
     let mut hydrated_bytes: u64 = index
         .entries
-        .values()
-        .filter(|e| e.placement != Placement::Virtual)
-        .map(|e| e.size)
+        .iter()
+        .filter(|(rel, e)| e.placement != Placement::Virtual && !mounts.holding(rel))
+        .map(|(_, e)| e.size)
         .sum();
     let mut rep = EvictReport::default();
     if hydrated_bytes <= budget_bytes {
+        rep.refused.extend(mounts.report(&opts.rules(dest)?));
         return Ok(rep);
     }
     let mut candidates: Vec<(u64, String)> = index
         .entries
         .iter()
         .filter(|(rel, e)| {
-            e.placement == Placement::Hydrated && !e.link && !index.conflicts.contains_key(*rel)
+            e.placement == Placement::Hydrated && !e.link && !index.conflicts.contains_key(*rel) && !mounts.holding(rel)
         })
         .map(|(rel, e)| (e.last_accessed_ms, rel.clone()))
         .collect();
@@ -77,7 +82,7 @@ pub fn evict_lru_to_budget(dest: &Path, budget_bytes: u64, opts: &Options) -> Re
             picks.push(rel);
         }
     }
-    commit_evict(dest, &mut index, picks, opts, &mut rep)?;
+    commit_evict(dest, &mut index, &mounts, picks, opts, &mut rep)?;
     Ok(rep)
 }
 
@@ -109,6 +114,9 @@ fn clean(
     entry: &Entry,
     max_file: u64,
 ) -> std::result::Result<(), &'static str> {
+    if Mounts::of(dest).holding_now(rel) {
+        return Err("under a mount point");
+    }
     // A symlinked parent would make the unlink remove a file outside this tree.
     let path = crate::share::join_under(dest, rel).map_err(|_| "path goes through a symlink")?;
     match local_state(dest, rel, Some(entry), max_file, false) {
@@ -158,12 +166,19 @@ fn free_blobs(cas: &Cas, index: &Index, gone: Vec<(String, u64)>, rep: &mut Evic
 fn commit_evict(
     dest: &Path,
     index: &mut Index,
+    mounts: &Mounts,
     picks: Vec<String>,
     opts: &Options,
     rep: &mut EvictReport,
 ) -> Result<()> {
     let max_file = opts.limits.max_file;
+    let known = index.mounts.len();
+    mounts.remember(index);
+    rep.refused.extend(mounts.report(&opts.rules(dest)?));
     if picks.is_empty() {
+        if index.mounts.len() != known {
+            index.save(dest)?;
+        }
         return Ok(());
     }
     let before: Vec<(String, Entry)> = picks

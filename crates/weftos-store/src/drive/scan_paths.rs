@@ -6,7 +6,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use super::index::Index;
-use super::scan::{ChangeKind, Scan, Walk, scan_with};
+use super::mounts::{Mounts, probe};
+use super::scan::{ChangeKind, Scan, Walk, scan_held};
 use super::{IGNORE_FILE, Result, Rules, SkipWhy, Skipped};
 use crate::overlay::validate_key;
 use crate::share::Limits;
@@ -80,10 +81,11 @@ pub(crate) fn scan_dirty(
     limits: &Limits,
     rules: &Rules,
     dirty: &Dirty,
+    mounts: &Mounts,
 ) -> Result<Scan> {
     match dirty {
-        Dirty::Tree => scan_with(dest, index, limits, rules),
-        Dirty::Paths(paths) => scan_paths(dest, index, limits, rules, paths),
+        Dirty::Tree => scan_held(dest, index, limits, rules, mounts),
+        Dirty::Paths(paths) => scan_paths(dest, index, limits, rules, mounts, paths),
     }
 }
 
@@ -92,9 +94,10 @@ fn scan_paths(
     index: &Index,
     limits: &Limits,
     rules: &Rules,
+    mounts: &Mounts,
     paths: &BTreeSet<String>,
 ) -> Result<Scan> {
-    let mut walk = Walk::new(dest, index, limits, rules);
+    let mut walk = Walk::new(dest, index, limits, rules, mounts);
     let mut disk = Disk::default();
     let mut queue: Vec<String> = paths.iter().cloned().collect();
     let mut handled = BTreeSet::new();
@@ -114,36 +117,36 @@ fn scan_paths(
         {
             continue;
         }
-        match disk.find(dest, &rel)? {
-            Found::Here(md) => {
-                if walk.entry(&rel, &md)? {
+        match disk.find(dest, mounts, &rel)? {
+            Found::Here(md, dev) => {
+                if walk.entry(&rel, &md, dev)? {
                     walk.tree(dest.join(&rel), rel.clone())?;
                 }
             }
             // Renamed by case: the name on disk is looked at, the given one counts as gone.
             Found::Respelled(actual) => queue.push(actual),
-            Found::Gone => {}
+            Found::Gone | Found::Held => {}
             // There, under a spelling that cannot be told: read the folder above.
             Found::Unclear => match rel.rsplit_once('/') {
                 Some((above, _)) => queue.push(above.to_owned()),
-                None => return scan_with(dest, index, limits, rules),
+                None => return scan_held(dest, index, limits, rules, mounts),
             },
         }
         // A file that became a folder is named only by what is now under it.
         for (end, _) in rel.match_indices('/') {
             let above = &rel[..end];
-            match disk.find(dest, above)? {
+            match disk.find(dest, mounts, above)? {
                 // Left out with all in it, which the whole scan finds on its way down.
-                Found::Here(md) if md.is_dir() && rules.ignored(above, true) => {
-                    walk.entry(above, &md)?;
+                Found::Here(md, dev) if md.is_dir() && rules.ignored(above, true) => {
+                    walk.entry(above, &md, dev)?;
                 }
-                Found::Here(md) if md.is_dir() => {}
+                Found::Here(md, _) if md.is_dir() => {}
                 // A folder that became a file: the file is new too.
-                Found::Here(_) => queue.push(above.to_owned()),
+                Found::Here(..) => queue.push(above.to_owned()),
                 _ => {}
             }
             if let Some((k, _)) = index.entries.get_key_value(above)
-                && !matches!(disk.find(dest, above)?, Found::Here(ref md) if !md.is_dir())
+                && !matches!(disk.find(dest, mounts, above)?, Found::Here(ref md, _) if !md.is_dir())
             {
                 maybe_gone.insert(k.clone());
             }
@@ -174,7 +177,7 @@ fn scan_paths(
             .keys()
             .filter(|k| new.contains(&k.to_lowercase()))
         {
-            if !matches!(disk.find(dest, k)?, Found::Here(_)) {
+            if !matches!(disk.find(dest, mounts, k)?, Found::Here(..)) {
                 maybe_gone.insert(k.clone());
             }
         }
@@ -191,10 +194,13 @@ fn scan_paths(
 }
 
 enum Found {
-    Here(std::fs::Metadata),
+    /// The path and its device.
+    Here(std::fs::Metadata, u64),
     /// It is there under other case; this is the spelling on disk.
     Respelled(String),
     Gone,
+    /// It is a held folder or under one; the walk reports it.
+    Held,
     Unclear,
 }
 
@@ -204,7 +210,7 @@ enum Found {
 struct Disk(HashMap<PathBuf, BTreeSet<String>>);
 
 impl Disk {
-    fn find(&mut self, dest: &Path, rel: &str) -> Result<Found> {
+    fn find(&mut self, dest: &Path, mounts: &Mounts, rel: &str) -> Result<Found> {
         let mut at = dest.to_path_buf();
         let mut spelled = Vec::new();
         let mut respelled = false;
@@ -237,12 +243,16 @@ impl Disk {
             };
             at.push(&on_disk);
             spelled.push(on_disk);
+            // Before the next folder is listed: nothing under a mount is read.
+            if mounts.holding(&spelled.join("/")) {
+                return Ok(Found::Held);
+            }
         }
         if respelled {
             return Ok(Found::Respelled(spelled.join("/")));
         }
-        match std::fs::symlink_metadata(&at) {
-            Ok(md) => Ok(Found::Here(md)),
+        match probe(&at) {
+            Ok((md, dev)) => Ok(Found::Here(md, dev)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Found::Gone),
             Err(e) => Err(e.into()),
         }

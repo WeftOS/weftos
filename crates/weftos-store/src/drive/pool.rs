@@ -33,7 +33,7 @@ pub fn gc_pool(
     now: SystemTime,
 ) -> Result<PoolReport> {
     let mut rep = PoolReport {
-        temps_removed: remove_stale(root, min_age, now),
+        temps_removed: remove_stale(root, min_age, now, |_| true),
         ..PoolReport::default()
     };
     let mut blobs: Vec<(SystemTime, u64, PathBuf)> = Vec::new();

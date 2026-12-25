@@ -13,6 +13,7 @@ use super::links;
 use super::cas::prune_empty_parents;
 use super::tmp::Live;
 use super::index::{Entry, Index, OpenConflict, Placement, lock_drive, mtime_ns};
+use super::mounts::Mounts;
 use super::{DriveError, Result, TMP_PREFIX, append_jsonl, log_event, now_ms};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,9 +88,13 @@ fn file_above<'p>(dest: &Path, path: &'p str) -> Option<&'p str> {
 /// Clear the way to write a file at `path`: move aside the folder that is there, or the file where
 /// a folder above it must be. Nothing is lost: it takes a free name beside, returned, which the
 /// next whole `sync_up` sends.
-fn make_way(dest: &Path, index: &Index, path: &str) -> Result<Option<String>> {
+fn make_way(dest: &Path, mounts: &Mounts, index: &Index, path: &str) -> Result<Option<String>> {
     let folder = std::fs::symlink_metadata(dest.join(path)).is_ok_and(|m| m.is_dir());
     let Some(blocking) = file_above(dest, path).or_else(|| folder.then_some(path)) else { return Ok(None) };
+    // Moving the folder would take the mount with it.
+    if mounts.contains_point(blocking) {
+        return Err(DriveError::Invalid(format!("{blocking:?} holds a mount point, so it cannot be moved aside: unmount it first")));
+    }
     // An empty folder is simply removed.
     if std::fs::remove_dir(dest.join(blocking)).is_ok() {
         return Ok(None);
@@ -166,6 +171,11 @@ pub fn resolve(dest: &Path, path: &str, keep: Keep) -> Result<Option<String>> {
     let _lock = lock_drive(dest)?;
     let mut index = Index::load(dest)?.ok_or_else(|| DriveError::Invalid(format!("{} is not a drive", dest.display())))?;
     let c = index.conflicts.get(path).cloned().ok_or_else(|| DriveError::Invalid(format!("no open conflict on {path:?}")))?;
+    // Before any look below it.
+    let mounts = Mounts::look(dest, &index);
+    if mounts.holding_now(path) {
+        return Err(DriveError::Invalid(format!("{path:?} is under a mount point, so it cannot be resolved: unmount it first")));
+    }
     let target = crate::share::join_under(dest, path).map_err(|e| DriveError::Invalid(e.to_string()))?;
     let mut moved = None;
     match (keep, c.remote_etag.as_deref()) {
@@ -205,7 +215,7 @@ pub fn resolve(dest: &Path, path: &str, keep: Keep) -> Result<Option<String>> {
         }
         (Keep::Remote, Some(etag)) => {
             let copy = c.remote_copy.as_deref().ok_or_else(|| DriveError::Invalid("conflict has no remote copy".into()))?;
-            moved = make_way(dest, &index, path)?;
+            moved = make_way(dest, &mounts, &index, path)?;
             if c.remote_link {
                 links::place_link(&target, &links::target_of(&dest.join(copy))?)?;
             } else {

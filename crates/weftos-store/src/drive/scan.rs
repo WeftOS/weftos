@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use super::links::{self, digest_of};
 use super::index::{Entry, Index, Placement, is_exec, mtime_ns};
+use super::mounts::{Mounts, is_absent, probe};
 use super::{DRIVE_DIR, DriveError, Result, Rules, SkipWhy, Skipped, TMP_PREFIX, is_os_metadata};
 use crate::share::{Limits, Skip};
 
@@ -56,7 +57,12 @@ pub(crate) fn scan_guarded(dest: &Path, index: &Index, limits: &Limits) -> Resul
 }
 
 pub(crate) fn scan_with(dest: &Path, index: &Index, limits: &Limits, rules: &Rules) -> Result<Scan> {
-    let mut walk = Walk::new(dest, index, limits, rules);
+    scan_held(dest, index, limits, rules, &Mounts::look(dest, index))
+}
+
+/// [`scan_with`] for a run that keeps the held folders it came across.
+pub(crate) fn scan_held(dest: &Path, index: &Index, limits: &Limits, rules: &Rules, mounts: &Mounts) -> Result<Scan> {
+    let mut walk = Walk::new(dest, index, limits, rules, mounts);
     walk.tree(dest.to_path_buf(), String::new())?;
     walk.deleted(index.entries.iter());
     Ok(walk.finish())
@@ -69,6 +75,7 @@ pub(crate) struct Walk<'a> {
     index: &'a Index,
     limits: &'a Limits,
     rules: &'a Rules,
+    mounts: &'a Mounts,
     remote_copies: BTreeSet<&'a str>,
     pub out: Scan,
     /// Paths already judged.
@@ -78,9 +85,9 @@ pub(crate) struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
-    pub(crate) fn new(dest: &'a Path, index: &'a Index, limits: &'a Limits, rules: &'a Rules) -> Self {
+    pub(crate) fn new(dest: &'a Path, index: &'a Index, limits: &'a Limits, rules: &'a Rules, mounts: &'a Mounts) -> Self {
         let remote_copies = index.conflicts.values().filter_map(|c| c.remote_copy.as_deref()).collect();
-        Self { dest, index, limits, rules, remote_copies, out: Scan::default(), seen: BTreeSet::new(), folders: BTreeSet::new() }
+        Self { dest, index, limits, rules, mounts, remote_copies, out: Scan::default(), seen: BTreeSet::new(), folders: BTreeSet::new() }
     }
 
     /// Everything under the folder `dir`, whose path in the drive is `dir_rel`.
@@ -98,11 +105,15 @@ impl<'a> Walk<'a> {
                     continue;
                 }
                 let rel = if dir_rel.is_empty() { name } else { format!("{dir_rel}/{name}") };
-                let md = match std::fs::symlink_metadata(e.path()) {
-                    Ok(m) => m,
-                    Err(_) => continue, // vanished since read_dir
+                let (md, dev) = match probe(&e.path()) {
+                    Ok(found) => found,
+                    Err(err) if is_absent(&err) => continue, // vanished since read_dir
+                    Err(_) => {
+                        self.mounts.unreadable(&rel);
+                        continue;
+                    }
                 };
-                if self.entry(&rel, &md)? {
+                if self.entry(&rel, &md, dev)? {
                     stack.push((e.path(), rel));
                 }
             }
@@ -118,15 +129,19 @@ impl<'a> Walk<'a> {
     }
 
     /// Judge the entry at `rel`, once. `true`: a folder whose contents are to be walked.
-    pub(crate) fn entry(&mut self, rel: &str, md: &std::fs::Metadata) -> Result<bool> {
+    pub(crate) fn entry(&mut self, rel: &str, md: &std::fs::Metadata, dev: u64) -> Result<bool> {
         if !self.seen.insert(rel.to_owned()) {
             return Ok(false);
         }
         let (index, rules) = (self.index, self.rules);
         let ft = md.file_type();
+        // Asked before the ignore file: an ignored mount point is remembered too.
+        let held = ft.is_dir() && self.mounts.is_point(rel, dev);
         if rules.ignored(rel, ft.is_dir()) {
             // One entry stands for a whole folder, which is not walked.
             self.out.skipped.push(Skipped::new(&if ft.is_dir() { format!("{rel}/") } else { rel.to_owned() }, SkipWhy::Ignored));
+        } else if held {
+            // Not walked, and reported by `finish`.
         } else if ft.is_symlink() && (rules.is_guarded() || !links::SUPPORTED) {
             self.out.skipped.push(Skipped::new(rel, SkipWhy::Symlink));
         } else if ft.is_dir() {
@@ -170,7 +185,7 @@ impl<'a> Walk<'a> {
             }
             // A path that is now ignored is not a deleted one, wherever it was last seen.
             let here = self.seen.contains(rel) && !self.folders.contains(rel);
-            if !here && !self.index.conflicts.contains_key(rel) && !self.rules.ignored(rel, false) {
+            if !here && !self.index.conflicts.contains_key(rel) && !self.rules.ignored(rel, false) && !self.mounts.holding(rel) {
                 if crate::share::join_under(self.dest, rel).is_err() {
                     self.out.skipped.push(Skipped::io(rel, "a folder above it is now a symlink"));
                     continue;
@@ -182,6 +197,7 @@ impl<'a> Walk<'a> {
 
     pub(crate) fn finish(mut self) -> Scan {
         self.out.changes.sort_by(|a, b| a.path.cmp(&b.path));
+        self.out.skipped.extend(self.mounts.report(self.rules));
         self.out
     }
 }

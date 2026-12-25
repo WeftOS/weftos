@@ -50,6 +50,9 @@ pub(super) fn apply_deletes<B: ObjectBackend + ?Sized>(b: &B, ctx: &Ctx<'_>, ind
             rep.open_conflicts += 1;
             continue;
         }
+        if ctx.mounts.holding(&rel) {
+            continue;
+        }
         let entry = index.entries[&rel].clone();
         if entry.placement == Placement::Virtual && !present(dest, &rel) {
             index.entries.remove(&rel);

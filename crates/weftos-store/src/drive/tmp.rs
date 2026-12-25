@@ -51,12 +51,17 @@ fn is_live(p: &Path) -> bool {
 /// Remove regular files named `.drive.tmp.*` under `root` that are at least `age` old at `now` (by
 /// mtime) and not live. `now` is a parameter so a test can move the clock instead of sleeping.
 /// Walks real directories only: a symlink is never followed and never removed, so the walk cannot
-/// leave `root`. Returns how many files were removed; per-entry errors are skipped.
-pub(crate) fn remove_stale(root: &Path, age: Duration, now: SystemTime) -> usize {
+/// leave `root`, and only the directories `enter` allows. Returns how many files were removed;
+/// per-entry errors are skipped.
+pub(crate) fn remove_stale(root: &Path, age: Duration, now: SystemTime, enter: impl Fn(&Path) -> bool) -> usize {
     let mut removed = 0;
     let mut stack = vec![root.to_owned()];
     while let Some(dir) = stack.pop() {
-        removed += sweep(&dir, age, now, |sub| stack.push(sub));
+        removed += sweep(&dir, age, now, |sub| {
+            if enter(&sub) {
+                stack.push(sub);
+            }
+        });
     }
     removed
 }
