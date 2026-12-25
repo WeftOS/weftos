@@ -4,7 +4,9 @@
 **Status**: Accepted (2026-12-25, owner: "ok lets build this thing and try it", "convert to accepted"), with D2 amended to
 allow a card without a goal by override.
 **Updated**: 2026-12-25 (accepted; D2 goal override; D6 signing confirmed by the owner; review fixes noted).
-**Implementation**: in progress on `feat/dev-flows`, on top of PR #43 and its review fixes (`0e4024d38`, unpushed).
+**Implementation**: on `feat/dev-flows` (not pushed), on top of PR #43 and its review fixes (`0e4024d38`). `work-item@1` took
+its first real card to owner approval on 2026-12-25; no card has been merged by a flow yet. `goal@1` and `research@1`
+are not built.
 **Supersedes**: ADR-135 (`weftos-flow`), which lives on the unmerged branch `feat/weftos-flow-mvp`.
 **Depends-On**: ADR-022 (state changes on ExoChain).
 **Prior decisions**: the recorded decision history was unavailable when this was written, so it was not checked.
@@ -50,6 +52,8 @@ used here. The control panel stays on `world-postgres`; moving it is a separate 
 | `work-item@1` | claim → worktree → lane builds → gate on weftos-ci → review → fix (3 tries at most) → owner approval → merge to the target branch → card done |
 | `goal@1` | Starts `work-item` runs for a goal's cards in dependency order; parks on owner decisions |
 | `research@1` (`weaver-flow`) | adopt → fetch → analyse → synthesise → check → receipt → propose graph changes |
+
+A `work-item` run that ends without merging hands its card back to `todo`.
 
 ### D5. Agent jobs are waits
 
