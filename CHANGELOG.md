@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `weft cron add` sends the fields the daemon accepts. It now takes `--interval <seconds>`,
+  `--command` and an optional `--target` PID, replacing `--schedule` and `--prompt`, which the
+  daemon always rejected.
+
 ## [0.8.7-rc.1] - 2026-12-24
 
 A boot fix and a set of governance and chain fixes found while proving the gate in Lean.

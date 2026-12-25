@@ -12,7 +12,7 @@
 //!
 //! ```text
 //! weft cron list
-//! weft cron add --name "daily report" --schedule "0 9 * * *" --prompt "Generate report"
+//! weft cron add --name "daily report" --interval 86400 --command "Generate report"
 //! weft cron remove job-abc123
 //! weft cron enable job-abc123
 //! weft cron disable job-abc123
@@ -20,7 +20,6 @@
 //! ```
 
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 
 use chrono::{TimeZone, Utc};
 use comfy_table::{Table, presets::UTF8_FULL};
@@ -190,41 +189,32 @@ fn cron_list_local() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Normalize a cron expression to 7-field format required by the `cron` crate.
-///
-/// The `cron` crate expects: `sec min hour dom month dow year`.
-/// Standard 5-field cron (`min hour dom month dow`) gets `0` prepended
-/// for seconds and `*` appended for year. 6-field expressions get `*`
-/// appended for year.
-fn normalize_cron_expr(expr: &str) -> String {
-    let fields: Vec<&str> = expr.split_whitespace().collect();
-    match fields.len() {
-        5 => format!("0 {expr} *"),
-        6 => format!("{expr} *"),
-        _ => expr.to_owned(), // 7-field or invalid -- let the parser handle it
-    }
+/// Build the `cron.add` params. The keys must match the daemon's
+/// `CronAddParams` (`clawft-weave/src/protocol.rs`).
+fn cron_add_params(
+    name: &str,
+    interval_secs: u64,
+    command: &str,
+    target_pid: Option<u64>,
+) -> serde_json::Value {
+    serde_json::json!({
+        "name": name,
+        "interval_secs": interval_secs,
+        "command": command,
+        "target_pid": target_pid,
+    })
 }
 
-/// Add a new cron job.
-///
-/// Tries daemon RPC first; falls back to direct file I/O.
+/// Add a new cron job through the daemon.
 pub async fn cron_add(
     name: String,
-    schedule: String,
-    prompt: String,
+    interval_secs: u64,
+    command: String,
+    target_pid: Option<u64>,
     _config: &Config,
 ) -> anyhow::Result<()> {
-    // Validate locally regardless of daemon path.
-    let normalized = normalize_cron_expr(&schedule);
-    cron::Schedule::from_str(&normalized)
-        .map_err(|e| anyhow::anyhow!("Invalid cron expression: {e}"))?;
-
     if let Ok(mut client) = crate::commands::daemon_conn::connect_opt().await.ok_or(()) {
-        let params = serde_json::json!({
-            "name": name,
-            "schedule": normalized,
-            "prompt": prompt,
-        });
+        let params = cron_add_params(&name, interval_secs, &command, target_pid);
         let resp = client
             .call(Request::with_params("cron.add", params))
             .await?;
@@ -349,46 +339,29 @@ mod tests {
     }
 
     #[test]
-    fn normalize_cron_expr_5_field() {
-        // 5-field -> 7-field: prepend "0" seconds, append "*" year.
-        let result = normalize_cron_expr("9 * * * Mon-Fri");
-        assert_eq!(result, "0 9 * * * Mon-Fri *");
+    fn cron_add_params_match_daemon_shape() {
+        assert_eq!(
+            cron_add_params("health", 30, "ping", Some(7)),
+            serde_json::json!({
+                "name": "health",
+                "interval_secs": 30,
+                "command": "ping",
+                "target_pid": 7,
+            })
+        );
     }
 
     #[test]
-    fn normalize_cron_expr_6_field() {
-        // 6-field -> 7-field: append "*" year.
-        let result = normalize_cron_expr("0 9 * * * Mon-Fri");
-        assert_eq!(result, "0 9 * * * Mon-Fri *");
-    }
-
-    #[test]
-    fn normalize_cron_expr_7_field() {
-        // 7-field: pass through unchanged.
-        let result = normalize_cron_expr("0 9 * * * Mon-Fri 2025");
-        assert_eq!(result, "0 9 * * * Mon-Fri 2025");
-    }
-
-    #[test]
-    fn cron_add_with_valid_expression_5_field() {
-        // Standard 5-field cron expression, normalized to 7-field.
-        let normalized = normalize_cron_expr("0 9 * * Mon-Fri");
-        let result = cron::Schedule::from_str(&normalized);
-        assert!(result.is_ok(), "Expected valid schedule, got: {result:?}");
-    }
-
-    #[test]
-    fn cron_add_with_valid_expression_7_field() {
-        // Already 7-field expression.
-        let result = cron::Schedule::from_str("0 0 9 * * Mon-Fri *");
-        assert!(result.is_ok(), "Expected valid schedule, got: {result:?}");
-    }
-
-    #[test]
-    fn cron_add_with_invalid_expression() {
-        let normalized = normalize_cron_expr("not a cron expression");
-        let result = cron::Schedule::from_str(&normalized);
-        assert!(result.is_err());
+    fn cron_add_params_without_target() {
+        assert_eq!(
+            cron_add_params("health", 30, "ping", None),
+            serde_json::json!({
+                "name": "health",
+                "interval_secs": 30,
+                "command": "ping",
+                "target_pid": null,
+            })
+        );
     }
 
     #[tokio::test]
