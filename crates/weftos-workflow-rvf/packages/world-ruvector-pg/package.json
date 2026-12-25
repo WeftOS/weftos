@@ -1,0 +1,35 @@
+{
+  "name": "@weftos/world-ruvector-pg",
+  "version": "0.1.0",
+  "description": "Vercel Workflow SDK v5 World backed by ruvector-postgres with HNSW semantic trace indexing and RVF container sealing",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "test:contract": "vitest run test/world-contract.test.ts",
+    "test:ruvector": "vitest run test/ruvector-world.test.ts"
+  },
+  "dependencies": {
+    "@workflow/world": "^5.5.3",
+    "@workflow/world-postgres": "^5.9.0",
+    "pg": "^8.16.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.11.10",
+    "@workflow/world-testing": "^5.1.19",
+    "tsx": "^4.19.2",
+    "typescript": "^5.8.2",
+    "vitest": "^4.1.10",
+    "workflow": "^5.13.2"
+  }
+}
