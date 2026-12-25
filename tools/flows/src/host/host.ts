@@ -4,7 +4,6 @@ import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createWorld, type RvfWorld } from '@weftos/world-rvf';
 import { HookNotFoundError } from '@workflow/errors';
-import { reenqueueActiveRuns } from '@workflow/world';
 import { getRun, resumeHook, start } from 'workflow/api';
 import { setWorld } from 'workflow/runtime';
 import type { Settings } from '../config.js';
@@ -15,10 +14,11 @@ import type { LauncherName } from '../jobs/types.js';
 import { ScriptBoard, type Board } from '../lib/board.js';
 import { decideGoal, parseFlowLine, type GoalOverride } from '../lib/card.js';
 import { DaemonChain, type Chain } from '../lib/chain.js';
-import { parseFlowId, resolveFlow } from '../lib/flows.js';
+import { loadFlows, parseFlowId, type Flows } from '../lib/flows.js';
 import { assertMergeTarget, branchSha } from '../lib/git.js';
 import { RunRegistry, type RunRecord, type RunSeed } from '../lib/runs.js';
 import { isRefused, Refused } from '../refuse.js';
+import { holdDeliveries } from './gate.js';
 import { assertMergedCode } from './guard.js';
 import { pendingRequests, respond, type HostRequest } from './inbox.js';
 import { acquireHostLock } from './lock.js';
@@ -46,6 +46,7 @@ export class FlowHost {
     private readonly chain: Chain,
     private readonly runs: RunRegistry,
     private readonly jobs: JobTable,
+    private readonly flows: Flows,
     private readonly release: () => void,
   ) {}
 
@@ -62,11 +63,13 @@ export class FlowHost {
     await branchSha(settings.repo, target);
     if (!options.allowUnmergedCode) await assertMergedCode(settings.codeDir, settings.worktreesDir, target);
     const release = acquireHostLock(settings.stateDir);
+    let opened: RvfWorld | undefined;
     try {
       const rvfPath = join(settings.stateDir, 'flows.rvf');
       await stopOrphanStore(rvfPath);
-      const world = createWorld({ rvfPath, binaryPath: settings.rvfBinary });
-      await world.start!();
+      // Explicit, so no environment setting can turn the host's recovery off.
+      const world = createWorld({ rvfPath, binaryPath: settings.rvfBinary, recoverActiveRuns: true });
+      opened = world;
       setWorld(world);
       const board = new ScriptBoard(settings.boardScript);
       const chain = new DaemonChain(settings.daemonSocket);
@@ -94,13 +97,24 @@ export class FlowHost {
       setContext(context);
       const bundle = join(settings.codeDir, '.well-known/workflow/v1/flow.mjs');
       const { POST } = (await import(pathToFileURL(bundle).href)) as { POST: (r: Request) => Promise<Response> };
+      const host = new FlowHost(options, world, board, chain, runs, jobs, loadFlows(settings.codeDir), release);
       // Handed to the queue directly: the flow route is never served over HTTP.
-      world.registerHandler!(FLOW_QUEUE_PREFIX, POST);
-      const host = new FlowHost(options, world, board, chain, runs, jobs, release);
-      await host.recover();
+      world.registerHandler!(
+        FLOW_QUEUE_PREFIX,
+        holdDeliveries(POST, (runId) => {
+          const run = runs.get(runId);
+          return run !== undefined && host.held(run);
+        }),
+      );
+      for (const run of runs.all().filter((r) => !r.outcome && host.held(r))) {
+        host.log(`held ${run.cardRef} (${run.runId}): ${run.flow} changed since it started`);
+      }
+      // Re-queues every open run, so the route above must be in place first.
+      await world.start();
       host.loop = host.run();
       return host;
     } catch (error) {
+      await opened?.close().catch(() => {});
       release();
       throw error;
     }
@@ -113,36 +127,10 @@ export class FlowHost {
   /** A run whose flow source changed is held: replaying it could diverge. */
   private held(run: RunRecord): boolean {
     try {
-      return resolveFlow(this.options.settings.codeDir, parseFlowId(run.flow)).digest !== run.flowDigest;
+      return this.flows(parseFlowId(run.flow)).digest !== run.flowDigest;
     } catch {
       return true; // The version is gone.
     }
-  }
-
-  /** The World's queue is in memory, so put open runs back on it at start. */
-  private async recover(): Promise<void> {
-    const open = new Set(
-      this.runs
-        .all()
-        .filter((run) => !run.outcome && !this.held(run))
-        .map((run) => run.runId),
-    );
-    for (const run of this.runs.all().filter((r) => !r.outcome && this.held(r))) {
-      this.log(`held ${run.cardRef} (${run.runId}): ${run.flow} changed since it started`);
-    }
-    const list = async (params: Parameters<RvfWorld['runs']['list']>[0]) => {
-      const page = await this.world.runs.list(params);
-      // Runs the registry does not know are kept too: they record themselves first.
-      const known = new Set(this.runs.all().map((run) => run.runId));
-      return { ...page, data: page.data.filter((run) => open.has(run.runId) || !known.has(run.runId)) };
-    };
-    await reenqueueActiveRuns(
-      { ...this.world.runs, list } as RvfWorld['runs'],
-      this.world.queue.bind(this.world),
-      'flows',
-      undefined,
-      { queueLost: true },
-    );
   }
 
   private async run(): Promise<void> {
@@ -196,6 +184,10 @@ export class FlowHost {
 
   /** Closes records of runs that ended without reaching their end step. */
   private async reconcile(): Promise<void> {
+    // The World does not replace a store server that dies under a live host.
+    await this.world.rvf.stats().catch((error) => {
+      throw new Error(`the store server is not answering, restart the flow host: ${String(error)}`);
+    });
     // No agent outlives its run, even one started as the run was cancelled.
     for (const spec of this.jobs.list()) {
       if (this.runs.get(spec.runId)?.outcome && !this.jobs.result(spec.key)) {
@@ -258,7 +250,7 @@ export class FlowHost {
     const { settings, target } = this.options;
     const card = await this.board.show(cardRef);
     if (card.status === 'done') throw new Refused('card-done', `${card.ref} is already done`);
-    const flow = resolveFlow(settings.codeDir, parseFlowLine(card.description));
+    const flow = this.flows(parseFlowLine(card.description));
     const goal = decideGoal(card, override);
     const open = this.runs.openFor(card.id);
     if (open) throw new Refused('run-open', `${card.ref} already has an open run (${open.runId})`);
@@ -293,7 +285,7 @@ export class FlowHost {
   async close(): Promise<void> {
     this.closed = true;
     await this.loop;
-    await this.world.close!();
+    await this.world.close();
     setContext(undefined);
     setWorld(undefined);
     this.release();

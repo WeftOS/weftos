@@ -194,6 +194,8 @@ export async function refreshFromTarget(runId: string): Promise<void> {
   const { runs } = getContext();
   await fatal(async () => {
     const run = runs.require(runId);
+    // Steps run again after a restart: clear a merge the last attempt left half done.
+    await exec('git', ['-C', run.worktree!, 'merge', '--abort']);
     const merged = await exec('git', ['-C', run.worktree!, 'merge', '--no-edit', `refs/heads/${run.targetBranch}`]);
     if (merged.code !== 0) {
       await exec('git', ['-C', run.worktree!, 'merge', '--abort']);
