@@ -199,6 +199,8 @@ pub struct CreateEventInput {
     pub consumed_through: Option<u64>,
     pub resume_id: Option<String>,
     pub resolve_data: Option<String>,
+    /// When the sender says an in-band write happened; recorded as its time.
+    pub occurred_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

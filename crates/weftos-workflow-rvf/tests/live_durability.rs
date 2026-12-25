@@ -24,6 +24,7 @@ fn event(run_id: &str, event_type: &str, event_data: Option<Value>) -> CreateEve
         consumed_through: None,
         resume_id: None,
         resolve_data: None,
+        occurred_at: None,
     }
 }
 
@@ -284,4 +285,111 @@ fn huge_top_k_is_clamped() {
             .unwrap();
         assert_eq!(hits.len(), 1, "{engine:?}");
     }
+}
+
+#[test]
+fn a_file_cut_off_inside_a_write_opens_to_the_previous_or_the_new_world() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("torn.rvf");
+    populated(&path, None);
+    let before = std::fs::metadata(&path).unwrap().len() as usize;
+    let old_events;
+    {
+        let mut world = LiveRvfWorld::open(&path, None).unwrap();
+        old_events = world.stats().event_count;
+        world
+            .create_event(event("wrun_a", "run_completed", None))
+            .unwrap();
+        world.close().unwrap();
+    }
+    let full = std::fs::read(&path).unwrap();
+
+    let cut_path = dir.path().join("cut.rvf");
+    let (mut old, mut new) = (0, 0);
+    // Every 61st byte, then each of the last 200.
+    let cuts = (before..full.len().saturating_sub(200))
+        .step_by(61)
+        .chain(full.len().saturating_sub(200)..=full.len());
+    for cut in cuts {
+        std::fs::write(&cut_path, &full[..cut]).unwrap();
+        let mut world = LiveRvfWorld::open(&cut_path, None)
+            .unwrap_or_else(|e| panic!("cut at {cut} of {}: {e}", full.len()));
+        let events = world.stats().event_count;
+        assert!(
+            events == old_events || events == old_events + 1,
+            "cut at {cut}: {events} events"
+        );
+        if events == old_events {
+            old += 1;
+        } else {
+            new += 1;
+        }
+        // The torn tail must not stop the next write.
+        world.create_event(created("wrun_b", "after")).unwrap();
+        world.close().unwrap();
+        let reopened = LiveRvfWorld::open(&cut_path, None).unwrap();
+        assert!(reopened.verify_live().unwrap().verified, "cut at {cut}");
+        assert!(reopened.get_run("wrun_b", None).is_ok(), "cut at {cut}");
+    }
+    assert!(old > 0 && new > 0, "old {old}, new {new}");
+}
+
+/// Every write stores a whole copy of the world; compaction drops the old ones.
+#[test]
+fn superseded_snapshots_are_compacted_away_without_losing_anything() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("w.rvf");
+    let key = SigningKey::from_bytes(&[7u8; 32]);
+    let mut world = LiveRvfWorld::open_or_create(&path, Some(key.clone())).unwrap();
+    let floor = 256 * 1024;
+    world.set_compaction_floor(floor);
+
+    let size = || std::fs::metadata(&path).unwrap().len();
+    let mut shrank = false;
+    let mut before = size();
+    for i in 0..60 {
+        world
+            .create_event(created(&format!("wrun_{i}"), "input"))
+            .unwrap();
+        shrank |= size() < before;
+        before = size();
+    }
+    assert!(shrank, "the file only grew: {before} bytes");
+    // 60 copies of a world this size would be many times the floor.
+    assert!(before < 8 * floor, "{before} bytes");
+    assert!(world.verify_live().unwrap().signed);
+    world.close().unwrap();
+
+    let mut reopened = LiveRvfWorld::open(&path, Some(key)).unwrap();
+    assert_eq!(reopened.stats().run_count, 60);
+    assert_eq!(reopened.verify_live().unwrap().event_count, 60);
+    reopened
+        .create_event(created("wrun_after", "input"))
+        .unwrap();
+}
+
+#[test]
+fn a_failed_compaction_keeps_the_write_and_refuses_the_next() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("w.rvf");
+    let mut world = LiveRvfWorld::open_or_create(&path, None).unwrap();
+    world.set_compaction_floor(0);
+    // A directory where compaction writes its new file.
+    let blocker = path.with_extension("rvf.compact.tmp");
+    std::fs::create_dir(&blocker).unwrap();
+
+    world.create_event(created("wrun_kept", "input")).unwrap();
+    let err = world
+        .create_event(created("wrun_refused", "input"))
+        .unwrap_err();
+    assert!(
+        matches!(&err, LiveWorldError::Internal(m) if m.contains("compacting the store failed")),
+        "{err:?}"
+    );
+    drop(world);
+    std::fs::remove_dir(&blocker).unwrap();
+
+    let reopened = LiveRvfWorld::open(&path, None).unwrap();
+    assert!(reopened.get_run("wrun_kept", None).is_ok());
+    assert!(reopened.get_run("wrun_refused", None).is_err());
 }

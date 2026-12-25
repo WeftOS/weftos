@@ -23,7 +23,9 @@ import {
 } from '@workflow/world';
 import { decodeRvfWire, encodeRvfWire, reviveEntityDates } from './codec.js';
 import { RvfDaemonClient } from './daemon.js';
+import { acquireHostLock, type ReleaseHostLock } from './host-lock.js';
 import { createRvfQueue } from './queue.js';
+import { recoverActiveRuns, resolveRecoverActiveRuns } from './recovery.js';
 
 export type RvfSearchEngine = 'hnsw' | 'rabitq' | 'diskann';
 
@@ -47,6 +49,12 @@ export interface RvfWorldOptions {
   baseUrl?: string;
   /** Deployment ID reported by `getDeploymentId()`. */
   deploymentId?: string;
+  /**
+   * Whether `start()` re-queues pending and running runs (default `true`, or
+   * `$WORKFLOW_RVF_RECOVER_ACTIVE_RUNS`). Turn it off in a process that only
+   * reads or signals runs.
+   */
+  recoverActiveRuns?: boolean;
 }
 
 export interface RvfSearchOptions {
@@ -138,6 +146,8 @@ export interface RvfSuperpowers {
 
 export type RvfWorld = World & {
   readonly rvf: RvfSuperpowers;
+  start(): Promise<void>;
+  close(): Promise<void>;
 };
 
 interface DaemonErrorBody {
@@ -234,6 +244,9 @@ export function createWorld(options: RvfWorldOptions = {}): RvfWorld {
     hookRetention: { active: true },
   };
   const specVersion = mintedSpecVersion(process.env, { inBandFence: true });
+  const recover = resolveRecoverActiveRuns(options.recoverActiveRuns);
+  let started: Promise<void> | undefined;
+  let releaseHost: ReleaseHostLock | null = null;
 
   const callJson = async <T = unknown>(
     method: 'GET' | 'POST',
@@ -264,6 +277,7 @@ export function createWorld(options: RvfWorldOptions = {}): RvfWorld {
         `/v1/runs${qs({
           workflowName: params?.workflowName,
           status: statusParam,
+          cursor: params?.pagination?.cursor,
           limit: params?.pagination?.limit,
           resolveData: params?.resolveData,
         })}`
@@ -314,6 +328,7 @@ export function createWorld(options: RvfWorldOptions = {}): RvfWorld {
         consumedThrough: params?.consumedThrough ?? data.consumedThrough,
         resumeId: params?.resumeId ?? (data.eventData as Record<string, unknown> | undefined)?.resumeId,
         resolveData: params?.resolveData,
+        occurredAt: params?.occurredAt,
       });
 
       const res = await callJson<Record<string, unknown>>('POST', '/v1/events', payload);
@@ -536,6 +551,19 @@ export function createWorld(options: RvfWorldOptions = {}): RvfWorld {
     },
   };
 
+  /** Recovers once, and only in the one process that hosts this store. */
+  const startHost = async (): Promise<void> => {
+    // Pre-warm the single-writer RVF daemon
+    await daemon.url();
+    if (!recover) return;
+    releaseHost = await acquireHostLock(rvfPath);
+    if (!releaseHost) {
+      console.warn(`[world-rvf] another live process hosts ${rvfPath}; not recovering its runs here`);
+      return;
+    }
+    await recoverActiveRuns({ runs, events }, queue.queue);
+  };
+
   return {
     specVersion,
     capabilities,
@@ -551,12 +579,21 @@ export function createWorld(options: RvfWorldOptions = {}): RvfWorld {
     registerHandler: queue.registerHandler,
     registerRoute: queue.registerRoute,
     rvf,
-    async start() {
-      // Pre-warm the single-writer RVF daemon
-      await daemon.url();
+    start() {
+      started ??= startHost().catch(async (err) => {
+        started = undefined;
+        await releaseHost?.();
+        releaseHost = null;
+        throw err;
+      });
+      return started;
     },
     async close() {
+      // A start() still running would claim the host lock after it is released.
+      await started?.catch(() => {});
       await queue.close();
+      await releaseHost?.();
+      releaseHost = null;
       await daemon.close();
     },
   };

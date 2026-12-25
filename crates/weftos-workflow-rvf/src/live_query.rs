@@ -1,5 +1,7 @@
 //! Read-only views of a live world, and vector search.
 
+use std::cmp::Reverse;
+
 use rvf_runtime::QueryOptions;
 use serde_json::Value;
 
@@ -9,6 +11,17 @@ use crate::live_world::LiveRvfWorld;
 
 /// Most hits one search can ask for.
 pub const MAX_TOP_K: usize = 1000;
+
+fn run_nanos(run: &LiveRun) -> i64 {
+    run.created_at.timestamp_nanos_opt().unwrap_or(i64::MAX)
+}
+
+fn parse_run_cursor(cursor: &str) -> LiveResult<(i64, String)> {
+    cursor
+        .split_once(':')
+        .and_then(|(nanos, id)| Some((nanos.parse().ok()?, id.to_string())))
+        .ok_or_else(|| LiveWorldError::BadRequest(format!("unrecognised runs cursor: {cursor}")))
+}
 
 impl LiveRvfWorld {
     pub fn get_run(&self, run_id: &str, resolve_data: Option<&str>) -> LiveResult<LiveRun> {
@@ -24,13 +37,21 @@ impl LiveRvfWorld {
         Ok(run)
     }
 
+    /// One page of runs, newest first, and the cursor of the next page if
+    /// there is one. `cursor` is what an earlier call returned.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a `cursor` this method did not produce.
     pub fn list_runs(
         &self,
         workflow_name: Option<&str>,
         statuses: Option<&[String]>,
+        cursor: Option<&str>,
         limit: usize,
         resolve_data: Option<&str>,
-    ) -> Vec<LiveRun> {
+    ) -> LiveResult<(Vec<LiveRun>, Option<String>)> {
+        let after = cursor.map(parse_run_cursor).transpose()?;
         let mut runs: Vec<LiveRun> = self
             .state()
             .runs
@@ -46,12 +67,24 @@ impl LiveRvfWorld {
                         return false;
                     }
                 }
-                true
+                // Keyset paging: a run that changes status between two pages
+                // does not shift the rest.
+                after.as_ref().is_none_or(|(nanos, id)| {
+                    (Reverse(run_nanos(r)), r.run_id.as_str()) > (Reverse(*nanos), id.as_str())
+                })
             })
             .cloned()
             .collect();
-        runs.sort_by_key(|r| std::cmp::Reverse(r.created_at));
-        runs.truncate(limit.max(1));
+        runs.sort_by(|a, b| {
+            (Reverse(run_nanos(a)), &a.run_id).cmp(&(Reverse(run_nanos(b)), &b.run_id))
+        });
+        let limit = limit.max(1);
+        let has_more = runs.len() > limit;
+        runs.truncate(limit);
+        let next = runs
+            .last()
+            .filter(|_| has_more)
+            .map(|r| format!("{}:{}", run_nanos(r), r.run_id));
         if resolve_data == Some("none") {
             for r in &mut runs {
                 r.input = None;
@@ -59,7 +92,7 @@ impl LiveRvfWorld {
                 r.dynamic_workflow_code = None;
             }
         }
-        runs
+        Ok((runs, next))
     }
 
     pub fn get_step(

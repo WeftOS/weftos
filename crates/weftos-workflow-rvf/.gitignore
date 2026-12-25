@@ -8,3 +8,5 @@ dist/
 *.rvf.server.json
 .rvf-bases/
 .workflow-data/
+.well-known/
+*.host.sock
