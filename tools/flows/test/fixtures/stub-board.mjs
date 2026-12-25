@@ -15,10 +15,15 @@ else if (!card) {
   console.error(`Ticket not found: ${ref}`);
   process.exitCode = 1;
 } else if (command === 'show') console.log(JSON.stringify(card));
-else {
+else if (command === 'claim' && card.status !== 'todo') {
+  // As the real board: only an unclaimed card can be claimed.
+  console.error('Board HTTP 409: not_claimable');
+  process.exitCode = 1;
+} else {
   state.writes.push([command, card.source_id, value ?? '']);
   if (command === 'link') card.goal_id = value;
   if (command === 'claim') card.status = 'in_progress';
+  if (command === 'move') card.status = value;
   if (command === 'done') card.status = 'done';
   save();
 }

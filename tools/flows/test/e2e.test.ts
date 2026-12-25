@@ -1,6 +1,6 @@
 // The flow on the real Workflow SDK runtime and the real RVF World, with the stub
 // lane, the stub board, a throwaway repository and a throwaway daemon socket.
-import { unlinkSync } from 'node:fs';
+import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import type { Settings } from '../src/config.js';
@@ -109,7 +109,7 @@ describe('work-item@1', () => {
     await r.ask(reject);
     await r.phase('rejected');
     expect(git(r.repo, 'rev-parse', TARGET)).toBe(before);
-    expect(r.board.read().cards[0]!.status).toBe('in_progress');
+    expect(r.board.read().cards[0]!.status).toBe('todo');
   });
 
   test('a failing gate is fixed at most three times', async () => {
@@ -145,6 +145,10 @@ describe('work-item@1', () => {
     await r.ask(start);
     const first = await r.phase('awaiting-approval');
     unlinkSync(join(r.settings.stateDir, 'runs.json'));
+    // And someone has put the card back, so the start check passes too.
+    const board = JSON.parse(readFileSync(r.board.file, 'utf8'));
+    board.cards[0].status = 'todo';
+    writeFileSync(r.board.file, JSON.stringify(board));
     await r.ask(start);
     await r.phase('duplicate');
     expect(r.run()!.runId).not.toBe(first.runId);
@@ -181,6 +185,21 @@ describe('work-item@1', () => {
     expect(await r.ask({ type: 'resume', card: CARD_ID })).toMatchObject({ ok: true });
     await r.phase('awaiting-approval');
     expect(r.kinds()).toEqual(['build', 'gates', 'review']);
+  });
+
+  test('a failed run hands its card back, so it can run again', async () => {
+    const r = await rig({ failGates: 4 });
+    await r.ask(start);
+    await r.phase('failed');
+    expect(r.board.read().cards[0]!.status).toBe('todo');
+    expect(await r.ask(start)).toMatchObject({ ok: true });
+    await r.phase('awaiting-approval');
+  });
+
+  test('a card someone else holds is refused at start', async () => {
+    const r = await rig({}, { status: 'in_progress' });
+    expect(await r.ask(start)).toMatchObject({ ok: false, code: 'card-busy' });
+    expect(r.board.read().writes).toEqual([]);
   });
 
   test('cancel stops the run and frees the card', async () => {

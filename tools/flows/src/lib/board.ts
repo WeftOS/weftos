@@ -13,6 +13,8 @@ export interface Board {
   goals(): Promise<Goal[]>;
   link(cardId: string, goalId: string): Promise<void>;
   claim(cardId: string): Promise<void>;
+  /** Hands a claimed card back to `todo`. */
+  release(cardId: string): Promise<void>;
   note(cardId: string, text: string): Promise<void>;
   done(cardId: string, evidence: string): Promise<void>;
 }
@@ -95,6 +97,10 @@ export class ScriptBoard implements Board {
 
   async claim(cardId: string): Promise<void> {
     await this.call(['claim', cardId]);
+  }
+
+  async release(cardId: string): Promise<void> {
+    await this.call(['move', cardId, 'todo']);
   }
 
   async note(cardId: string, text: string): Promise<void> {

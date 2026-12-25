@@ -217,6 +217,9 @@ export class FlowHost {
     });
     this.runs.patch(run.runId, { outcome, detail, phase: outcome, pending: undefined });
     await this.board.note(run.cardId, `Flow run ${outcome}: ${detail.slice(0, 240)}`).catch((e) => this.log(String(e)));
+    if (this.runs.require(run.runId).marks?.includes('claim')) {
+      await this.board.release(run.cardId).catch((e) => this.log(String(e)));
+    }
   }
 
   private openRun(card: string): RunRecord {
@@ -261,6 +264,12 @@ export class FlowHost {
     const goal = decideGoal(card, override);
     const open = this.runs.openFor(card.id);
     if (open) throw new Refused('run-open', `${card.ref} already has an open run (${open.runId})`);
+    if (card.status !== 'todo') {
+      throw new Refused(
+        'card-busy',
+        `${card.ref} is ${card.status}; free it first: node scripts/dashboard-board.mjs move ${card.id} todo`,
+      );
+    }
     await this.chain.check();
     const seed: RunSeed = {
       cardId: card.id,

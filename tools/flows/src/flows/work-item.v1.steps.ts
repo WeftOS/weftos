@@ -81,7 +81,20 @@ export async function claimCard(runId: string): Promise<void> {
   const { runs, board } = getContext();
   const run = runs.require(runId);
   runs.patch(runId, { phase: 'claim' });
-  await runs.once(runId, 'claim', () => board.claim(run.cardId));
+  await fatal(() =>
+    runs.once(runId, 'claim', async () => {
+      // An earlier try of this step may have claimed it and died before saying so.
+      if (runs.require(runId).marks?.includes('claiming') && (await board.show(run.cardId)).status === 'in_progress') return;
+      await runs.once(runId, 'claiming', async () => {});
+      try {
+        await board.claim(run.cardId);
+      } catch (error) {
+        // Someone else holds it: retrying could mistake their claim for ours.
+        if (String(error).includes('not_claimable')) throw new FatalError(`${run.cardRef} is not claimable: ${String(error)}`);
+        throw error;
+      }
+    }),
+  );
 }
 
 export async function prepareWorktree(runId: string): Promise<void> {
@@ -293,6 +306,10 @@ export async function endRun(
     );
   } else if (outcome !== 'duplicate') {
     await runs.once(runId, 'end-note', () => board.note(run.cardId, `Flow run ${outcome}: ${brief(detail)}`));
+    // Left claimed, no later run could take the card.
+    if (runs.require(runId).marks?.includes('claim')) {
+      await runs.once(runId, 'card-release', () => board.release(run.cardId));
+    }
   }
   await runs.once(runId, 'chain-end', async () =>
     record({
