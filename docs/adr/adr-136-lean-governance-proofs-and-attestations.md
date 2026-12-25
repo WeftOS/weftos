@@ -1,8 +1,8 @@
 # ADR-136: Lean-checked governance proofs and proof attestations on ExoChain
 
 **Date**: 2026-12-24
-**Status**: Proposed
-**Deciders**: owner (the plan was approved for execution on 2026-12-23; this record is not yet accepted)
+**Status**: Accepted (owner, 2026-12-24)
+**Deciders**: owner (approved the plan on 2026-12-23 and accepted this record on 2026-12-24)
 **Depends-On**: ADR-033 (three-branch governance), ADR-041 (ChainAnchor), ADR-089 (governance replicated on the chain), ADR-092 (chain event namespace), ADR-103 (daemon topology, reserved chain sources), ADR-129 (`weftos-pq-sign`)
 **Plan**: `docs/research/lean-governance-proofs-2026-12-08.md`. Prior decision history is UNKNOWN: the decision store timed out when consulted on 2026-12-24.
 
