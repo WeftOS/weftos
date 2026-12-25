@@ -46,7 +46,9 @@ function hostEnv(dir: string, extra: Record<string, string>): NodeJS.ProcessEnv 
     if (key.startsWith('WORKFLOW_') && key !== 'WORKFLOW_RVF_BINARY') delete env[key];
   }
   delete env.PORT;
-  return { ...env, WORKFLOW_TARGET_WORLD: WORLD, WORKFLOW_RVF_PATH: join(dir, 'world.rvf'), ...extra };
+  return { ...env, WORKFLOW_TARGET_WORLD: WORLD, WORKFLOW_RVF_PATH: join(dir, 'world.rvf'),
+    // Save each step before the next starts, so a finished step never runs twice.
+    WORKFLOW_RUN_AHEAD_DEPTH: '0', WORKFLOW_OPTIMISTIC_INLINE_START: '0', ...extra };
 }
 
 function alive(pid: number): boolean {
@@ -197,6 +199,22 @@ describe('a killed flow host', { timeout: 120_000 }, () => {
     const events = await second.events(runId);
     expect(count(events, 'run_completed')).toBe(1);
     expect(count(events, 'step_completed')).toBe(3);
+  });
+
+  test('with run-ahead on, a kill still gives one result', async () => {
+    const dir = newDir();
+    const env = { WORKFLOW_RUN_AHEAD_DEPTH: '10', WORKFLOW_OPTIMISTIC_INLINE_START: '1' };
+    const first = await startHost(dir, env);
+    const runId = await first.start('midStep', dir);
+    await until('the step to be in flight', () => ran(dir, 'b:start') === 1);
+    await kill(dir, first.child, 'group');
+    release(dir);
+
+    const second = await startHost(dir, env);
+    expect(await second.result(runId)).toEqual(['a', 'b', 'c']);
+    // A step whose result was not yet saved may run again.
+    expect(ran(dir, 'a')).toBeGreaterThanOrEqual(1);
+    expect(count(await second.events(runId), 'run_completed')).toBe(1);
   });
 
   test.each<HostCase>([

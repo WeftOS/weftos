@@ -70,6 +70,7 @@ npm run build
 The queue is memory-only, so timers, idempotency keys and undelivered messages are lost when the Node process exits. Stored runs, events, hooks and streams are not. `world.start()` puts every pending and running run back on the queue, and the Workflow SDK replays each from its event log. Call `start()` in the process that serves the flow route.
 
 - Delivery is at least once. A step that was running when the process died runs again and uses one of its retries, so make step effects idempotent. A step with `maxRetries = 0` is not run again; it fails.
+- By default the SDK runs ahead of up to 10 unsaved step results, so a kill can also repeat steps that had finished. The window is wide on macOS, where saving is slow. Set `WORKFLOW_RUN_AHEAD_DEPTH=0` and `WORKFLOW_OPTIMISTIC_INLINE_START=0` when steps have effects that should not repeat.
 - One process per store recovers. A second process that calls `start()` while the first is alive skips recovery, and does not take over if the first dies later.
 - A process that only reads or signals runs can set `recoverActiveRuns: false` (or `WORKFLOW_RVF_RECOVER_ACTIVE_RUNS=0`).
 - A delivery that cannot reach its handler is retried up to 256 times over a few hours, then logged and dropped until the next `start()`.

@@ -68,7 +68,7 @@ async function rig(scenario: object, env: Record<string, string> = {}) {
   const runs = new RunRegistry(join(stateDir, 'runs.json'));
   const run = () => runs.latest(CARD_ID);
   const phase = (what: string) =>
-    until(what, () => (run()?.phase === what || run()?.outcome === what ? run() : undefined), 60_000).catch((error) => {
+    until(what, () => (run()?.phase === what || run()?.outcome === what ? run() : undefined), 180_000).catch((error) => {
       throw new Error(`${error.message}; run=${JSON.stringify(run())}; host=${output}`);
     });
   const approve = () => {

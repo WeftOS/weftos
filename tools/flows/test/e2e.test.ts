@@ -48,7 +48,7 @@ async function rig(scenario: object = {}, card: StubCard = {}, extra: Partial<Se
     until(
       what,
       () => (run()?.phase === what || run()?.outcome === what ? run() : undefined),
-      60_000,
+      180_000,
     ).catch((error) => {
       throw new Error(`${error.message}; run=${JSON.stringify(run())}; logs=${logs.join(' | ')}`);
     });

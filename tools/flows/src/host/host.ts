@@ -67,6 +67,10 @@ export class FlowHost {
     try {
       const rvfPath = join(settings.stateDir, 'flows.rvf');
       await stopOrphanStore(rvfPath);
+      // Save each step's result before the next step starts. With the SDK's run-ahead
+      // on, a kill repeats steps that had already finished (claim, note, merge).
+      process.env.WORKFLOW_RUN_AHEAD_DEPTH = '0';
+      process.env.WORKFLOW_OPTIMISTIC_INLINE_START = '0';
       // Explicit, so no environment setting can turn the host's recovery off.
       const world = createWorld({ rvfPath, binaryPath: settings.rvfBinary, recoverActiveRuns: true });
       opened = world;

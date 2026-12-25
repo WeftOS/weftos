@@ -7,7 +7,9 @@ import type { Settings } from '../src/config.js';
 import { generateOwnerKey } from '../src/lib/approval.js';
 
 export const FLOWS_DIR = resolve(import.meta.dirname, '..');
-const SCRATCH = join(FLOWS_DIR, '.scratch');
+// Point this at a fast local disk when the checkout is on a slow one: every store
+// write is a full sync. Keep the path short, the tests put Unix sockets under it.
+const SCRATCH = process.env.FLOWS_TEST_SCRATCH ?? join(FLOWS_DIR, '.scratch');
 mkdirSync(SCRATCH, { recursive: true });
 
 // Git must never climb out of a throwaway repository into the lane's own, and
