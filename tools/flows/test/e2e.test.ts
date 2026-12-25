@@ -205,12 +205,14 @@ describe('work-item@1', () => {
   });
 
   test('where only an owner approval clears the gate, the run waits for the owner', async () => {
-    const r = await rig({ failGates: 4, ownerGate: true });
+    const r = await rig({ failGates: 1, ownerGate: true });
     await r.ask(start);
     await r.phase('awaiting-owner');
+    // The agent is never asked to get past an owner gate.
+    expect(r.kinds()).toEqual(['build', 'gates']);
     expect(await r.ask({ type: 'resume', card: CARD_ID })).toMatchObject({ ok: true });
     await r.phase('awaiting-approval');
-    expect(r.kinds().filter((kind) => kind === 'gates')).toHaveLength(5);
+    expect(r.kinds()).toEqual(['build', 'gates', 'gates', 'review']);
   });
 
   test.each([

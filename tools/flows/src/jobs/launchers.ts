@@ -4,7 +4,7 @@ import { runGates } from './ci-gates.js';
 import type { JobResult, JobSpec } from './types.js';
 
 const READ_TOOLS = ['Read', 'Glob', 'Grep', 'Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git log:*)', 'Bash(git show:*)', 'Bash(ls:*)'];
-const WRITE_TOOLS = ['Edit(./**)', 'Write(./**)', 'Bash(git add:*)', 'Bash(git commit:*)'];
+const WRITE_TOOLS = ['Edit(./**)', 'Write(./**)', 'Bash(git add:*)', 'Bash(git commit:*)', 'Bash(git rm:*)', 'Bash(git mv:*)'];
 const DENIED_TOOLS = [
   'Bash(git push:*)',
   'Bash(git tag:*)',

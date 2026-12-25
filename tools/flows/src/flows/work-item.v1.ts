@@ -96,24 +96,28 @@ export async function workItemV1(input: WorkItemInput): Promise<{ outcome: WorkI
     await steps.claimCard(runId);
     await steps.prepareWorktree(runId);
 
-    let feedback = '';
-    let checked = { sha: '', problems: [] as string[], ownerOnly: false };
-    for (let attempt = 0; ; attempt++) {
-      const work = await job(attempt === 0 ? 'build' : 'fix', `${attempt}`, { feedback });
-      checked = work.ok
+    const work = async (attempt: number, feedback: string) => {
+      const done = await job(attempt === 0 ? 'build' : 'fix', `${attempt}`, { feedback });
+      return done.ok
         ? await verify(`${attempt}`)
-        : { sha: '', problems: [`agent job ${work.status}: ${work.summary}`], ownerOnly: false };
-      if (checked.problems.length === 0 || attempt === MAX_FIXES) break;
-      feedback = checked.problems.join('\n\n');
-    }
+        : { sha: '', problems: [`agent job ${done.status}: ${done.summary}`], ownerOnly: false };
+    };
 
-    // ADR-137 D7: where only an owner approval entry can clear the gate, wait
-    // for the owner's commit on the target branch.
-    for (let round = 0; checked.problems.length > 0 && checked.ownerOnly; round++) {
-      await steps.awaitOwner(runId, `the diff gate needs an owner approval commit: ${checked.problems.join(' ')}`);
-      await control;
-      await steps.refreshFromTarget(runId);
-      checked = await verify(`owner-${round}`);
+    let checked = await work(0, '');
+    let attempt = 0;
+    let round = 0;
+    while (checked.problems.length > 0) {
+      // ADR-137 D7: a failure only an owner approval entry can clear goes to
+      // the owner at once. An agent asked to fix it would work around the gate.
+      if (checked.ownerOnly) {
+        await steps.awaitOwner(runId, `the diff gate needs an owner approval commit: ${checked.problems.join(' ')}`);
+        await control;
+        await steps.refreshFromTarget(runId);
+        checked = await verify(`owner-${round++}`);
+      } else if (attempt < MAX_FIXES) {
+        attempt++;
+        checked = await work(attempt, checked.problems.join('\n\n'));
+      } else break;
     }
     if (checked.problems.length > 0) {
       await steps.endRun(runId, 'failed', checked.problems.join('\n\n'));

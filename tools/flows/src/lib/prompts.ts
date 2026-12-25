@@ -14,6 +14,8 @@ const RULES = [
   'Do not push, tag, publish, switch branches or merge.',
   'Never write config/diff-gate-approvals.toml and never change anything under tools/flows/.',
   'Do not run builds: the gates run them on the CI host after you finish.',
+  'Shell commands allowed: git status, diff, log, show, add, commit, rm, mv and ls. Run one per call: no pipes, &&, heredocs or $(...).',
+  'Some files are guarded and need the owner\'s approval. If the card needs a change to one, make that change. Never copy or move code to avoid a gate.',
 ];
 
 export function agentPrompt(input: PromptInput): string {
