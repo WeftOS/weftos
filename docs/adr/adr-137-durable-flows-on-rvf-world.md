@@ -4,8 +4,8 @@
 **Status**: Accepted (2026-12-25, owner: "ok lets build this thing and try it", "convert to accepted"), with D2 amended to
 allow a card without a goal by override.
 **Updated**: 2026-12-25 (accepted; D2 goal override; D6 signing confirmed by the owner; review fixes noted).
-**Implementation**: on `feat/dev-flows` (not pushed), on top of PR #43 and its review fixes (`0e4024d38`). `work-item@1` took
-its first real card to owner approval on 2026-12-25; no card has been merged by a flow yet. `goal@1` and `research@1`
+**Implementation**: on `feat/dev-flows` (not pushed), on top of PR #43 and its review fixes (`0e4024d38`). `work-item@1` merged
+its first real card (`weft-cron-add-params`, `604d2c54c`) on 2026-12-25 after the owner signed it. `goal@1` and `research@1`
 are not built.
 **Supersedes**: ADR-135 (`weftos-flow`), which lives on the unmerged branch `feat/weftos-flow-mvp`.
 **Depends-On**: ADR-022 (state changes on ExoChain).
