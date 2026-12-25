@@ -402,7 +402,7 @@ fn unproven_denials_are_budgeted() {
 #[test]
 fn verified_replay_denials_are_budgeted() {
     let fx = Fixture::new();
-    let window = std::time::Duration::from_millis(200);
+    let window = std::time::Duration::from_secs(30);
     let budgets = DenialBudgets::new(RefusalBudget::default(), RefusalBudget::new(1, window));
     let node = fx.edge(1);
     let path = node.path("x");
@@ -438,7 +438,7 @@ fn verified_replay_denials_are_budgeted() {
     assert_eq!(events[0]["identity"], "verified");
     assert_eq!(events[0]["suppressed"], 0);
 
-    std::thread::sleep(window + std::time::Duration::from_millis(50));
+    budgets.replay.end_window();
     denied_reason(fx.publish_under(&fx, &budgets, &stale(b"6")));
     let events = fx.denial_events();
     assert_eq!(events.len(), 2, "{events:?}");
@@ -457,7 +457,7 @@ fn verified_replay_denials_are_budgeted() {
 #[test]
 fn a_repeated_verified_denial_is_chained_once_per_window() {
     let fx = Fixture::new();
-    let window = std::time::Duration::from_millis(200);
+    let window = std::time::Duration::from_secs(30);
     let dedup = DenialDedup::new(std::num::NonZeroUsize::new(16).expect("16 > 0"), window);
     let budgets = DenialBudgets::with_dedup(RefusalBudget::default(), RefusalBudget::default(), dedup);
     let me = fx.edge(1);
@@ -476,7 +476,7 @@ fn a_repeated_verified_denial_is_chained_once_per_window() {
     denied_reason(fx.publish_under(&fx, &budgets, &me.edge_wire(&foreign, b"2", 2)));
     assert_eq!(fx.denial_events().len(), 2);
 
-    std::thread::sleep(window + std::time::Duration::from_millis(50));
+    budgets.repeats.end_window();
     denied_reason(fx.publish_under(&fx, &budgets, &wire));
     let events = fx.denial_events();
     assert_eq!(events.len(), 3, "{events:?}");
@@ -486,7 +486,7 @@ fn a_repeated_verified_denial_is_chained_once_per_window() {
 #[test]
 fn a_budget_suppressed_denial_is_not_deduplicated() {
     let fx = Fixture::new();
-    let window = std::time::Duration::from_millis(200);
+    let window = std::time::Duration::from_secs(30);
     let budgets = DenialBudgets::new(RefusalBudget::default(), RefusalBudget::new(1, window));
     let node = fx.edge(1);
     let path = node.path("x");
@@ -504,7 +504,7 @@ fn a_budget_suppressed_denial_is_not_deduplicated() {
 
     // Next budget window: the suppressed one is chained when it comes back,
     // not skipped as a repeat of a chain event that never happened.
-    std::thread::sleep(window + std::time::Duration::from_millis(50));
+    budgets.replay.end_window();
     denied_reason(fx.publish_under(&fx, &budgets, &second));
     let events = fx.denial_events();
     assert_eq!(events.len(), 2, "{events:?}");

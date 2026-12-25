@@ -99,6 +99,18 @@ impl<K: Clone + Eq + Hash> KeyedDedup<K> {
         state.seen.insert(key, Seen { since: Instant::now(), repeats: 0 });
         0
     }
+
+    /// Age every key out of its window now, so tests need not sleep.
+    #[cfg(test)]
+    fn end_window(&self) {
+        let mut state = self.state.lock().expect("dedup lock poisoned");
+        for seen in state.seen.values_mut() {
+            seen.since = seen
+                .since
+                .checked_sub(self.window)
+                .expect("the clock is older than the window");
+        }
+    }
 }
 
 /// Remembers recently chained denials, bounded in count and age.
@@ -132,6 +144,12 @@ impl DenialDedup {
     pub fn chained(&self, author: &str, id: EnvelopeId) -> u64 {
         self.0.mark((author.to_owned(), id))
     }
+
+    /// [`KeyedDedup::end_window`] for tests of the denial sink.
+    #[cfg(test)]
+    pub(crate) fn end_window(&self) {
+        self.0.end_window();
+    }
 }
 
 #[cfg(test)]
@@ -159,15 +177,14 @@ mod tests {
 
     #[test]
     fn repeats_are_counted_and_carried_after_the_window() {
-        let window = Duration::from_millis(100);
-        let dedup = DenialDedup::new(DEFAULT_CAPACITY, window);
+        let dedup = DenialDedup::new(DEFAULT_CAPACITY, Duration::from_secs(30));
         assert_eq!(observe(&dedup, "a", id(1)), Some(0));
         assert_eq!(observe(&dedup, "a", id(1)), None);
         assert_eq!(observe(&dedup, "a", id(1)), None);
         // Another id or another author is its own pair.
         assert_eq!(observe(&dedup, "a", id(2)), Some(0));
         assert_eq!(observe(&dedup, "b", id(1)), Some(0));
-        std::thread::sleep(window + Duration::from_millis(20));
+        dedup.end_window();
         assert_eq!(observe(&dedup, "a", id(1)), Some(2), "two suppressed in the last window");
         assert_eq!(observe(&dedup, "a", id(1)), None);
     }

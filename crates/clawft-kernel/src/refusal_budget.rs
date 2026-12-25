@@ -78,6 +78,16 @@ impl RefusalBudget {
         s.used += 1;
         Some(std::mem::take(&mut s.suppressed))
     }
+
+    /// End the current window now, so tests need not sleep through it.
+    #[cfg(test)]
+    pub(crate) fn end_window(&self) {
+        let mut s = self.state.lock().expect("budget lock poisoned");
+        s.start = s
+            .start
+            .checked_sub(self.window)
+            .expect("the clock is older than the window");
+    }
 }
 
 #[cfg(test)]
@@ -86,13 +96,13 @@ mod tests {
 
     #[test]
     fn bounded_per_window_and_the_suppressed_count_is_carried_forward() {
-        let b = RefusalBudget::new(2, Duration::from_millis(60));
+        let b = RefusalBudget::new(2, Duration::from_secs(30));
         assert_eq!(b.take(), Some(0));
         assert_eq!(b.take(), Some(0));
         for _ in 0..5 {
             assert_eq!(b.take(), None);
         }
-        std::thread::sleep(Duration::from_millis(80));
+        b.end_window();
         assert_eq!(b.take(), Some(5), "the next chained refusal reports 5");
         assert_eq!(b.take(), Some(0));
         assert_eq!(b.take(), None);
