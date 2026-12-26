@@ -436,14 +436,7 @@ impl WasmPluginEngine {
             });
 
         let result = match func {
-            Ok(_f) => {
-                // In a full WIT component model implementation, we'd marshal
-                // string params through linear memory. For now, record the
-                // invocation in the audit log.
-                let _tool = tool_name;
-                let _params = params_json;
-                Ok(serde_json::json!({"status": "executed", "tool": tool_name}).to_string())
-            }
+            Ok(f) => call_plugin_execute_tool(&instance, &mut store, &f, tool_name, params_json),
             Err(_) => {
                 // Module doesn't export the expected function -- still valid
                 // for modules that only export `describe` or `init`.
@@ -548,6 +541,107 @@ fn finish_execution(
         memory_peak,
         duration_ms,
     }
+}
+
+
+/// Call a core-wasm `execute-tool` / `execute_tool` export.
+///
+/// The guest ABI used here is `(tool_ptr, tool_len, params_ptr, params_len) -> i32`.
+/// Arguments are copied into linear memory through a guest allocator
+/// (`blood_alloc`, `cabi_realloc`, `alloc`, or `malloc`).
+///
+/// The returned integer is the tool result. `-1` means the guest rejected the
+/// tool name, and any other negative value is a guest error.
+fn call_plugin_execute_tool(
+    instance: &wasmtime::Instance,
+    store: &mut wasmtime::Store<HostState>,
+    func: &wasmtime::TypedFunc<(i32, i32, i32, i32), i32>,
+    tool_name: &str,
+    params_json: &str,
+) -> Result<String, PluginError> {
+    if let Ok(ctors) = instance.get_typed_func::<(), ()>(&mut *store, "__wasm_call_ctors") {
+        ctors.call(&mut *store, ()).map_err(|e| {
+            PluginError::ExecutionFailed(format!("plugin constructors failed: {e}"))
+        })?;
+    }
+
+    let memory = instance
+        .get_memory(&mut *store, "memory")
+        .ok_or_else(|| PluginError::ExecutionFailed("module exports no memory".into()))?;
+
+    let (tool_ptr, tool_len) = write_guest_bytes(instance, store, &memory, tool_name.as_bytes())?;
+    let (params_ptr, params_len) =
+        write_guest_bytes(instance, store, &memory, params_json.as_bytes())?;
+
+    let code = func
+        .call(
+            &mut *store,
+            (tool_ptr, tool_len, params_ptr, params_len),
+        )
+        .map_err(|e| PluginError::ExecutionFailed(format!("execute-tool trapped: {e}")))?;
+
+    if code == -1 {
+        return Err(PluginError::ExecutionFailed(format!(
+            "unknown tool '{tool_name}'"
+        )));
+    }
+    if code < 0 {
+        return Err(PluginError::ExecutionFailed(format!(
+            "tool '{tool_name}' failed with code {code}"
+        )));
+    }
+    Ok(code.to_string())
+}
+
+fn write_guest_bytes(
+    instance: &wasmtime::Instance,
+    store: &mut wasmtime::Store<HostState>,
+    memory: &wasmtime::Memory,
+    bytes: &[u8],
+) -> Result<(i32, i32), PluginError> {
+    let len = i32::try_from(bytes.len())
+        .map_err(|_| PluginError::ExecutionFailed("argument is too large for wasm32".into()))?;
+    let alloc_len = len.max(1);
+    let ptr = guest_alloc(instance, store, alloc_len)?;
+    if ptr <= 0 {
+        return Err(PluginError::ExecutionFailed(
+            "guest allocator returned a null pointer".into(),
+        ));
+    }
+    if !bytes.is_empty() {
+        memory
+            .write(&mut *store, ptr as usize, bytes)
+            .map_err(|e| PluginError::ExecutionFailed(format!("failed to write guest argument: {e}")))?;
+    }
+    Ok((ptr, len))
+}
+
+fn guest_alloc(
+    instance: &wasmtime::Instance,
+    store: &mut wasmtime::Store<HostState>,
+    len: i32,
+) -> Result<i32, PluginError> {
+    if let Ok(alloc) = instance.get_typed_func::<(i32, i32), i32>(&mut *store, "blood_alloc") {
+        return alloc
+            .call(&mut *store, (len, 16))
+            .map_err(|e| PluginError::ExecutionFailed(format!("blood_alloc failed: {e}")));
+    }
+    if let Ok(alloc) = instance.get_typed_func::<(i32, i32, i32, i32), i32>(&mut *store, "cabi_realloc")
+    {
+        return alloc
+            .call(&mut *store, (0, 0, 1, len))
+            .map_err(|e| PluginError::ExecutionFailed(format!("cabi_realloc failed: {e}")));
+    }
+    for name in ["alloc", "malloc"] {
+        if let Ok(alloc) = instance.get_typed_func::<i32, i32>(&mut *store, name) {
+            return alloc
+                .call(&mut *store, len)
+                .map_err(|e| PluginError::ExecutionFailed(format!("{name} failed: {e}")));
+        }
+    }
+    Err(PluginError::ExecutionFailed(
+        "module exports no allocator (blood_alloc, cabi_realloc, alloc, or malloc)".into(),
+    ))
 }
 
 /// Read a string from WASM linear memory at the given pointer and length.
@@ -1925,4 +2019,75 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    const EXEC_TOOL_WAT: &str = r#"
+        (module
+          (memory (export "memory") 1)
+          (global $heap (mut i32) (i32.const 2048))
+          (data (i32.const 0) "count_words")
+          (func (export "blood_alloc") (param $len i32) (param $align i32) (result i32)
+            (local $ptr i32)
+            (local.set $ptr (global.get $heap))
+            (global.set $heap (i32.add (global.get $heap) (local.get $len)))
+            (local.get $ptr))
+          (func $eq (param $ptr i32) (param $len i32) (param $other i32) (param $olen i32) (result i32)
+            (local $i i32)
+            (if (i32.ne (local.get $len) (local.get $olen))
+              (then (return (i32.const 0))))
+            (block $done
+              (loop $loop
+                (br_if $done (i32.ge_u (local.get $i) (local.get $len)))
+                (if (i32.ne
+                      (i32.load8_u (i32.add (local.get $ptr) (local.get $i)))
+                      (i32.load8_u (i32.add (local.get $other) (local.get $i))))
+                  (then (return (i32.const 0))))
+                (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                (br $loop)))
+            (i32.const 1))
+          (func (export "execute_tool") (param $tp i32) (param $tl i32) (param $pp i32) (param $pl i32) (result i32)
+            (if (result i32) (call $eq (local.get $tp) (local.get $tl) (i32.const 0) (i32.const 11))
+              (then (i32.const 12))
+              (else (i32.const -1)))))
+    "#;
+
+    fn run_exec(wasm: &[u8], tool: &str, params: &str) -> PluginExecutionResult {
+        let engine = WasmPluginEngine::new().unwrap();
+        let module = engine.compile_module(wasm).unwrap();
+        let config = PluginConfig::default_for("exec-tool-plugin");
+        let sandbox = test_sandbox(vec![], vec![], vec![]);
+        let audit = Arc::new(AuditLog::new("exec-tool-plugin".into()));
+        engine.execute_tool(&module, &config, sandbox, audit, tool, params)
+    }
+
+    #[test]
+    fn execute_tool_calls_the_plugin_and_returns_its_result() {
+        let wasm = wat::parse_str(EXEC_TOOL_WAT).unwrap();
+        let got = run_exec(&wasm, "count_words", r#"{"text":"a b c","repeat":2}"#);
+        assert_eq!(got.result.as_ref().ok().map(String::as_str), Some("12"), "plugin result should be returned, got {:?}", got.result);
+    }
+
+    #[test]
+    fn execute_tool_reports_unknown_tool_as_error() {
+        let wasm = wat::parse_str(EXEC_TOOL_WAT).unwrap();
+        let got = run_exec(&wasm, "no_such_tool", "{}");
+        let err = got.result.expect_err("unknown tool must not succeed");
+        let msg = err.to_string();
+        assert!(msg.contains("unknown tool"), "unexpected error: {msg}");
+        assert!(msg.contains("no_such_tool"), "error should name the tool: {msg}");
+    }
+
+    #[test]
+    fn execute_tool_without_allocator_is_an_error() {
+        let wasm = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 1)
+                (func (export "execute_tool") (param i32 i32 i32 i32) (result i32)
+                  (i32.const 7)))"#,
+        )
+        .unwrap();
+        let got = run_exec(&wasm, "count_words", "{}");
+        let err = got.result.expect_err("missing allocator must not report success");
+        assert!(err.to_string().contains("allocator"), "unexpected error: {err}");
+    }
+
 }
