@@ -29,28 +29,50 @@ pub(crate) async fn fake() -> Fake {
     fake_on(0).await
 }
 
-/// A port nothing listens on and no parallel test is handed (see the
-/// kernel's `infer::fakes::free_port`): below the OS ephemeral range, in a
-/// per-process slice, bind-checked. Every call in a process gets a distinct
-/// port: a test holds its port unbound for a while (until `build` binds the
-/// proxy), so a recycled slot would hand two tests the same port.
+/// Where [`free_port`] keeps its claims, one file per port.
+fn port_claims() -> std::path::PathBuf {
+    std::env::temp_dir().join("weft-test-ports")
+}
+
+/// Whether the proxy could bind `port`: it binds without address reuse, so a
+/// connection an earlier test left in TIME_WAIT blocks it. std's bind turns reuse
+/// on and would call such a port free.
+fn bindable(port: u16) -> bool {
+    tokio::net::TcpSocket::new_v4()
+        .and_then(|s| {
+            s.set_reuseaddr(false)?;
+            s.bind(([127, 0, 0, 1], port).into())
+        })
+        .is_ok()
+}
+
+/// A port nothing listens on and no other test is handed. Each test is its own
+/// process under nextest, so no counter in memory can keep two apart: a lock on
+/// one file per port, held until the process exits, does. A test holds its port
+/// unbound for a while (until `build` binds the proxy), so a bind check alone is
+/// not enough. The range is below the OS ephemeral ports and clear of the one the
+/// kernel's `infer::fakes::free_port` walks.
 pub(crate) fn free_port() -> u16 {
-    use std::sync::atomic::{AtomicU16, Ordering};
-    const SLICE: u16 = 256;
-    const SLICES: u16 = 86; // 10_000 + 86 * 256 stays below 32_768
-    static NEXT: AtomicU16 = AtomicU16::new(0);
-    let base = 10_000 + (std::process::id() % u32::from(SLICES)) as u16 * SLICE;
-    for _ in 0..SLICE {
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        if n >= SLICE {
-            break;
-        }
-        let port = base + n;
-        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+    let dir = port_claims();
+    let _ = std::fs::create_dir_all(&dir);
+    for port in 30_000..32_000u16 {
+        let open = std::fs::File::options().create(true).append(true).open(dir.join(port.to_string()));
+        let Ok(claim) = open else { continue };
+        if claim.try_lock().is_ok() && bindable(port) {
+            std::mem::forget(claim); // the lock lasts as long as the process
             return port;
         }
     }
     std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+#[test]
+fn a_handed_out_port_stays_claimed_and_is_not_handed_out_again() {
+    let first = free_port();
+    // What another test process would do: open the claim and try to lock it.
+    let other = std::fs::File::options().append(true).open(port_claims().join(first.to_string())).unwrap();
+    assert!(other.try_lock().is_err(), "port {first} is not held");
+    assert_ne!(free_port(), first);
 }
 
 #[derive(Default)]
