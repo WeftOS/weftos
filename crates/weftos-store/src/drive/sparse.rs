@@ -269,6 +269,7 @@ pub fn hydrate<B: ObjectBackend + ?Sized>(
             dest,
             &cas,
             &index,
+            &mounts,
             rel,
             entry,
             &mut known,
@@ -303,6 +304,7 @@ fn hydrate_one<B: ObjectBackend + ?Sized>(
     dest: &Path,
     cas: &Cas,
     index: &Index,
+    mounts: &Mounts,
     rel: &str,
     mut entry: Entry,
     known: &mut HashMap<String, String>,
@@ -343,7 +345,7 @@ fn hydrate_one<B: ObjectBackend + ?Sized>(
             ));
         }
     }
-    let (size, mtime_ns) = place_file(dest, cas, rel, &hash, attrs)?;
+    let (size, mtime_ns) = place_file(dest, cas, rel, &hash, attrs, mounts)?;
     entry.size = size;
     entry.mtime_ns = mtime_ns;
     entry.hash = hash;

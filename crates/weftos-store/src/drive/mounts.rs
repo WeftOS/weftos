@@ -3,19 +3,24 @@
 //! into it, and its index entries stay as they are. A run says so ([`SkipWhy::MountPoint`]) unless
 //! the ignore file names the folder.
 //!
-//! The device alone does not cover the time after an unmount: the folder left behind can be empty
-//! while the index still lists what was in it. So the index remembers each mount point a run has
-//! met (`Index::mounts`), and one that holds none of its synced files stays held until they are
-//! back or the folder is removed.
+//! The device alone does not cover the time after an unmount: the folder left behind is empty, or
+//! holds what was written into it, while the index still lists what was synced there. So the index
+//! remembers each mount point a run has met (`Index::mounts`). One stays held until every file
+//! synced under it is back as it was. A removed one is let go only by a walk of the whole tree
+//! that finds no mount point which may be the same one under a new name.
+//!
+//! One [`Mounts`] serves one run, and a path it has found held stays held until the run ends,
+//! whatever is mounted or unmounted meanwhile. A mount can also appear during a run, so whatever
+//! writes, moves or removes asks [`Mounts::holding_now`] immediately before it does.
 //!
 //! Unix only: elsewhere every path is on one device and no mount is told apart.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
-use super::index::{Index, Placement};
+use super::index::{Entry, Index, Local, Placement, local_state};
 use super::{DRIVE_DIR, Rules, SkipWhy, Skipped};
 use crate::lock_ext::LockExt;
 
@@ -23,7 +28,12 @@ use crate::lock_ext::LockExt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Held {
     Mounted,
+    /// A remembered point, not mounted now and without all of its files.
     Emptied,
+    /// A remembered point that is not a folder now.
+    Gone,
+    /// Gone, while a mount point that may be it under a new name is there.
+    Moved,
     /// It is there and cannot be looked at, as under a mount that stopped answering.
     Unreadable,
 }
@@ -35,7 +45,13 @@ impl Held {
                 "a mount point: nothing under it is synced; unmount it, or list it in the ignore file"
             }
             Self::Emptied => {
-                "was a mount point and holds none of the files synced under it: put them back, or remove the folder to delete them"
+                "was a mount point and the files synced under it are not all back as they were: put them back, or move the folder out of the drive and push"
+            }
+            Self::Gone => {
+                "was a mount point and is gone: the next whole push deletes what was synced under it"
+            }
+            Self::Moved => {
+                "was a mount point and is gone, and there is another one that may be it (was a folder above renamed?): nothing synced under it is deleted while that one is there"
             }
             Self::Unreadable => {
                 "cannot be looked at (a mount that stopped answering?): nothing under it is synced"
@@ -53,19 +69,27 @@ enum Step {
     Held(Held),
 }
 
+#[derive(Default)]
+struct Seen {
+    /// Every path this run has found held.
+    held: BTreeMap<String, Held>,
+    /// Folders looked at and not held, so a plan over many paths asks once per folder.
+    looked: HashMap<String, Step>,
+    /// Remembered points this run has let go.
+    released: BTreeSet<String>,
+}
+
 /// The held folders of one drive, for one run.
 pub(crate) struct Mounts {
     dest: PathBuf,
     root: Option<u64>,
-    emptied: BTreeSet<String>,
-    /// Held paths this run has come across.
-    met: Mutex<BTreeMap<String, Held>>,
-    /// Looks already taken, so a plan over many paths asks once per folder.
-    looked: Mutex<HashMap<String, Step>>,
+    /// The points the index remembered when the run began.
+    known: BTreeSet<String>,
+    seen: Mutex<Seen>,
 }
 
 impl Mounts {
-    /// By device alone, for a last look before a write.
+    /// By device alone, with nothing remembered.
     pub(crate) fn of(dest: &Path) -> Self {
         let root = std::fs::metadata(dest).ok().map(|md| device(&md));
         #[cfg(test)]
@@ -73,116 +97,179 @@ impl Mounts {
         Self {
             dest: dest.to_owned(),
             root,
-            emptied: BTreeSet::new(),
-            met: Mutex::default(),
-            looked: Mutex::default(),
+            known: BTreeSet::new(),
+            seen: Mutex::default(),
         }
     }
 
-    /// With the folders `index` remembers as mount points and that are still without their files.
+    /// With every point `index` remembers that cannot be let go yet held.
     pub(crate) fn look(dest: &Path, index: &Index) -> Self {
         let mut mounts = Self::of(dest);
+        mounts.known.clone_from(&index.mounts);
         for point in &index.mounts {
-            if mounts.held_at(point, false).is_none()
-                && matches!(mounts.at(point), Step::Folder)
-                && left_empty(dest, point, index)
-            {
-                mounts.emptied.insert(point.clone());
+            if mounts.holding_now(point) {
+                continue;
+            }
+            if !mounts.is_folder(point) {
+                mounts.note(point, Held::Gone);
+            } else if not_back(dest, point, index) {
+                mounts.note(point, Held::Emptied);
             }
         }
-        // Looks taken before a point was known to be empty would still call it ordinary.
-        mounts.looked.lock_or_die("drive mounts").clear();
         mounts
     }
 
-    /// [`Self::look`], and forget the remembered points that are ordinary paths again.
+    /// [`Self::look`], and forget the remembered points that are ordinary folders again.
     pub(crate) fn settle(dest: &Path, index: &mut Index) -> Self {
         let mounts = Self::look(dest, index);
         index
             .mounts
-            .retain(|point| mounts.held_at(point, false).is_some());
+            .retain(|point| held_on_the_way(&mounts.seen().held, point));
         mounts
     }
 
-    /// Count every remembered point that is still held as come across, so a run that looks at
-    /// nothing under it says so all the same.
-    pub(crate) fn note_recorded(&self, index: &Index) {
-        for point in &index.mounts {
-            self.holding(point);
+    /// After a walk of the whole tree: let go of the remembered points that are gone, unless a
+    /// mount point is there that the index has nothing synced under, or did not know of. That one
+    /// may be a gone point whose parent was renamed, and then its files are not deleted ones.
+    pub(crate) fn walked(&self, index: &Index) {
+        let (gone, arrived) = {
+            let seen = self.seen();
+            let gone: Vec<String> = seen
+                .held
+                .iter()
+                .filter(|(_, held)| **held == Held::Gone)
+                .map(|(point, _)| point.clone())
+                .collect();
+            let arrived = seen.held.iter().any(|(point, held)| {
+                matches!(held, Held::Mounted | Held::Unreadable)
+                    && (!self.known.contains(point) || below(index, point).next().is_none())
+            });
+            (gone, arrived)
+        };
+        for point in gone {
+            if arrived {
+                self.seen().held.insert(point, Held::Moved);
+            } else if !self.is_folder(&point) {
+                let mut seen = self.seen();
+                seen.held.remove(&point);
+                seen.released.insert(point);
+            }
         }
     }
 
     /// Is the folder `rel`, seen on device `dev` and with no held folder above it, held?
     pub(crate) fn is_point(&self, rel: &str, dev: u64) -> bool {
-        let held = self.kind(rel, dev);
-        if let Some(held) = held {
-            self.note(rel, held);
+        if self.elsewhere(dev) {
+            self.note(rel, Held::Mounted);
+            return true;
         }
-        held.is_some()
+        self.seen().held.contains_key(rel)
     }
 
-    /// Is `rel` a held folder, or under one? Nothing below the first such folder is looked at.
+    /// Is a folder above `rel` held, or has this run found `rel` itself held? `rel` is not looked
+    /// at, so this is for a path that holds a file; a plan asks it once per file and it looks
+    /// once per folder.
     pub(crate) fn holding(&self, rel: &str) -> bool {
-        self.held(rel, true)
-    }
-
-    /// [`Self::holding`] by a fresh look: a mount can appear while a run is under way.
-    pub(crate) fn holding_now(&self, rel: &str) -> bool {
-        self.held(rel, false)
-    }
-
-    fn held(&self, rel: &str, cached: bool) -> bool {
-        let held = self.held_at(rel, cached);
-        if let Some((point, held)) = held {
-            self.note(point, held);
+        {
+            let seen = self.seen();
+            if held_on_the_way(&seen.held, rel) {
+                return true;
+            }
+            // A folder is only kept once all above it were found ordinary.
+            match rel.rsplit_once('/') {
+                Some((parent, _)) if !seen.looked.contains_key(parent) => {}
+                _ => return false,
+            }
         }
-        held.is_some()
-    }
-
-    /// The first held path on the way down to `rel`, `rel` included.
-    fn held_at<'r>(&self, rel: &'r str, cached: bool) -> Option<(&'r str, Held)> {
-        for end in rel.match_indices('/').map(|(i, _)| i).chain([rel.len()]) {
+        for (end, _) in rel.match_indices('/') {
             let path = &rel[..end];
-            let known = cached
-                .then(|| self.looked.lock_or_die("drive mounts").get(path).copied())
-                .flatten();
+            let known = self.seen().looked.get(path).copied();
             let step = known.unwrap_or_else(|| {
                 let step = self.at(path);
-                self.looked
-                    .lock_or_die("drive mounts")
-                    .insert(path.to_owned(), step);
+                if !matches!(step, Step::Held(_)) {
+                    self.seen().looked.insert(path.to_owned(), step);
+                }
                 step
             });
             match step {
-                Step::Held(held) => return Some((path, held)),
                 Step::Folder => {}
                 Step::End => break,
+                Step::Held(held) => {
+                    self.note(path, held);
+                    return true;
+                }
             }
         }
-        None
+        false
+    }
+
+    /// [`Self::holding`] for a path that may itself be a folder: it is looked at too.
+    pub(crate) fn holding_dir(&self, rel: &str) -> bool {
+        if self.holding(rel) {
+            return true;
+        }
+        if rel.is_empty() {
+            return false;
+        }
+        let Step::Held(held) = self.at(rel) else {
+            return false;
+        };
+        self.note(rel, held);
+        true
+    }
+
+    /// [`Self::holding_dir`] by a fresh look at every folder on the way, for right before a write,
+    /// a rename or a removal. A path this run has already found held stays held.
+    pub(crate) fn holding_now(&self, rel: &str) -> bool {
+        if held_on_the_way(&self.seen().held, rel) {
+            return true;
+        }
+        if rel.is_empty() {
+            return false;
+        }
+        for path in on_the_way(rel) {
+            match self.at(path) {
+                Step::Folder => {}
+                Step::End => break,
+                Step::Held(held) => {
+                    self.note(path, held);
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     fn at(&self, rel: &str) -> Step {
         match probe(&self.dest.join(rel)) {
-            Ok((md, dev)) if md.is_dir() => self.kind(rel, dev).map_or(Step::Folder, Step::Held),
+            Ok((md, dev)) if md.is_dir() => {
+                if self.elsewhere(dev) {
+                    Step::Held(Held::Mounted)
+                } else {
+                    Step::Folder
+                }
+            }
             Ok(_) => Step::End,
             Err(e) if is_absent(&e) => Step::End,
             Err(_) => Step::Held(Held::Unreadable),
         }
     }
 
-    fn kind(&self, rel: &str, dev: u64) -> Option<Held> {
-        if self.root.is_some_and(|root| root != dev) {
-            Some(Held::Mounted)
-        } else {
-            self.emptied.contains(rel).then_some(Held::Emptied)
-        }
+    fn elsewhere(&self, dev: u64) -> bool {
+        self.root.is_some_and(|root| root != dev)
     }
 
+    fn is_folder(&self, rel: &str) -> bool {
+        probe(&self.dest.join(rel)).is_ok_and(|(md, _)| md.is_dir())
+    }
+
+    fn seen(&self) -> MutexGuard<'_, Seen> {
+        self.seen.lock_or_die("drive mounts")
+    }
+
+    /// The first reason found for a path stands for the run.
     fn note(&self, rel: &str, held: Held) {
-        self.met
-            .lock_or_die("drive mounts")
-            .insert(rel.to_owned(), held);
+        self.seen().held.entry(rel.to_owned()).or_insert(held);
     }
 
     /// `rel` could not be looked at, though it is there.
@@ -215,6 +302,7 @@ impl Mounts {
                 };
                 match self.at(&below) {
                     Step::Held(_) => return true,
+                    Step::Folder if self.seen().held.contains_key(&below) => return true,
                     Step::Folder => stack.push(below),
                     Step::End => {}
                 }
@@ -226,21 +314,35 @@ impl Mounts {
     /// May a walk that removes the drive's own leftovers go into `dir`? The state folder is the
     /// drive's wherever it is mounted from.
     pub(crate) fn enters(&self, dir: &Path) -> bool {
+        self.state(dir) || self.rel(dir).is_some_and(|rel| !self.holding_dir(&rel))
+    }
+
+    /// [`Self::enters`] by a fresh look, right before a leftover in `dir` is removed.
+    pub(crate) fn may_remove_in(&self, dir: &Path) -> bool {
+        self.state(dir) || self.rel(dir).is_some_and(|rel| !self.holding_now(&rel))
+    }
+
+    fn state(&self, dir: &Path) -> bool {
         dir.starts_with(self.dest.join(DRIVE_DIR))
-            || probe(dir).is_ok_and(|(_, dev)| self.root.is_none_or(|root| root == dev))
     }
 
-    /// Add the points come across to what `index` remembers.
+    /// The path of `dir` in the drive; `None` for one the drive cannot name.
+    fn rel(&self, dir: &Path) -> Option<String> {
+        let rel = dir.strip_prefix(&self.dest).ok()?.to_str()?;
+        Some(rel.replace(std::path::MAIN_SEPARATOR, "/"))
+    }
+
+    /// Bring what `index` remembers up to what the run has found.
     pub(crate) fn remember(&self, index: &mut Index) {
-        index
-            .mounts
-            .extend(self.met.lock_or_die("drive mounts").keys().cloned());
+        let seen = self.seen();
+        index.mounts.retain(|point| !seen.released.contains(point));
+        index.mounts.extend(seen.held.keys().cloned());
     }
 
-    /// One entry for each held path come across that `rules` does not leave out anyway.
+    /// One entry for each held path that `rules` does not leave out anyway.
     pub(crate) fn report(&self, rules: &Rules) -> Vec<Skipped> {
-        self.met
-            .lock_or_die("drive mounts")
+        self.seen()
+            .held
             .iter()
             .filter(|(point, _)| !rules.ignored(point, true))
             .map(|(point, held)| {
@@ -259,19 +361,40 @@ impl Mounts {
     }
 }
 
-/// The index lists files under `point` that were on disk, and not one of them is there.
-fn left_empty(dest: &Path, point: &str, index: &Index) -> bool {
+/// The paths from the top folder of `rel` down to `rel` itself.
+fn on_the_way(rel: &str) -> impl Iterator<Item = &str> {
+    rel.match_indices('/')
+        .map(|(end, _)| &rel[..end])
+        .chain([rel])
+}
+
+/// Is `rel`, or a folder above it, one of `held`?
+fn held_on_the_way(held: &BTreeMap<String, Held>, rel: &str) -> bool {
+    !held.is_empty() && on_the_way(rel).any(|path| held.contains_key(path))
+}
+
+/// The index entries under the folder `point`.
+fn below<'i>(index: &'i Index, point: &str) -> impl Iterator<Item = (&'i String, &'i Entry)> {
     let below = format!("{point}/");
-    let mut synced = index
+    index
         .entries
         .range(below.clone()..)
-        .take_while(|(rel, _)| rel.starts_with(&below))
-        .filter(|(_, e)| e.placement != Placement::Virtual)
-        .peekable();
-    // An empty folder needs no look at each file.
-    synced.peek().is_some()
-        && (std::fs::read_dir(dest.join(point)).is_ok_and(|mut d| d.next().is_none())
-            || synced.all(|(rel, _)| std::fs::symlink_metadata(dest.join(rel)).is_err()))
+        .take_while(move |(rel, _)| rel.starts_with(&below))
+}
+
+/// Is a file synced under `point` missing, or not as it was? Until all are back the folder may
+/// only be the bare one an unmount leaves, with something written into it, and taking it for the
+/// drive's would delete every other file. One open in conflict is not counted: nothing is sent or
+/// deleted for it anyway.
+fn not_back(dest: &Path, point: &str, index: &Index) -> bool {
+    below(index, point).any(|(rel, e)| {
+        e.placement != Placement::Virtual
+            && !index.conflicts.contains_key(rel)
+            && !matches!(
+                local_state(dest, rel, Some(e), u64::MAX, e.link),
+                Ok(Local::Unchanged)
+            )
+    })
 }
 
 /// A failed look that means there is nothing there, not that it cannot be seen.
@@ -286,11 +409,15 @@ pub(crate) fn is_absent(e: &io::Error) -> bool {
 /// The metadata of `path` itself (no link followed) and the device it is on. Every look this
 /// module takes goes through here, so a test can stand in a mount table.
 pub(crate) fn probe(path: &Path) -> io::Result<(std::fs::Metadata, u64)> {
-    let md = std::fs::symlink_metadata(path)?;
-    let dev = device(&md);
+    let found = std::fs::symlink_metadata(path).map(|md| {
+        let dev = device(&md);
+        (md, dev)
+    });
     #[cfg(test)]
-    let dev = fake::device(path, dev)?;
-    Ok((md, dev))
+    let found = found.and_then(|(md, dev)| Ok((md, fake::device(path, dev)?)));
+    #[cfg(test)]
+    fake::after_look(path);
+    found
 }
 
 #[cfg(unix)]
@@ -305,66 +432,5 @@ fn device(_: &std::fs::Metadata) -> u64 {
     0
 }
 
-/// A mount table for tests, keyed by full path, so tests in parallel do not see each other's.
 #[cfg(test)]
-pub(crate) mod fake {
-    use std::collections::{BTreeMap, BTreeSet};
-    use std::io;
-    use std::path::{Path, PathBuf};
-    use std::sync::{Mutex, MutexGuard, OnceLock};
-
-    #[derive(Default)]
-    struct Table {
-        /// `true`: a dead mount, every look at it fails.
-        points: BTreeMap<PathBuf, bool>,
-        /// Looks taken strictly below a mount point.
-        below: BTreeSet<PathBuf>,
-    }
-
-    fn table() -> MutexGuard<'static, Table> {
-        static T: OnceLock<Mutex<Table>> = OnceLock::new();
-        T.get_or_init(Mutex::default)
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-    }
-
-    pub(crate) fn mount(path: &Path) {
-        table().points.insert(path.to_owned(), false);
-    }
-
-    pub(crate) fn dead(path: &Path) {
-        table().points.insert(path.to_owned(), true);
-    }
-
-    pub(crate) fn unmount(path: &Path) {
-        table().points.remove(path);
-    }
-
-    /// What was looked at under `path` while something was mounted on it.
-    pub(crate) fn looked_below(path: &Path) -> Vec<PathBuf> {
-        table()
-            .below
-            .iter()
-            .filter(|p| p.starts_with(path))
-            .cloned()
-            .collect()
-    }
-
-    pub(super) fn device(path: &Path, real: u64) -> io::Result<u64> {
-        let mut t = table();
-        let Some((point, dead)) = path
-            .ancestors()
-            .find_map(|a| t.points.get_key_value(a))
-            .map(|(p, d)| (p.clone(), *d))
-        else {
-            return Ok(real);
-        };
-        if point != path {
-            t.below.insert(path.to_owned());
-        }
-        if dead {
-            return Err(io::Error::from(io::ErrorKind::NotConnected));
-        }
-        Ok(real.wrapping_add(1))
-    }
-}
+pub(crate) mod fake;

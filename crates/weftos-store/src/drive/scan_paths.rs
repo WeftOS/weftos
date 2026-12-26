@@ -244,7 +244,7 @@ impl Disk {
             at.push(&on_disk);
             spelled.push(on_disk);
             // Before the next folder is listed: nothing under a mount is read.
-            if mounts.holding(&spelled.join("/")) {
+            if mounts.holding_dir(&spelled.join("/")) {
                 return Ok(Found::Held);
             }
         }

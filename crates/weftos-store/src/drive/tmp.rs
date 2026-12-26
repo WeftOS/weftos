@@ -51,13 +51,20 @@ fn is_live(p: &Path) -> bool {
 /// Remove regular files named `.drive.tmp.*` under `root` that are at least `age` old at `now` (by
 /// mtime) and not live. `now` is a parameter so a test can move the clock instead of sleeping.
 /// Walks real directories only: a symlink is never followed and never removed, so the walk cannot
-/// leave `root`, and only the directories `enter` allows. Returns how many files were removed;
-/// per-entry errors are skipped.
-pub(crate) fn remove_stale(root: &Path, age: Duration, now: SystemTime, enter: impl Fn(&Path) -> bool) -> usize {
+/// leave `root`, and only the directories `enter` allows. `may_remove` is asked about a file's
+/// directory right before it is removed. Returns how many files were removed; per-entry errors
+/// are skipped.
+pub(crate) fn remove_stale(
+    root: &Path,
+    age: Duration,
+    now: SystemTime,
+    enter: impl Fn(&Path) -> bool,
+    may_remove: impl Fn(&Path) -> bool,
+) -> usize {
     let mut removed = 0;
     let mut stack = vec![root.to_owned()];
     while let Some(dir) = stack.pop() {
-        removed += sweep(&dir, age, now, |sub| {
+        removed += sweep(&dir, age, now, &may_remove, |sub| {
             if enter(&sub) {
                 stack.push(sub);
             }
@@ -66,7 +73,7 @@ pub(crate) fn remove_stale(root: &Path, age: Duration, now: SystemTime, enter: i
     removed
 }
 
-fn sweep(dir: &Path, age: Duration, now: SystemTime, mut folder: impl FnMut(PathBuf)) -> usize {
+fn sweep(dir: &Path, age: Duration, now: SystemTime, may_remove: &impl Fn(&Path) -> bool, mut folder: impl FnMut(PathBuf)) -> usize {
     let mut removed = 0;
     let Ok(rd) = std::fs::read_dir(dir) else {
         return 0;
@@ -83,7 +90,7 @@ fn sweep(dir: &Path, age: Duration, now: SystemTime, mut folder: impl FnMut(Path
                 .ok()
                 .and_then(|t| now.duration_since(t).ok())
                 .is_some_and(|d| d >= age);
-            if old && !is_live(&path) && std::fs::remove_file(&path).is_ok() {
+            if old && !is_live(&path) && may_remove(dir) && std::fs::remove_file(&path).is_ok() {
                 removed += 1;
             }
         }

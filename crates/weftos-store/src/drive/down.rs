@@ -46,7 +46,7 @@ struct Ctx<'a> {
     /// Links in the store become links here: not in a scoped view, nor where there are none.
     links: bool,
     /// Folders nothing is done under.
-    mounts: Mounts,
+    mounts: &'a Mounts,
 }
 
 pub(crate) fn apply_remote<B: ObjectBackend + ?Sized>(
@@ -54,6 +54,7 @@ pub(crate) fn apply_remote<B: ObjectBackend + ?Sized>(
     dest: &Path,
     index: &mut Index,
     opts: &Options,
+    mounts: &Mounts,
     rep: &mut DownReport,
 ) -> Result<()> {
     let bucket = index.bucket.clone();
@@ -61,11 +62,11 @@ pub(crate) fn apply_remote<B: ObjectBackend + ?Sized>(
     let rules = opts.rules(dest)?;
     let listing = remote::list(b, &bucket, &prefix, &opts.limits, &rules)?;
     let gone = index.entries.keys().filter(|k| !listing.seen.contains(*k)).cloned().collect();
-    apply_listing(b, dest, index, opts, rules, listing, gone, rep)
+    apply_listing(b, dest, index, opts, rules, listing, gone, mounts, rep)
 }
 
 /// Apply what `listing` says about the paths in it, and delete `gone`: paths in the index that the
-/// store no longer has. A whole listing and a by-key look both come through here.
+/// store no longer has.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_listing<B: ObjectBackend + ?Sized>(
     b: &B,
@@ -75,11 +76,10 @@ pub(crate) fn apply_listing<B: ObjectBackend + ?Sized>(
     rules: Rules,
     mut listing: Listing,
     gone: Vec<String>,
+    mounts: &Mounts,
     rep: &mut DownReport,
 ) -> Result<()> {
     rep.skipped.append(&mut listing.skipped);
-    let mounts = Mounts::settle(dest, index);
-    mounts.note_recorded(index);
     let ctx = Ctx { dest, cas: Cas::for_drive(dest, opts.shared_cas.as_deref()), listing, links: links::SUPPORTED && !rules.is_guarded(), rules, max: opts.limits.max_file, mounts };
     let applied = apply_to(b, &ctx, index, opts, gone, rep);
     // Whether or not the run got through: what it came across is remembered and said.
@@ -194,9 +194,8 @@ fn plan(ctx: &Ctx<'_>, index: &mut Index, rep: &mut DownReport) -> Vec<Job> {
             // Same bytes. A mode-only change on the store (a put of the same bytes with another
             // execute attribute) keeps the etag and size, and shows only in the listing's stamp:
             // ask for the object's attributes only where the stamp moved (or is not known yet),
-            // never one HEAD per object on every refresh. A path looked up by key was named as
-            // changed, and there is no stamp to compare: ask.
-            let settled = if stamp.is_empty() { !ctx.listing.looked_up } else { e.stamp == stamp };
+            // never one HEAD per object on every refresh.
+            let settled = stamp.is_empty() || e.stamp == stamp;
             if settled {
                 rep.unchanged += 1;
             } else {
@@ -204,8 +203,13 @@ fn plan(ctx: &Ctx<'_>, index: &mut Index, rep: &mut DownReport) -> Vec<Job> {
             }
             continue;
         }
-        if std::fs::symlink_metadata(dest.join(rel)).is_ok_and(|md| !(md.is_file() || ctx.links && md.is_symlink())) {
-            rep.skipped.push(Skipped::io(rel, IN_THE_WAY));
+        if let Ok(md) = std::fs::symlink_metadata(dest.join(rel))
+            && !(md.is_file() || ctx.links && md.is_symlink())
+        {
+            // A folder where the file goes may itself be a mount point.
+            if !(md.is_dir() && ctx.mounts.holding_dir(rel)) {
+                rep.skipped.push(Skipped::io(rel, IN_THE_WAY));
+            }
             continue;
         }
         groups.entry((meta.etag.clone(), meta.size)).or_default().push(rel.clone());
@@ -279,6 +283,10 @@ fn fetched(ctx: &Ctx<'_>, index: &mut Index, rel: &str, hash: &str, attrs: Objec
             return Ok(());
         }
     };
+    // Looking can take long: what is here now may be a mount that appeared during it.
+    if ctx.mounts.holding_now(rel) {
+        return Ok(());
+    }
     let (kind, local_hash) = match (entry.is_some(), local) {
         (_, Local::NotFile) => {
             rep.skipped.push(Skipped::io(rel, IN_THE_WAY));
@@ -317,7 +325,7 @@ fn fetched(ctx: &Ctx<'_>, index: &mut Index, rel: &str, hash: &str, attrs: Objec
 #[allow(clippy::too_many_arguments)]
 fn place(ctx: &Ctx<'_>, index: &mut Index, rel: &str, hash: &str, meta: &ObjectMeta, stamp: &str, created: bool, attrs: ObjectAttrs, rep: &mut DownReport) {
     let dest = ctx.dest;
-    match place_file(dest, &ctx.cas, rel, hash, attrs) {
+    match place_file(dest, &ctx.cas, rel, hash, attrs, ctx.mounts) {
         Ok((size, mt)) => {
             let placement = index.placement_after_write(rel);
             index.entries.insert(

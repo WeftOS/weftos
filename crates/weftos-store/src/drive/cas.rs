@@ -205,10 +205,17 @@ pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
 
 /// Remove the empty directories above `rel` up to (not including) `dest`.
 pub(crate) fn prune_empty_parents(dest: &Path, rel: &str) {
-    let mut cur = dest.join(rel);
-    while cur.pop() && cur != dest && cur.starts_with(dest) {
-        if std::fs::remove_dir(&cur).is_err() {
+    prune_empty_parents_unless(dest, rel, |_| false);
+}
+
+/// [`prune_empty_parents`] that stops below a folder `held` answers for, which it asks right
+/// before each removal.
+pub(crate) fn prune_empty_parents_unless(dest: &Path, rel: &str, held: impl Fn(&str) -> bool) {
+    let mut cur = rel;
+    while let Some((parent, _)) = cur.rsplit_once('/') {
+        if parent.is_empty() || held(parent) || std::fs::remove_dir(dest.join(parent)).is_err() {
             break;
         }
+        cur = parent;
     }
 }

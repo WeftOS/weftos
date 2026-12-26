@@ -62,9 +62,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   files, delete the entries synced before, or write into the mounted file system, and unmounting
   could look like a mass delete. A folder on another device than the drive's root is now held by
   every drive operation and not walked, and runs report it as not synced (`mount_point`) unless
-  `.weftignore` names it. The index remembers it, so the empty folder an unmount can leave deletes
-  nothing until the synced files are back or the folder is removed. Unix only; a bind mount from
-  the drive's own file system has the same device number and is not noticed.
+  `.weftignore` names it. The index remembers it, so what an unmount leaves behind deletes nothing
+  until every file synced under it is back as it was. A removed one is deleted from the store by the
+  next push of the whole tree, unless there is then a mount point that may be it under a new name.
+  A file edited under it since its last sync also keeps it held: move the folder out of the drive,
+  push, move it back and push again. A mount that appears while a run is under way is noticed
+  before anything is written, moved or removed. Unix only; a bind mount from the drive's own file
+  system has the same device number and is not noticed.
 - A drive pull now lists the files it recorded but did not write because of the folder's selection
   (`not_placed`). They were counted as `unchanged`.
 - A file renamed by case only on the store (`readme.md` to `Readme.md`) was deleted from a drive on a

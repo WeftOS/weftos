@@ -64,6 +64,7 @@ pub(crate) fn scan_with(dest: &Path, index: &Index, limits: &Limits, rules: &Rul
 pub(crate) fn scan_held(dest: &Path, index: &Index, limits: &Limits, rules: &Rules, mounts: &Mounts) -> Result<Scan> {
     let mut walk = Walk::new(dest, index, limits, rules, mounts);
     walk.tree(dest.to_path_buf(), String::new())?;
+    mounts.walked(index);
     walk.deleted(index.entries.iter());
     Ok(walk.finish())
 }

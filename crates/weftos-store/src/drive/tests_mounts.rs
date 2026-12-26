@@ -12,6 +12,8 @@ use super::*;
 use crate::backend::ObjectBackend;
 
 mod after;
+mod midrun;
+mod release;
 
 const SEED: &[(&str, &str)] = &[
     ("keep.txt", "k"),
@@ -66,32 +68,37 @@ impl Mounted {
     }
 
     fn untouched(&self) {
-        let mut seen = Vec::new();
-        let mut stack = vec![self.at.clone()];
-        while let Some(dir) = stack.pop() {
-            for e in std::fs::read_dir(dir).unwrap() {
-                let e = e.unwrap();
-                if e.file_type().unwrap().is_dir() {
-                    stack.push(e.path());
-                } else {
-                    let rel = e
-                        .path()
-                        .strip_prefix(&self.at)
-                        .unwrap()
-                        .to_str()
-                        .unwrap()
-                        .to_owned();
-                    seen.push((rel, std::fs::read_to_string(e.path()).unwrap()));
-                }
-            }
-        }
-        seen.sort();
         let want: Vec<(String, String)> = THEIRS
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
-        assert_eq!(seen, want, "the mounted files changed");
+        assert_eq!(contents(&self.at), want, "the mounted files changed");
     }
+}
+
+/// The files under `at` and what they hold.
+fn contents(at: &Path) -> Vec<(String, String)> {
+    let mut seen = Vec::new();
+    let mut stack = vec![at.to_owned()];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let e = e.unwrap();
+            if e.file_type().unwrap().is_dir() {
+                stack.push(e.path());
+            } else {
+                let rel = e
+                    .path()
+                    .strip_prefix(at)
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_owned();
+                seen.push((rel, std::fs::read_to_string(e.path()).unwrap()));
+            }
+        }
+    }
+    seen.sort();
+    seen
 }
 
 /// The store's data keys and their bytes, delete markers included.

@@ -143,7 +143,6 @@ fn up<B: ObjectBackend + ?Sized>(b: &B, dest: &Path, index: &mut Index, opts: &O
     let rules = opts.rules(dest)?;
     let held_before = index.mounts.clone();
     let mounts = Mounts::settle(dest, index);
-    mounts.note_recorded(index);
     let s = scan_dirty(dest, index, &opts.limits, &rules, dirty, &mounts)?;
     mounts.remember(index);
     planned(index, &s.changes)?;

@@ -212,7 +212,7 @@ pub(crate) fn named(root: &Path, event: notify::Result<notify::Event>) -> Dirty 
         let Some(rel) = path.strip_prefix(root).ok().and_then(Path::to_str) else { return Dirty::Tree };
         let rel = rel.replace(std::path::MAIN_SEPARATOR, "/");
         // A folder's own attributes change no file under it. Nothing under a mount is looked at.
-        if attributes_only && !Mounts::of(root).holding(&rel) && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
+        if attributes_only && !Mounts::of(root).holding_dir(&rel) && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
             continue;
         }
         if rel.is_empty() {

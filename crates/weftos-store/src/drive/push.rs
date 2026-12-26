@@ -96,8 +96,13 @@ enum Sent {
 fn send<B: ObjectBackend + ?Sized>(s: &Store<'_, B>, ch: &Change, key: &str, cond: PutCond<'_>) -> Sent {
     let skip = |why| Sent::Unreadable(Skipped::new(&ch.path, why));
     let attrs = ObjectAttrs { executable: ch.exec, symlink: ch.link };
+    // Asked right before each put: a mount can have appeared over the file since it was scanned.
+    let held = || s.mounts.holding_now(&ch.path);
     if ch.link {
         let Ok(target) = target_of(&s.dest.join(&ch.path)) else { return skip(SkipWhy::Changed) };
+        if held() {
+            return skip(SkipWhy::MountPoint);
+        }
         return match s.backend.put_bytes(s.bucket, key, &target, cond, attrs) {
             Ok(m) => Sent::Ok { hash: hash_of(&target), size: target.len() as u64, etag: m.etag },
             Err(e) => Sent::Refused(e),
@@ -110,6 +115,9 @@ fn send<B: ObjectBackend + ?Sized>(s: &Store<'_, B>, ch: &Change, key: &str, con
     let Ok(mut up) = Upload::new(file, len) else { return skip(SkipWhy::Io) };
     if s.guarded {
         up.refuse_keys();
+    }
+    if held() {
+        return skip(SkipWhy::MountPoint);
     }
     match s.backend.put_file(s.bucket, key, &mut up, len, cond, attrs) {
         // The hash of what was sent. A file written since the scan has another mtime, so the
@@ -230,6 +238,10 @@ fn delete<B: ObjectBackend + ?Sized>(s: &Store<'_, B>, ch: &Change, entry: &Entr
         write_tombstone(s.backend, s.bucket, s.prefix, &ch.path, s.device, &entry.etag)?;
         Ok(Outcome::Deleted { conditional })
     };
+    // A mount that appeared over the folder makes a file of it look deleted.
+    if s.mounts.holding_now(&ch.path) {
+        return Ok(Outcome::Nothing);
+    }
     match s.backend.delete_if_match(s.bucket, key, &entry.etag) {
         Ok(()) => return gone(true),
         Err(BackendError::Unsupported(_) | BackendError::Stale(_) | BackendError::NoObject(_)) => {}
@@ -242,6 +254,7 @@ fn delete<B: ObjectBackend + ?Sized>(s: &Store<'_, B>, ch: &Change, entry: &Entr
             let t = theirs(s, key)?;
             Ok(Outcome::Conflict { kind: ConflictKind::RemoteModifiedLocalDeleted, theirs: Some(t), ours: None, detail: String::new() })
         }
+        Ok(_) if s.mounts.holding_now(&ch.path) => Ok(Outcome::Nothing),
         Ok(_) => {
             match s.backend.delete(s.bucket, key) {
                 Ok(()) | Err(BackendError::NoObject(_)) => {}

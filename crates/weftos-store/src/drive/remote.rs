@@ -15,9 +15,6 @@ pub(crate) struct Listing {
     /// Every relative path the store has, accepted or not. A path missing here is deleted.
     pub seen: BTreeSet<String>,
     pub skipped: Vec<Skipped>,
-    /// Looked up key by key ([`super::bykey`]): there are no stamps, and every object here may have
-    /// new attributes.
-    pub looked_up: bool,
 }
 
 /// The daemon's control area of a bucket: never part of a drive (writes there are denied by the
@@ -51,7 +48,7 @@ pub(crate) struct Accepting<'a> {
 
 impl<'a> Accepting<'a> {
     pub(crate) fn new(bucket: &'a str, limits: &'a Limits, rules: &'a Rules) -> Self {
-        let listing = Listing { objects: BTreeMap::new(), stamps: BTreeMap::new(), seen: BTreeSet::new(), skipped: Vec::new(), looked_up: false };
+        let listing = Listing { objects: BTreeMap::new(), stamps: BTreeMap::new(), seen: BTreeSet::new(), skipped: Vec::new() };
         Self { bucket, limits, rules, lower: BTreeSet::new(), total: 0, listing }
     }
 
