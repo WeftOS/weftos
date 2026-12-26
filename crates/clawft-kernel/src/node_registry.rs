@@ -46,7 +46,7 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use dashmap::DashMap;
+use dashmap::{DashMap, DashSet};
 
 use crate::node_pq::{MlDsa65VerifyingKey, VerifiedPqBinding};
 use crate::node_pq_pins::PqPins;
@@ -144,6 +144,10 @@ pub struct NodeRegistry {
     /// Ids of the entries mesh admission created, so its cap counts only
     /// them and the check-and-insert is one atomic step.
     admitted: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    /// Edge ids a relay may vouch for (ADR-063 amendment 7). Nothing outside
+    /// this crate's own unit tests adds to it: there is no loader, so in any
+    /// other build it is empty and every relayed edge author is refused.
+    enrolled_edges: Arc<DashSet<String>>,
 }
 
 /// [`NodeRegistry::register_admitted`] was at its cap.
@@ -254,6 +258,18 @@ impl NodeRegistry {
         list.on_host_revoked(move |host_id| {
             registry.forget(host_id);
         })
+    }
+
+    /// Whether `node_id` is an edge id a relay may vouch for.
+    pub(crate) fn is_enrolled_edge(&self, node_id: &str) -> bool {
+        self.enrolled_edges.contains(node_id)
+    }
+
+    /// Enrol an edge id. Compiled only into this crate's unit tests
+    /// (`cfg(test)`, which no Cargo feature or dependent can turn on).
+    #[cfg(test)]
+    pub(crate) fn enrol_edge_for_test(&self, node_id: &str) {
+        self.enrolled_edges.insert(node_id.to_owned());
     }
 
     /// `node` with its pinned ML-DSA-65 key filled in.

@@ -781,9 +781,9 @@ listeners with distinct ports, as in Step 2. Noise is optional on loopback.
 **For cross-host deployments** (client engagements): bind a reachable address
 (`0.0.0.0:<port>` or the interface address), set `noise = true`,
 `admission = "enforce"` and the same `genesis_hash` on every node, and list the
-other nodes in `seed_peers`. Note the default `listen_addr` is `0.0.0.0:9489`
+other nodes in `seed_peers`. Note the default `listen_addr` is `127.0.0.1:9489`
 for the collapsed daemon, so enabling the mesh without setting
-`listen_addr` exposes the port on every interface (ADR-103 D1, below).
+`listen_addr` keeps the port on loopback (ADR-103 D1, below).
 
 #### Step 4: Configure the Federated Knowledge Graph
 

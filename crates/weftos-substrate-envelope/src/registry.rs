@@ -60,22 +60,32 @@ pub trait KeyRegistry {
     /// the Ed25519 `key` the relay seal carries (ADR-063 E5).
     ///
     /// An edge identity enrolled at another node is in no local registry,
-    /// so its key travels in the relay's dual-signed seal. It is trusted
-    /// only if it is self-certifying: the implementation must check that
-    /// `key` derives to `author` (the node-id derivation) and that
-    /// `author` is not a registered daemon, and then return it as an
+    /// so its key travels in the relay's dual-signed seal. The key alone
+    /// proves nothing about who the author is: anyone can generate a key
+    /// that derives to its own id, and a relay can vouch for one it made
+    /// up. An implementation must therefore check all of:
+    ///
+    /// - `key` derives to `author` (the node-id derivation);
+    /// - `author` is not a daemon identity, registered now or pinned
+    ///   earlier;
+    /// - `author` is enrolled by an authority the implementation trusts
+    ///   independently of the relay (ADR-063 amendment 7).
+    ///
+    /// Only then may it return the key as an
     /// [`IdentityClass::ConstrainedEdge`] identity.
     ///
     /// # Errors
     ///
     /// The default refuses every relayed edge envelope
-    /// ([`VerifyError::UnknownAuthor`]): a registry that cannot derive ids
+    /// ([`VerifyError::UnknownAuthor`]), so a registry without enrolment
     /// fails closed. Implementations return
     /// [`VerifyError::RelayedKeyMismatch`] for a key that does not derive
-    /// to `author` or an `author` registered as a daemon.
+    /// to `author` or an `author` that is a daemon, and
+    /// [`VerifyError::EdgeNotEnrolled`] for an author that is not enrolled.
     ///
     /// [`VerifyError::UnknownAuthor`]: crate::VerifyError::UnknownAuthor
     /// [`VerifyError::RelayedKeyMismatch`]: crate::VerifyError::RelayedKeyMismatch
+    /// [`VerifyError::EdgeNotEnrolled`]: crate::VerifyError::EdgeNotEnrolled
     fn relayed_edge_keys(
         &self,
         author: &str,

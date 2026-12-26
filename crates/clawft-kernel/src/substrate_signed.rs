@@ -77,21 +77,31 @@ impl KeyRegistry for NodeRegistry {
     }
 
     /// Accept the Ed25519 key a relay seal carries for an edge author
-    /// enrolled at another node (ADR-063 E5) only when it is
-    /// self-certifying: the key derives to `author` under the node-id rule
-    /// (`SHA-256(key)[..16]`, the leaf id rule too), and `author` is not a
-    /// node registered here (a daemon never signs the classical edge
-    /// form, amendment 5).
+    /// (ADR-063 E5 and amendment 7) only when all of these hold:
+    ///
+    /// - `author` is not a daemon here: not registered, and no ML-DSA-65 key
+    ///   pinned for it (a pin outlives revocation and removal). A daemon
+    ///   never signs the classical edge form (amendment 5).
+    /// - the key derives to `author` under the node-id rule
+    ///   (`SHA-256(key)[..16]`, the leaf id rule too).
+    /// - `author` is enrolled. Deriving to its id is not enough: anyone can
+    ///   make such a key. Nothing enrols an edge id yet, so every relayed
+    ///   edge author is refused ([`EdgeNotEnrolled`]).
+    ///
+    /// [`EdgeNotEnrolled`]: envelope::VerifyError::EdgeNotEnrolled
     fn relayed_edge_keys(
         &self,
         author: &str,
         key: &VerifyingKey,
     ) -> Result<AuthorKeys, envelope::VerifyError> {
-        if self.contains(author) {
+        if self.contains(author) || self.pq_pins().get(author).is_some() {
             return Err(envelope::VerifyError::RelayedKeyMismatch);
         }
         if crate::node_id::node_id_from_pubkey(key.as_bytes()) != author {
             return Err(envelope::VerifyError::RelayedKeyMismatch);
+        }
+        if !self.is_enrolled_edge(author) {
+            return Err(envelope::VerifyError::EdgeNotEnrolled);
         }
         Ok(AuthorKeys::new(*key, IdentityClass::ConstrainedEdge))
     }

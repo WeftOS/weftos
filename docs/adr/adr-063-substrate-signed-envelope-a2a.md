@@ -4,6 +4,7 @@
 **Status**: Accepted (owner 2026-12-05, with the amendments below)
 **Updated**: 2026-12-05. Accepted with the 2026-12-05 amendments; build cards E1–E5 on the dashboard board.
 **Updated**: 2026-12-05. Leaf robustness (cards e965610d, 24e03d8e): terminal `WLR1` refusal, denial dedup, edge backlog clock rule, seq reset on re-enrollment; terminal only for reasons that hold forever (`not_owned`, `stale_seq`, `too_old`), each one chained, wedges chained once. See "Leaf robustness" under Implementation status.
+**Updated**: 2026-12-23. Amendment 7 (WS-96.3): a relayed edge author must be enrolled; a self-certifying key is no longer enough. Step 1 is built (relayed edge writes are off); the rest is planned.
 **Deciders**: Substrate/mesh security review 2026-07-03 (AgentBBS pattern study)
 **Depends-On**: ADR-025 (Ed25519 node identity), ADR-028 (ML-DSA dual signing),
 ADR-057 (substrate per-path read ACLs), ADR-022 (ExoChain mandatory audit)
@@ -392,9 +393,9 @@ Built on `w2/e5-relay`, on top of ADR-133 (pinned node ML-DSA-65 keys).
   (`relay_inner_failed`): a dual inner under its author's pinned keys; an edge
   inner under the key the seal carries, accepted only when it derives to the
   author id (`SHA-256(key)[..16]`) and the author is not a registered node
-  (`relayed_key_mismatch`). So a relay cannot forge or alter an author's
-  write: it can only vouch that an edge author is a constrained edge identity.
-  Path policy applies to the inner author and path.
+  (`relayed_key_mismatch`). A relay cannot forge or alter a known author's
+  write. E5 as first built also let it vouch for any edge key it had made
+  itself; amendment 7 closes that. Path policy applies to the inner author and path.
 - **Replay.** Both the relay's seq (one counter with its own envelopes) and
   the inner author's seq are checked against their high-water marks under
   the one replay lock. A seal already applied, or a fresh seal around an inner
@@ -430,6 +431,7 @@ Ambiguities, decided fail-closed (owner decisions):
    cross-node only while fresh.
 3. *Which relay may vouch for an edge author.* Any admitted, pinned daemon may
    relay any self-certifying edge id; nothing ties a leaf to its parent here.
+   *Superseded by amendment 7.*
 4. *Relayed daemon envelopes are symmetric too*, so anti-entropy catch-up of
    older daemon writes (ADR-064) is refused until a rule exists.
 5. Replay state stays in memory: after a restart, a relay could replay a
@@ -437,6 +439,54 @@ Ambiguities, decided fail-closed (owner decisions):
 
 Not built: deciding which writes replicate to which peers (ADR-064), calling
 `send_envelope` / `send_relay` from the leaf ingest path.
+
+## Amendment 7 (2026-12-23): relayed edge authors must be enrolled
+
+A key that derives to its own author id proves only that the signer holds that
+key. Anyone can make one, so under E5 any admitted relay could invent a device
+and vouch for it. It could also present a revoked daemon's classical key as a
+device. This amendment replaces the E5 rule.
+
+**Rule.** A relayed edge envelope is accepted only if its author is enrolled by
+the operator, is not a daemon (registered now, or with a pinned ML-DSA-65 key
+from before), and the seal's key derives to the author id. The owner's decision
+(2026-12-23) is that the operator key is the only authority that enrols or
+revokes devices.
+
+### Built now (step 1)
+
+- `NodeRegistry` accepts a relayed edge author only from its enrolled set. The
+  set is empty and has no loader, configuration key or setter: **relayed edge
+  writes are off** (`relay_inner_failed`, verify code `edge_not_enrolled`).
+- A registered or pinned daemon id is never a device
+  (`relayed_key_mismatch`). A pin outlives revocation and removal. A removed
+  daemon that never had a pin is refused because nothing is enrolled.
+- Refusals are chained as `substrate.write.denied` under the unproven budget,
+  and leave no replay entry.
+- Devices writing to their own home node, direct daemon envelopes and relayed
+  daemon envelopes are unchanged.
+
+### Planned, not built
+
+- A versioned enrolment list signed by a pinned operator key, bound to the mesh
+  id, valid for at most 90 days, naming each device's key and the daemons that
+  may relay it. A newer list without a device revokes it.
+- Refusing dual and relayed envelopes stamped before the receiver's gate
+  started (ambiguity 5 stays open until then).
+- Leaf replay-floor marks in the chain.
+
+### Accepted risks
+
+A lost operator key means resetting every device by hand. A stolen one can
+enrol devices once the list exists. The planned list is signed with Ed25519
+only, which is not post-quantum.
+
+### Anchor limit
+
+There is no hardware anchor. The planned chain records can show that a single
+file was rolled back. A rollback of the whole disk, chain included, **cannot be
+detected**: it can bring back an older enrolment list, including revoked devices
+until that list expires, and older replay state.
 
 ## Alternatives considered
 
