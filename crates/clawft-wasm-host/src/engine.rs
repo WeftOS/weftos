@@ -256,7 +256,67 @@ impl WasmPluginEngine {
         // read-file: func(path) -> result<string, string>
         linker
             .func_wrap(
+                "env",
+                "http-request",
+                |mut caller: wasmtime::Caller<'_, HostState>,
+                 method_ptr: i32,
+                 method_len: i32,
+                 url_ptr: i32,
+                 url_len: i32,
+                 body_ptr: i32,
+                 body_len: i32|
+                 -> i32 {
+                    let memory = match caller.get_export("memory") {
+                        Some(wasmtime::Extern::Memory(m)) => m,
+                        _ => return -1,
+                    };
+                    let data = memory.data(&caller);
+
+                    let method = read_str(data, method_ptr, method_len);
+                    let url = read_str(data, url_ptr, url_len);
+                    let body = if body_len > 0 {
+                        Some(read_str(data, body_ptr, body_len))
+                    } else {
+                        None
+                    };
+
+                    let dispatcher = caller.data().dispatcher.clone();
+                    let _result =
+                        dispatcher.handle_http_request(&method, &url, &[], body.as_deref());
+                    0
+                },
+            )
+            .map_err(|e| PluginError::LoadFailed(format!("link http-request: {e}")))?;
+
+        // read-file: func(path) -> result<string, string>
+        linker
+            .func_wrap(
                 "host",
+                "read-file",
+                |mut caller: wasmtime::Caller<'_, HostState>,
+                 path_ptr: i32,
+                 path_len: i32|
+                 -> i32 {
+                    let memory = match caller.get_export("memory") {
+                        Some(wasmtime::Extern::Memory(m)) => m,
+                        _ => return -1,
+                    };
+                    let data = memory.data(&caller);
+                    let path = read_str(data, path_ptr, path_len);
+
+                    let dispatcher = caller.data().dispatcher.clone();
+                    match dispatcher.handle_read_file(&path) {
+                        Ok(_) => 0,
+                        Err(_) => -1,
+                    }
+                },
+            )
+            .map_err(|e| PluginError::LoadFailed(format!("link read-file: {e}")))?;
+
+        // write-file: func(path, content) -> result<_, string>
+        linker
+            .func_wrap(
+                "env",
                 "read-file",
                 |mut caller: wasmtime::Caller<'_, HostState>,
                  path_ptr: i32,
@@ -309,6 +369,34 @@ impl WasmPluginEngine {
         // get-env: func(name) -> option<string>
         linker
             .func_wrap(
+                "env",
+                "write-file",
+                |mut caller: wasmtime::Caller<'_, HostState>,
+                 path_ptr: i32,
+                 path_len: i32,
+                 content_ptr: i32,
+                 content_len: i32|
+                 -> i32 {
+                    let memory = match caller.get_export("memory") {
+                        Some(wasmtime::Extern::Memory(m)) => m,
+                        _ => return -1,
+                    };
+                    let data = memory.data(&caller);
+                    let path = read_str(data, path_ptr, path_len);
+                    let content = read_str(data, content_ptr, content_len);
+
+                    let dispatcher = caller.data().dispatcher.clone();
+                    match dispatcher.handle_write_file(&path, &content) {
+                        Ok(()) => 0,
+                        Err(_) => -1,
+                    }
+                },
+            )
+            .map_err(|e| PluginError::LoadFailed(format!("link write-file: {e}")))?;
+
+        // get-env: func(name) -> option<string>
+        linker
+            .func_wrap(
                 "host",
                 "get-env",
                 |mut caller: wasmtime::Caller<'_, HostState>,
@@ -334,7 +422,53 @@ impl WasmPluginEngine {
         // log: func(level: u8, message: string)
         linker
             .func_wrap(
+                "env",
+                "get-env",
+                |mut caller: wasmtime::Caller<'_, HostState>,
+                 name_ptr: i32,
+                 name_len: i32|
+                 -> i32 {
+                    let memory = match caller.get_export("memory") {
+                        Some(wasmtime::Extern::Memory(m)) => m,
+                        _ => return -1,
+                    };
+                    let data = memory.data(&caller);
+                    let name = read_str(data, name_ptr, name_len);
+
+                    let dispatcher = caller.data().dispatcher.clone();
+                    match dispatcher.handle_get_env(&name) {
+                        Some(_) => 1,
+                        None => 0,
+                    }
+                },
+            )
+            .map_err(|e| PluginError::LoadFailed(format!("link get-env: {e}")))?;
+
+        // log: func(level: u8, message: string)
+        linker
+            .func_wrap(
                 "host",
+                "log",
+                |mut caller: wasmtime::Caller<'_, HostState>,
+                 level: i32,
+                 msg_ptr: i32,
+                 msg_len: i32| {
+                    let memory = match caller.get_export("memory") {
+                        Some(wasmtime::Extern::Memory(m)) => m,
+                        _ => return,
+                    };
+                    let data = memory.data(&caller);
+                    let message = read_str(data, msg_ptr, msg_len);
+
+                    let dispatcher = caller.data().dispatcher.clone();
+                    dispatcher.handle_log(level as u8, &message);
+                },
+            )
+            .map_err(|e| PluginError::LoadFailed(format!("link log: {e}")))?;
+
+        linker
+            .func_wrap(
+                "env",
                 "log",
                 |mut caller: wasmtime::Caller<'_, HostState>,
                  level: i32,
@@ -590,7 +724,35 @@ fn call_plugin_execute_tool(
             "tool '{tool_name}' failed with code {code}"
         )));
     }
+    if let Some(json) = json_result_at(&memory, store, code) {
+        return Ok(json);
+    }
     Ok(code.to_string())
+}
+
+/// If `ptr` points at a JSON object, array, or string in guest memory, return it.
+///
+/// Bare numbers are ignored so an integer tool result is not mistaken for a
+/// pointer into memory that happens to contain digits.
+fn json_result_at(
+    memory: &wasmtime::Memory,
+    store: &wasmtime::Store<HostState>,
+    ptr: i32,
+) -> Option<String> {
+    let start = usize::try_from(ptr).ok()?;
+    let data = memory.data(store);
+    let bytes = data.get(start..)?;
+    let first = bytes.iter().copied().find(|b| !b.is_ascii_whitespace())?;
+    if !matches!(first, b'{' | b'[' | b'"') {
+        return None;
+    }
+    let mut stream = serde_json::Deserializer::from_slice(bytes).into_iter::<serde_json::Value>();
+    match stream.next() {
+        Some(Ok(value)) if value.is_object() || value.is_array() || value.is_string() => {
+            Some(value.to_string())
+        }
+        _ => None,
+    }
 }
 
 fn write_guest_bytes(
@@ -2088,6 +2250,58 @@ mod tests {
         let got = run_exec(&wasm, "count_words", "{}");
         let err = got.result.expect_err("missing allocator must not report success");
         assert!(err.to_string().contains("allocator"), "unexpected error: {err}");
+    }
+
+
+    #[test]
+    fn execute_tool_returns_json_when_guest_returns_a_string_pointer() {
+        let wasm = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 1)
+                (global $heap (mut i32) (i32.const 2048))
+                (data (i32.const 64) "{\"ok\":true}")
+                (func (export "alloc") (param $len i32) (result i32)
+                  (local $ptr i32)
+                  (local.set $ptr (global.get $heap))
+                  (global.set $heap (i32.add (global.get $heap) (local.get $len)))
+                  (local.get $ptr))
+                (func (export "execute-tool") (param i32 i32 i32 i32) (result i32)
+                  (i32.const 64)))"#,
+        )
+        .unwrap();
+        let got = run_exec(&wasm, "count_words", "{}");
+        assert_eq!(
+            got.result.as_ref().ok().map(String::as_str),
+            Some("{\"ok\":true}"),
+            "JSON string result should be returned, got {:?}",
+            got.result
+        );
+    }
+
+    #[test]
+    fn blood_env_log_import_instantiates() {
+        let wasm = wat::parse_str(
+            r#"(module
+                (import "env" "log" (func $log (param i32 i32 i32)))
+                (memory (export "memory") 1)
+                (global $heap (mut i32) (i32.const 2048))
+                (func (export "blood_alloc") (param $len i32) (param $align i32) (result i32)
+                  (local $ptr i32)
+                  (local.set $ptr (global.get $heap))
+                  (global.set $heap (i32.add (global.get $heap) (local.get $len)))
+                  (local.get $ptr))
+                (func (export "execute_tool") (param i32 i32 i32 i32) (result i32)
+                  (call $log (i32.const 2) (i32.const 0) (i32.const 0))
+                  (i32.const 12)))"#,
+        )
+        .unwrap();
+        let got = run_exec(&wasm, "count_words", "{}");
+        assert_eq!(
+            got.result.as_ref().ok().map(String::as_str),
+            Some("12"),
+            "env.log import should link, got {:?}",
+            got.result
+        );
     }
 
 }
