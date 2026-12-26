@@ -10,6 +10,7 @@ use super::conflict::{ConflictKind, RemoteBytes, record};
 use super::index::{Entry, Index, Local, Placement, is_exec, local_state, mtime_ns};
 use super::links;
 use super::materialise::place_file;
+use super::mounts::Mounts;
 use super::remote::{self, Listing, attrs_of, fetch_to_cas};
 use super::xfer::{Checkpoint, run_jobs};
 use super::{DownReport, DriveError, Options, Result, Rules, SkipWhy, Skipped, log_event};
@@ -44,6 +45,8 @@ struct Ctx<'a> {
     max: u64,
     /// Links in the store become links here: not in a scoped view, nor where there are none.
     links: bool,
+    /// Folders nothing is done under.
+    mounts: &'a Mounts,
 }
 
 pub(crate) fn apply_remote<B: ObjectBackend + ?Sized>(
@@ -51,6 +54,7 @@ pub(crate) fn apply_remote<B: ObjectBackend + ?Sized>(
     dest: &Path,
     index: &mut Index,
     opts: &Options,
+    mounts: &Mounts,
     rep: &mut DownReport,
 ) -> Result<()> {
     let bucket = index.bucket.clone();
@@ -58,11 +62,11 @@ pub(crate) fn apply_remote<B: ObjectBackend + ?Sized>(
     let rules = opts.rules(dest)?;
     let listing = remote::list(b, &bucket, &prefix, &opts.limits, &rules)?;
     let gone = index.entries.keys().filter(|k| !listing.seen.contains(*k)).cloned().collect();
-    apply_listing(b, dest, index, opts, rules, listing, gone, rep)
+    apply_listing(b, dest, index, opts, rules, listing, gone, mounts, rep)
 }
 
 /// Apply what `listing` says about the paths in it, and delete `gone`: paths in the index that the
-/// store no longer has. A whole listing and a by-key look both come through here.
+/// store no longer has.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_listing<B: ObjectBackend + ?Sized>(
     b: &B,
@@ -72,20 +76,30 @@ pub(crate) fn apply_listing<B: ObjectBackend + ?Sized>(
     rules: Rules,
     mut listing: Listing,
     gone: Vec<String>,
+    mounts: &Mounts,
     rep: &mut DownReport,
 ) -> Result<()> {
+    rep.skipped.append(&mut listing.skipped);
+    let ctx = Ctx { dest, cas: Cas::for_drive(dest, opts.shared_cas.as_deref()), listing, links: links::SUPPORTED && !rules.is_guarded(), rules, max: opts.limits.max_file, mounts };
+    let applied = apply_to(b, &ctx, index, opts, gone, rep);
+    // Whether or not the run got through: what it came across is remembered and said.
+    ctx.mounts.remember(index);
+    rep.skipped.extend(ctx.mounts.report(&ctx.rules));
+    applied
+}
+
+fn apply_to<B: ObjectBackend + ?Sized>(b: &B, ctx: &Ctx<'_>, index: &mut Index, opts: &Options, gone: Vec<String>, rep: &mut DownReport) -> Result<()> {
+    let dest = ctx.dest;
     let bucket = index.bucket.clone();
     let prefix = index.prefix.clone();
-    rep.skipped.append(&mut listing.skipped);
-    let ctx = Ctx { dest, cas: Cas::for_drive(dest, opts.shared_cas.as_deref()), listing, links: links::SUPPORTED && !rules.is_guarded(), rules, max: opts.limits.max_file };
     let known: HashMap<String, String> =
         index.entries.values().filter(|e| !e.hash.is_empty()).map(|e| (e.etag.clone(), e.hash.clone())).collect();
 
     // A delete whose name is in the way of an arriving one (renamed by case only, or a file that
     // became a folder or the other way round) goes first, or it would take the new file with it.
-    let (first, late) = in_the_way(&ctx, index, gone);
-    apply_deletes(b, &ctx, index, first, rep)?;
-    let jobs = plan(&ctx, index, rep);
+    let (first, late) = in_the_way(ctx, index, gone);
+    apply_deletes(b, ctx, index, first, rep)?;
+    let jobs = plan(ctx, index, rep);
     let mut checkpoint = Checkpoint::new();
     run_jobs(
         jobs,
@@ -119,10 +133,10 @@ pub(crate) fn apply_listing<B: ObjectBackend + ?Sized>(
                         rep.bytes_fetched += bytes;
                     }
                     for (rel, attrs) in rels.iter().zip(attrs) {
-                        fetched(&ctx, index, rel, &hash, attrs, rep)?;
+                        fetched(ctx, index, rel, &hash, attrs, rep)?;
                     }
                 }
-                (Job::Mode(rel), Done::Mode(Some(attrs))) => mode_apply(&ctx, index, &rel, attrs, rep)?,
+                (Job::Mode(rel), Done::Mode(Some(attrs))) => mode_apply(ctx, index, &rel, attrs, rep)?,
                 (Job::Mode(_), Done::Mode(None)) => rep.unchanged += 1,
                 (Job::Fetch(rels), Done::Changed) => rep.skipped.extend(rels.iter().map(|rel| Skipped::new(rel, SkipWhy::Changed))),
                 _ => return Err(DriveError::Invalid("a transfer answered the wrong job".into())),
@@ -130,7 +144,7 @@ pub(crate) fn apply_listing<B: ObjectBackend + ?Sized>(
             checkpoint.tick(|| index.save(dest))
         },
     )?;
-    apply_deletes(b, &ctx, index, late, rep)
+    apply_deletes(b, ctx, index, late, rep)
 }
 
 /// Everything that can be settled from the listing, the index and a `stat`; the rest becomes jobs.
@@ -142,6 +156,9 @@ fn plan(ctx: &Ctx<'_>, index: &mut Index, rep: &mut DownReport) -> Vec<Job> {
     for (rel, meta) in &ctx.listing.objects {
         if index.conflicts.contains_key(rel) {
             rep.open_conflicts += 1;
+            continue;
+        }
+        if ctx.mounts.holding(rel) {
             continue;
         }
         let entry = index.entries.get(rel);
@@ -177,9 +194,8 @@ fn plan(ctx: &Ctx<'_>, index: &mut Index, rep: &mut DownReport) -> Vec<Job> {
             // Same bytes. A mode-only change on the store (a put of the same bytes with another
             // execute attribute) keeps the etag and size, and shows only in the listing's stamp:
             // ask for the object's attributes only where the stamp moved (or is not known yet),
-            // never one HEAD per object on every refresh. A path looked up by key was named as
-            // changed, and there is no stamp to compare: ask.
-            let settled = if stamp.is_empty() { !ctx.listing.looked_up } else { e.stamp == stamp };
+            // never one HEAD per object on every refresh.
+            let settled = stamp.is_empty() || e.stamp == stamp;
             if settled {
                 rep.unchanged += 1;
             } else {
@@ -187,8 +203,13 @@ fn plan(ctx: &Ctx<'_>, index: &mut Index, rep: &mut DownReport) -> Vec<Job> {
             }
             continue;
         }
-        if std::fs::symlink_metadata(dest.join(rel)).is_ok_and(|md| !(md.is_file() || ctx.links && md.is_symlink())) {
-            rep.skipped.push(Skipped::io(rel, IN_THE_WAY));
+        if let Ok(md) = std::fs::symlink_metadata(dest.join(rel))
+            && !(md.is_file() || ctx.links && md.is_symlink())
+        {
+            // A folder where the file goes may itself be a mount point.
+            if !(md.is_dir() && ctx.mounts.holding_dir(rel)) {
+                rep.skipped.push(Skipped::io(rel, IN_THE_WAY));
+            }
             continue;
         }
         groups.entry((meta.etag.clone(), meta.size)).or_default().push(rel.clone());
@@ -241,6 +262,9 @@ fn fetched(ctx: &Ctx<'_>, index: &mut Index, rel: &str, hash: &str, attrs: Objec
         rep.skipped.push(Skipped::new(rel, SkipWhy::Symlink));
         return Ok(());
     }
+    if ctx.mounts.holding_now(rel) {
+        return Ok(());
+    }
     // Neither read nor written through a link: what is behind it may not be in this drive.
     if crate::share::join_under(dest, rel).is_err() {
         rep.skipped.push(Skipped::io(rel, UNDER_A_LINK));
@@ -259,6 +283,10 @@ fn fetched(ctx: &Ctx<'_>, index: &mut Index, rel: &str, hash: &str, attrs: Objec
             return Ok(());
         }
     };
+    // Looking can take long: what is here now may be a mount that appeared during it.
+    if ctx.mounts.holding_now(rel) {
+        return Ok(());
+    }
     let (kind, local_hash) = match (entry.is_some(), local) {
         (_, Local::NotFile) => {
             rep.skipped.push(Skipped::io(rel, IN_THE_WAY));
@@ -297,7 +325,7 @@ fn fetched(ctx: &Ctx<'_>, index: &mut Index, rel: &str, hash: &str, attrs: Objec
 #[allow(clippy::too_many_arguments)]
 fn place(ctx: &Ctx<'_>, index: &mut Index, rel: &str, hash: &str, meta: &ObjectMeta, stamp: &str, created: bool, attrs: ObjectAttrs, rep: &mut DownReport) {
     let dest = ctx.dest;
-    match place_file(dest, &ctx.cas, rel, hash, attrs) {
+    match place_file(dest, &ctx.cas, rel, hash, attrs, ctx.mounts) {
         Ok((size, mt)) => {
             let placement = index.placement_after_write(rel);
             index.entries.insert(
@@ -335,6 +363,9 @@ fn mode_apply(ctx: &Ctx<'_>, index: &mut Index, rel: &str, remote: ObjectAttrs, 
     let dest = ctx.dest;
     let stamp = ctx.listing.stamps.get(rel).map_or("", String::as_str);
     let Some(e) = index.entries.get(rel).cloned() else { return Ok(()) };
+    if ctx.mounts.holding_now(rel) {
+        return Ok(());
+    }
     // A look by key has no stamp: the old one stays, and the next listing compares against it.
     let stamp = if stamp.is_empty() { e.stamp.as_str() } else { stamp };
     let mut next = Entry { stamp: stamp.to_owned(), ..e.clone() };

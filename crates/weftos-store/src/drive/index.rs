@@ -1,6 +1,6 @@
 //! `<dest>/.drive/index.json`: what the tree looked like at the last sync.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
@@ -147,6 +147,9 @@ pub struct Index {
     pub sparse_selectors: Vec<String>,
     pub entries: BTreeMap<String, Entry>,
     pub conflicts: BTreeMap<String, OpenConflict>,
+    /// Folders a run has found something mounted on, until they are ordinary folders again.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub mounts: BTreeSet<String>,
 }
 
 impl Index {
@@ -159,6 +162,7 @@ impl Index {
             sparse_selectors: Vec::new(),
             entries: BTreeMap::new(),
             conflicts: BTreeMap::new(),
+            mounts: BTreeSet::new(),
         }
     }
 

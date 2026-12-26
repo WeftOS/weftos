@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::{Ctx, UNDER_A_LINK, present};
 use crate::backend::ObjectBackend;
-use crate::drive::cas::prune_empty_parents;
+use crate::drive::cas::prune_empty_parents_unless;
 use crate::drive::conflict::{ConflictKind, record};
 use crate::drive::index::{Index, Local, Placement, local_state};
 use crate::drive::remote::read_tombstone;
@@ -50,8 +50,14 @@ pub(super) fn apply_deletes<B: ObjectBackend + ?Sized>(b: &B, ctx: &Ctx<'_>, ind
             rep.open_conflicts += 1;
             continue;
         }
+        if ctx.mounts.holding_dir(&rel) {
+            continue;
+        }
         let entry = index.entries[&rel].clone();
         if entry.placement == Placement::Virtual && !present(dest, &rel) {
+            if ctx.mounts.holding_now(&rel) {
+                continue;
+            }
             index.entries.remove(&rel);
             log_event(dest, "forget", &rel);
             continue;
@@ -65,6 +71,9 @@ pub(super) fn apply_deletes<B: ObjectBackend + ?Sized>(b: &B, ctx: &Ctx<'_>, ind
         // under the live name.
         let live = twins.get(&rel).filter(|t| index.entries.get(*t).is_some_and(|e| e.placement != Placement::Virtual) && same_file(&dest.join(&rel), &dest.join(t)));
         if let Some(live) = live {
+            if ctx.mounts.holding_now(&rel) || ctx.mounts.holding_now(live) {
+                continue;
+            }
             if let Err(e) = std::fs::rename(dest.join(&rel), dest.join(live)) {
                 rep.skipped.push(Skipped::io(&rel, e));
                 continue;
@@ -73,7 +82,12 @@ pub(super) fn apply_deletes<B: ObjectBackend + ?Sized>(b: &B, ctx: &Ctx<'_>, ind
             log_event(dest, "forget", &rel);
             continue;
         }
-        match local_state(dest, &rel, Some(&entry), ctx.max, ctx.links) {
+        let local = local_state(dest, &rel, Some(&entry), ctx.max, ctx.links);
+        // A mount can have appeared since the run began, or during that look.
+        if ctx.mounts.holding_now(&rel) {
+            continue;
+        }
+        match local {
             Ok(Local::Missing) => {
                 // Deleted on both sides.
                 index.entries.remove(&rel);
@@ -81,7 +95,7 @@ pub(super) fn apply_deletes<B: ObjectBackend + ?Sized>(b: &B, ctx: &Ctx<'_>, ind
             }
             Ok(Local::Unchanged) => match std::fs::remove_file(dest.join(&rel)) {
                 Ok(()) => {
-                    prune_empty_parents(dest, &rel);
+                    prune_empty_parents_unless(dest, &rel, |dir| ctx.mounts.holding_now(dir));
                     index.entries.remove(&rel);
                     rep.removed.push(rel.clone());
                     log_event(dest, "remove", &rel);

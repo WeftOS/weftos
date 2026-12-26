@@ -7,6 +7,7 @@ use super::conflict::{ConflictKind, RemoteBytes, record};
 use super::files::{Temp, Upload, download, open_regular};
 use super::index::{Entry, Index, Placement};
 use super::links::{digest_of, hash_of, target_of};
+use super::mounts::Mounts;
 use super::remote::{attrs_of, clear_tombstone, read_tombstone, write_tombstone};
 use super::scan::{Change, ChangeKind};
 use super::{DRIVE_DIR, Result, SkipWhy, Skipped, UpReport, log_event, now_ms};
@@ -23,6 +24,7 @@ pub(crate) struct Job {
 pub(crate) struct Store<'a, B: ?Sized> {
     pub backend: &'a B,
     pub dest: &'a Path,
+    pub mounts: &'a Mounts,
     pub bucket: &'a str,
     pub prefix: &'a str,
     pub device: &'a str,
@@ -53,6 +55,10 @@ pub(crate) enum Outcome {
 
 pub(crate) fn work<B: ObjectBackend + ?Sized>(s: &Store<'_, B>, job: &Job) -> Result<Outcome> {
     let key = format!("{}{}", s.prefix, job.change.path);
+    // Hours may lie between the scan and this job.
+    if s.mounts.holding_now(&job.change.path) {
+        return Ok(Outcome::Nothing);
+    }
     match (job.change.kind, &job.entry) {
         (ChangeKind::Create, _) => create(s, &job.change, &key),
         (ChangeKind::Modify, Some(entry)) => modify(s, &job.change, entry, &key),
@@ -90,8 +96,13 @@ enum Sent {
 fn send<B: ObjectBackend + ?Sized>(s: &Store<'_, B>, ch: &Change, key: &str, cond: PutCond<'_>) -> Sent {
     let skip = |why| Sent::Unreadable(Skipped::new(&ch.path, why));
     let attrs = ObjectAttrs { executable: ch.exec, symlink: ch.link };
+    // Asked right before each put: a mount can have appeared over the file since it was scanned.
+    let held = || s.mounts.holding_now(&ch.path);
     if ch.link {
         let Ok(target) = target_of(&s.dest.join(&ch.path)) else { return skip(SkipWhy::Changed) };
+        if held() {
+            return skip(SkipWhy::MountPoint);
+        }
         return match s.backend.put_bytes(s.bucket, key, &target, cond, attrs) {
             Ok(m) => Sent::Ok { hash: hash_of(&target), size: target.len() as u64, etag: m.etag },
             Err(e) => Sent::Refused(e),
@@ -104,6 +115,9 @@ fn send<B: ObjectBackend + ?Sized>(s: &Store<'_, B>, ch: &Change, key: &str, con
     let Ok(mut up) = Upload::new(file, len) else { return skip(SkipWhy::Io) };
     if s.guarded {
         up.refuse_keys();
+    }
+    if held() {
+        return skip(SkipWhy::MountPoint);
     }
     match s.backend.put_file(s.bucket, key, &mut up, len, cond, attrs) {
         // The hash of what was sent. A file written since the scan has another mtime, so the
@@ -216,7 +230,7 @@ fn is_back(dest: &Path, rel: &str) -> bool {
 }
 
 fn delete<B: ObjectBackend + ?Sized>(s: &Store<'_, B>, ch: &Change, entry: &Entry, key: &str) -> Result<Outcome> {
-    // Hours may lie between the scan and this job.
+    // As above: the file may be back.
     if is_back(s.dest, &ch.path) {
         return Ok(Outcome::Skipped(Skipped::new(&ch.path, SkipWhy::Changed)));
     }
@@ -224,6 +238,10 @@ fn delete<B: ObjectBackend + ?Sized>(s: &Store<'_, B>, ch: &Change, entry: &Entr
         write_tombstone(s.backend, s.bucket, s.prefix, &ch.path, s.device, &entry.etag)?;
         Ok(Outcome::Deleted { conditional })
     };
+    // A mount that appeared over the folder makes a file of it look deleted.
+    if s.mounts.holding_now(&ch.path) {
+        return Ok(Outcome::Nothing);
+    }
     match s.backend.delete_if_match(s.bucket, key, &entry.etag) {
         Ok(()) => return gone(true),
         Err(BackendError::Unsupported(_) | BackendError::Stale(_) | BackendError::NoObject(_)) => {}
@@ -236,6 +254,7 @@ fn delete<B: ObjectBackend + ?Sized>(s: &Store<'_, B>, ch: &Change, entry: &Entr
             let t = theirs(s, key)?;
             Ok(Outcome::Conflict { kind: ConflictKind::RemoteModifiedLocalDeleted, theirs: Some(t), ours: None, detail: String::new() })
         }
+        Ok(_) if s.mounts.holding_now(&ch.path) => Ok(Outcome::Nothing),
         Ok(_) => {
             match s.backend.delete(s.bucket, key) {
                 Ok(()) | Err(BackendError::NoObject(_)) => {}
@@ -246,7 +265,11 @@ fn delete<B: ObjectBackend + ?Sized>(s: &Store<'_, B>, ch: &Change, entry: &Entr
     }
 }
 
-pub(crate) fn apply(dest: &Path, index: &mut Index, ch: &Change, out: Outcome, rep: &mut UpReport) -> Result<()> {
+pub(crate) fn apply(dest: &Path, mounts: &Mounts, index: &mut Index, ch: &Change, out: Outcome, rep: &mut UpReport) -> Result<()> {
+    // Recording a conflict writes the store's copy beside the path.
+    if matches!(out, Outcome::Conflict { .. }) && mounts.holding_now(&ch.path) {
+        return Ok(());
+    }
     let entry = |index: &Index, hash: String, size: u64, etag: String, hydrated: bool| Entry {
         size,
         mtime_ns: ch.mtime_ns,

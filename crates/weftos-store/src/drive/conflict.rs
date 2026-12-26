@@ -10,9 +10,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::backend::ObjectAttrs;
 use super::links;
-use super::cas::prune_empty_parents;
+use super::cas::prune_empty_parents_unless;
 use super::tmp::Live;
 use super::index::{Entry, Index, OpenConflict, Placement, lock_drive, mtime_ns};
+use super::mounts::Mounts;
 use super::{DriveError, Result, TMP_PREFIX, append_jsonl, log_event, now_ms};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,10 +88,18 @@ fn file_above<'p>(dest: &Path, path: &'p str) -> Option<&'p str> {
 /// Clear the way to write a file at `path`: move aside the folder that is there, or the file where
 /// a folder above it must be. Nothing is lost: it takes a free name beside, returned, which the
 /// next whole `sync_up` sends.
-fn make_way(dest: &Path, index: &Index, path: &str) -> Result<Option<String>> {
+fn make_way(dest: &Path, mounts: &Mounts, index: &Index, path: &str) -> Result<Option<String>> {
     let folder = std::fs::symlink_metadata(dest.join(path)).is_ok_and(|m| m.is_dir());
     let Some(blocking) = file_above(dest, path).or_else(|| folder.then_some(path)) else { return Ok(None) };
+    // Moving the folder would take the mount with it.
+    if mounts.contains_point(blocking) {
+        return Err(DriveError::Invalid(format!("{blocking:?} holds a mount point, so it cannot be moved aside: unmount it first")));
+    }
     // An empty folder is simply removed.
+    let held = || DriveError::Invalid(format!("{blocking:?} is under a mount point, so it cannot be moved aside: unmount it first"));
+    if mounts.holding_now(blocking) {
+        return Err(held());
+    }
     if std::fs::remove_dir(dest.join(blocking)).is_ok() {
         return Ok(None);
     }
@@ -105,6 +114,9 @@ fn make_way(dest: &Path, index: &Index, path: &str) -> Result<Option<String>> {
     while taken(&aside) {
         n += 1;
         aside = format!("{blocking}.local-{n}");
+    }
+    if mounts.holding_now(blocking) {
+        return Err(held());
     }
     std::fs::rename(dest.join(blocking), dest.join(&aside))?;
     log_event(dest, "moved-aside", &aside);
@@ -166,6 +178,12 @@ pub fn resolve(dest: &Path, path: &str, keep: Keep) -> Result<Option<String>> {
     let _lock = lock_drive(dest)?;
     let mut index = Index::load(dest)?.ok_or_else(|| DriveError::Invalid(format!("{} is not a drive", dest.display())))?;
     let c = index.conflicts.get(path).cloned().ok_or_else(|| DriveError::Invalid(format!("no open conflict on {path:?}")))?;
+    // Before any look below it.
+    let mounts = Mounts::look(dest, &index);
+    let held = || DriveError::Invalid(format!("{path:?} is under a mount point, so it cannot be resolved: unmount it first"));
+    if mounts.holding_now(path) {
+        return Err(held());
+    }
     let target = crate::share::join_under(dest, path).map_err(|e| DriveError::Invalid(e.to_string()))?;
     let mut moved = None;
     match (keep, c.remote_etag.as_deref()) {
@@ -205,7 +223,10 @@ pub fn resolve(dest: &Path, path: &str, keep: Keep) -> Result<Option<String>> {
         }
         (Keep::Remote, Some(etag)) => {
             let copy = c.remote_copy.as_deref().ok_or_else(|| DriveError::Invalid("conflict has no remote copy".into()))?;
-            moved = make_way(dest, &index, path)?;
+            moved = make_way(dest, &mounts, &index, path)?;
+            if mounts.holding_now(path) {
+                return Err(held());
+            }
             if c.remote_link {
                 links::place_link(&target, &links::target_of(&dest.join(copy))?)?;
             } else {
@@ -231,8 +252,11 @@ pub fn resolve(dest: &Path, path: &str, keep: Keep) -> Result<Option<String>> {
             );
         }
         (Keep::Remote, None) => {
+            if mounts.holding_now(path) {
+                return Err(held());
+            }
             match std::fs::remove_file(&target) {
-                Ok(()) => prune_empty_parents(dest, path),
+                Ok(()) => prune_empty_parents_unless(dest, path, |dir| mounts.holding_now(dir)),
                 // Gone, or what is there now is not the file the store deleted.
                 Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) || target.is_dir() => {}
                 Err(e) => return Err(e.into()),
@@ -240,9 +264,11 @@ pub fn resolve(dest: &Path, path: &str, keep: Keep) -> Result<Option<String>> {
             index.entries.remove(path);
         }
     }
-    if let Some(copy) = &c.remote_copy {
+    if let Some(copy) = &c.remote_copy
+        && !mounts.holding_now(copy)
+    {
         let _ = std::fs::remove_file(dest.join(copy));
-        prune_empty_parents(dest, copy);
+        prune_empty_parents_unless(dest, copy, |dir| mounts.holding_now(dir));
     }
     index.conflicts.remove(path);
     index.save(dest)?;

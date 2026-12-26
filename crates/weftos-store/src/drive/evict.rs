@@ -3,8 +3,9 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::cas::{Cas, prune_empty_parents};
+use super::cas::{Cas, prune_empty_parents_unless};
 use super::index::{Entry, Index, Local, Placement, local_state, lock_drive};
+use super::mounts::Mounts;
 use super::{DriveError, Options, Result, Skipped, log_event};
 
 /// Outcome of [`evict`] or [`evict_lru_to_budget`].
@@ -30,13 +31,14 @@ pub fn evict(dest: &Path, paths: &[String], opts: &Options) -> Result<EvictRepor
     let mut index = Index::load(dest)?
         .ok_or_else(|| DriveError::Invalid(format!("{} is not a drive", dest.display())))?;
     let mut rep = EvictReport::default();
+    let mounts = Mounts::settle(dest, &mut index);
     let mut picks: Vec<String> = Vec::new();
     for rel in paths {
-        if !picks.contains(rel) && evictable(dest, &index, rel, opts.limits.max_file, &mut rep) {
+        if !picks.contains(rel) && !mounts.holding_now(rel) && evictable(&mounts, dest, &index, rel, opts.limits.max_file, &mut rep) {
             picks.push(rel.clone());
         }
     }
-    commit_evict(dest, &mut index, picks, opts, &mut rep)?;
+    commit_evict(dest, &mut index, &mounts, picks, opts, &mut rep)?;
     Ok(rep)
 }
 
@@ -47,21 +49,24 @@ pub fn evict_lru_to_budget(dest: &Path, budget_bytes: u64, opts: &Options) -> Re
     let _lock = lock_drive(dest)?;
     let mut index = Index::load(dest)?
         .ok_or_else(|| DriveError::Invalid(format!("{} is not a drive", dest.display())))?;
+    let mounts = Mounts::settle(dest, &mut index);
+    // What sits under a mount cannot be freed, and is not counted against the budget.
     let mut hydrated_bytes: u64 = index
         .entries
-        .values()
-        .filter(|e| e.placement != Placement::Virtual)
-        .map(|e| e.size)
+        .iter()
+        .filter(|(rel, e)| e.placement != Placement::Virtual && !mounts.holding(rel))
+        .map(|(_, e)| e.size)
         .sum();
     let mut rep = EvictReport::default();
     if hydrated_bytes <= budget_bytes {
+        rep.refused.extend(mounts.report(&opts.rules(dest)?));
         return Ok(rep);
     }
     let mut candidates: Vec<(u64, String)> = index
         .entries
         .iter()
         .filter(|(rel, e)| {
-            e.placement == Placement::Hydrated && !e.link && !index.conflicts.contains_key(*rel)
+            e.placement == Placement::Hydrated && !e.link && !index.conflicts.contains_key(*rel) && !mounts.holding(rel)
         })
         .map(|(rel, e)| (e.last_accessed_ms, rel.clone()))
         .collect();
@@ -71,18 +76,18 @@ pub fn evict_lru_to_budget(dest: &Path, budget_bytes: u64, opts: &Options) -> Re
         if hydrated_bytes <= budget_bytes {
             break;
         }
-        if evictable(dest, &index, &rel, opts.limits.max_file, &mut rep) {
+        if evictable(&mounts, dest, &index, &rel, opts.limits.max_file, &mut rep) {
             hydrated_bytes =
                 hydrated_bytes.saturating_sub(index.entries.get(&rel).map_or(0, |e| e.size));
             picks.push(rel);
         }
     }
-    commit_evict(dest, &mut index, picks, opts, &mut rep)?;
+    commit_evict(dest, &mut index, &mounts, picks, opts, &mut rep)?;
     Ok(rep)
 }
 
 /// Whether `rel` holds exactly what was last synced. A refusal is recorded in `rep`.
-fn evictable(dest: &Path, index: &Index, rel: &str, max_file: u64, rep: &mut EvictReport) -> bool {
+fn evictable(mounts: &Mounts, dest: &Path, index: &Index, rel: &str, max_file: u64, rep: &mut EvictReport) -> bool {
     let Some(entry) = index.entries.get(rel) else {
         rep.refused.push(Skipped::io(rel, "not tracked in index"));
         return false;
@@ -94,7 +99,7 @@ fn evictable(dest: &Path, index: &Index, rel: &str, max_file: u64, rep: &mut Evi
         Placement::Hydrated if index.conflicts.contains_key(rel) => {
             "open conflict prevents eviction"
         }
-        Placement::Hydrated => match clean(dest, rel, entry, max_file) {
+        Placement::Hydrated => match clean(mounts, dest, rel, entry, max_file) {
             Ok(()) => return true,
             Err(why) => why,
         },
@@ -104,11 +109,15 @@ fn evictable(dest: &Path, index: &Index, rel: &str, max_file: u64, rep: &mut Evi
 }
 
 fn clean(
+    mounts: &Mounts,
     dest: &Path,
     rel: &str,
     entry: &Entry,
     max_file: u64,
 ) -> std::result::Result<(), &'static str> {
+    if mounts.holding_now(rel) {
+        return Err("under a mount point");
+    }
     // A symlinked parent would make the unlink remove a file outside this tree.
     let path = crate::share::join_under(dest, rel).map_err(|_| "path goes through a symlink")?;
     match local_state(dest, rel, Some(entry), max_file, false) {
@@ -158,12 +167,19 @@ fn free_blobs(cas: &Cas, index: &Index, gone: Vec<(String, u64)>, rep: &mut Evic
 fn commit_evict(
     dest: &Path,
     index: &mut Index,
+    mounts: &Mounts,
     picks: Vec<String>,
     opts: &Options,
     rep: &mut EvictReport,
 ) -> Result<()> {
     let max_file = opts.limits.max_file;
+    let known = index.mounts.len();
+    mounts.remember(index);
+    rep.refused.extend(mounts.report(&opts.rules(dest)?));
     if picks.is_empty() {
+        if index.mounts.len() != known {
+            index.save(dest)?;
+        }
         return Ok(());
     }
     let before: Vec<(String, Entry)> = picks
@@ -185,12 +201,20 @@ fn commit_evict(
     let mut gone: Vec<(String, u64)> = Vec::new();
     for (rel, entry) in before {
         // Looked at again right before the unlink: an editor may have written it meanwhile.
-        let removed = clean(dest, &rel, &entry, max_file)
+        let removed = clean(mounts, dest, &rel, &entry, max_file)
+            .and_then(|()| {
+                // Hashing takes time: asked once more with nothing between it and the unlink.
+                if mounts.holding_now(&rel) {
+                    Err("under a mount point")
+                } else {
+                    Ok(())
+                }
+            })
             .map_err(str::to_owned)
             .and_then(|()| std::fs::remove_file(dest.join(&rel)).map_err(|e| e.to_string()));
         match removed {
             Ok(()) => {
-                prune_empty_parents(dest, &rel);
+                prune_empty_parents_unless(dest, &rel, |dir| mounts.holding_now(dir));
                 gone.push((entry.hash.clone(), entry.size));
                 log_event(dest, "evict", &rel);
                 rep.evicted.push(rel);

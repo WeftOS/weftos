@@ -12,6 +12,7 @@ use std::path::Path;
 use super::cas::Cas;
 use super::index::{Entry, Index, Local, Placement, local_state, lock_drive};
 use super::materialise::{place_file, run_down};
+use super::mounts::Mounts;
 use super::remote::{attrs_of, fetch_to_cas};
 use super::{DRIVE_DIR, DriveError, Options, Result, Skipped, log_event, norm_prefix, now_ms};
 use crate::backend::{ObjectBackend, ObjectMeta};
@@ -175,9 +176,11 @@ pub fn materialise_sparse<B: ObjectBackend + ?Sized>(
     };
     index.sparse_selectors = selectors.to_vec();
     // Newly selected paths that are not on disk are forgotten so the refresh places them.
+    let mounts = Mounts::look(dest, &index);
     index.entries.retain(|rel, e| {
         e.placement != Placement::Virtual
             || !path_matches_selectors(rel, selectors)
+            || mounts.holding(rel)
             || std::fs::symlink_metadata(dest.join(rel)).is_ok()
     });
     let had_virtual: BTreeSet<String> = index
@@ -237,8 +240,12 @@ pub fn hydrate<B: ObjectBackend + ?Sized>(
         .collect();
     let mut rep = HydrateReport::default();
     let ts = now_ms();
+    let mounts = Mounts::settle(dest, &mut index);
 
     for rel in paths {
+        if mounts.holding_now(rel) {
+            continue;
+        }
         let Some(mut entry) = index.entries.get(rel).cloned() else {
             rep.missing.push(rel.clone());
             continue;
@@ -262,6 +269,7 @@ pub fn hydrate<B: ObjectBackend + ?Sized>(
             dest,
             &cas,
             &index,
+            &mounts,
             rel,
             entry,
             &mut known,
@@ -283,6 +291,8 @@ pub fn hydrate<B: ObjectBackend + ?Sized>(
             Err(e) => rep.skipped.push(Skipped::io(rel, e)),
         }
     }
+    mounts.remember(&mut index);
+    rep.skipped.extend(mounts.report(&opts.rules(dest)?));
     index.save(dest)?;
     Ok(rep)
 }
@@ -294,6 +304,7 @@ fn hydrate_one<B: ObjectBackend + ?Sized>(
     dest: &Path,
     cas: &Cas,
     index: &Index,
+    mounts: &Mounts,
     rel: &str,
     mut entry: Entry,
     known: &mut HashMap<String, String>,
@@ -334,7 +345,7 @@ fn hydrate_one<B: ObjectBackend + ?Sized>(
             ));
         }
     }
-    let (size, mtime_ns) = place_file(dest, cas, rel, &hash, attrs)?;
+    let (size, mtime_ns) = place_file(dest, cas, rel, &hash, attrs, mounts)?;
     entry.size = size;
     entry.mtime_ns = mtime_ns;
     entry.hash = hash;

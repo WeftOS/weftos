@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use super::index::Index;
+use super::mounts::Mounts;
 use super::scan::{Change, ChangeKind, scan};
 use super::scan_paths::{Dirty, scan_dirty};
 use super::{DEFAULT_QUIET, DRIVE_DIR, DriveError, Result, Rules};
@@ -95,7 +96,7 @@ impl Watcher {
         }
         let s = match &self.dirty {
             None => scan(&self.dest, &self.index, &self.cfg.limits)?,
-            Some(dirty) => scan_dirty(&self.dest, &self.index, &self.cfg.limits, &Rules::load(&self.dest)?, &dirty.clone().widened())?,
+            Some(dirty) => scan_dirty(&self.dest, &self.index, &self.cfg.limits, &Rules::load(&self.dest)?, &dirty.clone().widened(), &Mounts::look(&self.dest, &self.index))?,
         };
         if let Some(dirty) = &mut self.dirty {
             // Kept until a sync settles them: what changed, and what should sync and cannot yet.
@@ -158,6 +159,10 @@ pub fn watch_once(dest: &Path, cfg: &WatchConfig, timeout: Duration) -> Result<O
 #[cfg(feature = "drive-notify")]
 pub fn watch_once_events(dest: &Path, cfg: &WatchConfig, timeout: Duration) -> Result<Option<Vec<Change>>> {
     use notify::{RecursiveMode, Watcher as _};
+    // Off macOS the watcher walks the tree to add its watches, and would go into a mount there.
+    if !cfg!(target_os = "macos") && Mounts::of(dest).contains_point("") {
+        return watch_once(dest, cfg, timeout);
+    }
     // Events name resolved paths.
     let root = std::fs::canonicalize(dest)?;
     let (tx, rx) = std::sync::mpsc::channel();
@@ -205,14 +210,14 @@ pub(crate) fn named(root: &Path, event: notify::Result<notify::Event>) -> Dirty 
     let mut out = BTreeSet::new();
     for path in &event.paths {
         let Some(rel) = path.strip_prefix(root).ok().and_then(Path::to_str) else { return Dirty::Tree };
-        // A folder's own attributes change no file under it.
-        if attributes_only && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
+        let rel = rel.replace(std::path::MAIN_SEPARATOR, "/");
+        // A folder's own attributes change no file under it. Nothing under a mount is looked at.
+        if attributes_only && !Mounts::of(root).holding_dir(&rel) && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
             continue;
         }
         if rel.is_empty() {
             return Dirty::Tree;
         }
-        let rel = rel.replace(std::path::MAIN_SEPARATOR, "/");
         if rel != DRIVE_DIR && !rel.strip_prefix(DRIVE_DIR).is_some_and(|r| r.starts_with('/')) {
             out.insert(rel);
         }
