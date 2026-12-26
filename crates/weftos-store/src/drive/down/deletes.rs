@@ -1,7 +1,6 @@
 //! Remote deletes, and which of them must happen before the arrivals.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::{Ctx, UNDER_A_LINK, present};
 use crate::backend::ObjectBackend;
@@ -9,12 +8,13 @@ use crate::drive::cas::prune_empty_parents_unless;
 use crate::drive::conflict::{ConflictKind, record};
 use crate::drive::index::{Index, Local, Placement, local_state};
 use crate::drive::remote::read_tombstone;
-use crate::drive::{DownReport, Result, Skipped, log_event};
+use crate::drive::seen::{self, Seen};
+use crate::drive::{DownReport, Result, SkipWhy, Skipped, alias, log_event};
 
 /// Split `gone` into the deletes that must precede the arrivals and the rest.
-pub(super) fn in_the_way(ctx: &Ctx<'_>, index: &Index, gone: Vec<String>) -> (Vec<String>, Vec<String>) {
+pub(super) fn in_the_way(ctx: &Ctx<'_>, index: &Index, gone: Vec<String>) -> Result<(Vec<String>, Vec<String>)> {
     if gone.is_empty() {
-        return (gone, Vec::new());
+        return Ok((gone, Vec::new()));
     }
     let mut files: BTreeSet<String> = BTreeSet::new();
     // Folder, without case, to one spelling of it.
@@ -24,23 +24,31 @@ pub(super) fn in_the_way(ctx: &Ctx<'_>, index: &Index, gone: Vec<String>) -> (Ve
         folders.extend(rel.match_indices('/').map(|(i, _)| (rel[..i].to_lowercase(), &rel[..i])));
     }
     if files.is_empty() {
-        return (Vec::new(), gone);
+        return Ok((Vec::new(), gone));
     }
-    gone.into_iter().partition(|rel| {
+    // An arriving name that the volume takes for one that is here, in another Unicode form.
+    let arriving = ctx.listing.objects.keys().filter(|rel| !index.entries.contains_key(*rel));
+    let same = alias::find(ctx.dest, gone.iter().map(String::as_str), arriving.map(String::as_str))?;
+    Ok(gone.into_iter().partition(|rel| {
         let lower = rel.to_lowercase();
-        files.contains(&lower)
+        same.contains_key(rel)
+            || files.contains(&lower)
             || folders.contains_key(&lower)
             || rel.match_indices('/').any(|(i, _)| {
                 let above = rel[..i].to_lowercase();
                 files.contains(&above) || folders.get(&above).is_some_and(|spelled| *spelled != &rel[..i])
             })
-    })
+    }))
 }
 
 /// Remote deletes: in the index, gone from the store.
 pub(super) fn apply_deletes<B: ObjectBackend + ?Sized>(b: &B, ctx: &Ctx<'_>, index: &mut Index, gone: Vec<String>, rep: &mut DownReport) -> Result<()> {
     let dest = ctx.dest;
-    let twins = case_twins(index, &gone);
+    // The tracked names that stay, each of which may be the file of one that is going.
+    let going: HashSet<&str> = gone.iter().map(String::as_str).collect();
+    let staying = index.entries.iter().filter(|(k, e)| e.placement != Placement::Virtual && !going.contains(k.as_str()));
+    let names = staying.map(|(k, _)| k.as_str()).chain(index.conflicts.keys().map(String::as_str));
+    let same = alias::find(dest, gone.iter().map(String::as_str), names)?;
     for rel in gone {
         // What the ignore file lists is left where it is, whatever the store did with it.
         if ctx.rules.ignored(&rel, false) {
@@ -67,14 +75,12 @@ pub(super) fn apply_deletes<B: ObjectBackend + ?Sized>(b: &B, ctx: &Ctx<'_>, ind
             rep.skipped.push(Skipped::io(&rel, UNDER_A_LINK));
             continue;
         }
-        // On a case-insensitive volume the old spelling and a live one are one file: it stays,
-        // under the live name.
-        let live = twins.get(&rel).filter(|t| index.entries.get(*t).is_some_and(|e| e.placement != Placement::Virtual) && same_file(&dest.join(&rel), &dest.join(t)));
-        if let Some(live) = live {
+        // The old spelling and a live one are one file here: it stays, under the live name.
+        if let Some(live) = same.get(&rel) {
             if ctx.mounts.holding_now(&rel) || ctx.mounts.holding_now(live) {
                 continue;
             }
-            if let Err(e) = std::fs::rename(dest.join(&rel), dest.join(live)) {
+            if let Err(e) = alias::respell(dest, &rel, live) {
                 rep.skipped.push(Skipped::io(&rel, e));
                 continue;
             }
@@ -82,6 +88,8 @@ pub(super) fn apply_deletes<B: ObjectBackend + ?Sized>(b: &B, ctx: &Ctx<'_>, ind
             log_event(dest, "forget", &rel);
             continue;
         }
+        let path = dest.join(&rel);
+        let seen = Seen::of(&path);
         let local = local_state(dest, &rel, Some(&entry), ctx.max, ctx.links);
         // A mount can have appeared since the run began, or during that look.
         if ctx.mounts.holding_now(&rel) {
@@ -93,7 +101,9 @@ pub(super) fn apply_deletes<B: ObjectBackend + ?Sized>(b: &B, ctx: &Ctx<'_>, ind
                 index.entries.remove(&rel);
                 log_event(dest, "forget", &rel);
             }
-            Ok(Local::Unchanged) => match std::fs::remove_file(dest.join(&rel)) {
+            // Written while it was being read: the next run sees the edit and records it.
+            Ok(Local::Unchanged) if !seen::unchanged(&path, seen) => rep.skipped.push(Skipped::new(&rel, SkipWhy::Changed)),
+            Ok(Local::Unchanged) => match std::fs::remove_file(&path) {
                 Ok(()) => {
                     prune_empty_parents_unless(dest, &rel, |dir| ctx.mounts.holding_now(dir));
                     index.entries.remove(&rel);
@@ -114,32 +124,4 @@ pub(super) fn apply_deletes<B: ObjectBackend + ?Sized>(b: &B, ctx: &Ctx<'_>, ind
         }
     }
     Ok(())
-}
-
-/// For each path in `gone`, an index path that differs from it only by case and is not itself gone.
-fn case_twins(index: &Index, gone: &[String]) -> HashMap<String, String> {
-    if gone.is_empty() {
-        return HashMap::new();
-    }
-    let leaving: HashMap<String, &String> = gone.iter().map(|rel| (rel.to_lowercase(), rel)).collect();
-    let going: BTreeSet<&String> = gone.iter().collect();
-    index
-        .entries
-        .keys()
-        .filter(|k| !going.contains(k))
-        .filter_map(|k| leaving.get(&k.to_lowercase()).map(|old| ((*old).clone(), k.clone())))
-        .collect()
-}
-
-#[cfg(unix)]
-fn same_file(a: &Path, b: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let id = |p: &Path| std::fs::symlink_metadata(p).map(|m| (m.dev(), m.ino())).ok();
-    id(a).is_some_and(|a| id(b) == Some(a))
-}
-
-#[cfg(not(unix))]
-fn same_file(a: &Path, b: &Path) -> bool {
-    let real = |p: &Path| std::fs::canonicalize(p).ok();
-    real(a).is_some_and(|a| real(b) == Some(a))
 }

@@ -9,6 +9,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::backend::ObjectAttrs;
+use super::alias;
 use super::links;
 use super::cas::prune_empty_parents_unless;
 use super::tmp::Live;
@@ -255,11 +256,17 @@ pub fn resolve(dest: &Path, path: &str, keep: Keep) -> Result<Option<String>> {
             if mounts.holding_now(path) {
                 return Err(held());
             }
-            match std::fs::remove_file(&target) {
-                Ok(()) => prune_empty_parents_unless(dest, path, |dir| mounts.holding_now(dir)),
-                // Gone, or what is there now is not the file the store deleted.
-                Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) || target.is_dir() => {}
-                Err(e) => return Err(e.into()),
+            // A tracked name in another spelling may stand for the same file: then it stays.
+            let others = index.entries.iter().filter(|(k, e)| *k != path && e.placement != Placement::Virtual).map(|(k, _)| k.as_str());
+            if let Some(live) = alias::find(dest, std::iter::once(path), others)?.get(path) {
+                alias::respell(dest, path, live)?;
+            } else {
+                match std::fs::remove_file(&target) {
+                    Ok(()) => prune_empty_parents_unless(dest, path, |dir| mounts.holding_now(dir)),
+                    // Gone, or what is there now is not the file the store deleted.
+                    Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) || target.is_dir() => {}
+                    Err(e) => return Err(e.into()),
+                }
             }
             index.entries.remove(path);
         }

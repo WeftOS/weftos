@@ -10,8 +10,9 @@ use super::cas::Cas;
 use super::down::apply_remote;
 use super::index::{Index, lock_drive, mtime_ns};
 use super::mounts::Mounts;
+use super::seen::{self, Seen};
 use super::tmp::{Live, remove_stale};
-use super::{DRIVE_DIR, DriveError, Options, Result, Skipped, TMP_PREFIX, norm_prefix};
+use super::{DRIVE_DIR, DriveError, Options, Result, Skipped, TMP_PREFIX, doubt, norm_prefix};
 use crate::backend::ObjectAttrs;
 use crate::backend::ObjectBackend;
 
@@ -96,6 +97,7 @@ pub fn sync_down_with<B: ObjectBackend + ?Sized>(backend: &B, dest: &Path, opts:
 }
 
 pub(crate) fn run_down<B: ObjectBackend + ?Sized>(backend: &B, dest: &Path, index: &mut Index, opts: &Options) -> Result<DownReport> {
+    doubt::recover(dest, index)?;
     let mounts = Mounts::settle(dest, index);
     let now = opts.now.unwrap_or_else(std::time::SystemTime::now);
     let removed = remove_stale(dest, opts.stale_tmp_age, now, |dir| mounts.enters(dir), |dir| mounts.may_remove_in(dir));
@@ -103,7 +105,9 @@ pub(crate) fn run_down<B: ObjectBackend + ?Sized>(backend: &B, dest: &Path, inde
     let r = apply_remote(backend, dest, index, opts, &mounts, &mut rep);
     rep.sort();
     // The index is saved even when a fetch failed halfway: what was placed is recorded.
-    let saved = index.save(dest);
+    let saved = doubt::stop_here()
+        .and_then(|()| index.save(dest))
+        .and_then(|()| doubt::recover(dest, index));
     r?;
     saved?;
     Ok(rep)
@@ -112,14 +116,21 @@ pub(crate) fn run_down<B: ObjectBackend + ?Sized>(backend: &B, dest: &Path, inde
 /// Place a blob at `rel` through a temp file in the same directory, as the file or (when `attrs`
 /// says so) as the link whose target the blob holds. `executable` makes the file 0755 (the CAS
 /// blob is shared by every path with these bytes, so the mode is set on the clone).
-pub(crate) fn place_file(dest: &Path, cas: &Cas, rel: &str, hash: &str, attrs: ObjectAttrs, mounts: &Mounts) -> Result<(u64, u64)> {
+///
+/// `seen` is what the caller looked at there (`None`: nothing). If that changed, nothing is placed.
+pub(crate) fn place_file(dest: &Path, cas: &Cas, rel: &str, hash: &str, attrs: ObjectAttrs, mounts: &Mounts, seen: Option<Seen>) -> Result<(u64, u64)> {
+    let changed = || DriveError::Invalid(format!("{rel}: changed while it was being placed"));
     let held = || DriveError::Invalid(format!("{rel}: under a mount point"));
     if mounts.holding_now(rel) {
         return Err(held());
     }
     let target = crate::share::join_under(dest, rel).map_err(|e| DriveError::Invalid(e.to_string()))?;
     if attrs.symlink {
-        super::links::place_link(&target, &std::fs::read(cas.blob(hash)?)?)?;
+        let link = std::fs::read(cas.blob(hash)?)?;
+        if !seen::unchanged(&target, seen) {
+            return Err(changed());
+        }
+        super::links::place_link(&target, &link)?;
         let md = std::fs::symlink_metadata(&target)?;
         return Ok((md.len(), mtime_ns(&md)));
     }
@@ -134,6 +145,9 @@ pub(crate) fn place_file(dest: &Path, cas: &Cas, rel: &str, hash: &str, attrs: O
         // The copy takes time: a mount may have appeared over the folder.
         if mounts.holding_now(rel) {
             return Err(held());
+        }
+        if !seen::unchanged(&target, seen) {
+            return Err(changed());
         }
         std::fs::rename(&tmp, &target).map_err(Into::into)
     });

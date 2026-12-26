@@ -1,7 +1,9 @@
 //! One change sent to the store. [`work`] does the store's side on a worker thread and says what
 //! happened; [`apply`] records it in the index and the report on the calling thread.
 
+use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::Mutex;
 
 use super::conflict::{ConflictKind, RemoteBytes, record};
 use super::files::{Temp, Upload, download, open_regular};
@@ -10,7 +12,8 @@ use super::links::{digest_of, hash_of, target_of};
 use super::mounts::Mounts;
 use super::remote::{attrs_of, clear_tombstone, read_tombstone, write_tombstone};
 use super::scan::{Change, ChangeKind};
-use super::{DRIVE_DIR, Result, SkipWhy, Skipped, UpReport, log_event, now_ms};
+use super::{DRIVE_DIR, DriveError, Result, SkipWhy, Skipped, UpReport, doubt, log_event, now_ms};
+use crate::lock_ext::LockExt;
 use crate::backend::{BackendError, ObjectAttrs, ObjectBackend, PutCond};
 use crate::share::Skip;
 
@@ -31,6 +34,26 @@ pub(crate) struct Store<'a, B: ?Sized> {
     pub max_file: u64,
     /// A scoped view: a file holding a private key does not go up.
     pub guarded: bool,
+    /// Paths whose delete the store was asked for and did not refuse.
+    pub asked: &'a Mutex<BTreeSet<String>>,
+}
+
+impl<B: ?Sized> Store<'_, B> {
+    /// Write down, before asking it, that the store is to delete `rel`.
+    fn asking(&self, rel: &str) -> Result<()> {
+        let mut paths = self.asked.lock_or_die("drive deletes");
+        doubt::asking(self.dest, rel)?;
+        paths.insert(rel.to_owned());
+        Ok(())
+    }
+
+    /// A delete ended in `e`. Refused outright, nothing was deleted; else it may have been.
+    fn delete_failed(&self, rel: &str, e: BackendError) -> DriveError {
+        if matches!(e, BackendError::Forbidden(_) | BackendError::BadKey(_) | BackendError::NoBucket(_)) {
+            self.asked.lock_or_die("drive deletes").remove(rel);
+        }
+        e.into()
+    }
 }
 
 /// The store's version of a path in conflict, fetched to a temp file.
@@ -230,6 +253,11 @@ fn is_back(dest: &Path, rel: &str) -> bool {
 }
 
 fn delete<B: ObjectBackend + ?Sized>(s: &Store<'_, B>, ch: &Change, entry: &Entry, key: &str) -> Result<Outcome> {
+    // Asked first: a store that cannot be reached has then been asked to delete nothing.
+    match s.backend.head(s.bucket, key) {
+        Ok(_) | Err(BackendError::NoObject(_)) => {}
+        Err(e) => return Err(e.into()),
+    }
     // As above: the file may be back.
     if is_back(s.dest, &ch.path) {
         return Ok(Outcome::Skipped(Skipped::new(&ch.path, SkipWhy::Changed)));
@@ -242,10 +270,11 @@ fn delete<B: ObjectBackend + ?Sized>(s: &Store<'_, B>, ch: &Change, entry: &Entr
     if s.mounts.holding_now(&ch.path) {
         return Ok(Outcome::Nothing);
     }
+    s.asking(&ch.path)?;
     match s.backend.delete_if_match(s.bucket, key, &entry.etag) {
         Ok(()) => return gone(true),
         Err(BackendError::Unsupported(_) | BackendError::Stale(_) | BackendError::NoObject(_)) => {}
-        Err(e) => return Err(e.into()),
+        Err(e) => return Err(s.delete_failed(&ch.path, e)),
     }
     match s.backend.head(s.bucket, key) {
         Err(BackendError::NoObject(_)) => Ok(Outcome::Forget),
@@ -258,7 +287,7 @@ fn delete<B: ObjectBackend + ?Sized>(s: &Store<'_, B>, ch: &Change, entry: &Entr
         Ok(_) => {
             match s.backend.delete(s.bucket, key) {
                 Ok(()) | Err(BackendError::NoObject(_)) => {}
-                Err(e) => return Err(e.into()),
+                Err(e) => return Err(s.delete_failed(&ch.path, e)),
             }
             gone(false)
         }

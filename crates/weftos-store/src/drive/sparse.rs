@@ -14,6 +14,7 @@ use super::index::{Entry, Index, Local, Placement, local_state, lock_drive};
 use super::materialise::{place_file, run_down};
 use super::mounts::Mounts;
 use super::remote::{attrs_of, fetch_to_cas};
+use super::seen::Seen;
 use super::{DRIVE_DIR, DriveError, Options, Result, Skipped, log_event, norm_prefix, now_ms};
 use crate::backend::{ObjectBackend, ObjectMeta};
 
@@ -336,6 +337,7 @@ fn hydrate_one<B: ObjectBackend + ?Sized>(
         return Err(DriveError::Invalid("a symlink this drive does not make".into()));
     }
     let same_kind = || std::fs::symlink_metadata(dest.join(rel)).is_ok_and(|m| m.is_symlink() == attrs.symlink);
+    let seen = Seen::of(&dest.join(rel));
     match local_state(dest, rel, None, max_file, links)? {
         Local::Missing => {}
         Local::Untracked { hash: local } if local == hash && same_kind() => {}
@@ -345,7 +347,7 @@ fn hydrate_one<B: ObjectBackend + ?Sized>(
             ));
         }
     }
-    let (size, mtime_ns) = place_file(dest, cas, rel, &hash, attrs, mounts)?;
+    let (size, mtime_ns) = place_file(dest, cas, rel, &hash, attrs, mounts, seen)?;
     entry.size = size;
     entry.mtime_ns = mtime_ns;
     entry.hash = hash;

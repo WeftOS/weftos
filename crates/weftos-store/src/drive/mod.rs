@@ -24,8 +24,10 @@
 //!
 //! Library only: the daemon loop of ADR-131 is meant to call these same functions.
 
+mod alias;
 mod cas;
 mod conflict;
+mod doubt;
 mod down;
 mod evict;
 mod files;
@@ -43,6 +45,7 @@ mod push;
 mod remote;
 mod scan;
 mod scan_paths;
+mod seen;
 mod sparse;
 mod sync_up;
 mod tmp;
@@ -91,6 +94,8 @@ mod tests_mac;
 mod tests_bypath;
 #[cfg(test)]
 mod tests_rig;
+#[cfg(all(test, unix))]
+mod tests_safety;
 #[cfg(test)]
 mod tests_clash;
 #[cfg(test)]

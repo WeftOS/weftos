@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
 use crate::backend::{AdminBackend, ObjectBackend, ObjectMeta};
@@ -13,6 +14,8 @@ pub(super) const B: &str = "b-rig";
 pub(super) struct Counting {
     pub inner: MemBackend,
     calls: Mutex<Vec<(&'static str, String)>>,
+    /// Makes a conditional delete happen and then lose its answer.
+    pub(super) lose_delete_answer: AtomicBool,
 }
 
 impl Counting {
@@ -22,6 +25,7 @@ impl Counting {
         Self {
             inner,
             calls: Mutex::default(),
+            lose_delete_answer: AtomicBool::new(false),
         }
     }
 
@@ -52,7 +56,11 @@ impl ObjectBackend for Counting {
     }
     fn delete_if_match(&self, b: &str, k: &str, e: &str) -> R<()> {
         self.note("delete", k);
-        self.inner.delete_if_match(b, k, e)
+        self.inner.delete_if_match(b, k, e)?;
+        if self.lose_delete_answer.load(Ordering::SeqCst) {
+            return Err(BackendError::Unavailable("answer lost".into()));
+        }
+        Ok(())
     }
     fn get(&self, b: &str, k: &str) -> R<Vec<u8>> {
         self.note("get", k);
