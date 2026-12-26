@@ -12,8 +12,9 @@ use super::links;
 use super::materialise::place_file;
 use super::mounts::Mounts;
 use super::remote::{self, Listing, attrs_of, fetch_to_cas};
+use super::seen::{self, Seen};
 use super::xfer::{Checkpoint, run_jobs};
-use super::{DownReport, DriveError, Options, Result, Rules, SkipWhy, Skipped, log_event};
+use super::{DownReport, DriveError, Options, Result, Rules, SkipWhy, Skipped, doubt, log_event};
 use crate::backend::{BackendError, ObjectAttrs, ObjectBackend, ObjectMeta};
 use crate::fsmode::observed_exec;
 
@@ -97,7 +98,11 @@ fn apply_to<B: ObjectBackend + ?Sized>(b: &B, ctx: &Ctx<'_>, index: &mut Index, 
 
     // A delete whose name is in the way of an arriving one (renamed by case only, or a file that
     // became a folder or the other way round) goes first, or it would take the new file with it.
-    let (first, late) = in_the_way(ctx, index, gone);
+    // Written down before the first removal: a run stopped before it saves the index must not
+    // leave a file that is gone to be sent as a delete.
+    let placed = |rel: &&String| index.entries.get(*rel).is_some_and(|e| e.placement != Placement::Virtual);
+    doubt::plan_pull(dest, gone.iter().filter(placed).map(String::as_str))?;
+    let (first, late) = in_the_way(ctx, index, gone)?;
     apply_deletes(b, ctx, index, first, rep)?;
     let jobs = plan(ctx, index, rep);
     let mut checkpoint = Checkpoint::new();
@@ -293,7 +298,8 @@ fn fetched(ctx: &Ctx<'_>, index: &mut Index, rel: &str, hash: &str, attrs: Objec
             return Ok(());
         }
         (true, Local::Unchanged) | (false, Local::Missing) => {
-            place(ctx, index, rel, hash, meta, stamp, entry.is_none(), attrs, rep);
+            let seen = before.as_ref().map(Seen::from_md);
+            place(ctx, index, rel, hash, meta, stamp, entry.is_none(), attrs, seen, rep);
             return Ok(());
         }
         (true, Local::Missing) => (ConflictKind::RemoteModifiedLocalDeleted, None),
@@ -323,9 +329,9 @@ fn fetched(ctx: &Ctx<'_>, index: &mut Index, rel: &str, hash: &str, attrs: Objec
 }
 
 #[allow(clippy::too_many_arguments)]
-fn place(ctx: &Ctx<'_>, index: &mut Index, rel: &str, hash: &str, meta: &ObjectMeta, stamp: &str, created: bool, attrs: ObjectAttrs, rep: &mut DownReport) {
+fn place(ctx: &Ctx<'_>, index: &mut Index, rel: &str, hash: &str, meta: &ObjectMeta, stamp: &str, created: bool, attrs: ObjectAttrs, seen: Option<Seen>, rep: &mut DownReport) {
     let dest = ctx.dest;
-    match place_file(dest, &ctx.cas, rel, hash, attrs, ctx.mounts) {
+    match place_file(dest, &ctx.cas, rel, hash, attrs, ctx.mounts, seen) {
         Ok((size, mt)) => {
             let placement = index.placement_after_write(rel);
             index.entries.insert(
@@ -439,16 +445,22 @@ fn retype(ctx: &Ctx<'_>, index: &mut Index, rel: &str, was: &Entry, mut next: En
         rep.skipped.push(Skipped::io(rel, UNDER_A_LINK));
         return Ok(());
     };
+    let seen = Seen::of(&path);
     if !matches!(local_state(dest, rel, Some(was), ctx.max, ctx.links), Ok(Local::Unchanged)) {
         // Edited or deleted locally: that change is pushed (or conflicts) later.
         index.entries.insert(rel.to_owned(), next);
         rep.unchanged += 1;
         return Ok(());
     }
+    let target = if remote.symlink { std::fs::read(&path)? } else { links::target_of(&path)? };
+    if !seen::unchanged(&path, seen) {
+        rep.skipped.push(Skipped::new(rel, SkipWhy::Changed));
+        return Ok(());
+    }
     if remote.symlink {
-        links::place_link(&path, &std::fs::read(&path)?)?;
+        links::place_link(&path, &target)?;
     } else {
-        write_atomic(&path, &links::target_of(&path)?)?;
+        write_atomic(&path, &target)?;
         if remote.executable {
             crate::fsmode::make_executable(&path)?;
         }

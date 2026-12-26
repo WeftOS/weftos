@@ -133,6 +133,17 @@ The range is `v0.8.6..v0.8.7-rc.1`.
 - The `a/**/b` selector matches `a/b`.
 - `sync-up` lists the virtual files left in the store under a directory that was renamed or removed
   locally. It does not move them.
+- **A drive could delete or overwrite a file you still had.** All four cases are also in 0.8.6:
+  - A file renamed only in Unicode form (NFC to NFD, as some macOS tools do) was removed from a Mac
+    drive by `sync-down`, and the next `sync-up` deleted it from the store.
+  - A delete whose answer was lost was applied again to a file put back with the same content.
+  - A `sync-down` stopped part-way left its removals to be sent as deletes, including of a file
+    another device had since restored.
+  - A file written while `sync-down` was replacing or removing it was lost.
+
+  A delete that was sent to the store but not recorded is now never repeated. If the store had not
+  made it, the next pull brings the file back. A write that lands between the last check and the
+  replace, or through a file already held open, can still be lost.
 - **A damaged host ban list no longer lifts every ban.** A `revoked.json` (or `revoked_hosts.json`)
   that could not be read or parsed loaded as empty, and the list was rewritten in place, so an
   interrupted write un-revoked every host. It is now replaced atomically, and an unreadable one

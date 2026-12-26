@@ -16,6 +16,7 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::Mutex;
 
 use super::gc::{GcReport, collect_tombstones};
 use super::index::{Index, Placement, lock_drive};
@@ -24,7 +25,7 @@ use super::scan::{Change, ChangeKind, held_by_store_file};
 use super::scan_paths::{Dirty, scan_dirty};
 use super::mounts::Mounts;
 use super::xfer::{Checkpoint, run_jobs};
-use super::{DriveError, Filter, Options, Result, SkipWhy, Skipped};
+use super::{DriveError, Filter, Options, Result, SkipWhy, Skipped, alias, doubt};
 use crate::backend::ObjectBackend;
 
 #[derive(Debug, Default, Clone)]
@@ -86,11 +87,14 @@ pub(crate) fn run_planned<B: ObjectBackend + ?Sized>(backend: &B, dest: &Path, o
     }
     let _lock = lock_drive(dest)?;
     let mut index = Index::load(dest)?.ok_or_else(|| DriveError::Invalid(format!("{} is not a drive", dest.display())))?;
+    doubt::recover(dest, &mut index)?;
     let mut rep = UpReport::default();
     let dirty = dirty.clone().widened();
     // A look at named paths that found nothing leaves the index alone: writing it costs the tree.
     let mut idle = false;
-    let r = up(backend, dest, &mut index, opts, &dirty, planned, &mut idle, &mut rep);
+    // The deletes the store was asked for and did not refuse.
+    let asked = Mutex::new(BTreeSet::new());
+    let r = up(backend, dest, &mut index, opts, &dirty, planned, &asked, &mut idle, &mut rep);
     rep.sort();
     if r.is_ok() && opts.collect_tombstones {
         match collect_tombstones(backend, &index.bucket, &index.prefix, opts, super::now_ms()) {
@@ -98,8 +102,21 @@ pub(crate) fn run_planned<B: ObjectBackend + ?Sized>(backend: &B, dest: &Path, o
             Err(e) => rep.gc_error = Some(e.to_string()),
         }
     }
-    let saved = if idle { Ok(()) } else { index.save(dest) };
+    // Only a saved index can say which deletes were recorded.
+    let saved = doubt::stop_here().and_then(|()| if idle { Ok(()) } else { index.save(dest) });
+    let asked = asked.into_inner().expect("drive deletes lock poisoned");
+    let saved = saved.and_then(|()| doubt::finish(dest, &mut index, &asked));
     Ok((r.and(saved).map(|()| rep), index))
+}
+
+/// Two tracked names can be one file here: two store keys with the same bytes, which differ only
+/// in Unicode form. It is listed under one of them, and the other is not thereby deleted.
+fn keep_stood_for(dest: &Path, index: &Index, changes: &mut Vec<Change>) -> Result<()> {
+    let going: BTreeSet<&str> = changes.iter().filter(|c| c.kind == ChangeKind::Delete).map(|c| c.path.as_str()).collect();
+    let staying = index.entries.iter().filter(|(k, e)| e.placement != Placement::Virtual && !going.contains(k.as_str()));
+    let stood_for = alias::find(dest, going.iter().copied(), staying.map(|(k, _)| k.as_str()))?;
+    changes.retain(|c| c.kind != ChangeKind::Delete || !stood_for.contains_key(&c.path));
+    Ok(())
 }
 
 /// The virtual entries under a directory that held a deleted file and is now gone.
@@ -139,12 +156,13 @@ fn order(changes: Vec<Change>) -> (Vec<Change>, Vec<Change>) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn up<B: ObjectBackend + ?Sized>(b: &B, dest: &Path, index: &mut Index, opts: &Options, dirty: &Dirty, planned: &mut Planned<'_>, idle: &mut bool, rep: &mut UpReport) -> Result<()> {
+fn up<B: ObjectBackend + ?Sized>(b: &B, dest: &Path, index: &mut Index, opts: &Options, dirty: &Dirty, planned: &mut Planned<'_>, asked: &Mutex<BTreeSet<String>>, idle: &mut bool, rep: &mut UpReport) -> Result<()> {
     let rules = opts.rules(dest)?;
     let held_before = index.mounts.clone();
     let mounts = Mounts::settle(dest, index);
-    let s = scan_dirty(dest, index, &opts.limits, &rules, dirty, &mounts)?;
+    let mut s = scan_dirty(dest, index, &opts.limits, &rules, dirty, &mounts)?;
     mounts.remember(index);
+    keep_stood_for(dest, index, &mut s.changes)?;
     planned(index, &s.changes)?;
     *idle = matches!(dirty, Dirty::Paths(_)) && s.changes.is_empty() && s.touched.is_empty() && held_before == index.mounts;
     for (p, size, mt) in &s.touched {
@@ -178,7 +196,7 @@ fn up<B: ObjectBackend + ?Sized>(b: &B, dest: &Path, index: &mut Index, opts: &O
             let entry = index.entries.get(&change.path).cloned();
             jobs.push(Job { change, entry });
         }
-        let store = super::push::Store { backend: b, dest, mounts: &mounts, bucket: &bucket, prefix: &prefix, device: &device, max_file: opts.limits.max_file, guarded: opts.filter == Filter::Guarded };
+        let store = super::push::Store { backend: b, dest, mounts: &mounts, bucket: &bucket, prefix: &prefix, device: &device, max_file: opts.limits.max_file, guarded: opts.filter == Filter::Guarded, asked };
         run_jobs(jobs, opts.jobs, |job| work(&store, job), |job, out| {
             apply(dest, &mounts, index, &job.change, out?, rep)?;
             checkpoint.tick(|| index.save(dest))
