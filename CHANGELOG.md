@@ -58,6 +58,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `weft cron add` sends the fields the daemon accepts; the daemon always rejected the old ones.
+- A follower state save that gave up after repeated overtaking could leave the file behind a save
+  that had already completed. It now puts completed generations back before it reports the error.
 - A drive pull now lists the files it recorded but did not write because of the folder's selection
   (`not_placed`). They were counted as `unchanged`.
 - A file renamed by case only on the store (`readme.md` to `Readme.md`) was deleted from a drive on a

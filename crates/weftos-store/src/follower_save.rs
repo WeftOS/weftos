@@ -28,7 +28,9 @@
 //! extra round needs a fresh rename by someone else; with finitely many savers each making finitely
 //! many saves that cannot go on, and once all in-flight savers have finished the file is the
 //! maximum of every value any of them held. Worst case: `REPAIR_ROUNDS` writes and reads, then the
-//! documented error (a saver kept being overtaken); nothing is lowered by giving up.
+//! documented error (a saver kept being overtaken). Before it says so, that saver puts back
+//! anything a completed save in this process wrote and the file now lacks: its own last rename may
+//! be what erased it, and nobody else is left to look.
 //!
 //! WHY A READ-BACK ALONE IS NOT ENOUGH (the hole in the plain verify loop). A overwrites with an
 //! older view *after* B's whole save completed: B is gone, and A's read-back sees only A's own
@@ -79,6 +81,11 @@ fn raise(into: &mut Gens, from: &Gens) -> bool {
         }
     }
     rose
+}
+
+/// Whether `disk` holds every slug in `need` at that generation or higher.
+fn covers(disk: &Gens, need: &Gens) -> bool {
+    need.iter().all(|(slug, g)| disk.get(slug).is_some_and(|on| on >= g))
 }
 
 /// The generations in the file, or `None` when it is missing, unreadable or does not parse. Only
@@ -242,13 +249,21 @@ impl FollowState {
             let mut need = held.generations.clone();
             raise(&mut need, &presence.done());
             let disk = read_generations(path);
-            let settled = disk
-                .as_ref()
-                .is_some_and(|d| need.iter().all(|(slug, g)| d.get(slug).is_some_and(|on| on >= g)));
-            if settled {
+            if disk.is_some_and(|d| covers(&d, &need)) {
                 return Ok(());
             }
             raise(&mut held.generations, &need);
+            backoff(round);
+        }
+        // Giving up. Restore what completed saves wrote, checking after each rename (same order as
+        // above: write, then look), so this saver's older view is not what stays on disk.
+        for round in 0..REPAIR_ROUNDS {
+            let done = presence.done();
+            if read_generations(path).is_some_and(|d| covers(&d, &done)) {
+                break;
+            }
+            raise(&mut held.generations, &done);
+            Self::commit_temp(&held.stage_temp(path, dir, io)?, path, io)?;
             backoff(round);
         }
         Err(S2Error::Invalid(format!(

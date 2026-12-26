@@ -245,6 +245,29 @@ fn when_the_file_keeps_being_lowered_save_says_so_and_a_later_save_repairs_it() 
 }
 
 #[test]
+fn a_saver_that_gives_up_leaves_what_others_completed_on_disk() {
+    // Every round, B completes a newer save inside A's unguarded gap and A's older view lands on
+    // top of it, until A runs out of rounds. A may report that it could not settle; what it may
+    // not do is leave the file without the value B's completed save wrote.
+    let (_d, path) = no_lock_env(true);
+    let last = Rc::new(Cell::new(0u64));
+    let (p, seen) = (path.clone(), last.clone());
+    seam::set_hook(Some(Box::new(move |phase| {
+        if phase == Phase::BeforeRename {
+            let next = seen.get() + 1;
+            st(&[("b", next)]).save(&p).unwrap();
+            seen.set(next);
+        }
+    })));
+    let err = st(&[("a", 1)]).save(&path).unwrap_err().to_string();
+    seam::set_hook(None);
+    assert!(err.contains("save again"), "{err}");
+    assert!(last.get() > 1, "A was overtaken in more than one round");
+    let got = gens(&path);
+    assert_eq!((got["a"], got["b"]), (1, last.get()), "giving up lowered a completed generation");
+}
+
+#[test]
 fn an_uncontended_save_costs_one_merge_read_one_write_and_one_read_back() {
     seam::reset();
     let d = tempfile::tempdir().unwrap();
