@@ -10,6 +10,149 @@ description: Auto-generated from CHANGELOG.md. Complete WeftOS version history.
 > overwritten on the next docs build. To change a release entry, edit
 > `CHANGELOG.md` and re-run the script.
 
+## v0.8.7-rc.1
+
+*2026-12-25*
+
+A boot fix, governance and chain fixes found while proving the gate in Lean, durable development
+flows, proof attestations, and drive sync without size limits.
+The range is `v0.8.6..v0.8.7-rc.1`.
+
+### Added
+- Lean 4 models and proofs of the governance verdict, rule merge, overlay merge and replicated-event
+  acceptance (`formal/`), each checked against the Rust engine by differential tests.
+- `weaver store drive sync-up --path a,b` sends only those paths and what is under them.
+- **`crates/weftos-workflow-rvf`** (PR #43): a standalone crate, outside the workspace, with two npm
+  packages that run a workflow world on a live `.rvf` file, with an optional Postgres bridge. The local
+  server takes loopback connections with a bearer token only, and verification recomputes event hashes,
+  the state digest and the signature. Queued work and timers are recovered after a restart, and
+  `scripts/build.sh workflow-rvf` builds and tests it.
+- **Durable development flows** (ADR-137, `tools/flows`). `work-item@1` takes a board card through
+  claim, worktree, build, gate, review and fixes, then waits for the owner's signed approval before it
+  merges. A card needs a goal or an override. A flow never pushes, tags or publishes.
+- **Drive verbs for sparse trees.** `weaver store drive sparse|hydrate|evict|pool-gc`, and
+  `--shared-cas` on `materialise` and `sparse`. The daemon names the pool; a caller only asks for it.
+- **Proof attestations on the chain** (ADR-136). `formal/tools/attest.mjs` records which
+  source hashes a Lean proof run covered, and `weaver chain attest <file>` (`chain.attest`, Admin)
+  appends it under the reserved `formal` source. It is evidence only: nothing reads it to allow or
+  refuse anything.
+
+### Changed
+- **Behaviour changes to check before upgrading:**
+  - Project kernels now enforce the per-connection quota and the peer ceiling.
+  - A request whose effect is unreadable is denied. This includes an HTTP context such as
+    `"risk": "low"`, where a number is expected.
+  - A granted exemption no longer lets a rate-limited action through.
+  - `chain.append`, the tracing bridge and the project guest refuse the event kinds that
+    replication refuses.
+  - `effective_hash` differs where a parent overlay has tagged browser or binding rules.
+- **Drive sync has no size or file-count limit.** `weaver store drive` used to leave out any file over
+  16 MiB and everything past 100,000 files or 4 GiB, and still report success. Those limits are gone:
+  the disk and the store are the limits. Files are streamed in both directions (ranged GETs down,
+  multipart upload up, so a file over 5 GiB works on RustFS), up to 8 transfers run at once, and a
+  large sync saves its progress as it goes. A file that should have synced and did not is counted in
+  `unsynced` and the command exits non-zero. Lists in a reply are cut at 1,000 entries, with the full
+  count in `<key>_total`. Worktree publish and scoped views keep their own limits. Without reflinks
+  (ext4, NTFS) a file takes disk twice: the drive's blob cache and the tree.
+- **Drive sync carries symlinks.** On macOS and Linux a symlink syncs as a symlink, with its target
+  stored as written and never followed: relative links keep working, an absolute or broken one stays
+  as it was. A link that replaced a folder already in sync is held back and reported (remove it, sync,
+  then make it again), so syncing it cannot delete that folder's files elsewhere. Scoped views and
+  Windows leave links out and report them. An older `weaver` reading such a folder writes a small
+  file holding the target.
+- **Drive sync leaves nothing out on its own.** It used to skip files by name or content (secrets and
+  private keys, `.git`, `.envrc`, editor and agent folders, `.DS_Store` and other OS files, names with
+  `:` or a trailing dot). All of these now sync. To leave something out, list it in `.weftignore` at
+  the root of the folder (`.gitignore`-style globs); it syncs with the folder, ignoring a file never
+  deletes it anywhere, and an unreadable `.weftignore` stops the run. **Check this before your first
+  sync:** without rules, `.env` files and keys are uploaded to the store, and a pull can write git
+  hooks and editor settings that run code. Scoped views are unchanged.
+- `weftos-exo-dag`: mountain-range roots and DAG content ids are computed differently, and
+  `K6_CHAIN_SEAM_VERSION` is 2. Values computed by an earlier version do not match.
+  `MmrProof` and `SmtProof` are now exported.
+- `exo-resource-tree`: certificates signed by an earlier version no longer verify. Only a certificate made
+  with `grant_delegable` can be extended. `CapabilityChecker` honours a stored certificate only if a key
+  given to `with_trust_anchor` signed it. `EffectiveAclCache::get` and `put` take the role, and
+  delegations are checked on every call instead of cached.
+- `weft cron add` takes `--interval <seconds>`, `--command` and an optional `--target` PID in place
+  of `--schedule` and `--prompt`.
+- **Relayed edge writes are off** (ADR-063 amendment 7). A relay may vouch for an edge author only
+  if that edge id is enrolled, and nothing enrols one yet, so a relayed edge write is refused
+  (`edge_not_enrolled`). A daemon id, registered or with a pinned key, is never accepted as an edge
+  device. Devices writing to their own node, and daemon writes, are unaffected.
+
+### Fixed
+- **A node can read its own chain log again.** 0.8.6 could parse some `f64` values one step off on
+  replay, so the payload hash did not match and boot refused the log. Floats now round-trip exactly.
+  A log that 0.8.6 refused reads correctly with this build; nothing on disk needs repair.
+- A stored `null` chain payload stays readable.
+- An operator exemption no longer outranks an overlay hard deny, and no longer overrides the rate
+  limit.
+- An effect that cannot be read, or is not a finite number, now counts as over every threshold
+  instead of as zero.
+- A project kernel keeps each caller's identity and spent quota, across a parent update too.
+- Rule gossip can only tighten. Loosening a rule needs a signature from a configured authority.
+- Raising `human_approval_required` in an overlay no longer refuses permitted workloads, and no
+  longer downgrades a tagged parent deny to an approval.
+- Unnamed approval rules in two overlays no longer collide and stop a project kernel booting.
+- A peer can no longer replicate events a node folds from its own chain, including client-store
+  grants and the `pq.cutover` marker. Its idempotency key is dropped on replication.
+- `scripts/build.sh --help` no longer runs commands.
+- `weft cron add` sends the fields the daemon accepts; the daemon always rejected the old ones.
+- A follower state save that gave up after repeated overtaking could leave the file behind a save
+  that had already completed. It now puts completed generations back before it reports the error.
+- A drive did not notice something mounted on one of its folders: a sync could upload the mounted
+  files, delete the entries synced before, or write into the mounted file system, and unmounting
+  could look like a mass delete. A folder on another device than the drive's root is now held by
+  every drive operation and not walked, and runs report it as not synced (`mount_point`) unless
+  `.weftignore` names it. The index remembers it, so what an unmount leaves behind deletes nothing
+  until every file synced under it is back as it was. A removed one is deleted from the store by the
+  next push of the whole tree, unless there is then a mount point that may be it under a new name.
+  A file edited under it since its last sync also keeps it held: move the folder out of the drive,
+  push, move it back and push again. A mount that appears while a run is under way is noticed
+  before anything is written, moved or removed. Unix only; a bind mount from the drive's own file
+  system has the same device number and is not noticed.
+- A drive pull now lists the files it recorded but did not write because of the folder's selection
+  (`not_placed`). They were counted as `unchanged`.
+- A file renamed by case only on the store (`readme.md` to `Readme.md`) was deleted from a drive on a
+  case-insensitive volume by `sync-down`, and the next `sync-up` then deleted it from the store.
+- A store key under a differently cased `.drive` folder (`.Drive/index.json`) is refused, so it cannot
+  write into a drive's own state on a case-insensitive volume.
+- Resolving a drive conflict to the local side recorded the same conflict again if a pull came before
+  the next push.
+- A folder made where a file not placed on this drive is stored (evicted, or outside a sparse
+  selection), or a file made where such a folder is, is no longer uploaded beside it: it is listed as
+  skipped, naming the stored file.
+- A file-system store refused a drive push that swapped a file for a folder or back, over the delete
+  markers left by the earlier shape.
+- Keeping the local side of a conflict on an unplaced file with no local copy left the old content
+  hash beside the new version, so the old bytes could be placed as that version and then pushed over
+  the store's.
+- A folder over a file in conflict (or a file over a folder holding one) is held back until the
+  conflict is resolved. Keeping the store's side moves what is in the way to `<name>.local` and
+  says so; a conflict on a file whose folder had become a file made every `sync-up` fail.
+- A second drive on a shared pool no longer downloads again from RustFS, whose ETag is not the
+  content hash.
+- Eviction frees the drive's own cache, and says how much a shared pool still holds instead of
+  counting it as reclaimed. Without a pool, hydrating an evicted file downloads it again.
+- The `a/**/b` selector matches `a/b`.
+- `sync-up` lists the virtual files left in the store under a directory that was renamed or removed
+  locally. It does not move them.
+- **A damaged host ban list no longer lifts every ban.** A `revoked.json` (or `revoked_hosts.json`)
+  that could not be read or parsed loaded as empty, and the list was rewritten in place, so an
+  interrupted write un-revoked every host. It is now replaced atomically, and an unreadable one
+  revokes every host and is left untouched. Repair or remove the file and restart.
+- `weftos-exo-dag`: three commitments accepted claims they should refuse. A sparse Merkle proof could
+  claim a value the tree did not hold, an interior hash of the mountain range passed as a leaf, and two
+  events with NUL bytes in `source` or `kind` got the same content id. No kernel code uses the crate.
+- `exo-resource-tree` delegation: any key could extend a chain by using the grantee's name, a link could
+  widen its parent's scope, a `|` in a name moved it into the next field, and a stored self-signed
+  certificate was honoured. No code outside the crate calls this API.
+- `exo-resource-tree` permission cache: an answer for one role was returned for another, a deny added on
+  a parent did not reach a child already answered, and an expired delegation stayed allowed.
+
+---
+
 ## v0.8.6
 
 *2026-12-23*
