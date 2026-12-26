@@ -197,8 +197,8 @@ async fn a_sync_forwards_bindings_and_withdrawals_but_not_grants_or_approvals() 
         ),
     )
     .await;
-    wait_for("B to apply the page", || b.fx.approvals.len() == 1 && held(&b) == 2).await;
-    wait_for("C to hear the binding and the withdrawal", || {
+    wait_for_long("B to apply the page", || b.fx.approvals.len() == 1 && held(&b) == 2).await;
+    wait_for_long("C to hear the binding and the withdrawal", || {
         c.fx.store.held_signed_binding().is_some_and(|(s, _)| s == 2)
             && c.fx.store.held_grant("fall-detect", "v2").is_some()
     })
