@@ -6986,3 +6986,827 @@ pattern     = "*"
 blob        = "97719908b020f254563bf82bcca3bab10fc06e68"
 reason      = "0.8.7 gate, overlay and chain fixes with review follow-ups (cards 934894d7 8c9a26e0 e64d3f96 664c81f2 bb0ecb37 2a4db636)"
 approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/clawft-weave/src/infer_wire_tests.rs"
+pattern     = 'tokio::net::TcpSocket'
+blob        = "cad2e440cc4dd5e6d7d5fb7676b1bb750ddc4e06"
+reason      = "test-only: the port helper binds a loopback socket without address reuse, to skip a port the inference proxy could not bind (4dff8f763)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/weftos-workflow-rvf/src/live_guard.rs"
+pattern     = 'tokio::net::lookup_host'
+blob        = "0904b5ab61aa542838693b9f69ea0ae89bfb3d61"
+reason      = "PR #43: resolves the listen address so anything that is not loopback is refused"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/weftos-workflow-rvf/src/live_server.rs"
+pattern     = '(tokio::net::TcpListener|TcpListener::bind)'
+blob        = "cfb73d151739d42254379a5ff57cd81c77466e63"
+reason      = "PR #43: the live world server listens only on the loopback addresses loopback_addrs returns"
+approved_by = "owner"
+
+[[approval]]
+rule        = "net"
+path        = "crates/weftos-workflow-rvf/tests/live_server_guard.rs"
+pattern     = '(std::net::TcpStream|TcpStream::connect)'
+blob        = "ac08f0a59df718da77936e24ace75134080dc13f"
+reason      = "test-only: PR #43 guard tests connect to the server they start"
+approved_by = "owner"
+
+[[approval]]
+rule        = "new-dep"
+path        = "crates/weftos-workflow-rvf/Cargo.toml"
+pattern     = "*"
+blob        = "98a1a032933f6920d799b8d6d25f6fcd1c359824"
+reason      = "PR #43: dependencies of the standalone weftos-workflow-rvf crate, outside the workspace: axum, base64, chrono, clap, ed25519-dalek, futures-util, hex, ruvector-diskann, rvf-runtime, rvf-types, serde, serde_json, thiserror, tokio, tokio-postgres, tracing, tracing-subscriber, uuid; dev: tempfile"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/chain.rs"
+pattern     = "*"
+blob        = "12ef1b4168f264e9537a0ff4f6b67ac1f85bb22d"
+reason      = "0.8.7-rc.1: c8253db74 test(kernel): make the chain log group-commit check independent of sync speed; 0bde65cf0 feat(formal): record Lean proof attestations on the chain (ADR-136)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/chain_wal.rs"
+pattern     = "*"
+blob        = "8dbb683ff5bf7f49153430d2f713e53fc70b9b8e"
+reason      = "0.8.7-rc.1: c8253db74 test(kernel): make the chain log group-commit check independent of sync speed"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/formal_attestation.rs"
+pattern     = "*"
+blob        = "71cf68f6bebd005601398919adf2e8709717b656"
+reason      = "0.8.7-rc.1: 0bde65cf0 feat(formal): record Lean proof attestations on the chain (ADR-136)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/governance.rs"
+pattern     = "*"
+blob        = "9b19c29bb6141af6526717cc1a212180760606e8"
+reason      = "0.8.7-rc.1: 11b115bd2 fix(kernel): build the effect readers only where something calls them"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/lib.rs"
+pattern     = "*"
+blob        = "069985936e4fac247063aabf7f512ef3f0fb6910"
+reason      = "0.8.7-rc.1: 0bde65cf0 feat(formal): record Lean proof attestations on the chain (ADR-136)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/licence/tests_fixes.rs"
+pattern     = "*"
+blob        = "c22b875a15bb5901d00a25f1b9c132ae91abf265"
+reason      = "0.8.7-rc.1: f6d1f592b test(licence): give the sync forwarding test the longer wait"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_admit_gate.rs"
+pattern     = "*"
+blob        = "364ffe9c2432c6266d67e55111c01cab49211e2b"
+reason      = "0.8.7-rc.1: 56c15f537 fix(kernel): a damaged host ban list refuses every host instead of none"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/mesh_substrate_sync.rs"
+pattern     = "*"
+blob        = "becf5e714f37905d8b41482d5e8b14434ce5ad24"
+reason      = "0.8.7-rc.1: f9e2def66 fix(kernel): require enrolment for relayed edge authors (ADR-063 amendment 7)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/node_registry.rs"
+pattern     = "*"
+blob        = "d3f812dee8cbfd68df0f3467ec1d96148a55a34c"
+reason      = "0.8.7-rc.1: f9e2def66 fix(kernel): require enrolment for relayed edge authors (ADR-063 amendment 7)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/refusal_budget.rs"
+pattern     = "*"
+blob        = "5e1a65bc7cabbbb1725256324c3006ce996ac284"
+reason      = "0.8.7-rc.1: 1dbd96894 test(kernel): end denial budget windows by hand instead of sleeping"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/revocation.rs"
+pattern     = "*"
+blob        = "8508ae090ce1090ef1b823ac1f132af0b3d6f0c0"
+reason      = "0.8.7-rc.1: 56c15f537 fix(kernel): a damaged host ban list refuses every host instead of none"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/substrate_signed.rs"
+pattern     = "*"
+blob        = "db84c0bd4b16b7ed9ebd838090443d6da607896e"
+reason      = "0.8.7-rc.1: f9e2def66 fix(kernel): require enrolment for relayed edge authors (ADR-063 amendment 7)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-kernel/src/substrate_signed/dedup.rs"
+pattern     = "*"
+blob        = "3a1709a129cf3a5aaaef315b01d11a25d550f76c"
+reason      = "0.8.7-rc.1: 1dbd96894 test(kernel): end denial budget windows by hand instead of sleeping"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-wasm-host/src/engine.rs"
+pattern     = "*"
+blob        = "f1e99a5926c8e4d1ea9363a463de33daa3a77224"
+reason      = "0.8.7-rc.1: d1e2a54e9 fix(wasm-host): accept env host imports and JSON string results; a8937a100 fix(wasm-host): call the plugin from execute_tool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/capability.rs"
+pattern     = "*"
+blob        = "b2f2093cc7d6aa2de164f29303c8fa37f1bcb81e"
+reason      = "0.8.7-rc.1: 0bde65cf0 feat(formal): record Lean proof attestations on the chain (ADR-136)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/chain_cmd.rs"
+pattern     = "*"
+blob        = "6e12f2b06d0b0ce2ee7ee30fa7bf8f1e31b6c53d"
+reason      = "0.8.7-rc.1: 0bde65cf0 feat(formal): record Lean proof attestations on the chain (ADR-136)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/mod.rs"
+pattern     = "*"
+blob        = "d2543315e81824e15f453546e319980c2375def0"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/store_cmd.rs"
+pattern     = "*"
+blob        = "f236ae02707b0aac940b980efed9dc96312d581c"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/commands/store_drive_reply.rs"
+pattern     = "*"
+blob        = "4932b3efc0d43d7d90f5d8e29ea31ccc40d0c07e"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/lib.rs"
+pattern     = "*"
+blob        = "6c0b9951412ca075175dfc1d20a51aa8683b4f08"
+reason      = "0.8.7-rc.1: 0bde65cf0 feat(formal): record Lean proof attestations on the chain (ADR-136)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/proof_attest_rpc.rs"
+pattern     = "*"
+blob        = "1a18a55881996adee5db803d2568fe50dd1bf81a"
+reason      = "0.8.7-rc.1: 0bde65cf0 feat(formal): record Lean proof attestations on the chain (ADR-136)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/rpc_ext.rs"
+pattern     = "*"
+blob        = "7b12f98c26d7fb9a900f5853d982391cfe83e540"
+reason      = "0.8.7-rc.1: 0bde65cf0 feat(formal): record Lean proof attestations on the chain (ADR-136)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/scope_gate.rs"
+pattern     = "*"
+blob        = "3710d953c6ebbd63a071fce025602eb5cbf11290"
+reason      = "0.8.7-rc.1: 0bde65cf0 feat(formal): record Lean proof attestations on the chain (ADR-136)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_caller.rs"
+pattern     = "*"
+blob        = "7dd5d80c0a895e701d377f04de3903a070386f5f"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_drive.rs"
+pattern     = "*"
+blob        = "f0410c992a28e845ede38ce1b0210dde75dec540"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_rt.rs"
+pattern     = "*"
+blob        = "82ee4c80cf552b2f191cb1938a337ed74decdcf6"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_view.rs"
+pattern     = "*"
+blob        = "62357f273605d610b81c7484f0b97c2ea7551455"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/store_worktree.rs"
+pattern     = "*"
+blob        = "8cb220c9793ac52186018a0b8d182d748aec38a6"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/exo-dag/src/dag.rs"
+pattern     = "*"
+blob        = "3a8a00d1ce30a1caf67e67342cd25e90c46ff7b9"
+reason      = "0.8.7-rc.1: 11be6223d fix(exo-dag): refuse three forged commitments, proved in Lean (A5)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/exo-dag/src/lib.rs"
+pattern     = "*"
+blob        = "b9d48cd454b1e16bdf28ec138217dccf9940cf14"
+reason      = "0.8.7-rc.1: 11be6223d fix(exo-dag): refuse three forged commitments, proved in Lean (A5)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/exo-dag/src/mmr.rs"
+pattern     = "*"
+blob        = "8a19d458ad0b8d82d4845fcc1db2b0ba841a9ac6"
+reason      = "0.8.7-rc.1: 11be6223d fix(exo-dag): refuse three forged commitments, proved in Lean (A5)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/exo-dag/src/smt.rs"
+pattern     = "*"
+blob        = "303a2f94d2211c864c61a90812dfe0e18c1fa4d0"
+reason      = "0.8.7-rc.1: 11be6223d fix(exo-dag): refuse three forged commitments, proved in Lean (A5)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/exo-resource-tree/src/delegation.rs"
+pattern     = "*"
+blob        = "db6ef8f34668944acc2442b692f3d22bcc773c50"
+reason      = "0.8.7-rc.1: 5d153b2f8 fix(exo-resource-tree): a delegation passes from key to key and never widens (A6)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/exo-resource-tree/src/permission.rs"
+pattern     = "*"
+blob        = "9776b6bb9b6c74eecd8188784fa502d3132bf99d"
+reason      = "0.8.7-rc.1: 5d153b2f8 fix(exo-resource-tree): a delegation passes from key to key and never widens (A6)"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/backend.rs"
+pattern     = "*"
+blob        = "984f44dabf07ecd3d7c849ff748fff016cee2d36"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/backend_lock.rs"
+pattern     = "*"
+blob        = "3a22785b8ed1c4d360488f64f2917d7c8b5f950d"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/alias.rs"
+pattern     = "*"
+blob        = "f25e19bdbde99cb83b761723835c8ff8776f37bd"
+reason      = "0.8.7-rc.1: 08c8d15a5 fix(drive): do not delete or overwrite a file the user still has"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/cas.rs"
+pattern     = "*"
+blob        = "3ea69bc7421cbded60e1da4fdf1f5017ae888da5"
+reason      = "0.8.7-rc.1: 3acbeaa9f fix(store): keep mount points held through a run and across renames; 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/conflict.rs"
+pattern     = "*"
+blob        = "b5070e518e4de84e72dae7caca4f6ea01d16d59a"
+reason      = "0.8.7-rc.1: 08c8d15a5 fix(drive): do not delete or overwrite a file the user still has; 3acbeaa9f fix(store): keep mount points held through a run and across renames; 15e6071a3 wip(store): port of the mount-point hold without the ring; do not merge, fixes pending; and 1 more"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/doubt.rs"
+pattern     = "*"
+blob        = "8d372e278e83185f35ebb03fefa676c75388e1bb"
+reason      = "0.8.7-rc.1: 08c8d15a5 fix(drive): do not delete or overwrite a file the user still has"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/down.rs"
+pattern     = "*"
+blob        = "e395033ac52a2f36cd5494824c7d70e77665649b"
+reason      = "0.8.7-rc.1: 08c8d15a5 fix(drive): do not delete or overwrite a file the user still has; 3acbeaa9f fix(store): keep mount points held through a run and across renames; 15e6071a3 wip(store): port of the mount-point hold without the ring; do not merge, fixes pending; and 1 more"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/down/deletes.rs"
+pattern     = "*"
+blob        = "e7fde79a1eb653ef9939468777e39f16fb78d557"
+reason      = "0.8.7-rc.1: 08c8d15a5 fix(drive): do not delete or overwrite a file the user still has; 3acbeaa9f fix(store): keep mount points held through a run and across renames; 15e6071a3 wip(store): port of the mount-point hold without the ring; do not merge, fixes pending; and 1 more"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/evict.rs"
+pattern     = "*"
+blob        = "0378f50b5c43648526ef6ab37ab33de6e4989898"
+reason      = "0.8.7-rc.1: 3acbeaa9f fix(store): keep mount points held through a run and across renames; 15e6071a3 wip(store): port of the mount-point hold without the ring; do not merge, fixes pending; 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/files.rs"
+pattern     = "*"
+blob        = "a031aa0ec8be6652991b3c57cdd9d3cf22044f4a"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/ignore.rs"
+pattern     = "*"
+blob        = "7612da5669abcf2d0283799022dae7a9056076aa"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/index.rs"
+pattern     = "*"
+blob        = "ee374f5edd39eeab703bedafedfb89d4b426372b"
+reason      = "0.8.7-rc.1: 15e6071a3 wip(store): port of the mount-point hold without the ring; do not merge, fixes pending; 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/links.rs"
+pattern     = "*"
+blob        = "b804bdab56a4d1ee0676e20bd102dce4d575f097"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/live_unlimited.rs"
+pattern     = "*"
+blob        = "7a6a3402b46737bfc2cb7c4f3f67d24c1c98c64f"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/materialise.rs"
+pattern     = "*"
+blob        = "6bce71a22378473cbd494d54e2a53e0c21caa164"
+reason      = "0.8.7-rc.1: 08c8d15a5 fix(drive): do not delete or overwrite a file the user still has; 3acbeaa9f fix(store): keep mount points held through a run and across renames; 15e6071a3 wip(store): port of the mount-point hold without the ring; do not merge, fixes pending; and 1 more"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/mod.rs"
+pattern     = "*"
+blob        = "1962268ae344670736d316894a1f968dfb582942"
+reason      = "0.8.7-rc.1: 08c8d15a5 fix(drive): do not delete or overwrite a file the user still has; 15e6071a3 wip(store): port of the mount-point hold without the ring; do not merge, fixes pending; 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/mounts.rs"
+pattern     = "*"
+blob        = "fa74b7e3202f4633822acbc363b949c364923640"
+reason      = "0.8.7-rc.1: 3acbeaa9f fix(store): keep mount points held through a run and across renames; 15e6071a3 wip(store): port of the mount-point hold without the ring; do not merge, fixes pending"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/mounts/fake.rs"
+pattern     = "*"
+blob        = "ca17a5f493a636e78ebd594b4919ff78fa87185d"
+reason      = "0.8.7-rc.1: 3acbeaa9f fix(store): keep mount points held through a run and across renames"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/pool.rs"
+pattern     = "*"
+blob        = "97e3046c1384021a5717f4e98e8f855b3e116594"
+reason      = "0.8.7-rc.1: 3acbeaa9f fix(store): keep mount points held through a run and across renames; 15e6071a3 wip(store): port of the mount-point hold without the ring; do not merge, fixes pending; 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/push.rs"
+pattern     = "*"
+blob        = "5d666b804d0e14fba7c0d79b1ff857e366a4658f"
+reason      = "0.8.7-rc.1: 08c8d15a5 fix(drive): do not delete or overwrite a file the user still has; 3acbeaa9f fix(store): keep mount points held through a run and across renames; 15e6071a3 wip(store): port of the mount-point hold without the ring; do not merge, fixes pending; and 1 more"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/remote.rs"
+pattern     = "*"
+blob        = "21c12f8f80af04927c22dfb72cda5ae04ffe3b4d"
+reason      = "0.8.7-rc.1: 3acbeaa9f fix(store): keep mount points held through a run and across renames; 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/scan.rs"
+pattern     = "*"
+blob        = "9d0a3409270d2d8fc0a83805d0f0585f9ecf1e31"
+reason      = "0.8.7-rc.1: 3acbeaa9f fix(store): keep mount points held through a run and across renames; 15e6071a3 wip(store): port of the mount-point hold without the ring; do not merge, fixes pending; 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/scan_paths.rs"
+pattern     = "*"
+blob        = "d44e32a431bc5665b1ba614390c16e559cfcdf6b"
+reason      = "0.8.7-rc.1: 3acbeaa9f fix(store): keep mount points held through a run and across renames; 15e6071a3 wip(store): port of the mount-point hold without the ring; do not merge, fixes pending; 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/seen.rs"
+pattern     = "*"
+blob        = "e0d0e25fc820aafde3613254b243c666c3274b39"
+reason      = "0.8.7-rc.1: 08c8d15a5 fix(drive): do not delete or overwrite a file the user still has"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/sparse.rs"
+pattern     = "*"
+blob        = "f3459b7a92864d9e9f0667c53978479148da18a7"
+reason      = "0.8.7-rc.1: 08c8d15a5 fix(drive): do not delete or overwrite a file the user still has; 3acbeaa9f fix(store): keep mount points held through a run and across renames; 15e6071a3 wip(store): port of the mount-point hold without the ring; do not merge, fixes pending; and 1 more"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/sync_up.rs"
+pattern     = "*"
+blob        = "892b0d35fd50e426e3c3358a9fa5ee1968735673"
+reason      = "0.8.7-rc.1: 08c8d15a5 fix(drive): do not delete or overwrite a file the user still has; 3acbeaa9f fix(store): keep mount points held through a run and across renames; 15e6071a3 wip(store): port of the mount-point hold without the ring; do not merge, fixes pending; and 1 more"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/tests_attrs.rs"
+pattern     = "*"
+blob        = "6a625009cc303a1429e44567c2e45474612dc949"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/tests_bypath.rs"
+pattern     = "*"
+blob        = "f74047ae9d33fa840f5726ab2846c4cdb8484e88"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/tests_clash.rs"
+pattern     = "*"
+blob        = "29587004e410eff308e04327fd8650bee7c22547"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/tests_crash.rs"
+pattern     = "*"
+blob        = "ddf5469e61a4a509b442f22953b7d4ba82ba0dab"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/tests_crash_kill.rs"
+pattern     = "*"
+blob        = "4674e91eb0337be801f5a6ac969b0d514598ac95"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/tests_ignore.rs"
+pattern     = "*"
+blob        = "d7c11163838d1428db16a7938e96a43231f366ab"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/tests_links.rs"
+pattern     = "*"
+blob        = "97d2b9710c4a367b5c57799167a40ae84d1f362c"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/tests_mac.rs"
+pattern     = "*"
+blob        = "16ac3d30ae313f6f0cf4f43184e49ddb8cfa7531"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/tests_mounts.rs"
+pattern     = "*"
+blob        = "fa66e5cd433665224347478e515627787999fcfb"
+reason      = "0.8.7-rc.1: 3acbeaa9f fix(store): keep mount points held through a run and across renames; 15e6071a3 wip(store): port of the mount-point hold without the ring; do not merge, fixes pending"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/tests_mounts/after.rs"
+pattern     = "*"
+blob        = "820011f217acedc942924084d125761216908c1a"
+reason      = "0.8.7-rc.1: 15e6071a3 wip(store): port of the mount-point hold without the ring; do not merge, fixes pending"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/tests_mounts/midrun.rs"
+pattern     = "*"
+blob        = "7cfd8a98e1bf7dfe92337783c7590617765024eb"
+reason      = "0.8.7-rc.1: 3acbeaa9f fix(store): keep mount points held through a run and across renames"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/tests_mounts/release.rs"
+pattern     = "*"
+blob        = "a67c0abee3233caa4e0877e2ff4d5136f35be6ea"
+reason      = "0.8.7-rc.1: 3acbeaa9f fix(store): keep mount points held through a run and across renames"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/tests_resolve.rs"
+pattern     = "*"
+blob        = "7253817555ec9e557eb4db717ed3365ea429b843"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/tests_rig.rs"
+pattern     = "*"
+blob        = "20441eb5e2be57d3d395a2f9c4a8f5d6bcffbd76"
+reason      = "0.8.7-rc.1: 08c8d15a5 fix(drive): do not delete or overwrite a file the user still has; 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/tests_safety.rs"
+pattern     = "*"
+blob        = "076bcc4d13a42acc54a51b8aaa9d5f4babe33946"
+reason      = "0.8.7-rc.1: 08c8d15a5 fix(drive): do not delete or overwrite a file the user still has"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/tests_sparse_safety.rs"
+pattern     = "*"
+blob        = "8e6d3507d1cede4ddfdaa6fe0bdce345d6b4d575"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/tests_unlimited.rs"
+pattern     = "*"
+blob        = "351c81bb65c9ff76c0c0a373d95f535fa6329975"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/tests_wiring.rs"
+pattern     = "*"
+blob        = "52fdaf59518f464237d43ad7f276b6a62480e9c9"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/tmp.rs"
+pattern     = "*"
+blob        = "396bd471e63cc5677b401b7588807f50507a58d5"
+reason      = "0.8.7-rc.1: 3acbeaa9f fix(store): keep mount points held through a run and across renames; 15e6071a3 wip(store): port of the mount-point hold without the ring; do not merge, fixes pending; 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/view.rs"
+pattern     = "*"
+blob        = "8635d870a5c425c6e8505c4d145d8377d815fadf"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/view/lease.rs"
+pattern     = "*"
+blob        = "3def056ca1adee2ce0638a4a6279511e5177953e"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/view/spec.rs"
+pattern     = "*"
+blob        = "ad969fe3c63db441cbba489a5aa4427c20318818"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/view/tests_exec.rs"
+pattern     = "*"
+blob        = "f3cce2221b8c187a0a261d03c0c2b84c14b331a7"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/view/tree.rs"
+pattern     = "*"
+blob        = "55305d2a9b2fc8ba83f39b19f0d5513519efc1f8"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/view/work.rs"
+pattern     = "*"
+blob        = "12184b5525abea19d172ef30951e3173f6b5cddc"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/watch.rs"
+pattern     = "*"
+blob        = "93f04e5e6d1d8c3e26c1f9b1b00776edd2443be2"
+reason      = "0.8.7-rc.1: 3acbeaa9f fix(store): keep mount points held through a run and across renames; 15e6071a3 wip(store): port of the mount-point hold without the ring; do not merge, fixes pending; 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/drive/xfer.rs"
+pattern     = "*"
+blob        = "9d4a92a17c4e5e5016ee2e251cd2678b0aa177db"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/follower_save.rs"
+pattern     = "*"
+blob        = "5f073c8780fd8e1c1c0595db58fdd544612bc78d"
+reason      = "0.8.7-rc.1: e1f3b5c19 fix(store): a follower save that gives up no longer lowers a completed generation"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/fs.rs"
+pattern     = "*"
+blob        = "0cce6fd837fdf236a0dfad288d0dae9ba140d4ac"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/fs_stream.rs"
+pattern     = "*"
+blob        = "3aed5e6a8421de183351c6cdf42fd48da7c70c79"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/integrity.rs"
+pattern     = "*"
+blob        = "a3b806bab8ef760004d5cc5ac09c31817ac32772"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/lib.rs"
+pattern     = "*"
+blob        = "78ae152a36d28a67ae04f50b53264a5df0935e55"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/mem.rs"
+pattern     = "*"
+blob        = "83b8cc67801cb4d88f3072b47a92a660849e8bc2"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/rustfs.rs"
+pattern     = "*"
+blob        = "2d5947fa79456ea31349adea25607dac9f2ac9b3"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/rustfs_stream.rs"
+pattern     = "*"
+blob        = "71e02bc49f5524fc705d4a87b88727dffc3a5aba"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/share.rs"
+pattern     = "*"
+blob        = "8bb60c2869546af12bb3ad15340b088c857e549e"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/share_paths.rs"
+pattern     = "*"
+blob        = "9db96b39811c9c6364368a88d87e878f1ecb4414"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/weftos-store/src/share_publish.rs"
+pattern     = "*"
+blob        = "f095b6cfbcd490763711097d396bf24b843e6139"
+reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
+approved_by = "owner"
