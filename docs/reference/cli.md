@@ -507,8 +507,24 @@ Commands:
   local       List recent chain events
   checkpoint  Create a chain checkpoint
   verify      Verify chain integrity (hash linking)
+  attest      Record a Lean proof attestation on the chain (ADR-136)
   get         Show one event in full with its checkpoint-signature coverage
   export      Export chain to file (JSON or RVF format)
+
+Options:
+  -v, --verbose  Enable verbose (debug-level) logging
+  -h, --help     Print help
+```
+
+#### `weaver chain attest`
+
+```text
+Record a Lean proof attestation on the chain (ADR-136)
+
+Usage: weaver chain attest [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>  JSON written by `formal/tools/attest.mjs`
 
 Options:
   -v, --verbose  Enable verbose (debug-level) logging
@@ -3839,7 +3855,7 @@ Commands:
   archive-keep  How long one store's archives are kept, over its kind's limit: --days N, --forever, or neither to clear the override. Not for worktree stores
   put           Write a text object as a principal
   worktree      Worktree stores and sharing (ADR-126 S2); the verbs `scripts/worktree-store.sh` calls: create, buckets, publish, fetch, claim, promote, follow, search, leftovers, sync-docs, overlaps, orphan, gc, browse (read-only: worktree list, a folder, or one file of a shared tree). `--fresh` on browse, search and overlaps skips the daemon's short read cache for that call
-  drive         Materialise a store prefix as a local tree and keep it in sync (ADR-131 prototype): materialise, sync-down, sync-up, resolve, watch. `watch` is one scan per call
+  drive         Materialise a store prefix as a local tree and keep it in sync (ADR-131 prototype): materialise, sparse, sync-down, sync-up, resolve, watch, hydrate, evict, pool-gc. `watch` is one scan per call
   view          A scoped view of a store for one sandboxed session (ADR-126 E-1): open, status, refresh, publish, resolve, renew, close. `open` takes `--name --root` and `--spec <file>` or `--include P[=AT]`/`--work P`; `close` takes `--publish` or `--discard`
   release       Release stores: CI publishes a release once (ADR-126 S4)
   get           Read an object as a principal
@@ -4245,13 +4261,13 @@ Options:
 #### `weaver store drive`
 
 ```text
-Materialise a store prefix as a local tree and keep it in sync (ADR-131 prototype): materialise, sync-down, sync-up, resolve, watch. `watch` is one scan per call
+Materialise a store prefix as a local tree and keep it in sync (ADR-131 prototype): materialise, sparse, sync-down, sync-up, resolve, watch, hydrate, evict, pool-gc. `watch` is one scan per call
 
 Usage: weaver store drive [OPTIONS] <VERB> [REST]...
 
 Arguments:
   <VERB>
-  [REST]...  `--key value` pairs (and the flags `--json`, `--read-only`). `materialise` takes `--name --dest [--prefix]`; the others take `--root`, and `--name` for sync-up and resolve
+  [REST]...  `--key value` pairs and the flags `--json --read-only --shared-cas --pin`. `materialise` takes `--name --dest [--prefix]`, `sparse` also `--select a/**,b`; `hydrate --path a,b`, `evict --path a,b` or `--budget-bytes N`, `pool-gc --name --budget-bytes N`. The rest take `--root`, with `--name` for sync-up and resolve. `sync-up --path a,b` sends only those paths
 
 Options:
   -v, --verbose  Enable verbose (debug-level) logging
