@@ -16,7 +16,7 @@
 #   /tmp          tmpfs, TMPDIR=/tmp. Short on purpose: a long TMPDIR breaks unix-socket tests (sun_path
 #                 is 108 bytes), and a TMPDIR on slow disk fails the lock-timing tests (Tapestry
 #                 regression, 2026-12).
-#   /home/ci      tmpfs HOME.
+#   /home/ci      tmpfs HOME, mode 1777: the mount is root-owned and the job is not root.
 #   limits        CI_CPUS cpus (default 8), CI_MEM memory (default 20g), 8192 pids.
 #   network       the host's by default; `--network none` (or CI_NETWORK=none) for egress checks.
 #
@@ -153,7 +153,7 @@ PROLOGUE='cd /src; mkdir -p "${WEFTOS_RUNTIME_DIR:-/tmp/rt}" /tmp; '
 BODY="$PROLOGUE$CMD"
 PODMAN=(podman run --rm --init --userns=keep-id --name "$NAME"
         --cpus "$CPUS" --memory "$MEM" --pids-limit 8192
-        --tmpfs "/tmp:rw,size=$TMP_SIZE,mode=1777" --tmpfs "/home/ci:rw,size=2g,mode=0755"
+        --tmpfs "/tmp:rw,size=$TMP_SIZE,mode=1777" --tmpfs "/home/ci:rw,size=2g,mode=1777"
         "${PASS[@]}" -w /src)
 [ "$NETWORK" = none ] && PODMAN+=(--network none)
 
