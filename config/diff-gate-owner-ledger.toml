@@ -3416,3 +3416,621 @@ decision = "mathew-2026-12-21-086e"
 date     = "2026-12-21"
 sha256   = "3628ec7238378bd6b85607af3a86208e8e2e40eed46d0897076e46c788157d4a"
 note     = "sensitive-crate crates/clawft-weave/src/user_key_rotate.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "e097327aa916b6bfdc4d31621ecec237b6b17e2e7ffedcd05e4d5dc95fa6a42d"
+note     = "net crates/clawft-weave/src/infer_wire_tests.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "3553fd007de57ccc77f8e6f51c09b45b2193de2578bcc4dd3db9a09179e9b186"
+note     = "net crates/weftos-workflow-rvf/src/live_guard.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "ba151b341e04a5cef4adef81a42aaa425ddcde0a093061b0be8f1aac180af4bf"
+note     = "net crates/weftos-workflow-rvf/src/live_server.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "cdb23fa5ba1f2d7c91ed993a7b05ccf107f73580977fa50ee4b19d62a824af64"
+note     = "net crates/weftos-workflow-rvf/tests/live_server_guard.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "e47a23781651dbb377c6ee99dbfc70f13d7d9bf45b322b189263188c7cde24cd"
+note     = "new-dep crates/weftos-workflow-rvf/Cargo.toml"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "08b9059ec1be62f38f5db2d63971fe1fc821d6ac4795e89cb9e48fc18d25dbd7"
+note     = "sensitive-crate crates/clawft-kernel/src/chain.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "12c878277cb0dcbc95743a076d581b16b07ae52f58321c3762743922dbd43764"
+note     = "sensitive-crate crates/clawft-kernel/src/chain_wal.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "b5566e69519252d92656cda17b29195eaac304cb66791ff18a7689c1cb0a431f"
+note     = "sensitive-crate crates/clawft-kernel/src/formal_attestation.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "9039aa3412233f21902204e1fc4f701c549a7d07b4ae6ea69daeab623517c7ed"
+note     = "sensitive-crate crates/clawft-kernel/src/governance.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "2268cf425705bc31a695eadbd92220feff50d07b38bdae2173b576e1977b0512"
+note     = "sensitive-crate crates/clawft-kernel/src/lib.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "f389618824ed0d91d90b33b4433a1d315002194a7a420b5dc2d518725ce286af"
+note     = "sensitive-crate crates/clawft-kernel/src/licence/tests_fixes.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "f39b584ce169f568be367cfbcd2ce0fa838667668d7cd8f36eea977a848ef48b"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_admit_gate.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "a84553e11fb718065fb57a70f76f3636ba207f30d7c60a1b92f7d49bcb87b519"
+note     = "sensitive-crate crates/clawft-kernel/src/mesh_substrate_sync.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "30c65b1cd347072333a0bd64e1de5f4a5aafba2da6ac78853a66b7bd317fb5be"
+note     = "sensitive-crate crates/clawft-kernel/src/node_registry.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "6b4fec05cc151bce083c7b1cfb6052c2907a27b4695715429a1c32bdffc83e87"
+note     = "sensitive-crate crates/clawft-kernel/src/refusal_budget.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "1ee32246fc4607c27797a482cd1637e121eb725999e35c9115c8b729e5576285"
+note     = "sensitive-crate crates/clawft-kernel/src/revocation.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "aa56c87b5ff4978d322603ca2643072e7083fb10f2ad22cd5b5d8c6d0547f0d8"
+note     = "sensitive-crate crates/clawft-kernel/src/substrate_signed.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "da36303ebb7a88a4330a1dcdd909b54e1fe040e8ceba0a2da7f4fc31833d3b77"
+note     = "sensitive-crate crates/clawft-kernel/src/substrate_signed/dedup.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "4b43fbbfc23c26e2313bd3165ab74af7a1e737f1c5f8c5efe1d983711c281e57"
+note     = "sensitive-crate crates/clawft-wasm-host/src/engine.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "51d5dfa7b26d77af80ed5590d3d62713222909eaa52ab91b6798215110eee8b0"
+note     = "sensitive-crate crates/clawft-weave/src/capability.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "475ec340ee81fc36d87a5c274c63238384063218c883e15257fc9fabcc60e426"
+note     = "sensitive-crate crates/clawft-weave/src/commands/chain_cmd.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "4556235e3d508ae99add88ed135987150e4e49926c65b6d1b1eef34c2a707d20"
+note     = "sensitive-crate crates/clawft-weave/src/commands/mod.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "473e21fb186b8e46fd63ba8c7d2b8669f711e6f0b0e398c1a1d6ed643b2adfcb"
+note     = "sensitive-crate crates/clawft-weave/src/commands/store_cmd.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "8a84246c2b256ab551a21d545e01d5c6ef4def2b0747a08950539cc62477ff4e"
+note     = "sensitive-crate crates/clawft-weave/src/commands/store_drive_reply.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "7aa9879e80032f1f01ab285510153dcfce52a0bce52ef30296c768d893dda2c4"
+note     = "sensitive-crate crates/clawft-weave/src/lib.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "30404fcee8e93651950069afbfc80ceca1aff17a00cde5646c9ade213a706760"
+note     = "sensitive-crate crates/clawft-weave/src/proof_attest_rpc.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "5743b609aadb0cdf9d4c97bad90d5e29e310f86b92b51f796e8b5d9c3c0203c1"
+note     = "sensitive-crate crates/clawft-weave/src/rpc_ext.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "f9ef2843202060c9df09b735514f4de6e99a68eb74895d0200858612f9aa0f06"
+note     = "sensitive-crate crates/clawft-weave/src/scope_gate.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "776d63814698267816240b65a94dc63007079ab08b3f58f3e60353315e9dccd4"
+note     = "sensitive-crate crates/clawft-weave/src/store_caller.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "941d9cf8c8768ec431f9b18acd1f7154c16c60012cce8532c79b82ed2151ce19"
+note     = "sensitive-crate crates/clawft-weave/src/store_drive.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "a2b1792d31ed8a1bac7df7a48f923cc524dbafafd3a563499d2ba7e7372a2a73"
+note     = "sensitive-crate crates/clawft-weave/src/store_rt.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "b1b11e1068fb9c7ae8875e9bc8bfac1ecf76355ed9e0a7a7e04696791726637f"
+note     = "sensitive-crate crates/clawft-weave/src/store_view.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "0e0d944c797108cfe0a39cebac37bea6300f617ed3bc09d0219a11eb5e2d51df"
+note     = "sensitive-crate crates/clawft-weave/src/store_worktree.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "ee247f5843f6ccda42a0b7ae4c5f6ae870de8885928a91eb6b1b3d29f6d591e2"
+note     = "sensitive-crate crates/exo-dag/src/dag.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "ae23c0f5de25769639698e369999f04024dcc5606c613656783c26177eb9939d"
+note     = "sensitive-crate crates/exo-dag/src/lib.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "d4ee40ccb807bbe4a09b1b4a1380e6ec8db6fc3f8b3d4f404b05ba45659d50f0"
+note     = "sensitive-crate crates/exo-dag/src/mmr.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "a19101a71868129b04379629d4aeb78f64a1e75f879de9ff3d39a214b0127664"
+note     = "sensitive-crate crates/exo-dag/src/smt.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "33a72d10977596dc24cc74382391c1ca12a43969c513a11aaf11b1f1b39ddbd1"
+note     = "sensitive-crate crates/exo-resource-tree/src/delegation.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "970c3d01b74baa80238101276adc9843e87859648aaedb73e0747f0e719b6df9"
+note     = "sensitive-crate crates/exo-resource-tree/src/permission.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "0fcc9f25f01325d40f1575bd561f06db436308b00b7ed4bd220ab37e7b44ade5"
+note     = "sensitive-crate crates/weftos-store/src/backend.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "1ce168b7942f0e8ecbca2ba8f30cc1718ef04a37689585b45c6cd643313966fa"
+note     = "sensitive-crate crates/weftos-store/src/backend_lock.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "5e943af94cd0e3bcb8afb5c69ea8590dd15c7de97201fafcb70f921b6a06be29"
+note     = "sensitive-crate crates/weftos-store/src/drive/alias.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "982c08d6458b27244792a2a2f18bcae87420e9cfca589e0c841c78bc19714397"
+note     = "sensitive-crate crates/weftos-store/src/drive/cas.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "d43339e8ff2d23a2503fae9ce2aaba219b691308d1c8acf4127c2558ccd57918"
+note     = "sensitive-crate crates/weftos-store/src/drive/conflict.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "76a62742c767c6a66bbf1fdc49d44de94f6b48208b958c822b48ecef91d2e557"
+note     = "sensitive-crate crates/weftos-store/src/drive/doubt.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "2840c8661dcbdda255e7bd69695863eeeb3792bd350afca67de07d0a71d24e76"
+note     = "sensitive-crate crates/weftos-store/src/drive/down.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "2bc36d41ac64f40825ef82b9e7dbe92c46dfc04a8af6ac3f171f4e64027ae510"
+note     = "sensitive-crate crates/weftos-store/src/drive/down/deletes.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "440723338b296a1798064f1ed248d2aedfd113103b04393b66e001844a797612"
+note     = "sensitive-crate crates/weftos-store/src/drive/evict.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "278b169ee35a5fc437c2d351320dc54f2c7780b838b0d80f67ec8cda01c7992e"
+note     = "sensitive-crate crates/weftos-store/src/drive/files.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "af1ca137374534ac236fb6b7a238860501b90f8389895fe3864e3d0cdc178f8f"
+note     = "sensitive-crate crates/weftos-store/src/drive/ignore.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "5082d463a4adc3f5ae9bf486d7aea9a2a24a99ec8d75fc3b527b535a360748a0"
+note     = "sensitive-crate crates/weftos-store/src/drive/index.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "eeec7fd59367510078ed3c2df56fd27d554685ac0759c4b670273f47226ba306"
+note     = "sensitive-crate crates/weftos-store/src/drive/links.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "d945e7322a911ef03090e7cefdba8c18e1e5c42c47265d28d8e65aef94605a8e"
+note     = "sensitive-crate crates/weftos-store/src/drive/live_unlimited.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "f2718a373a0a1c6551284b17fa7d92281f0fb7e4e502b85c6286031c2032e01f"
+note     = "sensitive-crate crates/weftos-store/src/drive/materialise.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "faeb221e7150408a223277e5581ecf03a93e282156f972201c677a5eaf14e327"
+note     = "sensitive-crate crates/weftos-store/src/drive/mod.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "02aedf59cd83dd0f79e822731c59d085fb15a1f4836e11410ce0dc6643ddc58b"
+note     = "sensitive-crate crates/weftos-store/src/drive/mounts.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "29df214b4f31c922d5f8c795bed40b0c4a2af7914ca2473c3a4adaf66330ede0"
+note     = "sensitive-crate crates/weftos-store/src/drive/mounts/fake.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "808975447df99612befc4ac2dc3e6e4ed6ed01ffa4afa14579d4b8345993e76e"
+note     = "sensitive-crate crates/weftos-store/src/drive/pool.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "92dc49b3a7175f3fe8ac6af288544f0a1e0ff1c0eafed7f847f6c1b5446846cc"
+note     = "sensitive-crate crates/weftos-store/src/drive/push.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "5c2dba318bd08a8f22d9f4c47c256b0e8e17b3d271bc8fd6f1d36d4777f891a8"
+note     = "sensitive-crate crates/weftos-store/src/drive/remote.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "df1de6875454d974c6bf279c63c835ac62a8e717036d8b766bd1adcf3c655616"
+note     = "sensitive-crate crates/weftos-store/src/drive/scan.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "2d72a891ea8bed0c225d66022d5d4e09b447181b5ec077b242843b081b049aff"
+note     = "sensitive-crate crates/weftos-store/src/drive/scan_paths.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "d540697287cd193b92611481ea4abef49e422a96a85cf5f070268dbec9d65ee2"
+note     = "sensitive-crate crates/weftos-store/src/drive/seen.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "1800aea0505137cdf126b7a61b44729fb8b6a874689c9ae757c9c81615cc2a7d"
+note     = "sensitive-crate crates/weftos-store/src/drive/sparse.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "ed276439b4ab83de556614ab2685ffdeb764f2334bed27eceb57a81760ae0532"
+note     = "sensitive-crate crates/weftos-store/src/drive/sync_up.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "cb56f9f82a660fd8f38908253e2952b23900605aa7a2ae76760810d1e75993c2"
+note     = "sensitive-crate crates/weftos-store/src/drive/tests_attrs.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "7c9020ba9f8c501a972875e776eb11fcd1057c6ab20b24c938e164f69fcebff2"
+note     = "sensitive-crate crates/weftos-store/src/drive/tests_bypath.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "19daa0cc9c6925efb93a05e341344083d34db4bc4458e2e0fe51861ff7f6dd80"
+note     = "sensitive-crate crates/weftos-store/src/drive/tests_clash.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "c2ab90811c29ce50c5a7348c9abd24377e37eb6aa72a8090d5d56ebb621e7616"
+note     = "sensitive-crate crates/weftos-store/src/drive/tests_crash.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "bac9395b061dc34aacf100e11e51dab1415797fae30abaa4d1a59f639faaec4d"
+note     = "sensitive-crate crates/weftos-store/src/drive/tests_crash_kill.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "aa0f24dab70f86082f34b5d63cb8cd91cec6c3b25d2c7905290f58a4762f8baf"
+note     = "sensitive-crate crates/weftos-store/src/drive/tests_ignore.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "7cd78a266f3bcfc4e18cc23fb7e021f30387523c78a1a5776b73a912cee355eb"
+note     = "sensitive-crate crates/weftos-store/src/drive/tests_links.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "e08af0b08246e009d7be1455e9bee1d595de0351cc49a571b1af4d58950c2527"
+note     = "sensitive-crate crates/weftos-store/src/drive/tests_mac.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "22376907484b6eeae9ed0a734f711b9312be1e303cd786b01f78d8161c0fa44c"
+note     = "sensitive-crate crates/weftos-store/src/drive/tests_mounts.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "fbb9a88ccb0f4280284e46e846e754936fc5e0faae1904b889de42d2d244fdd8"
+note     = "sensitive-crate crates/weftos-store/src/drive/tests_mounts/after.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "d966a983184f07a3700bc89601f0bef4c37e8e71ef06cde6c9086b4640d8dcbd"
+note     = "sensitive-crate crates/weftos-store/src/drive/tests_mounts/midrun.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "2b3c76ffd258c54f291a6cca5a97afbc296a5232c94dd48ad2ec7e0e7e12c08b"
+note     = "sensitive-crate crates/weftos-store/src/drive/tests_mounts/release.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "621493edb49a3b2981e16c14edb62ab9401b069ab57d5f6b6582b226452ad220"
+note     = "sensitive-crate crates/weftos-store/src/drive/tests_resolve.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "0be5e0802ec2a7067771fd24af3c33b9ef2afade49cfc146161fbe13cb684656"
+note     = "sensitive-crate crates/weftos-store/src/drive/tests_rig.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "6b36b88f74cb543e3a3e647dcf2316bb11f742648fe965b50f54eba5e28bf075"
+note     = "sensitive-crate crates/weftos-store/src/drive/tests_safety.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "852040f7e6406326a588e5df4bf4fda1f07b5138dd9b489e390d29ddb597997b"
+note     = "sensitive-crate crates/weftos-store/src/drive/tests_sparse_safety.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "c44d3e21a217ea7bde28be7bb0ca57caa3743065bee5c5a9504d1025cc11d8dd"
+note     = "sensitive-crate crates/weftos-store/src/drive/tests_unlimited.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "285d9a568e0f9b691ac06746da6607653f758a90c6e089742cf44d84e80cd539"
+note     = "sensitive-crate crates/weftos-store/src/drive/tests_wiring.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "20fd69418f8cee5b1e73cf4fed2f47652a9dece1868bac7a2c1988ec82b6eb0b"
+note     = "sensitive-crate crates/weftos-store/src/drive/tmp.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "c7fafd593a0b08be071d3157af1429f6c77fed65e313e07f8984190abe09f681"
+note     = "sensitive-crate crates/weftos-store/src/drive/view.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "e368a25e5f38d540a2df74f5593391167d86f69469e59dfe1a8760f379c601d3"
+note     = "sensitive-crate crates/weftos-store/src/drive/view/lease.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "9888e61d4c78a1ac32d211e8ef40b73b2854d1a780226b3fb767dbfae1b27750"
+note     = "sensitive-crate crates/weftos-store/src/drive/view/spec.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "1255945765a601be524a39872f361cab7d4c2dfb277299a300a08bf5284eeca2"
+note     = "sensitive-crate crates/weftos-store/src/drive/view/tests_exec.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "611a768fb61d27eef06f9a809f1ab89c133417ae908e5a6ab34465107cc18850"
+note     = "sensitive-crate crates/weftos-store/src/drive/view/tree.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "699c5b46f5711f2715d55d3546754d4755a4e1d1db53d45861d49f59442e5f9f"
+note     = "sensitive-crate crates/weftos-store/src/drive/view/work.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "e89787e4415949090a9638615af5edc241ec782d722d89082eb255918d1c9f59"
+note     = "sensitive-crate crates/weftos-store/src/drive/watch.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "2329369efe17cec1526a45366bde9b79e1b95f0f2b008642ce2ed3a6ed6b9de3"
+note     = "sensitive-crate crates/weftos-store/src/drive/xfer.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "914895170c11343930655fe19aa44057a1aec092a9d94d9f26be34f296045230"
+note     = "sensitive-crate crates/weftos-store/src/follower_save.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "ccbdeebfbabf60b2bb0e94c1e2d7fa3d8890479db521adf23298a64fda945fd9"
+note     = "sensitive-crate crates/weftos-store/src/fs.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "cc34bcc37eab55e445ef12f0bd9b7bb045803105c53ac29493ab3939c9a2342e"
+note     = "sensitive-crate crates/weftos-store/src/fs_stream.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "c07eb61445769a570ddb6eebd8c4a4c86de6c843244242ea079ec45ca9aad935"
+note     = "sensitive-crate crates/weftos-store/src/integrity.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "f8f933f9390b721ce1287e4063a8417a772bda38c4b0b5b379c88f250d37e35e"
+note     = "sensitive-crate crates/weftos-store/src/lib.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "cd86147f04f519384a5f08d1c4a88f868e8c243f68f463615dfdd0962b518883"
+note     = "sensitive-crate crates/weftos-store/src/mem.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "666df10c0c2c51ad9e6284ce504e3b04c7c529d9ac6f21746b3a4db7af69d381"
+note     = "sensitive-crate crates/weftos-store/src/rustfs.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "aa5f1e63d3bbc0f153235cddf03ce5d9fa57383fa1326d699877c56d269e6339"
+note     = "sensitive-crate crates/weftos-store/src/rustfs_stream.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "29e346d8d253f2ca7a2e2369ff4a10477256c29a8a5a7beb3ec58ba237795ed2"
+note     = "sensitive-crate crates/weftos-store/src/share.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "fa556125ac5f827e6d2737ff272be058234e95122633312bfdf9788a8546523f"
+note     = "sensitive-crate crates/weftos-store/src/share_paths.rs"
+
+[[entry]]
+decision = "mathew-2026-12-25-087rc1"
+date     = "2026-12-25"
+sha256   = "204eeb5dba1a094ec2e09bddbc3e60a97c160c855adc7cf079e7a039c15cdd79"
+note     = "sensitive-crate crates/weftos-store/src/share_publish.rs"
