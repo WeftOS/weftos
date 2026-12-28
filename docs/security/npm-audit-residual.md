@@ -306,3 +306,20 @@ published packages lack. Until then, the three advisories are allowlisted in
 Fixed in the same pass, with no allowlist needed:
 - `npm audit fix` in the root (follow-redirects, qs, ip-address);
 - clawft-ui vite 7.3.6 to 7.3.7 (launch-editor advisories).
+
+## 2026-12-28: flows and workflow-rvf lockfiles (card d9d0c246)
+
+These three lockfiles reached the default branch with v0.8.7. `scripts/build.sh npm-audit` does
+not audit them.
+
+Fixed:
+- `tools/flows`: `vitest` 4.1.10 to 4.1.12 (`@vitest/mocker` advisories).
+- `crates/weftos-workflow-rvf/packages/*`: `hono` overridden to 4.13.28. `@workflow/world-testing`
+  pins 4.13.23 exactly.
+
+Accepted residual, moderate: `minimatch` 10.x (patched only from 11.0.8; GHSA-g3hv-75wg-m249,
+GHSA-c859-jr93-m5j4), required by `@oclif/core` and `@vercel/queue` under the Workflow SDK. No 10.x
+release fixes it, and overriding to 11 would put a new major under third-party code. The patterns
+it sees there come from the SDK's own files and configuration.
+
+**Revisit when:** `@oclif/core` or `@vercel/queue` accepts `minimatch` 11.

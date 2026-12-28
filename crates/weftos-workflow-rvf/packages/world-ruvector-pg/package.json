@@ -35,5 +35,8 @@
     "typescript": "^5.8.2",
     "vitest": "^4.1.10",
     "workflow": "^5.13.2"
+  },
+  "overrides": {
+    "hono": "4.13.28"
   }
 }
