@@ -281,7 +281,7 @@ Default settings applied to every agent instance.
 
 Credentials and endpoint overrides for LLM providers. Each provider section
 has the same structure. Named providers: `anthropic`, `openai`, `openrouter`,
-`deepseek`, `groq`, `zhipu`, `dashscope`, `vllm`, `gemini`, `moonshot`,
+`trustedrouter`, `deepseek`, `groq`, `zhipu`, `dashscope`, `vllm`, `gemini`, `moonshot`,
 `minimax`, `aihubmix`, `openai_codex`, `hosted`, `elevenlabs`, `custom`.
 
 | Field | Type | Default | Description |
@@ -305,6 +305,7 @@ Built-in provider routing:
 | Mistral | `mistral/` | `MISTRAL_API_KEY` | `https://api.mistral.ai/v1` |
 | Together | `together/` | `TOGETHER_API_KEY` | `https://api.together.xyz/v1` |
 | OpenRouter | `openrouter/` | `OPENROUTER_API_KEY` | `https://openrouter.ai/api/v1` |
+| TrustedRouter | `trustedrouter/` | `TRUSTEDROUTER_API_KEY` | `https://api.trustedrouter.com/v1` |
 | Gemini | `gemini/` | `GOOGLE_GEMINI_API_KEY` | `https://generativelanguage.googleapis.com/v1beta/openai` |
 | hosted | `hosted/` | `WEFTOS_HOSTED_API_KEY` | none (set `apiBase`) |
 
@@ -1035,6 +1036,7 @@ evaluated in order (first match wins).
 | `MISTRAL_API_KEY` | API key for Mistral models. |
 | `TOGETHER_API_KEY` | API key for Together AI models. |
 | `OPENROUTER_API_KEY` | API key for OpenRouter gateway. |
+| `TRUSTEDROUTER_API_KEY` | API key for TrustedRouter gateway. |
 | `GOOGLE_GEMINI_API_KEY` | API key for Google Gemini models. |
 | `WEFTOS_HOSTED_API_KEY` | API key for hosted models. |
 | **Channel Tokens** | |

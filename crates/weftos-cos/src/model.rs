@@ -40,12 +40,14 @@ pub struct Cloud {
 const CLOUDS: &[(&str, &str, &str, &str)] = &[
     ("anthropic", "ANTHROPIC_API_KEY", "anthropic/claude-haiku-4-5-20251001", "anthropic/claude-sonnet-5-5"),
     ("openrouter", "OPENROUTER_API_KEY", "openrouter/anthropic/claude-haiku-4.5", "openrouter/anthropic/claude-sonnet-4.5"),
+    ("trustedrouter", "TRUSTEDROUTER_API_KEY", "trustedrouter/anthropic/claude-haiku-4.5", "trustedrouter/anthropic/claude-sonnet-4.6"),
 ];
 
 fn app_key_present(app: &Config, provider: &str) -> bool {
     let key = match provider {
         "anthropic" => &app.providers.anthropic.api_key,
         "openrouter" => &app.providers.openrouter.api_key,
+        "trustedrouter" => &app.providers.trustedrouter.api_key,
         _ => return false,
     };
     !key.is_empty()
@@ -265,6 +267,18 @@ mod tests {
         assert_eq!(p.quick, LOCAL_DEFAULT_MODEL);
         assert_eq!(p.plan, "anthropic/claude-sonnet-5-5");
         assert_eq!(p.fallback, ["anthropic/claude-haiku-4-5-20251001", "openrouter/anthropic/claude-haiku-4.5"]);
+    }
+
+    #[test]
+    fn a_trustedrouter_key_alone_plans_and_backs_the_local_model() {
+        let from_env = detect_clouds(&Config::default(), &|v| v == "TRUSTEDROUTER_API_KEY");
+        let app: Config = serde_json::from_str(r#"{"providers":{"trustedrouter":{"apiKey":"sk-tr-test"}}}"#).unwrap();
+        let from_config = detect_clouds(&app, &none);
+        assert_eq!(from_env, from_config);
+        assert_eq!(from_env.iter().map(|c| c.provider).collect::<Vec<_>>(), ["trustedrouter"]);
+        let p = ModelPlan::resolve(&ModelsConfig::default(), &from_env);
+        assert_eq!(p.plan, "trustedrouter/anthropic/claude-sonnet-4.6");
+        assert_eq!(p.fallback, ["trustedrouter/anthropic/claude-haiku-4.5"]);
     }
 
     #[test]

@@ -150,6 +150,7 @@ pub async fn run(args: StatusArgs) -> anyhow::Result<()> {
         print_provider("  anthropic", config.providers.anthropic.api_key.expose());
         print_provider("  openai", config.providers.openai.api_key.expose());
         print_provider("  openrouter", config.providers.openrouter.api_key.expose());
+        print_provider("  trustedrouter", config.providers.trustedrouter.api_key.expose());
         print_provider("  deepseek", config.providers.deepseek.api_key.expose());
         print_provider("  groq", config.providers.groq.api_key.expose());
         print_provider("  gemini", config.providers.gemini.api_key.expose());

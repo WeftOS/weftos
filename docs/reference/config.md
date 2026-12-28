@@ -91,6 +91,7 @@ lookup performed by the `ProviderRouter`.
     },
     "openai": { ... },
     "openrouter": { ... },
+    "trustedrouter": { ... },
     "deepseek": { ... },
     "groq": { ... },
     "zhipu": { ... },
@@ -143,6 +144,7 @@ Source: `crates/clawft-llm/src/config.rs`, `crates/clawft-llm/src/router.rs`
 | 6 | **together** | `together/`   | `https://api.together.xyz/v1`     | `TOGETHER_API_KEY`    | *(none)*                       |
 | 7 | **openrouter** | `openrouter/` | `https://openrouter.ai/api/v1`  | `OPENROUTER_API_KEY`  | *(none)*                       |
 | 8 | **gemini**   | `gemini/`     | `https://generativelanguage.googleapis.com/v1beta/openai` | `GOOGLE_GEMINI_API_KEY` | `gemini-2.5-flash`     |
+| 9 | **trustedrouter** | `trustedrouter/` | `https://api.trustedrouter.com/v1` | `TRUSTEDROUTER_API_KEY` | *(none)*                  |
 
 The first provider in the list (**openai**) is the default fallback. If a model
 string has no recognized prefix (e.g. `"gpt-4o"` instead of `"openai/gpt-4o"`),

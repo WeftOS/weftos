@@ -111,6 +111,17 @@ pub fn builtin_providers() -> Vec<LlmProviderConfig> {
             timeout_secs: None,
         },
         LlmProviderConfig {
+            name: "trustedrouter".into(),
+            base_url: "https://api.trustedrouter.com/v1".into(),
+            api_key_env: "TRUSTEDROUTER_API_KEY".into(),
+            model_prefix: Some("trustedrouter/".into()),
+            default_model: None,
+            // App name for TrustedRouter's usage reports. Override it with
+            // `providers.trustedrouter.extraHeaders`.
+            headers: HashMap::from([("X-Title".into(), "WeftOS".into())]),
+            timeout_secs: None,
+        },
+        LlmProviderConfig {
             name: "gemini".into(),
             base_url: "https://generativelanguage.googleapis.com/v1beta/openai".into(),
             api_key_env: "GOOGLE_GEMINI_API_KEY".into(),
@@ -162,7 +173,7 @@ mod tests {
     #[test]
     fn builtin_providers_count() {
         let providers = builtin_providers();
-        assert_eq!(providers.len(), 11);
+        assert_eq!(providers.len(), 12);
     }
 
     #[test]
@@ -176,6 +187,7 @@ mod tests {
         assert!(names.contains(&"mistral"));
         assert!(names.contains(&"together"));
         assert!(names.contains(&"openrouter"));
+        assert!(names.contains(&"trustedrouter"));
         assert!(names.contains(&"gemini"));
         assert!(names.contains(&"hosted"));
         assert!(names.contains(&"local"));
@@ -200,6 +212,24 @@ mod tests {
         assert_eq!(
             anthropic.headers.get("anthropic-version"),
             Some(&"2023-06-01".to_string())
+        );
+    }
+
+    #[test]
+    fn builtin_trustedrouter_config() {
+        let providers = builtin_providers();
+        let tr = providers.iter().find(|p| p.name == "trustedrouter").unwrap();
+        assert_eq!(tr.base_url, "https://api.trustedrouter.com/v1");
+        assert_eq!(tr.api_key_env, "TRUSTEDROUTER_API_KEY");
+        assert_eq!(tr.model_prefix.as_deref(), Some("trustedrouter/"));
+        assert!(tr.default_model.is_none());
+        assert_eq!(tr.headers.get("X-Title"), Some(&"WeftOS".to_string()));
+        // The title is for TrustedRouter only.
+        assert!(
+            providers
+                .iter()
+                .filter(|p| p.name != "trustedrouter")
+                .all(|p| !p.headers.contains_key("X-Title"))
         );
     }
 

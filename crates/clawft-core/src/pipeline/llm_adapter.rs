@@ -557,6 +557,7 @@ fn apply_config_overrides(
         "groq" => &app_config.providers.groq,
         "deepseek" => &app_config.providers.deepseek,
         "openrouter" => &app_config.providers.openrouter,
+        "trustedrouter" => &app_config.providers.trustedrouter,
         "gemini" => &app_config.providers.gemini,
         "hosted" => &app_config.providers.hosted,
         "local" => &app_config.providers.local,
@@ -672,6 +673,7 @@ fn resolve_app_api_key(provider_name: &str, config: &Config) -> Option<String> {
         "groq" => &config.providers.groq.api_key,
         "deepseek" => &config.providers.deepseek.api_key,
         "openrouter" => &config.providers.openrouter.api_key,
+        "trustedrouter" => &config.providers.trustedrouter.api_key,
         "gemini" => &config.providers.gemini.api_key,
         "hosted" => &config.providers.hosted.api_key,
         "local" => &config.providers.local.api_key,
@@ -1374,6 +1376,65 @@ mod tests {
 
         apply_config_overrides(&mut llm_config, &config, Some("ollama"));
         assert_eq!(llm_config.base_url, "http://10.0.0.2:11434/v1");
+    }
+
+    /// `trustedrouter/` requests carry that provider's own key and app title,
+    /// and neither reaches another gateway.
+    #[tokio::test]
+    async fn trustedrouter_requests_use_their_own_key_and_title() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "c1",
+                "model": "m",
+                "choices": [{
+                    "index": 0,
+                    "message": { "role": "assistant", "content": "hi" },
+                    "finish_reason": "stop"
+                }]
+            })))
+            .mount(&server)
+            .await;
+
+        let mut config = test_config();
+        config.providers.trustedrouter.api_key = "sk-tr-test".into();
+        config.providers.trustedrouter.api_base = Some(server.uri());
+        config.providers.openrouter.api_key = "sk-or-test".into();
+        config.providers.openrouter.api_base = Some(server.uri());
+
+        let messages = [serde_json::json!({ "role": "user", "content": "hi" })];
+        for provider in ["trustedrouter", "openrouter"] {
+            config.agents.defaults.model = format!("{provider}/anthropic/claude-sonnet-4.6");
+            for adapter in [
+                create_adapter_from_config(&config),
+                create_adapter_for_provider(provider, &config),
+            ] {
+                adapter
+                    .complete("anthropic/claude-sonnet-4.6", &messages, &[], None, None, None)
+                    .await
+                    .unwrap();
+            }
+        }
+
+        let seen: Vec<(String, Option<String>)> = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| {
+                let header = |name: &str| {
+                    r.headers.get(name).map(|v| v.to_str().unwrap().to_string())
+                };
+                (header("authorization").unwrap(), header("x-title"))
+            })
+            .collect();
+        let trusted = ("Bearer sk-tr-test".to_string(), Some("WeftOS".to_string()));
+        let open = ("Bearer sk-or-test".to_string(), None);
+        assert_eq!(seen, [trusted.clone(), trusted, open.clone(), open]);
     }
 
     #[test]

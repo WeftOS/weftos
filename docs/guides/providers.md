@@ -72,6 +72,7 @@ Each requires only its corresponding environment variable to be set.
 | `mistral` | `https://api.mistral.ai/v1` | `MISTRAL_API_KEY` | `mistral-large-latest` | |
 | `together` | `https://api.together.xyz/v1` | `TOGETHER_API_KEY` | (none) | Open-source model hosting. Specify model explicitly. |
 | `openrouter` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | (none) | Multi-provider gateway. Specify model explicitly. |
+| `trustedrouter` | `https://api.trustedrouter.com/v1` | `TRUSTEDROUTER_API_KEY` | (none) | Multi-provider gateway. Specify model explicitly, with an id from the [model list](https://api.trustedrouter.com/v1/models). Create a key in the [console](https://trustedrouter.com/console/api-keys?utm_source=weftos). Adds `X-Title: WeftOS`. |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | `GOOGLE_GEMINI_API_KEY` | `gemini-2.5-flash` | Google Gemini via OpenAI-compatible endpoint. |
 | `hosted` | (none: set `providers.hosted.apiBase`) | `WEFTOS_HOSTED_API_KEY` | (none) | Any hosted OpenAI-compatible API. Specify the base URL and model explicitly. The pre-rename config key `xai` and variable `XAI_API_KEY` are still read. |
 
@@ -105,8 +106,9 @@ in `agents.defaults.model` handles routing:
 
 ### Provider Overrides
 
-The application configuration file supports overrides for five built-in
-providers: `openai`, `anthropic`, `groq`, `deepseek`, and `openrouter`.
+The application configuration file supports overrides for six built-in
+providers: `openai`, `anthropic`, `groq`, `deepseek`, `openrouter`, and
+`trustedrouter`.
 Each provider section accepts `api_base` and `extra_headers`:
 
 ```json

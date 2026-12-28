@@ -642,6 +642,11 @@ impl ConfigAccess for ConfigBridge {
                     "api_base": self.config.providers.openrouter.api_base.clone().unwrap_or_default(),
                     "enabled": !self.config.providers.openrouter.api_key.is_empty(),
                 },
+                "trustedrouter": {
+                    "api_key_set": !self.config.providers.trustedrouter.api_key.is_empty(),
+                    "api_base": self.config.providers.trustedrouter.api_base.clone().unwrap_or_default(),
+                    "enabled": !self.config.providers.trustedrouter.api_key.is_empty(),
+                },
             },
             "channels": {
                 "telegram": { "enabled": self.config.channels.telegram.enabled },

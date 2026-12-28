@@ -759,6 +759,10 @@ pub struct ProvidersConfig {
     #[serde(default)]
     pub openrouter: ProviderConfig,
 
+    /// TrustedRouter gateway.
+    #[serde(default)]
+    pub trustedrouter: ProviderConfig,
+
     /// DeepSeek.
     #[serde(default)]
     pub deepseek: ProviderConfig,
@@ -861,6 +865,7 @@ impl ProvidersConfig {
             "anthropic" => &self.anthropic,
             "openai" => &self.openai,
             "openrouter" => &self.openrouter,
+            "trustedrouter" => &self.trustedrouter,
             "deepseek" => &self.deepseek,
             "groq" => &self.groq,
             "zhipu" => &self.zhipu,
@@ -1485,6 +1490,19 @@ mod tests {
         assert_eq!(cfg.api_key.expose(), "test");
         let headers = cfg.extra_headers.unwrap();
         assert_eq!(headers["X-Custom"], "value");
+    }
+
+    #[test]
+    fn trustedrouter_has_its_own_provider_entry() {
+        let json = r#"{
+            "trustedrouter": { "apiKey": "sk-tr-test", "apiBase": "https://proxy.example.com/v1" },
+            "openrouter": { "apiKey": "sk-or-test" }
+        }"#;
+        let cfg: ProvidersConfig = serde_json::from_str(json).unwrap();
+        let tr = cfg.provider_config("trustedrouter");
+        assert_eq!(tr.api_key.expose(), "sk-tr-test");
+        assert_eq!(tr.api_base.as_deref(), Some("https://proxy.example.com/v1"));
+        assert_eq!(cfg.provider_config("openrouter").api_key.expose(), "sk-or-test");
     }
 
     /// WEFT-404: default fallback order matches the historical hard-coded chain.

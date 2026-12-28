@@ -68,6 +68,7 @@ pub const PROVIDER_SECRET_ENV: &[&str] = &[
     "OPENAI_API_KEY",
     "ANTHROPIC_API_KEY",
     "OPENROUTER_API_KEY",
+    "TRUSTEDROUTER_API_KEY",
     "GROQ_API_KEY",
     "DEEPSEEK_API_KEY",
     "GEMINI_API_KEY",
@@ -143,6 +144,7 @@ fn clear_keys(p: &mut ProvidersConfig) {
         &mut p.anthropic,
         &mut p.openai,
         &mut p.openrouter,
+        &mut p.trustedrouter,
         &mut p.deepseek,
         &mut p.groq,
         &mut p.zhipu,
@@ -326,6 +328,7 @@ mod tests {
     fn project_profile_turns_off_mesh_voice_and_keys() {
         let (mut config, mut kc) = project_cfg();
         config.providers.openai.api_key = serde_json::from_str("\"sk-fake-openai\"").unwrap();
+        config.providers.trustedrouter.api_key = serde_json::from_str("\"sk-tr-fake\"").unwrap();
         config.tools.web.search.api_key = serde_json::from_str("\"brave-fake\"").unwrap();
         kc.vector = Some(Default::default());
         assert!(apply_to_config(&mut config, &mut kc));
@@ -336,6 +339,7 @@ mod tests {
             assert!(!a.talk_loop && !a.voice_loop);
         }
         assert!(!config.voice.enabled && !config.voice.consumer.enabled);
+        assert!(config.providers.trustedrouter.api_key.is_empty(), "provider key survived");
         let dump = serde_json::to_string(&config).unwrap();
         assert!(!dump.contains("sk-fake-openai"), "provider key survived: {dump}");
         assert!(!dump.contains("brave-fake"));
