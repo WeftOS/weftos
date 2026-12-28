@@ -4034,3 +4034,15 @@ decision = "mathew-2026-12-25-087rc1"
 date     = "2026-12-25"
 sha256   = "204eeb5dba1a094ec2e09bddbc3e60a97c160c855adc7cf079e7a039c15cdd79"
 note     = "sensitive-crate crates/weftos-store/src/share_publish.rs"
+
+[[entry]]
+decision = "mathew-2026-12-27-087-sighup"
+date     = "2026-12-27"
+sha256   = "11b0b01df14a6fdebfbbeda35815ac4701171e5d0ddb8d734452b70f876e23ea"
+note     = "sensitive-crate crates/clawft-weave/src/daemon.rs"
+
+[[entry]]
+decision = "mathew-2026-12-27-087-sighup"
+date     = "2026-12-27"
+sha256   = "43aaec28d44ac4d0a43547f3537f0d7cca62a09a4f43e3136b0b5e01591c10ef"
+note     = "sensitive-crate crates/clawft-weave/src/shutdown_guard.rs"
