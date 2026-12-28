@@ -7810,3 +7810,19 @@ pattern     = "*"
 blob        = "f095b6cfbcd490763711097d396bf24b843e6139"
 reason      = "0.8.7-rc.1: 093aa78c0 feat(drive): unlimited sync, symlinks, .weftignore, sparse trees and a shared pool"
 approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/daemon.rs"
+pattern     = "*"
+blob        = "a8d3258e4ef51cd33f105a2d9a764c057f83df88"
+reason      = "0.8.7: 9d9dabe11 fix(daemon): install signal handlers before the socket answers"
+approved_by = "owner"
+
+[[approval]]
+rule        = "sensitive-crate"
+path        = "crates/clawft-weave/src/shutdown_guard.rs"
+pattern     = "*"
+blob        = "578a59c22ab3c56d0e8884f083ad253943ae9e23"
+reason      = "0.8.7: 9d9dabe11 fix(daemon): install signal handlers before the socket answers"
+approved_by = "owner"
