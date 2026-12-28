@@ -9,7 +9,7 @@
 //! delays the main command.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const REPO: &str = "WeftOS/weftos";
@@ -48,12 +48,17 @@ fn read_cache() -> Option<CacheEntry> {
 
 /// Write a cache entry.
 fn write_cache(latest: &str) {
+    write_cache_in(&crate::runtime_dir(), latest);
+}
+
+/// [`write_cache`] into an explicit directory. It never creates `dir`: this
+/// runs beside every command, including a `kernel start` that refuses its
+/// runtime dir and must leave nothing behind.
+fn write_cache_in(dir: &Path, latest: &str) {
     let entry = CacheEntry {
         latest_version: latest.to_string(),
         checked_at: now_secs(),
     };
-    let dir = crate::runtime_dir();
-    let _ = fs::create_dir_all(&dir);
     let _ = fs::write(
         dir.join(CACHE_FILE),
         serde_json::to_string(&entry).unwrap_or_default(),
@@ -228,6 +233,16 @@ mod tests {
         assert!(!is_newer("0.8.3", "garbage"));
         assert!(!is_newer("0.8.3", "0.8"));
         assert!(!is_newer("0.8.3", "0.8.4-"));
+    }
+
+    #[test]
+    fn a_cache_write_never_creates_the_runtime_dir() {
+        let root = tempfile::tempdir().unwrap();
+        let missing = root.path().join("rt");
+        write_cache_in(&missing, "1.2.3");
+        assert!(!missing.exists(), "the update check created {}", missing.display());
+        write_cache_in(root.path(), "1.2.3");
+        assert!(root.path().join(CACHE_FILE).exists(), "an existing dir is still cached into");
     }
 
     #[test]
