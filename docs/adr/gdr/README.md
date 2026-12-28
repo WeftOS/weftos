@@ -19,6 +19,7 @@ and kernel sit, how apps are declared and mounted, and how we prove a second ren
 | [GDR-3](gdr-3-composable-boundaries.md) | Composable boundaries X1 to X9: panel, host, cog, kernel; data, namespace, authority, failure, resources, layout, third-party code. | Accepted 2026-12-12 |
 | [GDR-4](gdr-4-manifests-and-mounting.md) | The three manifests (`cog.toml`, `panel.toml`, `weftos-app.toml`), host tables, lifecycle, compatibility, signing. Takes the control panel's field list. | Accepted 2026-12-12 |
 | [GDR-5](gdr-5-conformance-and-rebundling.md) | Conformance suite C1 to C8, the rebundling proof, the second renderer (control panel web), and how a GDR changes. | Accepted 2026-12-12 |
+| [GDR-7](gdr-7-two-app-targets.md) | Two app targets, generated separately: `egui` for small native interfaces, `tauri` for full web-stack apps. Shared contract, not a shared renderer. Amends GDR-5 C7 and adds `target` to GDR-4. | Proposed (2026-12-12) |
 | [GDR-6](gdr-6-compositional-extension.md) | The extension table: primitives beyond the core canon (sensor displays from ADR-020, `thread-dock`, `context-map`), with consumer, fallback and negotiation. Holds GDR-6.01 (ADR-020 copy). | **Accepted 2026-12-11** |
 
 ## GDR-1 review ledger
