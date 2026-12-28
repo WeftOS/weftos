@@ -17,7 +17,7 @@ decision recorded. The current release is v0.8.4.
 
 <!-- facts:start -->
 - 90 workspace crates, 46 of them published to crates.io
-- 132 architecture decision records
+- 134 architecture decision records
 - 29 cogs in the Cogs repository, and 795 modules in the hardware catalog
 <!-- facts:end -->
 

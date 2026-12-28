@@ -7,11 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.8.7-rc.1] - 2026-12-25
+## [0.8.7] - 2026-12-28
 
 A boot fix, governance and chain fixes found while proving the gate in Lean, durable development
 flows, proof attestations, and drive sync without size limits.
-The range is `v0.8.6..v0.8.7-rc.1`.
+The range is `v0.8.6..v0.8.7`.
 
 ### Added
 - Lean 4 models and proofs of the governance verdict, rule merge, overlay merge and replicated-event
@@ -77,6 +77,11 @@ The range is `v0.8.6..v0.8.7-rc.1`.
   device. Devices writing to their own node, and daemon writes, are unaffected.
 
 ### Fixed
+- A SIGHUP, SIGTERM or SIGINT sent right after the kernel daemon announced it was listening could
+  kill it instead of restarting or stopping it. The signal handlers are now installed before the
+  socket is bound.
+- The background update check in `weft` and `weaver` could create the runtime directory, so a kernel
+  start that was refused for an over-long runtime path could still leave one behind.
 - **A node can read its own chain log again.** 0.8.6 could parse some `f64` values one step off on
   replay, so the payload hash did not match and boot refused the log. Floats now round-trip exactly.
   A log that 0.8.6 refused reads correctly with this build; nothing on disk needs repair.
@@ -156,6 +161,10 @@ The range is `v0.8.6..v0.8.7-rc.1`.
   certificate was honoured. No code outside the crate calls this API.
 - `exo-resource-tree` permission cache: an answer for one role was returned for another, a deny added on
   a parent did not reach a child already answered, and an expired delegation stayed allowed.
+
+## [0.8.7-rc.1] - 2026-12-25
+
+Release candidate for 0.8.7, installed by tag. Its contents are listed under 0.8.7.
 
 ## [0.8.6] - 2026-12-23
 
@@ -2832,7 +2841,9 @@ data structure as an interactive, drillable topology graph.
 - Release profile with LTO, strip, single codegen unit, and abort-on-panic
 - 1,029 tests across the workspace
 
-[Unreleased]: https://github.com/WeftOS/weftos/compare/v0.8.6...HEAD
+[Unreleased]: https://github.com/WeftOS/weftos/compare/v0.8.7...HEAD
+[0.8.7]: https://github.com/WeftOS/weftos/compare/v0.8.6...v0.8.7
+[0.8.7-rc.1]: https://github.com/WeftOS/weftos/compare/v0.8.6...v0.8.7-rc.1
 [0.8.6]: https://github.com/WeftOS/weftos/compare/v0.8.5...v0.8.6
 [0.8.6-rc.1]: https://github.com/WeftOS/weftos/compare/v0.8.5...v0.8.6-rc.1
 [0.8.5]: https://github.com/WeftOS/weftos/compare/v0.8.4...v0.8.5

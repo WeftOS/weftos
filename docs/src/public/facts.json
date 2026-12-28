@@ -1,5 +1,5 @@
 {
-  "adrs": 132,
+  "adrs": 134,
   "catalog": {
     "chips": 312,
     "modules": 795
@@ -8,10 +8,10 @@
   "cogs_release": "v0.1.4",
   "cogs_source_offline": false,
   "crates": 90,
-  "generated_from": "b8a663654",
-  "latest_release": "v0.8.7-rc.1",
+  "generated_from": "fe30af4da",
+  "latest_release": "v0.8.7",
   "published": 46,
-  "version": "0.8.7-rc.1",
+  "version": "0.8.7",
   "weaver_commands": 38,
   "weft_commands": 30
 }
