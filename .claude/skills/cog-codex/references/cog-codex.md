@@ -99,7 +99,7 @@ Because the logic is all in cogs and the interface only subscribes, one composit
 | egui (desktop) | Panels (below), hosted in a `ui://dock` shell or alone. |
 | Web | The same egui panels compiled to wasm (eframe web), or a surface rendered by the web canon. |
 | Mobile | The same manifest; the host shell renders panels as tabs or a stack instead of a dock. |
-| CLI | Subscribes to the same topics and prints them (`weaver cogbus tail`-style); influences become subcommands. |
+| CLI | Subscribes to the same topics and prints them (no CLI command does this yet); influences become subcommands. |
 | Voice | The narration contract (symposium ADR-019 Part C) renders the same topics to speech; influences become intents. |
 | Data-driven | `SubstrateViewer` dispatch (`crates/clawft-gui-egui/src/explorer/viewers/mod.rs`): the shape of the value picks the viewer, so a new topic gets a default view with no interface code (ADOPTION section 6). Surfaces from `clawft-surface` (ADR-016) promote that default to a declared layout. |
 
