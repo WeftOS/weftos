@@ -3047,6 +3047,35 @@ pub async fn run(
         print!("{}", k.boot_log().format_all());
     }
 
+    #[cfg(unix)]
+    let nested_instance = crate::nested_boot::active().is_some();
+    #[cfg(not(unix))]
+    let nested_instance = false;
+    let base_budget = if nested_instance {
+        crate::shutdown_guard::NESTED_SHUTDOWN_BUDGET
+    } else {
+        crate::shutdown_guard::SHUTDOWN_BUDGET
+    };
+
+    // Signal handlers go in before the socket does: a client that can reach
+    // the daemon may signal it, and until a handler exists SIGHUP, SIGTERM
+    // and SIGINT take their default action and kill the process. A signal that
+    // arrives during the rest of startup is held by its stream and acted on
+    // at the wait below. They are also counted outside tokio, so a runtime
+    // too wedged to act on SIGTERM still exits within the budget, and a
+    // SIGTERM during a stuck shutdown ends it at once (card 1a919ae6).
+    #[cfg(unix)]
+    crate::shutdown_guard::arm_signal_escalation(base_budget, protocol::pid_path());
+    #[cfg(unix)]
+    let (mut sigterm, mut sighup, mut sigint) = {
+        use tokio::signal::unix::{SignalKind, signal};
+        (
+            signal(SignalKind::terminate())?,
+            signal(SignalKind::hangup())?,
+            signal(SignalKind::interrupt())?,
+        )
+    };
+
     // Bind local transport (Unix UDS or Windows named pipe).
     #[cfg(unix)]
     let listener = {
@@ -3054,6 +3083,7 @@ pub async fn run(
             .map_err(|e| anyhow::anyhow!("cannot bind the daemon socket {}: {e}", socket_path.display()))?;
         info!(path = %socket_path.display(), "daemon listening");
         println!("Daemon listening on {}", socket_path.display());
+        crate::shutdown_guard::test_stall_after_listening();
         {
             let k = kernel.read().await;
             k.event_log()
@@ -3845,34 +3875,15 @@ pub async fn run(
         }
     }
 
-    #[cfg(unix)]
-    let nested_instance = crate::nested_boot::active().is_some();
-    #[cfg(not(unix))]
-    let nested_instance = false;
-    let shutdown_budget = if nested_instance {
-        crate::shutdown_guard::NESTED_SHUTDOWN_BUDGET
-    } else {
-        crate::shutdown_guard::SHUTDOWN_BUDGET
-    };
-    // A leader gets its whole grace to write its journal entry on a graceful stop.
-    #[cfg(all(feature = "placement", unix))]
-    let shutdown_budget = crate::workload_leader::shutdown_budget(shutdown_budget);
-    // Signals are also counted outside tokio, so a runtime too wedged to act
-    // on SIGTERM still exits within the budget, and a SIGTERM during a stuck
-    // shutdown ends it at once (card 1a919ae6).
-    #[cfg(unix)]
-    crate::shutdown_guard::arm_signal_escalation(shutdown_budget, protocol::pid_path());
+    let shutdown_budget = crate::shutdown_guard::budget_now(base_budget);
     crate::shutdown_guard::test_wedge_before_signals();
 
     // Wait for shutdown signal or RPC shutdown.
     // Unix: SIGINT / SIGTERM / SIGHUP (restart). Windows: Ctrl+C only.
     #[cfg(unix)]
     let restart_requested = {
-        let mut sigterm =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-        let mut sighup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
         tokio::select! {
-            _ = tokio::signal::ctrl_c() => {
+            _ = sigint.recv() => {
                 info!("SIGINT received, shutting down daemon");
                 let _ = shutdown_tx.send(true);
                 false

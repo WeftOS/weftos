@@ -28,7 +28,8 @@ fn listening_count(log: &Path) -> usize {
         .unwrap_or(0)
 }
 
-fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
+/// Polls `f` until it holds; on timeout the panic carries the daemon's log.
+fn wait_for(what: &str, log: &Path, mut f: impl FnMut() -> bool) {
     let t = Instant::now();
     while t.elapsed() < BOOT_WAIT {
         if f() {
@@ -36,7 +37,8 @@ fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    panic!("timed out waiting for {what}");
+    let text = std::fs::read_to_string(log).unwrap_or_default();
+    panic!("timed out waiting for {what}\n--- daemon log ---\n{text}");
 }
 
 /// SIGHUP a daemon this test spawned (never any other process).
@@ -54,11 +56,18 @@ impl Drop for Kill {
 
 /// Start a foreground daemon under a throwaway HOME/runtime dir, SIGHUP it,
 /// and check the re-exec comes back as the same pid with a working socket.
-/// `extra` are added to `kernel start --foreground`; `rt_env` says whether
+/// `extra` are added to `kernel start --foreground`, `envs` to its
+/// environment; `rt_env` says whether
 /// `WEFTOS_RUNTIME_DIR` is set (otherwise the runtime root resolves from
 /// `cwd`/`HOME`, as a project-rooted or user daemon does); `sock_rel` is the
 /// socket path relative to the throwaway HOME (or to the runtime dir).
-fn restart_keeps_pid(extra: &[&str], rt_env: bool, project_cwd: bool, sock: impl Fn(&Path, &Path) -> PathBuf) {
+fn restart_keeps_pid(
+    extra: &[&str],
+    envs: &[(&str, &str)],
+    rt_env: bool,
+    project_cwd: bool,
+    sock: impl Fn(&Path, &Path) -> PathBuf,
+) {
     let root = dir();
     let home = root.path().join("h");
     let rt = root.path().join("rt");
@@ -80,6 +89,7 @@ fn restart_keeps_pid(extra: &[&str], rt_env: bool, project_cwd: bool, sock: impl
         .env_remove("WEAVER_PROFILE")
         .env_remove("WEFTOS_RUNTIME_DIR")
         .env_remove("WEFTOS_REEXEC")
+        .envs(envs.iter().copied())
         .current_dir(&cwd)
         .stdin(Stdio::null())
         .stdout(out.try_clone().unwrap())
@@ -89,14 +99,16 @@ fn restart_keeps_pid(extra: &[&str], rt_env: bool, project_cwd: bool, sock: impl
     }
     let child = cmd.spawn().unwrap();
     let pid = child.id();
-    let _guard = Kill(child);
+    let mut daemon = Kill(child);
     let sock = sock(&home, &rt);
-    wait_for("first boot", || listening_count(&log) == 1 && UnixStream::connect(&sock).is_ok());
+    wait_for("first boot", &log, || listening_count(&log) == 1 && UnixStream::connect(&sock).is_ok());
 
     hup(pid);
 
-    wait_for("second boot", || {
+    wait_for("second boot", &log, || {
         let t = std::fs::read_to_string(&log).unwrap_or_default();
+        let exited = daemon.0.try_wait().unwrap();
+        assert!(exited.is_none(), "the daemon died ({exited:?}):\n{t}");
         let dead = t.contains("another kernel owns")
             || t.contains("in use by another kernel")
             || t.contains("already running")
@@ -119,22 +131,30 @@ fn sock_dir(sock: &Path) -> &Path {
 
 #[test]
 fn sighup_restart_comes_back_with_the_same_pid() {
-    restart_keeps_pid(&[], true, false, |_, rt| rt.join("kernel.sock"));
+    restart_keeps_pid(&[], &[], true, false, |_, rt| rt.join("kernel.sock"));
 }
 
 /// The user daemon (`--profile user`): launchd and systemd start it this way.
 #[test]
 fn sighup_restart_of_the_user_profile_daemon_comes_back_with_the_same_pid() {
-    restart_keeps_pid(&["--profile", "user"], false, false, |home, _| home.join(".weftos/run/kernel.sock"));
+    restart_keeps_pid(&["--profile", "user"], &[], false, false, |home, _| home.join(".weftos/run/kernel.sock"));
 }
 
 /// A project-rooted daemon: no runtime dir in the environment, the root
 /// resolves from the project the daemon was started in.
 #[test]
 fn sighup_restart_of_a_project_rooted_daemon_comes_back_with_the_same_pid() {
-    restart_keeps_pid(&["--legacy-project-daemon"], false, true, |home, _| {
+    restart_keeps_pid(&["--legacy-project-daemon"], &[], false, true, |home, _| {
         home.join("work/app/.weftos/runtime/kernel.sock")
     });
+}
+
+/// The socket answers before startup finishes. A restart asked for in that
+/// window must restart the daemon, not take SIGHUP's default action and die.
+#[test]
+fn sighup_during_startup_restarts_the_daemon() {
+    let stall = [("WEFTOS_TEST_STALL_AFTER_LISTEN", "1")];
+    restart_keeps_pid(&[], &stall, true, false, |_, rt| rt.join("kernel.sock"));
 }
 
 /// A process that inherited the chain-lock descriptor across the re-exec
@@ -166,7 +186,7 @@ fn sighup_restart_waits_for_an_inherited_chain_lock_under_its_own_pid() {
     let pid = child.id();
     let _guard = Kill(child);
     let sock = rt.join("kernel.sock");
-    wait_for("first boot", || listening_count(&log) == 1 && UnixStream::connect(&sock).is_ok());
+    wait_for("first boot", &log, || listening_count(&log) == 1 && UnixStream::connect(&sock).is_ok());
     let lock_path = rt.join("chain.lock");
     assert!(lock_path.exists(), "no chain.lock in {}", rt.display());
 
@@ -194,7 +214,7 @@ fn sighup_restart_waits_for_an_inherited_chain_lock_under_its_own_pid() {
     std::thread::sleep(Duration::from_millis(2500));
     drop(f); // closes the descriptor, releasing the lock
 
-    wait_for("second boot", || {
+    wait_for("second boot", &log, || {
         let t = std::fs::read_to_string(&log).unwrap_or_default();
         assert!(!t.contains("in use by another kernel"), "the re-exec refused its own pid:\n{t}");
         assert!(!t.contains("the kernel is NOT running"), "{t}");

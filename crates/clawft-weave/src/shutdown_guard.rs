@@ -197,13 +197,28 @@ fn verdict(terms: usize, hups: usize, terms_at_begin: Option<usize>, since_first
     Verdict::Wait
 }
 
+/// `base`, raised to fit the longest grace of a configured workload leader.
+/// Read it when needed: leaders are loaded part-way through startup.
+#[must_use]
+pub fn budget_now(base: Duration) -> Duration {
+    #[cfg(all(feature = "placement", unix))]
+    {
+        // A leader gets its whole grace to write its journal entry on a graceful stop.
+        crate::workload_leader::shutdown_budget(base)
+    }
+    #[cfg(not(all(feature = "placement", unix)))]
+    {
+        base
+    }
+}
+
 /// Count SIGTERM / SIGINT / SIGHUP in the signal handler itself and act on
 /// the counts from an OS thread, so neither depends on the async runtime
 /// (card 1a919ae6: a daemon whose runtime threads were wedged took TERM and
 /// never acted on it). tokio's own handlers keep running beside these and
-/// drive the graceful path. `budget` is the shutdown budget the daemon uses.
+/// drive the graceful path. `base` is the daemon's budget before [`budget_now`].
 #[cfg(unix)]
-pub fn arm_signal_escalation(budget: Duration, pid_file: PathBuf) {
+pub fn arm_signal_escalation(base: Duration, pid_file: PathBuf) {
     static ARMED: OnceLock<()> = OnceLock::new();
     if ARMED.set(()).is_err() {
         return;
@@ -220,7 +235,6 @@ pub fn arm_signal_escalation(budget: Duration, pid_file: PathBuf) {
             warn!(signal = sig, error = %e, "signal escalation not armed for this signal");
         }
     }
-    let limit = budget + HARD_EXIT_GRACE + SIGNAL_WATCH_SLACK;
     let spawned = std::thread::Builder::new().name("signal-escalation".into()).spawn(move || {
         let mut first: Option<Instant> = None;
         loop {
@@ -230,6 +244,7 @@ pub fn arm_signal_escalation(budget: Duration, pid_file: PathBuf) {
                 first = Some(Instant::now());
             }
             let at = usize::try_from(TERMS_AT_BEGIN.load(Ordering::SeqCst)).ok();
+            let limit = budget_now(base) + HARD_EXIT_GRACE + SIGNAL_WATCH_SLACK;
             if let Verdict::Exit(code, why) = verdict(terms, hups, at, first.map(|t| t.elapsed()), limit) {
                 hard_exit(&HardExit { pid_file: pid_file.clone(), code }, why);
             }
@@ -237,6 +252,16 @@ pub fn arm_signal_escalation(budget: Duration, pid_file: PathBuf) {
     });
     if let Err(e) = spawned {
         warn!(error = %e, "signal escalation thread did not start");
+    }
+}
+
+/// Debug builds only: `WEFTOS_TEST_STALL_AFTER_LISTEN=1` holds startup for
+/// two seconds right after the socket answers, so a test can signal a daemon
+/// that is reachable but still booting. Release builds ignore the variable.
+pub fn test_stall_after_listening() {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("WEFTOS_TEST_STALL_AFTER_LISTEN").is_some_and(|v| v == "1") {
+        std::thread::sleep(Duration::from_secs(2));
     }
 }
 
