@@ -250,6 +250,7 @@ From `clawft_llm::config::builtin_providers()`:
 | `groq` | `https://api.groq.com/openai/v1` | `groq/` | `llama-3.1-70b-versatile` |
 | `deepseek` | `https://api.deepseek.com/v1` | `deepseek/` | `deepseek-chat` |
 | `openrouter` | `https://openrouter.ai/api/v1` | `openrouter/` | *(none)* |
+| `trustedrouter` | `https://api.trustedrouter.com/v1` | `trustedrouter/` | *(none)* |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini/` | `gemini-2.5-flash` |
 | `hosted` | none (set `apiBase`) | `hosted/` | none |
 | `ollama` | `http://localhost:11434/v1` | `ollama/` | `llama3.2` |

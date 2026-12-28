@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- TrustedRouter is a built-in gateway provider: `trustedrouter/` model prefix, `TRUSTEDROUTER_API_KEY`
+  or `providers.trustedrouter`, next to OpenRouter.
+
 ## [0.8.7] - 2026-12-28
 
 A boot fix, governance and chain fixes found while proving the gate in Lean, durable development

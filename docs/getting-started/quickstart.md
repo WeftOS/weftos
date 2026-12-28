@@ -66,7 +66,7 @@ for available providers.
 
 ## Choosing a Provider
 
-clawft ships with nine hosted LLM providers pre-configured, plus the `local/` and `ollama/` local providers. Every model is referenced by
+clawft ships with ten hosted LLM providers pre-configured, plus the `local/` and `ollama/` local providers. Every model is referenced by
 a compound identifier in the form `provider/model-name` -- for example
 `openai/gpt-4o` or `anthropic/claude-sonnet-4-5-20250514`.
 
@@ -79,6 +79,7 @@ a compound identifier in the form `provider/model-name` -- for example
 | Mistral      | `MISTRAL_API_KEY`       | `mistral/mistral-large-latest`               |
 | Together     | `TOGETHER_API_KEY`      | `together/meta-llama/Llama-3.3-70B-Instruct` |
 | OpenRouter   | `OPENROUTER_API_KEY`    | `openrouter/google/gemini-2.5-pro-preview`   |
+| TrustedRouter | `TRUSTEDROUTER_API_KEY` | `trustedrouter/anthropic/claude-sonnet-4.6`  |
 | Gemini       | `GOOGLE_GEMINI_API_KEY` | `gemini/gemini-2.5-flash`                    |
 | hosted          | `WEFTOS_HOSTED_API_KEY`           | `hosted/<model-id>`                            |
 

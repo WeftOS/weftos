@@ -372,7 +372,7 @@ mod tests {
     fn with_builtins_has_all_providers() {
         let router = ProviderRouter::with_builtins();
         let providers = router.providers();
-        assert_eq!(providers.len(), 11);
+        assert_eq!(providers.len(), 12);
         assert!(providers.contains(&"openai".to_string()));
         assert!(providers.contains(&"anthropic".to_string()));
         assert!(providers.contains(&"groq".to_string()));
@@ -380,6 +380,7 @@ mod tests {
         assert!(providers.contains(&"mistral".to_string()));
         assert!(providers.contains(&"together".to_string()));
         assert!(providers.contains(&"openrouter".to_string()));
+        assert!(providers.contains(&"trustedrouter".to_string()));
         assert!(providers.contains(&"gemini".to_string()));
         assert!(providers.contains(&"hosted".to_string()));
         assert!(providers.contains(&"local".to_string()));
@@ -397,6 +398,13 @@ mod tests {
         let (p, m) = router.route("deepseek/deepseek-chat").unwrap();
         assert_eq!(p.name(), "deepseek");
         assert_eq!(m, "deepseek-chat");
+
+        // Only the first segment is the prefix; the vendor stays in the id.
+        let (p, m) = router
+            .route("trustedrouter/anthropic/claude-sonnet-4.6")
+            .unwrap();
+        assert_eq!(p.name(), "trustedrouter");
+        assert_eq!(m, "anthropic/claude-sonnet-4.6");
     }
 
     #[test]

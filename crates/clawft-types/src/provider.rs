@@ -221,6 +221,22 @@ pub static PROVIDERS: &[ProviderSpec] = &[
         detect_by_base_keyword: "openrouter",
         strip_model_prefix: false,
     },
+    // TrustedRouter
+    ProviderSpec {
+        name: "trustedrouter",
+        keywords: &["trustedrouter"],
+        env_key: "TRUSTEDROUTER_API_KEY",
+        display_name: "TrustedRouter",
+        litellm_prefix: "trustedrouter",
+        skip_prefixes: &[],
+        is_gateway: true,
+        is_local: false,
+        is_oauth: false,
+        default_api_base: "https://api.trustedrouter.com/v1",
+        detect_by_key_prefix: "sk-tr-",
+        detect_by_base_keyword: "trustedrouter",
+        strip_model_prefix: false,
+    },
     ProviderSpec {
         name: "aihubmix",
         keywords: &["aihubmix"],
@@ -318,7 +334,7 @@ pub static PROVIDERS: &[ProviderSpec] = &[
         env_key: "ZAI_API_KEY",
         display_name: "Zhipu AI",
         litellm_prefix: "zai",
-        skip_prefixes: &["zhipu/", "zai/", "openrouter/", "hosted_vllm/"],
+        skip_prefixes: &["zhipu/", "zai/", "openrouter/", "trustedrouter/", "hosted_vllm/"],
         is_gateway: false,
         is_local: false,
         is_oauth: false,
@@ -333,7 +349,7 @@ pub static PROVIDERS: &[ProviderSpec] = &[
         env_key: "DASHSCOPE_API_KEY",
         display_name: "DashScope",
         litellm_prefix: "dashscope",
-        skip_prefixes: &["dashscope/", "openrouter/"],
+        skip_prefixes: &["dashscope/", "openrouter/", "trustedrouter/"],
         is_gateway: false,
         is_local: false,
         is_oauth: false,
@@ -348,7 +364,7 @@ pub static PROVIDERS: &[ProviderSpec] = &[
         env_key: "MOONSHOT_API_KEY",
         display_name: "Moonshot",
         litellm_prefix: "moonshot",
-        skip_prefixes: &["moonshot/", "openrouter/"],
+        skip_prefixes: &["moonshot/", "openrouter/", "trustedrouter/"],
         is_gateway: false,
         is_local: false,
         is_oauth: false,
@@ -363,7 +379,7 @@ pub static PROVIDERS: &[ProviderSpec] = &[
         env_key: "MINIMAX_API_KEY",
         display_name: "MiniMax",
         litellm_prefix: "minimax",
-        skip_prefixes: &["minimax/", "openrouter/"],
+        skip_prefixes: &["minimax/", "openrouter/", "trustedrouter/"],
         is_gateway: false,
         is_local: false,
         is_oauth: false,
@@ -542,7 +558,7 @@ mod tests {
 
     #[test]
     fn provider_count() {
-        assert_eq!(PROVIDERS.len(), 19);
+        assert_eq!(PROVIDERS.len(), 20);
     }
 
     #[test]
@@ -569,12 +585,16 @@ mod tests {
     fn find_gateway_by_key_prefix() {
         let spec = find_gateway(None, Some("sk-or-abc123"), None).unwrap();
         assert_eq!(spec.name, "openrouter");
+        let spec = find_gateway(None, Some("sk-tr-abc123"), None).unwrap();
+        assert_eq!(spec.name, "trustedrouter");
     }
 
     #[test]
     fn find_gateway_by_base_keyword() {
         let spec = find_gateway(None, None, Some("https://aihubmix.com/v1")).unwrap();
         assert_eq!(spec.name, "aihubmix");
+        let spec = find_gateway(None, None, Some("https://api.trustedrouter.com/v1")).unwrap();
+        assert_eq!(spec.name, "trustedrouter");
     }
 
     #[test]

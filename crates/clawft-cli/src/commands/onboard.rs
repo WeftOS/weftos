@@ -123,10 +123,11 @@ fn prompt_provider_config() -> anyhow::Result<ProviderSelection> {
     println!("  3. OpenRouter     (OPENROUTER_API_KEY)");
     println!("  4. Groq           (GROQ_API_KEY)");
     println!("  5. DeepSeek       (DEEPSEEK_API_KEY)");
-    println!("  6. Custom endpoint");
-    println!("  7. Skip (configure later)");
+    println!("  6. TrustedRouter  (TRUSTEDROUTER_API_KEY)");
+    println!("  7. Custom endpoint");
+    println!("  8. Skip (configure later)");
     println!();
-    print!("Choice [1-7, default 1]: ");
+    print!("Choice [1-8, default 1]: ");
     io::stdout().flush()?;
 
     let mut choice = String::new();
@@ -139,8 +140,9 @@ fn prompt_provider_config() -> anyhow::Result<ProviderSelection> {
         "3" => ProviderSelection::preset("openrouter", "OPENROUTER_API_KEY"),
         "4" => ProviderSelection::preset("groq", "GROQ_API_KEY"),
         "5" => ProviderSelection::preset("deepseek", "DEEPSEEK_API_KEY"),
-        "6" => prompt_custom_provider()?,
-        "7" => return Ok(ProviderSelection::none()),
+        "6" => ProviderSelection::preset("trustedrouter", "TRUSTEDROUTER_API_KEY"),
+        "7" => prompt_custom_provider()?,
+        "8" => return Ok(ProviderSelection::none()),
         _ => {
             println!("Invalid choice, defaulting to OpenAI.");
             ProviderSelection::preset("openai", "OPENAI_API_KEY")
@@ -294,6 +296,7 @@ fn default_model_for(provider: Option<&str>) -> &'static str {
         Some("openrouter") => "openrouter/anthropic/claude-sonnet-4-5-20250514",
         Some("groq") => "groq/llama-3.1-70b-versatile",
         Some("deepseek") => "deepseek/deepseek-chat",
+        Some("trustedrouter") => "trustedrouter/anthropic/claude-sonnet-4.6",
         _ => "openai/gpt-4o",
     }
 }
@@ -460,6 +463,10 @@ mod tests {
         assert_eq!(
             default_model_for(Some("deepseek")),
             "deepseek/deepseek-chat"
+        );
+        assert_eq!(
+            default_model_for(Some("trustedrouter")),
+            "trustedrouter/anthropic/claude-sonnet-4.6"
         );
     }
 
