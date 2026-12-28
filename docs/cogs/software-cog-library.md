@@ -18,7 +18,7 @@ so it points at the catalogue instead of copying it.
 ## How it is kept current
 
 Three helpers, installed for every project (`~/.claude/skills`, `~/.claude/agents`) and in this repository
-(`.claude/skills`, `.claude/agents`, mirrored to `.grok/skills`):
+(`.claude/skills`, `.claude/agents`):
 
 | Helper | Kind | Job |
 |---|---|---|

@@ -305,3 +305,5 @@ docs/plans/lanes-2026-12-19/progress-meshbots.md 2   # history; lane report for 
 docs/plans/lanes-2026-12-13/port-mesh-bots-progress.md 2   # history; dated lane report
 docs/plans/lanes-2026-12-20/progress-grokdir.md 34   # history; lane report for the project-directory fallback, names the removed terms
 docs/plans/lanes-2026-12-21/progress-botfix.md 2   # history; lane report for the mesh-bot hardening, cites the grok-build-fork design-note path
+docs/adr/gdr/gdr-6/gdr-6-01-sensor-telemetry-primitives.md 5   # history; verbatim GDR copy that links the fork's design docs by their real directory (rename deferred)
+docs/cogs/cog-gap-scan-2026-12-11.md 2   # history; dated scan report naming a real script path it found
