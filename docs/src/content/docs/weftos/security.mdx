@@ -15,13 +15,15 @@ With the governance gate wired in at boot, a message is checked at routing in `A
 
 ## Mesh transport encryption
 
-Mesh streams are wrapped in a Noise session (`crates/clawft-kernel/src/mesh_noise.rs`): the XX pattern for first contact (mutual authentication) and IK for a known responder key, using `Noise_XX_25519_ChaChaPoly_SHA256` for XX by default, or the ML-KEM-768 hybrid suite when `noise_pq` asks for it (see [Post-quantum status](#post-quantum-status)). The QUIC transport (`mesh_quic.rs`, ADR-026) uses quinn's TLS only to satisfy the QUIC handshake: it mints an ephemeral self-signed certificate on listen and skips certificate verification on connect, because the Noise session authenticates the peer. QUIC without a Noise session would therefore be unauthenticated.
+Mesh streams are wrapped in a Noise session (`crates/clawft-kernel/src/mesh_noise.rs`): the XX pattern (mutual authentication), using `Noise_XX_25519_ChaChaPoly_SHA256` by default, or the ML-KEM-768 hybrid suite when `noise_pq` asks for it (see [Post-quantum status](#post-quantum-status)). An IK pattern is declared but no handshake runs it. The QUIC transport (`mesh_quic.rs`, ADR-026) uses quinn's TLS only to satisfy the QUIC handshake: it mints an ephemeral self-signed certificate on listen and skips certificate verification on connect, because the Noise session authenticates the peer. QUIC without a Noise session would therefore be unauthenticated.
 
 The mesh listener defaults to loopback `127.0.0.1:9489` (CHANGELOG 0.8.4-rc.1); a machine must be configured to listen on a LAN address.
 
 ## Post-quantum status
 
 This section describes the 0.8.8 development branch. It changes as surfaces migrate, one row at a time. Some parts of WeftOS are post-quantum today, most signatures are not, and the mesh key exchange is classical unless you turn the hybrid on.
+
+The risk is not only a future quantum computer. The 30 December 2026 [joint statement](https://www.cisa.gov/news-events/news/usg-follow-joint-statement-post-quantum-cryptography) and [NIST notice](https://csrc.nist.gov/News/2026/accelerating-cryptographic-algorithm-transition) also cite recent mathematical and cryptanalytic findings against traditional public-key algorithms, without publishing details.
 
 Two different risks are involved:
 
@@ -32,13 +34,13 @@ Two different risks are involved:
 
 | Surface | Key exchange | Default | What is still classical |
 |---|---|---|---|
-| Mesh sessions (`mesh_noise.rs`, `mesh_pq.rs`) | Noise XX: X25519. Optional hybrid: X25519 and an ephemeral ML-KEM-768 secret, set by `kernel.mesh.noise_pq` | `classical`: this node dials X25519 only, and answers a hybrid dial | **X25519 alone by default.** `hybrid` dials the hybrid suite; only `required` refuses classical peers. `noise_pq` changes the key exchange only; for peer authentication see node identity below |
+| Mesh sessions (`mesh_noise.rs`, `mesh_pq.rs`) | Noise XX: X25519. Optional hybrid: X25519 and an ephemeral ML-KEM-768 secret, set by `kernel.mesh.noise_pq` | `classical`: this node dials X25519 only, and answers a hybrid dial | **X25519 alone by default.** `hybrid` dials the hybrid suite and never retries as classical, but still answers classical dials and remembers nothing per peer. Only `required` prevents a downgrade. `noise_pq` changes the key exchange only; for peer authentication see node identity below |
 | Outbound TLS from `weaver` and `weft`, and the kernel's QUIC and Seed connections (`tls_provider.rs`) | Offers `X25519MLKEM768` first | On | A server without the hybrid group gets X25519. Other WeftOS binaries do not install this provider, so do not assume it for them. Server certificates are classical |
 | QUIC mesh transport (`mesh_quic.rs`) | The outer TLS layer offers `X25519MLKEM768`; Noise runs inside it | Off (`tcp` is the default transport) | The outer layer verifies no certificate, so it can only help against passive recording |
 | Leaf link to edge devices (ESP32 edge pad, `weftos-leaf-types`) | None | Signed frames | **Not encrypted at all.** Anyone who can read the network can read it now |
 | Plaintext mesh opt-out (`noise = false` with `allow_plaintext = true`) | None | Off | Not encrypted at all |
 
-The mesh itself is off by default (`kernel.mesh.enabled = false`). To move a mesh to the hybrid, set `hybrid` once every node runs a build that answers it, then `required`; see [Mesh Networking](/docs/weftos/mesh-networking#encryption). The machine mesh service reads `noise_pq` from its own `mesh.toml`.
+The mesh itself is off by default (`kernel.mesh.enabled = false`). To move a mesh to the hybrid, set `hybrid` once every node runs a build that answers it, then `required` (the only setting that prevents a downgrade to classical); see [Mesh Networking](/docs/weftos/mesh-networking#encryption). The machine mesh service reads `noise_pq` from its own `mesh.toml`.
 
 ### Signatures
 
@@ -46,8 +48,8 @@ The mesh itself is off by default (`kernel.mesh.enabled = false`). To move a mes
 
 | Surface | Signatures | Default | What still rests on Ed25519 alone |
 |---|---|---|---|
-| ExoChain checkpoints (`chain_pq.rs`, `chain_boot_verify.rs`) | Ed25519 and ML-DSA-65, checked at boot; both required once a chain has cut over | On when the node has a chain signing key | Files from before the cutover. Single events are hash-linked, not signed. If the ML-DSA key cannot be loaded for a chain that has not cut over, new checkpoints are Ed25519 only, with a warning |
-| Substrate envelopes authored by a daemon (`weftos-substrate-envelope`) | Ed25519 and ML-DSA-65, both required | On | Envelopes from constrained edge identities. A daemon's dual-signed relay seal around one does not make its origin post-quantum |
+| ExoChain checkpoints (`chain_pq.rs`, `chain_boot_verify.rs`) | Ed25519 and ML-DSA-65 on saved checkpoints; `chain.rvf` is checked at boot, and both are required there once a chain has cut over | On when the node has a chain signing key | Files from before the cutover. Single events are hash-linked, not signed. A legacy JSON chain file, and events since the last saved checkpoint (held in `chain.wal`, hash-linked only), are not signature-checked; work on this is tracked. If the ML-DSA key cannot be loaded for a chain that has not cut over, new checkpoints are Ed25519 only, with a warning |
+| Substrate envelopes authored by a daemon (`weftos-substrate-envelope`) | Ed25519 and ML-DSA-65, both required | On | Envelopes from constrained edge identities (a daemon's dual-signed relay seal around one does not make its origin post-quantum). `substrate.publish` still accepts the deprecated `node_signature` form. The daemon's own in-process writes carry no envelope. A service-mode daemon cannot seal |
 | Release-store manifest (`weftos-release`, ADR-126) | Ed25519 and ML-DSA-65, both required | On for that manifest | This is not the path `weaver update` uses |
 | Node identity at mesh admission (`mesh_admit.rs`, `node_pq_pins.rs`, ADR-133) | Ed25519, plus an optional ML-DSA-65 binding that is pinned on first admission | `admission = "observe"`: **nothing is pinned** | **By default, identity rests on Ed25519.** Pinning needs `admission = "enforce"` with a real membership decision (not open membership). The machine mesh service sends Ed25519-only hellos. A pinned node that sends no ML-DSA key is refused; a node with no pin is still admitted without one, and the first pin is trust on first use |
 | Node and user key rotation (`key_rotation_pq.rs`, `user_key_rotation_pq.rs`) | Ed25519, plus ML-DSA-65 after a cutover | Opt-in: `weaver identity cutover` | Identities that have not cut over |
@@ -56,15 +58,24 @@ The mesh itself is off by default (`kernel.mesh.enabled = false`). To move a mes
 | Cog packages from Cognitum sources (`cog-sources`) | No signature; SHA-256 from the registry | On | **All of it.** Trust comes from fetching the registry |
 | Licences and checkout grants (`weft-licence-wire`) | Ed25519 | On | **All of it** |
 | Project and user certificates | Ed25519 | On | **All of it** |
-| Governance policy and revocation records | Ed25519 | On | **All of it** |
+| Parent governance policy, rule-loosening claims and mesh revocation notices | Ed25519 | On | **All of it.** Ordinary rule records and local revocation files are not signed at all |
 | Capability claims, cross-mesh grants, pairing | Ed25519 | On | **All of it** |
 | Leaf certificates and leaf publishes (`weftos-leaf-types`) | Ed25519 | On | **All of it** |
+| `workload.ctl` requests and responses | Ed25519 | On | **All of it** |
+| Kernel workload packages and model manifests | Ed25519 | On | **All of it** |
+| Mesh-bot owner approvals | Ed25519 | On | **All of it** |
+| WASM tool signatures | Ed25519 | Off: no production code path registers signed tools | **All of it** |
+| Vault keybags | Ed25519 | On | **All of it** |
+| Client-store snapshots and worktree registry entries | Ed25519 | Depends on configuration | **All of it** |
+| Skill signing | Ed25519 | Signing only | **All of it.** Skills can be signed, but no production code path verifies the signature |
+
+This table is not exhaustive. Treat any WeftOS signature that is not listed here as Ed25519 only.
 
 ### What this does not mean
 
 - Where post-quantum algorithms are used, they are **hybrids** with a classical one. Ed25519, X25519 and classical certificates are still in the protocol.
-- Nothing here is certified or validated (no FIPS 140 module validation, no third-party audit of the post-quantum paths), and WeftOS makes **no CNSA 2.0 claim**. CNSA 2.0 and the national security memoranda call for larger parameter sets (ML-DSA-87, ML-KEM-1024) than the ones used here.
-- It does not mean WeftOS meets current US government guidance. A [joint statement of 30 December 2026](https://www.cisa.gov/news-events/news/usg-follow-joint-statement-post-quantum-cryptography) asks for a quick move off elliptic curves such as Ed25519, and a [NIST notice of the same date](https://csrc.nist.gov/News/2026/accelerating-cryptographic-algorithm-transition) deprecates them now and disallows them for new protection after 2027-12-31. NIST's notice does not name X25519; we read it as falling in the same class. Every row above marked as Ed25519 or X25519 alone is a gap against that direction.
+- Nothing here is certified or validated (no FIPS 140 module validation, no third-party audit of the post-quantum paths), and WeftOS makes **no CNSA 2.0 claim**. CNSA 2.0 calls for larger parameter sets (ML-DSA-87, ML-KEM-1024) than the ones used here.
+- It does not mean WeftOS meets current US government guidance. A [joint statement of 30 December 2026](https://www.cisa.gov/news-events/news/usg-follow-joint-statement-post-quantum-cryptography) asks for a quick move off elliptic curves such as Ed25519, and a [NIST notice of the same date](https://csrc.nist.gov/News/2026/accelerating-cryptographic-algorithm-transition) deprecates them now and disallows them for new protection after 2027-12-31. NIST's notice does not name X25519; we read it as falling in the same class. Every surface that rests on Ed25519 or X25519 alone, listed above or not, is a gap against that direction.
 - Third-party links are outside this project's control: model providers, GitHub and its build attestations, crates.io, dashboard hosts and any VPN under the mesh have their own post-quantum status.
 
 ## Peer admission
@@ -97,7 +108,7 @@ The daemon is the single issuer and validator of bearer tokens (`token_authority
 
 ## Chain integrity
 
-SHAKE-256 hash linking, Ed25519 and ML-DSA-65 checkpoint signatures (`chain_pq.rs`) verified at boot (`chain_boot_verify.rs`) and witness-chain verification (`chain.rs`). The `governance.genesis` event anchors the rule set, and a pinned genesis hash is what peers compare at admission.
+SHAKE-256 hash linking, Ed25519 and ML-DSA-65 signatures on saved checkpoints (`chain_pq.rs`), verification of `chain.rvf` at boot (`chain_boot_verify.rs`) and witness-chain verification (`chain.rs`). A legacy JSON chain file, and events since the last saved checkpoint (held in `chain.wal`, hash-linked only), are not signature-checked; work on this is tracked. The `governance.genesis` event anchors the rule set, and a pinned genesis hash is what peers compare at admission.
 
 ## Updates and releases
 

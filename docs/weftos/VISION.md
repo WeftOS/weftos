@@ -300,13 +300,13 @@ project:
    prod is strict.
 
 3. **A memory** -- ExoChain append-only hash chain with SHAKE-256 hash
-   linking, Ed25519 + ML-DSA-65 checkpoint signatures, witness receipts, and
+   linking, Ed25519 + ML-DSA-65 signatures on saved checkpoints, witness receipts, and
    lineage records. Every kernel action that matters becomes a chain
-   event. The chain is not a log -- it is a tamper-evident, offline-
-   verifiable, cryptographically-signed audit trail.
+   event. The chain is not a log -- it is a hash-linked, tamper-evident
+   audit trail. Signatures cover saved checkpoints, not single events.
 
 4. **A nervous system** -- Encrypted peer-to-peer mesh networking across
-   heterogeneous devices. Noise Protocol XX/IK handshake patterns.
+   heterogeneous devices. Noise Protocol XX handshakes.
    X25519 key exchange by default; an ML-KEM-768 hybrid is opt-in.
    Static seed peers, mDNS LAN discovery, Kademlia DHT for WAN. SWIM
    heartbeats with Alive/Suspect/Dead state machine. Cross-node IPC
@@ -659,7 +659,6 @@ becomes. The more useful it becomes, the more you use it.
 | Constitutional governance | 3-branch + effect vectors | None | Manual process | None |
 | Self-evolving model | Weaver + 3-mode loop | Static embeddings | None | None |
 | Platform targets | 7 (native + WASM + edge) | Cloud | Desktop | Cloud + CLI |
-| Post-quantum key exchange | Opt-in ML-KEM-768 hybrid on the mesh; hybrid offered on outbound TLS from `weaver` and `weft` | TLS | SSH | None |
 | Edge deployment | ARM64, 3-10ms/tick | Cloud-dependent | Local | Cloud-dependent |
 | Mesh networking | P2P with auto-discovery | Client-server | None | None |
 | Provenance | Tamper-evident chain | None | Git log | Text logs |

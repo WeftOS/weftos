@@ -18,7 +18,7 @@ Each row names the decision record that owns the design and says what is built. 
 | Area | What exists | ADR |
 |---|---|---|
 | Kernel and daemon | `clawft-kernel` boot sequence, process table, service registry, health. `weaver kernel start|stop|restart|status|liveness`. `kernel stop` escalates SIGTERM to SIGKILL and closes listeners first. | ADR-048, ADR-049 |
-| Audit chain | ExoChain: every state-changing operation is logged; BLAKE3 / SHAKE-256 hashing, Ed25519 plus ML-DSA-65 signed checkpoints, CBOR codec. `weaver chain`. | ADR-022, ADR-028, ADR-030, ADR-043 |
+| Audit chain | ExoChain: every state-changing operation is logged; BLAKE3 / SHAKE-256 hashing, Ed25519 plus ML-DSA-65 signed saved checkpoints, CBOR codec. `weaver chain`. | ADR-022, ADR-028, ADR-030, ADR-043 |
 | Governance | Three-branch model with effect-algebra scoring; rules distributed across the cluster. Reached by the `governance.reload`, `governance.parent.update` and `governance.parent.push` RPC methods; there is no governance CLI. | ADR-033, ADR-034, ADR-092 |
 | Mesh | QUIC primary transport, Noise encryption, SWIM failure detection, LWW-CRDT process table, Ed25519 node identity. The machine mesh service (`weaver mesh`) holds bindings, journal and peers. | ADR-024 to ADR-027, ADR-039, ADR-040, ADR-103 |
 | Weave topology | Roles, per-project kernels, user daemon (`--profile user`) and machine mesh service; `weaver project`, `weaver topology`. Phases 0 to 3 shipped in 0.8.2. | ADR-103, ADR-108 |

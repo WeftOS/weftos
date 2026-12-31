@@ -154,10 +154,10 @@ project:
    fairness, privacy, novelty, security.
 
 3. **A memory** -- ExoChain append-only hash chain with SHAKE-256 hash
-   linking, Ed25519 + ML-DSA-65 checkpoint signatures, witness receipts, and
+   linking, Ed25519 + ML-DSA-65 signatures on saved checkpoints, witness receipts, and
    lineage records. Every kernel action that matters becomes a
-   tamper-evident, offline-verifiable, cryptographically-signed chain
-   event.
+   hash-linked, tamper-evident chain event; signatures cover saved
+   checkpoints, not single events.
 
 4. **A nervous system** -- Encrypted peer-to-peer mesh networking across
    heterogeneous devices. Noise Protocol handshakes (X25519 by
@@ -335,7 +335,6 @@ available at the time.
 | Constitutional governance | 3-branch + effect vectors | None | Manual process | None |
 | Self-evolving model | Weaver + 3-mode loop | Static embeddings | None | None |
 | Platform targets | 7 (native + WASM + edge) | Cloud | Desktop | Cloud + CLI |
-| Post-quantum key exchange | Opt-in ML-KEM-768 hybrid on the mesh; hybrid offered on outbound TLS from `weaver` and `weft` | TLS | SSH | None |
 | Edge deployment | ARM64, 3-10ms/tick | Cloud-dependent | Local | Cloud-dependent |
 | Mesh networking | P2P with auto-discovery | Client-server | None | None |
 

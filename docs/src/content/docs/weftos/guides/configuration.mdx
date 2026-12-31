@@ -313,11 +313,12 @@ into the A2A router for cross-node message delivery.
 |-------|------|---------|-------------|
 | `enabled` | bool | `false` | Enable mesh transport |
 | `transport` | string | `"tcp"` | Transport backend: `"tcp"` or `"ws"` (WebSocket) |
-| `listen_addr` | string | `"0.0.0.0:9489"` | Address and port to bind the mesh listener |
+| `listen_addr` | string | `"127.0.0.1:9489"` | Address and port to bind the mesh listener. The default is loopback; set a LAN address to accept other machines |
 | `discovery` | bool | `false` | Enable Kademlia DHT peer discovery |
 | `seed_peers` | string[] | `[]` | Peer addresses to connect to on startup |
 | `noise` | bool | `true` | Noise Protocol encryption (XX_25519_ChaChaPoly_SHA256). `false` needs `allow_plaintext = true`. |
 | `allow_plaintext` | bool | `false` | Explicit opt-out that lets `noise = false` boot a plaintext mesh (loud boot warning, shown in `weaver kernel status`). Never allowed with QUIC. |
+| `noise_pq` | string | `"classical"` | Post-quantum mode of the Noise handshake: `"classical"`, `"hybrid"` or `"required"` (ML-KEM-768 hybrid). Only `"required"` refuses classical peers. See [Mesh Networking](/docs/weftos/mesh-networking#encryption) |
 | `noise_key_path` | string | (none) | Path to Ed25519 private key file for Noise. Ephemeral key generated if absent. |
 
 ```toml

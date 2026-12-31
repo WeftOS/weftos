@@ -67,12 +67,14 @@ impl ChainManager {
 
 ## Ed25519 + ML-DSA-65 Dual Signing
 
-Chain **checkpoints** are dual-signed (`chain_pq.rs`, ADR-129). Single events are hash-linked but not individually signed.
+**Saved checkpoints** (the `chain.rvf` file) are dual-signed (`chain_pq.rs`, ADR-129). Single events are hash-linked but not individually signed.
 
 - **Ed25519**: the classical signature, in the first footer of a chain file
 - **ML-DSA-65** (FIPS 204): the post-quantum signature, in the second footer. It protects against a future forger of Ed25519 signatures. A signature gives no confidentiality, so it does nothing against recorded-traffic decryption
 
-At boot the daemon generates or loads an ML-DSA-65 key beside its chain signing key. If the key cannot be loaded and the chain has not cut over, checkpoints are signed with Ed25519 only and a warning is logged. The first dual-signed save appends a `pq.cutover` event; from then on a checkpoint without a valid ML-DSA-65 signature is refused, at boot too (`chain_boot_verify.rs`). Files from before the cutover verify on Ed25519 alone and are reported as legacy.
+At boot the daemon generates or loads an ML-DSA-65 key beside its chain signing key. If the key cannot be loaded and the chain has not cut over, checkpoints are signed with Ed25519 only and a warning is logged. The first dual-signed save appends a `pq.cutover` event; from then on a `chain.rvf` checkpoint without a valid ML-DSA-65 signature is refused, including when it is restored at boot (`chain_boot_verify.rs`). Files from before the cutover verify on Ed25519 alone and are reported as legacy.
+
+**Limitation.** A legacy JSON chain file, and events since the last saved checkpoint (held in `chain.wal`, hash-linked only), are not signature-checked; work on this is tracked.
 
 `dual_sign` and `verify_dual_signature` are library calls with no production caller. `dual_sign` returns `None` without an Ed25519 key and leaves the ML-DSA half empty without an ML-DSA key. What is and is not post-quantum across WeftOS is listed under [Security](/docs/weftos/security#post-quantum-status).
 
