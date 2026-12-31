@@ -1384,12 +1384,12 @@ Both projects on the same host, use localhost addresses, development TLS mode.
 |---|---|---|
 | Source code (indexed) | Confidential | Stored only in .weftos/ (gitignored), never transmitted unencrypted |
 | Embeddings | Internal | HNSW vectors are not reversible to source but contain semantic signal |
-| ExoChain events | Internal | Append-only, signed with Ed25519 + optional ML-DSA-65 |
+| ExoChain events | Internal | Append-only; checkpoints signed with Ed25519 + ML-DSA-65 |
 | Environment variable names | Confidential | Names indexed, values NEVER stored or transmitted |
 | Environment variable values | Secret | NEVER indexed, NEVER stored in knowledge graph |
 | Git commit messages | Internal | Indexed for semantic search |
 | API keys/credentials | Secret | NEVER processed by any WeftOS agent or tool |
-| Cross-project gossip | Internal | Encrypted via Noise protocol in mesh transport |
+| Cross-project gossip | Internal | Encrypted via Noise protocol in mesh transport (X25519 unless `noise_pq` selects the ML-KEM-768 hybrid) |
 
 ### Access Control
 
@@ -1407,7 +1407,7 @@ Both projects on the same host, use localhost addresses, development TLS mode.
 Every significant operation is logged to the ExoChain with:
 - SHAKE-256 hash linking (tamper-evident chain)
 - Ed25519 signatures (authenticity)
-- Optional ML-DSA-65 dual signatures (post-quantum readiness)
+- ML-DSA-65 as well as Ed25519 on chain checkpoints (not on single events); see [post-quantum status](../src/content/docs/weftos/security.mdx#post-quantum-status)
 - RVF (RuVector Format) segment encoding with witness chains
 
 ---

@@ -524,12 +524,12 @@ A2ARouter (prevents unauthorized messages) and handler-time in agent_loop
 
 **Planned Types**: `NoiseChannel`, `NoiseHandshakeConfig`
 
-**Post-Quantum Upgrade (K6.4b)**: not built (updated 2026-11-14). The plan
-was an ML-KEM-768 encapsulation inside the Noise channel, mixed with the
-X25519 secret through HKDF. The shipped stand-in derived its secret from
-public data and has been removed; sessions are classical Noise only, and
-`negotiate_kem` declines any `kem_supported: true` offer. `ruvector-dag` is
-not in the dependency graph, and no ML-KEM crate is.
+**Post-Quantum Hybrid (K6.4b)**: built in another form (updated 2026-12-30).
+`mesh_pq.rs` carries an ephemeral ML-KEM-768 exchange in the Noise handshake
+and mixes its secret in as the psk (`Noise_XXpsk3_25519_ChaChaPoly_SHA256`,
+`ml-kem` crate). `kernel.mesh.noise_pq` selects it; the default is
+`classical`. The earlier post-handshake stand-in has been removed, and
+`negotiate_kem` still declines any `kem_supported: true` offer.
 
 ---
 

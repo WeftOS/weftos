@@ -134,7 +134,7 @@ When clawft agents run on the WeftOS kernel, the agent loop gains additional cap
 
 - **PID Tracking** -- Every agent process is registered in the kernel's ProcessTable with a unique PID. The supervisor manages lifecycle (spawn, stop, restart).
 - **Governance** -- All agent actions pass through the dual-layer governance gate: CapabilityGate (RBAC) and optional TileZeroGate (three-branch constitutional governance with effect vectors).
-- **ExoChain Provenance** -- Tool executions, message sends, and state changes are chain-logged with Ed25519 + ML-DSA-65 signatures for tamper-evident auditing.
+- **ExoChain Provenance** -- Tool executions, message sends, and state changes are chain-logged in a hash-linked chain whose checkpoints are signed with Ed25519 and ML-DSA-65, for tamper-evident auditing ([what is post-quantum](/docs/weftos/security#post-quantum-status)).
 - **ECC Cognitive Substrate** -- Causal DAG tracking, HNSW semantic search, DEMOCRITUS tick loop, and spectral analysis of the agent's decision graph.
 - **WASM Sandboxing** -- Tools can execute in Wasmtime sandboxes with deterministic, capability-constrained execution.
 - **Mesh Networking** -- Multi-node agent coordination via encrypted P2P mesh with Noise protocol handshake and cluster state synchronization.

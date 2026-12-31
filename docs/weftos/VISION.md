@@ -176,7 +176,7 @@ The kernel grew in phases:
 - **K3c**: ECC cognitive substrate (causal DAG, HNSW, cognitive tick)
 - **K5**: Application framework, container integration
 - **K6**: Mesh networking (Noise Protocol encryption, mDNS discovery,
-  Kademlia DHT, SWIM heartbeats; no post-quantum key exchange yet)
+  Kademlia DHT, SWIM heartbeats; ML-KEM-768 hybrid opt-in)
 
 The Weaver -- the cognitive modeler that had been the central service in
 Weave-NN -- became a kernel subsystem. At 4,957 lines with 122 tests, it
@@ -300,14 +300,14 @@ project:
    prod is strict.
 
 3. **A memory** -- ExoChain append-only hash chain with SHAKE-256 hash
-   linking, Ed25519 + ML-DSA-65 dual signatures, witness receipts, and
+   linking, Ed25519 + ML-DSA-65 checkpoint signatures, witness receipts, and
    lineage records. Every kernel action that matters becomes a chain
    event. The chain is not a log -- it is a tamper-evident, offline-
    verifiable, cryptographically-signed audit trail.
 
 4. **A nervous system** -- Encrypted peer-to-peer mesh networking across
    heterogeneous devices. Noise Protocol XX/IK handshake patterns.
-   X25519 key exchange (no post-quantum key exchange yet).
+   X25519 key exchange by default; an ML-KEM-768 hybrid is opt-in.
    Static seed peers, mDNS LAN discovery, Kademlia DHT for WAN. SWIM
    heartbeats with Alive/Suspect/Dead state machine. Cross-node IPC
    transparently bridges kernel messages across machines. Chain state
@@ -424,7 +424,7 @@ CAUSAL (DAG edges)
 
 PROVENANCE (Merkle chain)
   "Can I prove this happened?"
-  BLAKE3 hash chains with Ed25519 + ML-DSA-65 dual signatures.
+  Hash chains with Ed25519 + ML-DSA-65 signed checkpoints.
   Witness receipts for cross-node verification.
   Lineage records linking chain events to causal edges to tree mutations.
   Offline-verifiable. Tamper-evident. Append-only.
@@ -476,8 +476,8 @@ investigations to dispositions. The Merkle chain satisfies regulatory
 requirements for tamper-evident record-keeping.
 
 **Government/Defense**: Air-gapped mesh clusters with local Ollama
-inference. (Post-quantum key exchange against store-now-decrypt-later
-attacks is planned, not built.) Three-branch governance enforces data
+inference. (Post-quantum coverage is partial; see
+[post-quantum status](../src/content/docs/weftos/security.mdx#post-quantum-status).) Three-branch governance enforces data
 classification policies. ExoChain provides chain of custody.
 
 **Legal**: Regulatory compliance tracking with causal chain of custody.
@@ -548,8 +548,8 @@ format packages agent deployments with capability wiring.
 ### For Air-Gapped / Classified (1 day)
 
 Isolated cluster with no external network access. Local Ollama inference
-(prompts never leave the network). Post-quantum encryption on all
-internal mesh links. Governance policy derived from organizational
+(prompts never leave the network). Noise encryption on mesh links, with
+an ML-KEM-768 hybrid that must be turned on (`noise_pq = "required"`). Governance policy derived from organizational
 security requirements. ExoChain provides cryptographic audit trail for
 compliance. Full spectral analysis support for structural health
 monitoring.
@@ -616,7 +616,7 @@ becomes. The more useful it becomes, the more you use it.
   complete and tested
 - The mesh networking layer has types, traits, and logic for encrypted
   peer-to-peer communication with 224 tests
-- The ExoChain produces tamper-evident hash chains with dual signing
+- The ExoChain produces tamper-evident hash chains with dual-signed checkpoints
 - The governance engine evaluates effect vectors through three branches
 - The system runs on ARM64 (Raspberry Pi, the development server for
   this project)
@@ -655,11 +655,11 @@ becomes. The more useful it becomes, the more you use it.
 |---|---|---|---|---|
 | Semantic search | HNSW ANN | HNSW/IVF | None | Sometimes |
 | Causal reasoning | Typed DAG + spectral analysis | None | None | None |
-| Cryptographic audit | ExoChain + ML-DSA-65 | None | Git (commits only) | None |
+| Cryptographic audit | ExoChain, Ed25519 + ML-DSA-65 checkpoints | None | Git (commits only) | None |
 | Constitutional governance | 3-branch + effect vectors | None | Manual process | None |
 | Self-evolving model | Weaver + 3-mode loop | Static embeddings | None | None |
 | Platform targets | 7 (native + WASM + edge) | Cloud | Desktop | Cloud + CLI |
-| Post-quantum encryption | None yet (ML-KEM-768 hybrid planned) | TLS | SSH | None |
+| Post-quantum key exchange | Opt-in ML-KEM-768 hybrid on the mesh; hybrid offered on outbound TLS from `weaver` and `weft` | TLS | SSH | None |
 | Edge deployment | ARM64, 3-10ms/tick | Cloud-dependent | Local | Cloud-dependent |
 | Mesh networking | P2P with auto-discovery | Client-server | None | None |
 | Provenance | Tamper-evident chain | None | Git log | Text logs |

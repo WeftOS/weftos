@@ -38,7 +38,7 @@ The K2 Symposium (22 decisions, 10 approved changes) produced these breaking cha
 | Decision | Change | Evidence |
 |----------|--------|----------|
 | D3 | `SpawnBackend` enum on `SpawnRequest` | `supervisor.rs`: only `None` and `Native` spawn |
-| D11 | Ed25519 plus ML-DSA-65 dual signing | `chain.rs`: ML-DSA key is optional |
+| D11 | Ed25519 plus ML-DSA-65 dual signing | `chain_pq.rs`: chain checkpoints are dual-signed; events are not signed one by one |
 | D14 | `SpawnBackend::Tee` variant | `supervisor.rs`: returns `BackendNotAvailable` |
 | D1 | `ServiceEntry` as a registry concept | `service.rs` |
 | D19 | `MessageTarget::Service(name)` routing | `ipc.rs` |

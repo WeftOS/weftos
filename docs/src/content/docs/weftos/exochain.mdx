@@ -67,12 +67,14 @@ impl ChainManager {
 
 ## Ed25519 + ML-DSA-65 Dual Signing
 
-Post-quantum protection (Symposium D11):
+Chain **checkpoints** are dual-signed (`chain_pq.rs`, ADR-129). Single events are hash-linked but not individually signed.
 
-- **Ed25519**: Fast classical signature for all chain events
-- **ML-DSA-65**: Post-quantum lattice-based signature for store-now-decrypt-later protection
+- **Ed25519**: the classical signature, in the first footer of a chain file
+- **ML-DSA-65** (FIPS 204): the post-quantum signature, in the second footer. It protects against a future forger of Ed25519 signatures. A signature gives no confidentiality, so it does nothing against recorded-traffic decryption
 
-The ML-DSA key is optional: a `ChainManager` starts with `ml_dsa_key: None`, `set_ml_dsa_key` enables dual signing (`has_dual_signing`), and `dual_sign` returns `None` when either key is missing. `verify_rvf_dual_signature` and `verify_dual_signature` check both. Which deployments configure the ML-DSA key was not verified for this page. The primitives are `weftos_rvf_crypto::sign_segment_ml_dsa` and `verify_segment_ml_dsa`.
+At boot the daemon generates or loads an ML-DSA-65 key beside its chain signing key. If the key cannot be loaded and the chain has not cut over, checkpoints are signed with Ed25519 only and a warning is logged. The first dual-signed save appends a `pq.cutover` event; from then on a checkpoint without a valid ML-DSA-65 signature is refused, at boot too (`chain_boot_verify.rs`). Files from before the cutover verify on Ed25519 alone and are reported as legacy.
+
+`dual_sign` and `verify_dual_signature` are library calls with no production caller. `dual_sign` returns `None` without an Ed25519 key and leaves the ML-DSA half empty without an ML-DSA key. What is and is not post-quantum across WeftOS is listed under [Security](/docs/weftos/security#post-quantum-status).
 
 ## RVF Segment Persistence
 
@@ -89,7 +91,7 @@ Chain events are persisted as RVF segments with a 64-byte `ExoChainHeader`:
  32..64  prev_hash        [u8;32]
 ```
 
-`save_to_rvf()` serializes events as RVF segments with CBOR payload and Ed25519 signature footer. `load_from_rvf()` reads, validates, and restores.
+`save_to_rvf()` serializes events as RVF segments with CBOR payload, an Ed25519 signature footer and, when the node holds an ML-DSA-65 key, a second ML-DSA-65 footer. `load_from_rvf()` reads, validates, and restores.
 
 ## Witness Chains and Lineage
 

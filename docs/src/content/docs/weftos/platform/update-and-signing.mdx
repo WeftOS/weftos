@@ -13,6 +13,11 @@ code in `crates/clawft-weave/src/commands/update_*.rs`, the CI signing script
 which is the user-facing record. The 0.8.2 release notes record "`weaver update`
 verifies release signatures (fail closed)".
 
+Releases are signed with Ed25519 only today. `weaver update` can also check an
+ML-DSA-65 signature (`weftos-release.json.dsig`), but no ML-DSA-65 release key
+is pinned in this build, so it is not fetched or required. See
+[Post-quantum status](/docs/weftos/security#post-quantum-status).
+
 ## What is signed
 
 Release CI writes two assets with `scripts/release/sign-release.sh`:

@@ -850,12 +850,13 @@ whatever categories make sense for your organization.
 
 ### Post-Quantum Transport Protection
 
-Not provided today (updated 2026-11-14). Mesh connections use classical
-Noise XX (X25519) only, so a quantum attacker who records traffic now
-could decrypt it later. The planned hybrid ML-KEM-768 step (K6.4b) was a
-stand-in that derived its secret from public data; it has been removed.
-Nodes send `kem_supported: false` and decline a `true` from older peers.
-A real hybrid needs an owner-approved ML-KEM crate (ADR-024).
+Partial (updated 2026-12-30). Mesh connections use classical Noise XX
+(X25519) by default, so a future quantum attacker who records that traffic
+could decrypt it. Setting `kernel.mesh.noise_pq` to `hybrid` or `required`
+adds an ephemeral ML-KEM-768 exchange (`mesh_pq.rs`); only `required`
+refuses classical peers. The older `kem_supported` post-handshake step was a
+stand-in and has been removed. See
+[post-quantum status](../src/content/docs/weftos/security.mdx#post-quantum-status).
 
 ### What Gets Logged
 
