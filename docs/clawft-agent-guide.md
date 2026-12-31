@@ -424,7 +424,7 @@ All agent actions pass through the dual-layer governance gate:
 - **TileZeroGate** (optional): Three-branch constitutional governance with effect vectors
 
 ### ExoChain Provenance
-Agent actions are chain-logged via the ExoChain, providing cryptographic audit trails (Ed25519 + ML-DSA-65 signatures). Every tool execution, message send, and state change is recorded with tamper-evident hashing.
+Agent actions are chain-logged via the ExoChain, providing cryptographic audit trails (saved checkpoints signed with Ed25519 + ML-DSA-65). Every tool execution, message send, and state change is recorded with tamper-evident hashing.
 
 ### ECC Cognitive Substrate
 The Ephemeral Causal Cognition (ECC) system provides:

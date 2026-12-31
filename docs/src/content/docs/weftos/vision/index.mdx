@@ -154,14 +154,14 @@ project:
    fairness, privacy, novelty, security.
 
 3. **A memory** -- ExoChain append-only hash chain with SHAKE-256 hash
-   linking, Ed25519 + ML-DSA-65 dual signatures, witness receipts, and
+   linking, Ed25519 + ML-DSA-65 signatures on saved checkpoints, witness receipts, and
    lineage records. Every kernel action that matters becomes a
-   tamper-evident, offline-verifiable, cryptographically-signed chain
-   event.
+   hash-linked, tamper-evident chain event; signatures cover saved
+   checkpoints, not single events.
 
 4. **A nervous system** -- Encrypted peer-to-peer mesh networking across
-   heterogeneous devices. Noise Protocol handshakes (X25519; no
-   post-quantum key exchange yet). Static seed peers,
+   heterogeneous devices. Noise Protocol handshakes (X25519 by
+   default; an ML-KEM-768 hybrid is opt-in). Static seed peers,
    mDNS LAN discovery, Kademlia DHT for WAN. SWIM heartbeats.
 
 5. **A growth instinct** -- The Weaver. A cognitive modeler that uses all
@@ -189,7 +189,7 @@ CAUSAL (DAG edges)
 
 PROVENANCE (Merkle chain)
   "Can I prove this happened?"
-  BLAKE3 hash chains with Ed25519 + ML-DSA-65 dual signatures.
+  Hash chains with Ed25519 + ML-DSA-65 signed checkpoints.
   Witness receipts for cross-node verification.
   Offline-verifiable. Tamper-evident. Append-only.
 ```
@@ -262,8 +262,8 @@ format packages agent deployments with capability wiring.
 ### For Air-Gapped / Classified (1 day)
 
 Isolated cluster with no external network access. Local Ollama inference.
-Noise encryption on all internal mesh links (classical; no post-quantum
-key exchange yet). ExoChain provides
+Noise encryption on mesh links (X25519 by default; the ML-KEM-768 hybrid
+must be turned on). ExoChain provides
 cryptographic audit trail for compliance.
 
 ---
@@ -303,7 +303,7 @@ available at the time.
 ### Proven (as of 0.8.4, with the file that shows it)
 
 - The workspace is published: the 0.8.4 release is the first tag that publishes the whole workspace to crates.io automatically (`CHANGELOG.md`, 0.8.4), 40 crates in all
-- The ExoChain produces tamper-evident hash chains with Ed25519 signing and optional ML-DSA-65 dual signing (`crates/clawft-kernel/src/chain.rs`)
+- The ExoChain produces tamper-evident hash chains with Ed25519 + ML-DSA-65 signed checkpoints (`crates/clawft-kernel/src/chain_pq.rs`)
 - The governance engine evaluates effect vectors through rules anchored at genesis, with a default-deny rule for workload actions (`governance.rs`, `workload_governance/`)
 - The mesh runs over TCP, WebSocket and QUIC with Noise sessions and peer admission (`mesh_noise.rs`, `mesh_quic.rs`, `mesh_admit.rs`)
 - `weaver update` verifies release signatures and fails closed (CHANGELOG 0.8.2)
@@ -312,7 +312,7 @@ available at the time.
 ### Open
 
 - Real embedding models need the off-by-default `onnx-embeddings` feature and staged model files; without them the provider falls back to a mock (`crates/clawft-kernel/src/embedding.rs`, `select_embedding_provider`)
-- There is no post-quantum key exchange in the mesh; the placeholder step was removed (`mesh_noise.rs`, card 262cfa0c). A real ML-KEM-768 hybrid needs an owner-approved crate
+- Post-quantum coverage is partial: the mesh ML-KEM-768 hybrid is opt-in, and release updates, cog packages, licences and certificates are Ed25519 only. See [Post-quantum status](/docs/weftos/security#post-quantum-status)
 - Many architecture decision records are still Proposed (ADR-062 to 069, 084 to 087, 106, 113 to 120)
 - Several egui apps began as stubs (`crates/clawft-gui-egui/src/apps/mod.rs`)
 
@@ -331,11 +331,10 @@ available at the time.
 |---|---|---|---|---|
 | Semantic search | HNSW ANN | HNSW/IVF | None | Sometimes |
 | Causal reasoning | Typed DAG + spectral | None | None | None |
-| Cryptographic audit | ExoChain + ML-DSA-65 | None | Git (commits only) | None |
+| Cryptographic audit | ExoChain, Ed25519 + ML-DSA-65 checkpoints | None | Git (commits only) | None |
 | Constitutional governance | 3-branch + effect vectors | None | Manual process | None |
 | Self-evolving model | Weaver + 3-mode loop | Static embeddings | None | None |
 | Platform targets | 7 (native + WASM + edge) | Cloud | Desktop | Cloud + CLI |
-| Post-quantum encryption | None yet (ML-KEM-768 hybrid planned) | TLS | SSH | None |
 | Edge deployment | ARM64, 3-10ms/tick | Cloud-dependent | Local | Cloud-dependent |
 | Mesh networking | P2P with auto-discovery | Client-server | None | None |
 
